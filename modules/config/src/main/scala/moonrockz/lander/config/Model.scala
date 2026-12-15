@@ -15,22 +15,25 @@ object KeyPath:
     else Result.fail(Error.InvalidSegment(input, invalid))
 
   extension (key: KeyPath)
+    private[config] def child(name: String): KeyPath = key :+ name
     def dotted: String = key.mkString(".")
     private[config] def segments: Vector[String] = key
 
 /** The single source responsible for a winning value. */
 enum Origin:
-  case Defaults
+  case BindingDefault, Defaults
   case File(path: String)
   case Environment(variable: String)
 
   /** The source name follows the pinned configuration API. */
   def source: String = this match
+    case BindingDefault => "binding-default"
     case Defaults => "defaults"
     case File(path) => path
     case Environment(_) => "environment"
 
   def label: String = this match
+    case BindingDefault => "binding-default"
     case Defaults => "defaults"
     case File(path) => s"file $path"
     case Environment(variable) => s"environment $variable"
@@ -50,20 +53,29 @@ final case class Located[A](value: A, origin: Origin)
 /** A typed command input with separate source metadata for observers. */
 final case class Bound[A](value: A, origins: Map[KeyPath, Origin])
 
-/** Load and text binding failures, carrying metadata only. */
+/** Loading, decoding and validation failures carry paths, sources and safe rule details. */
 enum ConfigError:
+  case Decode(path: KeyPath, reason: DecodeError, sources: Vector[Origin])
+  case Validation(first: Violation, rest: Vector[Violation])
   case LoadFailed
+  case UnsetSection(key: KeyPath)
   case Missing(key: KeyPath)
   case WrongType(key: KeyPath, origin: Origin)
   case InvalidVariable(variable: String)
   case File(path: String, problem: FileProblem)
 
   def message: String = this match
+    case Decode(path, reason, sources) =>
+      s"${path.dotted}: ${reason.rule}" + (if sources.isEmpty then ""
+                                           else sources.map(_.label).mkString(" [", ", ", "]"))
+    case Validation(first, rest) => (first +: rest).map(_.message).mkString("\n")
     case LoadFailed => "Configuration load failed"
+    case UnsetSection(key) => s"Unset section ${key.dotted}"
     case Missing(key) => s"Missing ${key.dotted}, expected text"
     case WrongType(key, source) => s"Expected text for ${key.dotted} from ${source.label}"
     case InvalidVariable(name) => s"Invalid environment key $name"
     case File(path, problem) => s"Configuration file $path ($problem)"
+end ConfigError
 
 /** File failure categories shared by readers and the resolver. */
 enum FileProblem:

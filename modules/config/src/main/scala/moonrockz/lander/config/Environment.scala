@@ -28,16 +28,10 @@ private object Environment:
   end layers
 
   private def decode(text: String): Value =
-    if text.equalsIgnoreCase("true") || text.equalsIgnoreCase("false") then Value.Bool
-    else if text.toLongOption.isDefined then Value.Integer
+    if text.equalsIgnoreCase("true") || text.equalsIgnoreCase("false") then
+      Value.Flag(text.equalsIgnoreCase("true"))
     else if text.startsWith("[") || text.startsWith("{") then
-      Try(ujson.read(text)).map(fromJson).getOrElse(Value.Text(text))
-    else Value.Text(text)
+      Try(ujson.transform(text, JsonInput)).toOption.flatten.getOrElse(Value.Text(text))
+    else text.toLongOption.fold[Value](Value.Text(text))(Value.Whole.apply)
 
-  private def fromJson(json: ujson.Value): Value = json match
-    case ujson.Str(text) => Value.Text(text)
-    case ujson.Obj(fields) => Value.Table(fields.iterator.map((k, v) => k -> fromJson(v)).toMap)
-    case _: ujson.Arr => Value.Array
-    case _: ujson.Bool => Value.Bool
-    case _ => Value.Other
 end Environment

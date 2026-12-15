@@ -41,7 +41,7 @@ bash scripts/tck/check-moonbit.sh ../moon-lander
 ```
 
 The script exports the pinned core and configuration modules into a temporary
-workspace and copies both features there. The clone can stay on its current branch. The
+workspace and copies all three features there. The clone can stay on its current branch. The
 MoonBit comparison is a separate check from `mise run check`.
 
 ## What the result covers
@@ -58,7 +58,16 @@ bindings compare values and origins. For example, `HELLO_GREETING={"name":"Grace
 overrides `HELLO_GREETING__NAME=Ada` in either insertion order and preserves
 a sibling title.
 
-To test another provider, extend `ConfigContract` in `config-tck` and supply
+The nine scenarios in `binding.feature` compare typed records, defaults,
+null overlays, a deadline and failures with multiple contributing sources.
+Together the runners require 23 distinct IDs. Scala additionally checks
+exact large JSON integers, redacted diagnostics, binding-default attribution
+and in-memory codec laws. These Scala checks make no claims about MoonBit
+encoding or JSON precision.
+
+Extend `TypedContract` and `CodecContract` with a `TypedProvider` to
+exercise section resolution and its integration with the Scala codecs.
+To test another text provider, extend `ConfigContract` in `config-tck` and supply
 a `ConfigProvider`. For a single-command host, extend `HostContract` in
 `hosting-tck` and supply a `Host`. Each suite runs on all three Scala targets.
 The JVM process tests separately check the launcher, streams and exit codes.

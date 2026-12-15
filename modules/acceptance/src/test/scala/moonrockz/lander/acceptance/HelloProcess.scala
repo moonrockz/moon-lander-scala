@@ -32,6 +32,7 @@ private[acceptance] object HelloProcess:
     val variables = builder.environment().asScala
     variables.filterInPlace((k, _) =>
       !k.toUpperCase(java.util.Locale.ROOT).startsWith("HELLO_") &&
+        !k.toUpperCase(java.util.Locale.ROOT).startsWith("CHECK_") &&
         !k.equalsIgnoreCase("MOON_LANDER_TRACE")
     )
     variables ++= env
