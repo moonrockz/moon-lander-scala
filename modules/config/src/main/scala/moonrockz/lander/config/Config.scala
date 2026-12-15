@@ -6,11 +6,13 @@ import kyo.Result
 enum Value:
   case Text(value: String)
   case Table(fields: Map[String, Value])
+  case Elements(items: Vector[Value])
   case Whole(value: Long)
   case Flag(value: Boolean)
   case Bool, Integer, Array, Other
 
   def marker: Value = this match
+    case Elements(_) => Array
     case Whole(_) => Integer
     case Flag(_) => Bool
     case Table(children) => Table(children.view.mapValues(_.marker).toMap)
@@ -56,17 +58,22 @@ object Config extends ConfigProvider with TypedProvider:
       case Result.Failure(FileProblem.Missing) if input.selection == Selection.ImplicitFile =>
         Result.succeed(Map.empty[String, Value])
       case other => other.mapFailure(ConfigError.File(path, _))
-    for
-      file <- primary
-      variables <- Environment.layers(input.app.envPrefix, input.env)
-    yield
-      val initial = input.defaults.foldLeft(ConfigNode.empty) { case (root, (key, text)) =>
-        val nested =
-          key.segments.foldRight[Value](Value.Text(text))((k, v) => Value.Table(Map(k -> v)))
-        root.overlay(nested, Origin.Defaults, 0)
+    primary.flatMap(file =>
+      Environment.layers(input.app.envPrefix, input.env).map { variables =>
+        merge(input.defaults, Vector(Origin.File(path) -> Value.Table(file)) ++ variables)
       }
-      variables.zipWithIndex.foldLeft(initial.overlay(Value.Table(file), Origin.File(path), 1)) {
-        case (root, ((source, value), index)) => root.overlay(value, source, index + 2)
-      }
-  end tree
+    )
+
+  private[config] def merge(
+      defaults: Map[KeyPath, String],
+      layers: Vector[(Origin, Value)]
+  ): ConfigNode =
+    val initial = defaults.foldLeft(ConfigNode.empty) { case (root, (key, text)) =>
+      val nested =
+        key.segments.foldRight[Value](Value.Text(text))((k, v) => Value.Table(Map(k -> v)))
+      root.overlay(nested, Origin.Defaults, 0)
+    }
+    layers.zipWithIndex.foldLeft(initial) { case (root, ((source, value), index)) =>
+      root.overlay(value, source, index + 1)
+    }
 end Config

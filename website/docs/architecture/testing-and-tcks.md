@@ -41,7 +41,7 @@ bash scripts/tck/check-moonbit.sh ../moon-lander
 ```
 
 The script exports the pinned core and configuration modules into a temporary
-workspace and copies all three features there. The clone can stay on its current branch. The
+workspace and copies all four features there. The clone can stay on its current branch. The
 MoonBit comparison is a separate check from `mise run check`.
 
 ## What the result covers
@@ -60,7 +60,7 @@ a sibling title.
 
 The nine scenarios in `binding.feature` compare typed records, defaults,
 null overlays, a deadline and failures with multiple contributing sources.
-Together the runners require 23 distinct IDs. Scala additionally checks
+Together the runners require 29 distinct IDs. Scala additionally checks
 exact large JSON integers, redacted diagnostics, binding-default attribution
 and in-memory codec laws. These Scala checks make no claims about MoonBit
 encoding or JSON precision.
@@ -76,3 +76,17 @@ When adding a case, state the observable rule first. Give each example
 an ID, update the required list in sorted order, and bind it through each
 implementation's public API. Check that the new example fails against an
 implementation that violates the rule before relying on it for parity.
+
+## Select profiles
+
+Six scenarios in `profiles.feature` run against Scala discovery and pinned
+MoonBit conventions. Both runners supply the same three files and selector
+inputs. They check the ordered active names, membership without a matching
+file, a typed server port, winning file origins and malformed selectors or
+controls. The MoonBit fixture lists the directory explicitly.
+
+Extend `DiscoveryContract` with a `DiscoveryProvider` for ordered layers
+and resumable requests. Extend `SelectorContract` with a `DiscoveryHost`
+for the optional flags. Scala also checks the group expansion against a
+simple reference traversal, exercises the limits and runs the JVM adapter
+on a case-insensitive Jimfs filesystem.

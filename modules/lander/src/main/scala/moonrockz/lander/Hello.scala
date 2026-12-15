@@ -42,18 +42,42 @@ object Launcher:
   def run[A](app: AppName, args: Vector[String])(
       load: Selection => Bound[A] < (Sync & Abort[ConfigError])
   )(command: A => Unit < (Sync & Abort[CommandError])): Int =
+    interpret(app, false, Host.execute[A, Sync](app, args)(load)(command))
+
+  /** Run a selector-aware command using the same interpreter as the greeting. */
+  def discover[A](app: AppName, args: Vector[String], options: DiscoveryOptions)(
+      load: DiscoveryOptions => Bound[A] < (Sync & Abort[ConfigError])
+  )(command: A => Unit < (Sync & Abort[CommandError])): Int =
+    interpret(
+      app,
+      true,
+      Host.discover[A, Sync](app, args, options)(msg => Sync.defer(System.err.println(msg)))(load)(
+        command
+      )
+    )
+
+  private def interpret(
+      app: AppName,
+      discovery: Boolean,
+      program: Exit < (Sync & Emit[HostEvent])
+  ): Int =
     import kyo.AllowUnsafe.embrace.danger
     val trace = System.getenv("MOON_LANDER_TRACE") == "1"
-    val program = Host.execute[A, Sync](app, args)(load)(command)
     val exit = Sync.Unsafe.evalOrThrow(Emit.runForeach[HostEvent](program) { event =>
       Sync.defer(if trace then System.err.println(describe(event)))
     })
-    val usage = s"Usage: ${app.value} [--config PATH | --config=PATH | -h | --help]"
+    val extra =
+      if discovery then " [--environment NAME] [--profiles LIST ... | --no-profiles]" else ""
+    val usage = s"Usage: ${app.value} [--config PATH | --config=PATH | -h | --help]$extra"
     exit match
       case Exit.Success => 0
       case Exit.Help =>
         println(usage)
         0
+      case Exit.InvalidOption(error) =>
+        System.err.println(error.message)
+        System.err.println(usage)
+        2
       case Exit.Usage =>
         System.err.println(usage)
         2
@@ -63,5 +87,6 @@ object Launcher:
       case Exit.CommandFailed =>
         System.err.println("Command failed")
         1
-  end run
+    end match
+  end interpret
 end Launcher

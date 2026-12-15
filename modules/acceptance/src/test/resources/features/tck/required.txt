@@ -16,6 +16,12 @@
 @case.config.parent-last
 @case.config.scalar
 @case.config.space
+@case.profiles.disable
+@case.profiles.group
+@case.profiles.invalid
+@case.profiles.malformed
+@case.profiles.mask
+@case.profiles.trim
 @case.time-limits.abbreviation
 @case.time-limits.case
 @case.time-limits.compound
