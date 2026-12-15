@@ -8,6 +8,8 @@ sidebar_position: 1
 [Kyo](https://github.com/getkyo/kyo), ported incrementally from
 [moonrockz/moon-lander](https://github.com/moonrockz/moon-lander).
 
+[Run a configured greeting](./journeys/hello.md) to try the first JVM application.
+
 ## Build and Verify Locally
 
 With [mise](https://mise.jdx.dev/) installed:

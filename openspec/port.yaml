@@ -31,14 +31,16 @@ capabilities:
       - moon-lander-diagnostics
   - source: configuration-core
     target: configuration-core
-    status: not-started
+    status: partial
+    note: One TOML primary, defaults, environment and origins. Profiles and other sources remain open.
     wave: J1
     modules:
       - moon-lander-config
       - moon-lander-config-tck
   - source: configuration-binding
     target: configuration-binding
-    status: not-started
+    status: partial
+    note: Exact text binding and value-free errors. Other types and derived records remain open.
     wave: J1
     modules:
       - moon-lander-config
@@ -92,7 +94,8 @@ capabilities:
       - moon-lander-logging
   - source: host-lifecycle
     target: host-lifecycle
-    status: not-started
+    status: partial
+    note: Single command with source and lifetime events. Services and signal handling remain open.
     wave: J1
     modules:
       - moon-lander-hosting

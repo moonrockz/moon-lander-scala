@@ -9,6 +9,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Host** | Runtime lifecycle container that loads configuration, starts hosted services, handles shutdown signals, and drains resources cleanly within a `TimeLimit`. |
 | **TimeLimit** | Validated positive finite duration used for timeouts, shutdown budgets, and deadlines (bridged cleanly to Kyo `Duration`). |
 | **Diagnostic** | Structured, typed error/warning/info record with stable code, severity, source span/location, and pluggable rendering. |
+| **Key path (`KeyPath`)** | A checked sequence of field names, written as a dotted path such as `greeting.name`. |
+| **Origin** | The source that supplied a field's winning value, including its file path or environment variable when applicable. |
+| **Primary file** | The optional application TOML file, replaced by a required file when the operator passes `--config`. |
 | **Configuration Profile** | Opt-in ordered configuration overlay (e.g. `postgres`, `metrics`) with recorded provenance and secret redaction. |
 | **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
 | **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |
