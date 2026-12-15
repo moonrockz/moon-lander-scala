@@ -29,6 +29,30 @@ This repository is an incremental, user-journey-driven Scala 3 and Kyo port of
 4. **User journeys first:** Deliver thin, end-to-end vertical slices that produce real value and
    runnable examples early rather than porting bottom-up layers in isolation.
 
+## J0.1 — Run repository automation with Scala CLI
+
+Prioritize this work independently of the planned Mission Control port.
+Follow the [shared Scala roadmap](https://github.com/moonrockz/moonbase/blob/main/kb/plans/scala-ports.md).
+These are migration steps. The current CI and comparison commands remain
+in effect until their replacements pass the same checks.
+
+1. Pin Scala CLI in mise and use Scala scripts by default for repository
+   automation. Port `scripts/ci-scope.mjs` and `scripts/check-ci.mjs` together.
+   Preserve live label and dispatch selection, pass reuse, the aggregate
+   gate, task names, outputs, failure behavior and platform coverage.
+2. Keep Cucumber-Scala under Kyo here. Arrange for Moon-Lander to run
+   MoonSpec upstream on the same kit. Carry every required ID at cutover.
+   Prove the [evidence comparison](website/docs/architecture/testing-and-tcks.md#planned-reference-comparison)
+   before replacing the Bash and MoonBit harness with a Scala CLI script.
+3. From a clean checkout without a MoonBit toolchain, exercise hooks,
+   `mise run check`, the comparison using cached evidence and release
+   preparation. Keep Node.js for Scala.js, OpenSpec and Docusaurus.
+
+Released Mission Control binaries are acceptable during the transition.
+Switch one command at a time after comparing output, errors and exit
+status on valid and invalid fixtures. Verify separately that an enterprise
+checkout can run without downloading or invoking MoonBit-built binaries.
+
 ## Incremental User Journey Waves
 
 | Wave | User Journey | Target Modules | Status |

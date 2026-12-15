@@ -66,6 +66,16 @@ while taking full advantage of Scala 3 and Kyo:
 - **Zero-Test Guard:** `TestCountPlugin` fails any `testFull` run that executes 0 test leaves.
   Always verify with `testFull` (never relying on cached sbt 2 `test`).
 
+### Timing tests
+
+Prefer Kyo virtual time for deadlines, retries, backoff, expiry and scheduled
+work. Control reads and scheduling with the same clock. Synchronize with
+explicit signals and check the public result just before and at a boundary.
+Reserve real time for benchmarks, external clocks and bounded hang guards.
+A guard expiring cannot prove a timing rule. See the
+[timing example](website/docs/architecture/testing-and-tcks.md#testing-time-boundaries)
+and the [cross-language guidance](https://github.com/moonrockz/moonbase/blob/main/kb/standards/conformance-cases.md#timing-cases).
+
 ## 4. Cross-Platform Rules
 
 - Cross-compile pure and Kyo-based libraries to **JVM**, **Scala.js**, and **Scala Native**

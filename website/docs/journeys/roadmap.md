@@ -26,7 +26,20 @@ journey
 | Wave | User Journey | Modules |
 | --- | --- | --- |
 | **J0** | Walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `core`, `acceptance`, `website/` |
+| **J0.1** | Prioritize Scala CLI automation and pinned upstream conformance evidence | Repository scripts, CI and acceptance |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` |
 | **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` |
 | **J3** | Real-time hubs & SignalR wire compatibility | `hubs`, `signalr` (+ TCK) |
 | **J4+** | Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | Dedicated modules per capability |
+
+## J0.1 — Automate a checkout with the JDK
+
+The next tooling priority is to let contributors run the repository
+without installing MoonBit. Pin Scala CLI, migrate the CI scripts with
+their regression fixtures, and [compare portable cases](../architecture/testing-and-tcks.md#planned-reference-comparison)
+against evidence produced upstream. Prove the hooks, full check, comparison
+and release preparation in a clean checkout before retiring the old path.
+
+The [shared roadmap](https://github.com/moonrockz/moonbase/blob/main/kb/plans/scala-ports.md)
+also plans a Scala port of Mission Control. J0.1 can use its existing
+released binaries while that work proceeds.

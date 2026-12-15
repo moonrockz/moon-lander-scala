@@ -44,6 +44,33 @@ The script exports the pinned core and configuration modules into a temporary
 workspace and copies all three features there. The clone can stay on its current branch. The
 MoonBit comparison is a separate check from `mise run check`.
 
+## Planned reference comparison
+
+In J0.1 the contract owner would publish the shared kit and run MoonSpec
+upstream. Keep the current comparison until a Scala CLI script can verify
+the cached report against local Cucumber-Scala results. Pin the kit by
+revision and digest. Match the MoonBit revision in `openspec/port.yaml`
+and record each implementation commit, target, required IDs, executed IDs,
+outcomes and evidence. Follow the [shared case guidance](https://github.com/moonrockz/moonbase/blob/main/kb/standards/conformance-cases.md).
+
+Use the full required list at migration time. A missing, duplicate,
+skipped, undefined or failing required case prevents a pass. Treat stale
+or missing evidence as unverified. In disposable copies, change an expected
+winner and remove a required case. Confirm the first edit fails both
+bindings and the second fails the audit.
+
+## Testing time boundaries
+
+Describe the trigger, elapsed time and expected behavior in Gherkin.
+For a one-second retry, wait until the timer is registered, advance Kyo
+virtual time by 999 ms and expect one attempt. Advance the last millisecond,
+let the scheduled work run and expect two attempts. Keep clock reads and
+timer scheduling on the same clock. Use signals to order concurrent steps.
+
+Keep the Scala case running if MoonBit cannot yet demonstrate the boundary.
+Record the gap with the case ID and target. Claim parity only for behavior
+both bindings have demonstrated.
+
 ## What the result covers
 
 The five time limit examples cover composition, unit order and spelling. They
