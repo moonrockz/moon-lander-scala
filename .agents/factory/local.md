@@ -7,7 +7,7 @@ Repository-specific overrides and suite catalog on top of `.agents/factory/profi
 | Role | Command | Notes |
 | --- | --- | --- |
 | `format` | `mise run format` | Formats all Scala sources, tests, and sbt build files (`scalafmtAll; scalafmtSbt`). |
-| `format-check` | `mise run lint:scala` | Runs `scalafmtCheckAll`, `scalafmtSbtCheck`, and `checkKyoDependencies`. |
+| `format-check` | `mise run lint:scala` | Runs `scalafmtCheckAll`, `scalafmtSbtCheck`, `checkKyoDependencies` and `checkTestCounts`. |
 | `lint` | `mise run lint` | Runs `lint:scala`, `lint:yaml` and `lint:ci`. |
 | `validate` | `mise run validate` | Runs `openspec:check`, `openspec:validate`, `factory:check`, and `port:status`. |
 | `unit-tests` | `mise run test` | Runs `test:jvm`, `test:js`, and `test:native` across all aggregated cross-projects and JVM acceptance suites with `TestCountPlugin` zero-test guard. |
@@ -24,7 +24,7 @@ Repository-specific overrides and suite catalog on top of `.agents/factory/profi
 ## Repository-specific invariants
 
 - **Kyo JMH exclusion:** Add every `io.getkyo` dependency via `kyo("<module>")` in `build.sbt` so published POMs exclude `org.openjdk.jmh`. `checkKyoDependencies` enforces this in `mise run lint`.
-- **Zero-test guard:** `project/TestCountPlugin.scala` fails any `testFull` run that executes zero test leaves.
+- **Zero-test guard:** Enable `TestCountPlugin` on every test-bearing project. The aggregate root is exempt. `checkTestCounts` verifies the `testFull` loggers reject empty discovery and empty suites while allowing cached results.
 - **Cucumber-Scala target boundary:** `cucumber-scala` is JVM-only. Keep `.feature` step suites in JVM-only acceptance/TCK runner projects while keeping pure domain, Kyo logic, and `kyo-test` / `kyo-test-prop` law suites cross-compiled across JVM, Scala.js, and Scala Native.
 - **Idiomatic Scala 3 + DMMF:** Keep domain cores pure, immutable, and free of primitive obsession (opaque types, sealed enums, smart constructors, typed errors). Never force MoonBit-isms onto Scala APIs where Scala 3 and Kyo provide cleaner, faster, safer idioms.
 

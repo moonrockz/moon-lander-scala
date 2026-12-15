@@ -31,7 +31,8 @@ not prove.
   and `mise install` once.
 - sbt 2 reads all arguments as one command: join commands with `;` inside one argument
   (`sbt "coreJVM/testFull; acceptance/testFull"`).
-- Always use `testFull` for verification evidence (`TestCountPlugin` trips on zero executed tests).
+- Use `testFull` for verification evidence. Enable `TestCountPlugin` on each test-bearing project
+  and include its logger in `checkTestCounts` in `build.sbt`.
 - Add every Kyo dependency through `kyo("<module>")` in `build.sbt` so published POMs exclude JMH.
 - Run `mise run format` before committing; use Conventional Commits in plain English without AI
   attribution lines.
@@ -40,7 +41,7 @@ not prove.
 | --- | --- |
 | `mise run check` | Full `Strict` gate: `sbt shutdown`, `lint`, `validate`, `build`, `test`, `check:docs` |
 | `mise run format` | Format Scala and sbt sources |
-| `mise run lint` | `scalafmt` checks, Kyo JMH exclusion check, `yamllint`, and CI scope checks |
+| `mise run lint` | `scalafmt` checks, Kyo JMH exclusion and zero-test guards, `yamllint`, and CI scope checks |
 | `mise run lint:ci` | Check Actions syntax and local CI selection, reuse and gate fixtures |
 | `mise run validate` | OpenSpec schema/specs, Mission Control factory bundle, and `port:status` |
 | `mise run build` | Compile all main and test sources (JVM, Scala.js, Scala Native) |

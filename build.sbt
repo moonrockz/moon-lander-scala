@@ -120,6 +120,9 @@ lazy val fetchDependenciesSettings = Seq(
   }
 )
 
+lazy val checkTestCounts =
+  taskKey[Unit]("Check zero-test enforcement on the configured testFull loggers")
+
 lazy val root = (project in file("."))
   .aggregate(
     core.jvm,
@@ -131,12 +134,40 @@ lazy val root = (project in file("."))
     name := "moon-lander-scala",
     publish / skip := true,
     kyoDependencyCheckSettings,
-    fetchDependenciesSettings
+    fetchDependenciesSettings,
+    checkTestCounts := Def.uncached {
+      // Use the installed loggers so removing the plugin from a target also fails this check.
+      val log = sbt.util.Logger.Null
+      val empty = Tests.Output(sbt.protocol.testing.TestResult.Empty, Map.empty, Nil)
+      val emptySuite = Tests.Output(
+        sbt.protocol.testing.TestResult.Passed,
+        Map("EmptySuite" -> SuiteResult.Empty),
+        Nil
+      )
+      val modules = Seq(
+        "coreJVM" -> (core.jvm / Test / testFull / testResultLogger).value,
+        "coreJS" -> (core.js / Test / testFull / testResultLogger).value,
+        "coreNative" -> (core.native / Test / testFull / testResultLogger).value,
+        "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
+      )
+      (Test / testFull / testResultLogger).value.run(log, empty, "testFull")
+      modules.foreach { case (id, logger) =>
+        logger.run(log, empty, "testFull", Vector("CachedSuite"))
+        Seq(empty, emptySuite).foreach { output =>
+          try
+            logger.run(log, output, "testFull")
+            sys.error(s"$id accepted zero tests in ${output.events.size} suites")
+          catch
+            case e: MessageOnlyException if e.getMessage.contains("zero-test guard tripped") => ()
+        }
+      }
+    }
   )
 
 // Pure shared domain types (AppName, TimeLimit, etc.) cross-compiled across JVM, JS, and Native.
 lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
   .in(file("modules/core"))
   .settings(
     name := "moon-lander-core",
@@ -154,6 +185,7 @@ lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
 // JVM-only BDD acceptance module: cucumber-scala 9.x targets the JVM runtime and executes
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
+  .enablePlugins(TestCountPlugin)
   .dependsOn(core.jvm)
   .settings(
     name := "moon-lander-acceptance",

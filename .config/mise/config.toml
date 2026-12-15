@@ -61,8 +61,8 @@ description = "Format the Scala sources and the sbt build"
 run = 'sbt "scalafmtAll; scalafmtSbt"'
 
 [tasks."lint:scala"]
-description = "Check Scala formatting, sbt build formatting, and Kyo JMH exclusions"
-run = 'sbt "scalafmtCheckAll; scalafmtSbtCheck; checkKyoDependencies"'
+description = "Check Scala and sbt formatting, Kyo JMH exclusions, and zero-test enforcement"
+run = 'sbt "scalafmtCheckAll; scalafmtSbtCheck; checkKyoDependencies; checkTestCounts"'
 
 [tasks."lint:yaml"]
 description = "Lint YAML files"

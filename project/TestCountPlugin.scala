@@ -2,12 +2,10 @@ import sbt.*
 import sbt.Keys.*
 import sbt.plugins.JvmPlugin
 
-/** Emits exact per-project test leaf counts from sbt's merged `Tests.Output` and enforces the
-  * repository's non-zero test execution guard when executed suites run zero leaves.
-  */
+/** Require test results in projects that opt in, even when discovery finds no suites. */
 object TestCountPlugin extends AutoPlugin:
   override def requires: Plugins = JvmPlugin
-  override def trigger: PluginTrigger = allRequirements
+  override def trigger: PluginTrigger = noTrigger
 
   private def wrapResultLogger(projId: String, underlying: TestResultLogger): TestResultLogger =
     new TestResultLogger:
@@ -32,9 +30,9 @@ object TestCountPlugin extends AutoPlugin:
             s"[test-counts] $projId: $suites suite(s), $total test(s) ($passed passed, $failed failed, $skipped skipped)"
           )
         underlying.run(log, results, taskName, cached)
-        if suites > 0 && total == 0 && cached.isEmpty then
+        if total == 0 && cached.isEmpty then
           throw new MessageOnlyException(
-            s"[test-counts] $projId ran $suites suite(s) but 0 test leaves (zero-test guard tripped)"
+            s"[test-counts] $projId reported 0 test leaves across $suites suite(s) (zero-test guard tripped)"
           )
       end run
 
