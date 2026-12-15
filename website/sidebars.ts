@@ -1,0 +1,24 @@
+import type { SidebarsConfig } from '@docusaurus/plugin-content-docs';
+
+const sidebars: SidebarsConfig = {
+  docsSidebar: [
+    'intro',
+    {
+      type: 'category',
+      label: 'Architecture',
+      items: [
+        'architecture/principles',
+        'architecture/testing-and-tcks',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'User Journeys',
+      items: [
+        'journeys/roadmap',
+      ],
+    },
+  ],
+};
+
+export default sidebars;

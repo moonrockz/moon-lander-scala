@@ -1,0 +1,44 @@
+# sbt / Scala / JVM
+target/
+project/target/
+project/project/
+*.class
+*.log
+hs_err_pid*
+replay_pid*
+
+# Metals / BSP / IDEs
+.bsp/
+.metals/
+.bloop/
+.scala-build/
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Beads / Dolt files
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Mise and Lefthook local overrides
+.config/mise/config.local.toml
+mise.local.toml
+.mise.local.toml
+lefthook-local.yml
+
+# Node.js & Docusaurus
+node_modules/
+website/node_modules/
+website/build/
+website/.docusaurus/
+website/.cache-loader/
+
+# AI working documents (specs, plans, scratch, reference checkouts)
+.dev/

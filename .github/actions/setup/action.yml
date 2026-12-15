@@ -1,0 +1,36 @@
+name: Setup toolchain
+description: Install only the requested mise tools and cache dependencies used by this job.
+inputs:
+  tools:
+    description: Tools to install from the repository pins. An empty value installs all tools.
+    default: java sbt node
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@v5
+      with:
+        version: '2026.12.4'
+        install_args: ${{ inputs.tools }}
+
+    - name: Cache Scala dependencies
+      if: inputs.tools != 'node'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cache/coursier
+          ~/Library/Caches/Coursier
+          ~/.sbt/boot
+          ~/.ivy2/cache
+        key: >-
+          sbt-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{
+          hashFiles('.config/mise/config.toml', 'project/**', 'build.sbt', '.scalafmt.conf') }}
+        restore-keys: |
+          sbt-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+          sbt-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Cache npm downloads
+      if: github.job == 'docs'
+      uses: actions/cache@v6
+      with:
+        path: ~/.npm
+        key: npm-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}

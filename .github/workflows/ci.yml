@@ -1,0 +1,231 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+    inputs:
+      slices:
+        description: 'Linux plus optional slices (comma-separated windows, macos, js, native, tck, or full)'
+        type: string
+        default: linux
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.number) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  MISE_EXPERIMENTAL: 'true'
+  MISE_TASK_RUN_AUTO_INSTALL: 'false'
+
+jobs:
+  scope:
+    name: Select slices
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      plan: ${{ steps.scope.outputs.plan }}
+      suffix: ${{ steps.scope.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/scope
+        id: scope
+        with:
+          github-token: ${{ github.token }}
+          slices: ${{ inputs.slices }}
+
+  lint:
+    name: Lint and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+        with:
+          tools: ''
+      - run: mise run lint
+      - run: mise run validate
+
+  docs:
+    name: Build and check docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+        with:
+          tools: node
+      - run: npm ci
+        working-directory: website
+      - run: mise run check:docs
+
+  linux:
+    name: Linux JVM and acceptance
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').linux == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: mise run test:jvm
+
+  windows:
+    name: Windows JVM and acceptance
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').windows == 'run'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: mise run test:jvm
+
+  macos:
+    name: macOS JVM and acceptance
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').macos == 'run'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: mise run test:jvm
+
+  js:
+    name: Scala.js
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').js == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: mise run test:js
+
+  native:
+    name: Scala Native
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').native == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: mise run test:native
+
+  tck:
+    name: Pinned MoonBit conformance
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').tck == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+        with:
+          tools: node
+      - name: Read the upstream pin
+        id: pin
+        run: |
+          revision=$(awk '$1 == "commit:" {print $2; exit}' openspec/port.yaml)
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: moonrockz/moon-lander
+          ref: ${{ steps.pin.outputs.revision }}
+          path: .dev/upstream
+          persist-credentials: false
+      - name: Run shared Gherkin against the pinned core
+        shell: bash
+        run: |
+          export MOON_HOME="$RUNNER_TEMP/moon"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- '1.0.0-rc2+ca74ebe6d'
+          export PATH="$MOON_HOME/bin:$PATH"
+          moon update
+          bash scripts/tck/check-moonbit.sh .dev/upstream
+
+  # This is the only check to require on main. Keep evidence from successful siblings before failing.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [scope, lint, docs, linux, windows, macos, js, native, tck]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Evaluate selected and skipped jobs
+        id: evaluate
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci-scope.mjs evaluate
+
+      - name: Write marker for successful slices
+        id: marker
+        if: >-
+          github.event_name == 'pull_request'
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && needs.scope.outputs.suffix != ''
+          && steps.evaluate.outputs.passed != '[]'
+        run: echo "$GITHUB_SHA" > ci-passed.txt
+      - name: Save linux pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'linux')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-linux-passed-v2-${{ needs.scope.outputs.suffix }}
+      - name: Save windows pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'windows')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-windows-passed-v2-${{ needs.scope.outputs.suffix }}
+      - name: Save macos pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'macos')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-macos-passed-v2-${{ needs.scope.outputs.suffix }}
+      - name: Save js pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'js')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-js-passed-v2-${{ needs.scope.outputs.suffix }}
+      - name: Save native pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'native')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-native-passed-v2-${{ needs.scope.outputs.suffix }}
+      - name: Save tck pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'tck')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-tck-passed-v2-${{ needs.scope.outputs.suffix }}
+
+      - name: Require every selected slice and all validation jobs
+        if: always() && steps.evaluate.outputs.ok != 'true'
+        run: exit 1

@@ -1,0 +1,37 @@
+# Local factory rules: moon-lander-scala
+
+Repository-specific overrides and suite catalog on top of `.agents/factory/profile.md` (`scala3-sbt-kyo`). Where this file differs from `profile.md`, this file wins.
+
+## Command role overrides
+
+| Role | Command | Notes |
+| --- | --- | --- |
+| `format` | `mise run format` | Formats all Scala sources, tests, and sbt build files (`scalafmtAll; scalafmtSbt`). |
+| `format-check` | `mise run lint:scala` | Runs `scalafmtCheckAll`, `scalafmtSbtCheck`, `checkKyoDependencies` and `checkTestCounts`. |
+| `lint` | `mise run lint` | Runs `lint:scala`, `lint:yaml` and `lint:ci`. |
+| `validate` | `mise run validate` | Runs `openspec:check`, `openspec:validate`, `factory:check`, and `port:status`. |
+| `unit-tests` | `mise run test` | Runs `test:jvm`, `test:js`, and `test:native` across all aggregated cross-projects and JVM acceptance suites with `TestCountPlugin` zero-test guard. |
+| `acceptance-tests` | `mise run test:acceptance` | Runs `cucumber-scala` Gherkin user-journey suites on the JVM (bridging Kyo computations). |
+| `build` | `mise run build` | Compiles all main and test sources across JVM, Scala.js, and Scala Native. |
+| `full-check` | `mise run check` | Stops sbt server (`sbt shutdown`), then runs `lint`, `validate`, `build`, `test`, and `check:docs`. |
+
+## Area-specific verification suites
+
+- **BDD user journeys (`modules/acceptance`):** `mise run test:acceptance` executes `.feature` files via `cucumber-scala` on the JVM and verifies every scenario step against Kyo computations.
+- **Documentation site (`website/`):** `mise run check:docs` type-checks and builds the Docusaurus site with broken-link enforcement.
+- **Port parity (`openspec/port.yaml`):** `mise run port:status` checks offline parity; `mise exec -- mission-control-tools port check --source <moon-lander-clone>` verifies upstream coverage and drift.
+
+## Repository-specific invariants
+
+- **Kyo JMH exclusion:** Add every `io.getkyo` dependency via `kyo("<module>")` in `build.sbt` so published POMs exclude `org.openjdk.jmh`. `checkKyoDependencies` enforces this in `mise run lint`.
+- **Zero-test guard:** Enable `TestCountPlugin` on every test-bearing project. The aggregate root is exempt. `checkTestCounts` verifies the `testFull` loggers reject empty discovery and empty suites while allowing cached results.
+- **Cucumber-Scala target boundary:** `cucumber-scala` is JVM-only. Keep `.feature` step suites in JVM-only acceptance/TCK runner projects while keeping pure domain, Kyo logic, and `kyo-test` / `kyo-test-prop` law suites cross-compiled across JVM, Scala.js, and Scala Native.
+- **Idiomatic Scala 3 + DMMF:** Keep domain cores pure, immutable, and free of primitive obsession (opaque types, sealed enums, smart constructors, typed errors). Never force MoonBit-isms onto Scala APIs where Scala 3 and Kyo provide cleaner, faster, safer idioms.
+
+## CI scope
+
+See [CI slices](../../README.md#ci-slices) for labels, dispatch inputs and pass reuse.
+The aggregate `ci-ok` is the intended merge check. A default PR run only establishes
+the selected coverage. Report which targets ran or reused a pass. Keep the full
+local check for delivery. Run `mise run lint:ci` when editing the workflow or scope
+policy, and include `ci:tck` for changes to shared conformance cases.
