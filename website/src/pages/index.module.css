@@ -1,0 +1,42 @@
+.heroBanner {
+  padding: 4rem 0 3.5rem;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(circle at top, #13284d 0%, #091224 72%);
+  color: #f8fafc;
+}
+
+.badgeImage {
+  width: 240px;
+  max-width: 70vw;
+  height: auto;
+  margin-bottom: 1.25rem;
+  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.45));
+}
+
+.heroSubtitle {
+  max-width: 680px;
+  margin: 0.75rem auto 1.75rem;
+  font-size: 1.2rem;
+  color: #cbd5e1;
+}
+
+.buttons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.features {
+  padding: 3.5rem 0;
+}
+
+.featureCard {
+  padding: 1.5rem;
+  border-radius: 12px;
+  border: 1px solid var(--ifm-color-emphasis-200);
+  height: 100%;
+}

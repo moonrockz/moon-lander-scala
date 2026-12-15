@@ -1,0 +1,15 @@
+# Domain Context & Vocabulary
+
+Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/moon-lander` and
+[Moonbase](https://github.com/moonrockz/moonbase)).
+
+| Term | Meaning |
+| --- | --- |
+| **Application (`AppName`)** | Validated, immutable identifier for an application built on Moon-Lander. |
+| **Host** | Runtime lifecycle container that loads configuration, starts hosted services, handles shutdown signals, and drains resources cleanly within a `TimeLimit`. |
+| **TimeLimit** | Validated positive finite duration used for timeouts, shutdown budgets, and deadlines (bridged cleanly to Kyo `Duration`). |
+| **Diagnostic** | Structured, typed error/warning/info record with stable code, severity, source span/location, and pluggable rendering. |
+| **Configuration Profile** | Opt-in ordered configuration overlay (e.g. `postgres`, `metrics`) with recorded provenance and secret redaction. |
+| **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
+| **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |
+| **Functional Core / Kyo Shell** | Pure, immutable, total domain models paired with explicit Kyo effect boundaries (`Abort`, `Env`, `Emit`, `Clock`, `Resource`, `Async`). |

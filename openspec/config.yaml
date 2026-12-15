@@ -1,0 +1,64 @@
+schema: moonrockz-design
+
+context: |
+  moonrockz/moon-lander-scala is a Scala 3 (3.9) and sbt 2 port of
+  moonrockz/moon-lander (MoonBit), using Kyo as the effect system and kyo-test
+  as the testing framework, with cucumber-scala for JVM Gherkin user-journey
+  acceptance specs and Docusaurus for documentation.
+
+  The port is functionally equivalent and contractually/API equivalent where it
+  matters, while taking full advantage of Scala 3 and Kyo:
+  - Algebraic Data Types (sealed enums, opaque types, final case classes)
+  - Domain Modeling Made Functional (parse don't validate, smart constructors,
+    making illegal states unrepresentable, typed errors)
+  - Immutability across public APIs (Chunk, Vector, List, Map)
+  - Explicit Kyo effects (Abort, Env, Emit, Clock, Resource, Async, Channel)
+    keeping pure domain cores free of I/O and side effects
+  - High performance and crisp Scala ergonomics without fighting the language.
+
+  Deliver incrementally through complete end-to-end user journeys (Mermaid
+  journey -> OpenSpec proposal/design/EARS/tasks -> Gherkin + kyo-test-prop
+  laws + reusable TCK -> implementation -> verified Docusaurus guide).
+  PORTING.md and openspec/port.yaml pin the upstream moonrockz/moon-lander
+  revision and track capability parity.
+
+rules:
+  proposal:
+    - Name the user journey (with a Mermaid journey diagram and stable step keys) that this change advances.
+    - State what is out of scope.
+    - >-
+      Name each sbt module affected, confirm pure domain modules stay free of
+      I/O, keep Kyo dependencies minimal per module (via `kyo(...)`), and state
+      the targets (JVM, Scala.js, Scala Native) of each module.
+    - >-
+      For a ported capability, name the source capability in
+      moonrockz/moon-lander (`openspec/specs/<capability>`) and the pinned
+      revision in PORTING.md.
+  specs:
+    - Write each requirement in EARS form, with SHALL in upper case.
+    - >-
+      Tag behavioral scenarios with journey step keys and requirement IDs so
+      Gherkin `.feature` files (cucumber-scala) and kyo-test suites trace
+      directly back to the specification.
+    - >-
+      For a ported capability, preserve behavioral and contractual equivalence
+      with the source requirement and document any idiomatic Scala divergence.
+  design:
+    - Label each decision as Owner (maintainer decision) or Call (author call).
+    - >-
+      Show domain models as Scala 3 ADTs (opaque types, enums, immutable case
+      classes) and workflow signatures with explicit Kyo effects and typed
+      errors following Domain Modeling Made Functional.
+    - >-
+      State performance characteristics (allocations, hot-path discipline,
+      zero-copy/opaque wrappers) and user ergonomics explicitly.
+    - >-
+      For any contract/adapter boundary, design the black-box Technology
+      Compatibility Kit (TCK) module and conformance harness up front.
+  tasks:
+    - Group tasks into story-sized units with a `Bead:` line once a bead exists.
+    - Make the first task group a vertical tracer bullet through the journey.
+    - >-
+      Place unit tests in `src/test/scala`, algebraic/property laws in `*Laws`
+      suites (`kyo-test-prop`), reusable black-box TCKs in `*-tck` modules, and
+      user-journey Gherkin specs in `modules/acceptance` (`cucumber-scala`).

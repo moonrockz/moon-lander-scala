@@ -1,0 +1,93 @@
+# Moon-Lander for Scala
+
+<p align="center">
+  <img src="docs/assets/moon-lander-scala-badge.png" alt="The pink Moonrockz bunny piloting a gold lunar lander bearing the crimson Scala emblem above the moon-lander SCALA wordmark" width="360" />
+</p>
+
+An application framework for **Scala 3** powered by [Kyo](https://github.com/getkyo/kyo), ported
+incrementally from [moonrockz/moon-lander](https://github.com/moonrockz/moon-lander) through
+end-to-end user journeys.
+
+Build an application once with algebraic data types, immutable domain models, and explicit Kyo
+effects, then land it cleanly on the JVM, Scala.js, or Scala Native.
+
+## Principles
+
+- **Functional & contractual equivalence where it matters:** Preserves behavioral contracts, wire
+  formats, precedence rules, and TCK invariants from `moonrockz/moon-lander`.
+- **Idiomatic Scala 3 & Domain Modeling Made Functional:** Uses `opaque type`s, sealed `enum`s,
+  smart constructors, typed errors, immutability, and Kyo effects (`Abort`, `Env`, `Emit`, `Clock`,
+  `Resource`, `Async`, `Channel`).
+- **Performance & ergonomics:** Zero-allocation wrappers, immutable `Chunk`s, and clean Scala 3
+  ergonomics without sacrificing type safety.
+- **Testing & Conformance:** `kyo-test` and `kyo-test-prop` for effectful tests and algebraic laws
+  across JVM/JS/Native, `cucumber-scala` for JVM user-journey BDD specifications, and reusable
+  black-box Technology Compatibility Kits (TCKs).
+
+## Quick start
+
+With [mise](https://mise.jdx.dev/) installed:
+
+```sh
+mise trust
+mise install
+mise run hooks:install
+(cd website && mise exec -- npm ci)
+mise run check
+```
+
+See [the time limit pilot](website/docs/architecture/testing-and-tcks.md) to run the same
+Gherkin scenarios against Scala and the pinned MoonBit core.
+
+## CI slices
+
+A code PR runs Linux JVM tests and Cucumber acceptance by default. Lint, OpenSpec,
+Mission Control validation and the Docusaurus build run on every PR. Add labels
+before pushing, or change labels and choose **Re-run all jobs** to refresh the
+selection. Changing a label alone does not start another run.
+
+| PR label | Manual `slices` value | Coverage |
+| --- | --- | --- |
+| `ci:linux` | `linux` | Default Linux JVM and acceptance suites |
+| `ci:windows` | `windows` | Windows JVM and acceptance suites |
+| `ci:macos` | `macos` | macOS JVM and acceptance suites |
+| `ci:js` | `js` | Scala.js on Linux |
+| `ci:native` | `native` | Scala Native on Linux |
+| `ci:tck` | `tck` | The same portable Gherkin cases on the pinned MoonBit core |
+| `ci:full` | `full` | All six slices |
+
+Selections add to Linux. For example, **Run workflow** with `js,native` runs
+all three Scala targets. Manual runs start fresh. Main pushes and merge groups
+default to Linux. A verified PR or push diff confined to `openspec/specs/`,
+`openspec/changes/` and `openspec/ears.yaml` skips all code slices. Changes to
+the upstream pin, schemas, build or CI configuration still trigger code checks.
+
+After the workflow is published, **ci-ok** is the only check to require on
+`main`. It fails if any required job fails, is cancelled or unexpectedly skips.
+On a same-repository PR, each successful slice gets a separate pass record even
+when another slice fails. A rerun reuses exact matches for the PR number and Git
+tree hash excluding requirements. Forks always run selected slices without pass
+reuse. A failed live label lookup fails the gate.
+
+Run `mise run lint:ci` for workflow syntax and scope fixtures. The full local
+`mise run check` still runs all three Scala targets. The [MoonBit comparison](website/docs/architecture/testing-and-tcks.md)
+is a separate command.
+
+## Documentation
+
+The documentation site is built with Docusaurus under [`website/`](website/):
+
+```sh
+mise run dev:docs     # local live preview
+mise run check:docs   # typecheck and production build
+```
+
+## Software factory & porting
+
+- [PORTING.md](PORTING.md) & [openspec/port.yaml](openspec/port.yaml) — pinned upstream
+  `moonrockz/moon-lander` commit and user-journey parity roadmap.
+- [CODING_STANDARDS.md](CODING_STANDARDS.md) — Scala 3, Kyo, DMMF, and TCK rules.
+- [SOFTWARE_FACTORY.md](SOFTWARE_FACTORY.md) — Mission Control factory setup and delivery flows.
+- [AGENTS.md](AGENTS.md) — entry point for coding agents and progressive disclosure map.
+
+License: [Apache-2.0](LICENSE).

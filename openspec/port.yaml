@@ -1,0 +1,339 @@
+format: 1
+source:
+  repository: https://github.com/moonrockz/moon-lander
+  commit: 1b9e87dd62a36c3e6bf9245c921b497106ef0ee7
+capabilities:
+  # Journey 1: Build & run a configured, observable headless Kyo app
+  - source: time-limits
+    target: time-limits
+    status: partial
+    note: Five portable cases cover compound text, ordering and unit spelling. Remaining cases need verification.
+    wave: J1
+    modules:
+      - moon-lander-core
+  - source: diagnostics-model
+    target: diagnostics-model
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-diagnostics
+  - source: diagnostics-codecs
+    target: diagnostics-codecs
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-diagnostics
+  - source: diagnostics-rendering
+    target: diagnostics-rendering
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-diagnostics
+  - source: configuration-core
+    target: configuration-core
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-config
+      - moon-lander-config-tck
+  - source: configuration-binding
+    target: configuration-binding
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-config
+  - source: configuration-conventions
+    target: configuration-conventions
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-config
+  - source: configuration-profiles
+    target: configuration-profiles
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-config
+  - source: browser-configuration
+    target: browser-configuration
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-config
+  - source: logging
+    target: logging
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-logging
+  - source: logging-configuration
+    target: logging-configuration
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-logging
+  - source: logging-sinks
+    target: logging-sinks
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-logging
+  - source: browser-console-logging
+    target: browser-console-logging
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-logging
+  - source: object-json-properties
+    target: object-json-properties
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-logging
+  - source: host-lifecycle
+    target: host-lifecycle
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-hosting
+      - moon-lander-hosting-tck
+  - source: enclosing-host-controls
+    target: enclosing-host-controls
+    status: not-started
+    wave: J1
+    modules:
+      - moon-lander-hosting
+
+  # Journey 2: In-process messaging, actors, and eventing bridges
+  - source: mediator
+    target: mediator
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-mediator
+      - moon-lander-mediator-tck
+  - source: mediator-async
+    target: mediator-async
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-mediator
+      - moon-lander-mediator-tck
+  - source: actors
+    target: actors
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-actors
+      - moon-lander-actors-tck
+  - source: actor-coordination
+    target: actor-coordination
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-actors
+  - source: actor-runtime-events
+    target: actor-runtime-events
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-actors
+  - source: actor-scheduling
+    target: actor-scheduling
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-actors
+  - source: actor-workers
+    target: actor-workers
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-actors
+  - source: eventing-bridges
+    target: eventing-bridges
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-eventing
+  - source: eventing-mediator
+    target: eventing-mediator
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-eventing
+  - source: eventing-actors
+    target: eventing-actors
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-eventing
+  - source: eventing-hosting
+    target: eventing-hosting
+    status: not-started
+    wave: J2
+    modules:
+      - moon-lander-eventing
+
+  # Journey 3: Real-time hubs and SignalR compatibility
+  - source: signalr-hubs
+    target: signalr-hubs
+    status: not-started
+    wave: J3
+    modules:
+      - moon-lander-hubs
+  - source: signalr-protocol
+    target: signalr-protocol
+    status: not-started
+    wave: J3
+    modules:
+      - moon-lander-signalr
+      - moon-lander-signalr-tck
+  - source: signalr-payload-codecs
+    target: signalr-payload-codecs
+    status: not-started
+    wave: J3
+    modules:
+      - moon-lander-signalr
+  - source: signalr-server
+    target: signalr-server
+    status: not-started
+    wave: J3
+    modules:
+      - moon-lander-signalr
+  - source: signalr-client
+    target: signalr-client
+    status: not-started
+    wave: J3
+    modules:
+      - moon-lander-signalr
+  - source: signalr-authentication
+    target: signalr-authentication
+    status: not-started
+    wave: J3
+    modules:
+      - moon-lander-signalr
+  - source: signalr-compatibility
+    target: signalr-compatibility
+    status: not-started
+    wave: J3
+    modules:
+      - moon-lander-signalr-tck
+
+  # Journey 4+: Independent ecosystem capabilities
+  - source: authorization
+    target: authorization
+    status: not-started
+    wave: J4-auth
+    modules:
+      - moon-lander-auth
+  - source: service-plugins
+    target: service-plugins
+    status: not-started
+    wave: J4-plugins
+    modules:
+      - moon-lander-plugins
+      - moon-lander-plugins-tck
+  - source: plugin-workers
+    target: plugin-workers
+    status: not-started
+    wave: J4-plugins
+    modules:
+      - moon-lander-plugins
+  - source: native-plugin-abi
+    target: native-plugin-abi
+    status: not-started
+    wave: J4-plugins
+    modules:
+      - moon-lander-plugins
+  - source: wasm-plugins
+    target: wasm-plugins
+    status: not-started
+    wave: J4-plugins
+    modules:
+      - moon-lander-plugins
+  - source: openrpc-documents
+    target: openrpc-documents
+    status: not-started
+    wave: J4-openrpc
+    modules:
+      - moon-lander-openrpc
+      - moon-lander-openrpc-tck
+  - source: openrpc-rollout
+    target: openrpc-rollout
+    status: not-started
+    wave: J4-openrpc
+    modules:
+      - moon-lander-openrpc
+  - source: notebook-file-trees
+    target: notebook-file-trees
+    status: not-started
+    wave: J4-notebooks
+    modules:
+      - moon-lander-notebooks
+  - source: notebook-source-conversion
+    target: notebook-source-conversion
+    status: not-started
+    wave: J4-notebooks
+    modules:
+      - moon-lander-notebooks
+  - source: configured-dib-codec
+    target: configured-dib-codec
+    status: not-started
+    wave: J4-notebooks
+    modules:
+      - moon-lander-notebooks
+  - source: dib-source-roundtrip
+    target: dib-source-roundtrip
+    status: not-started
+    wave: J4-notebooks
+    modules:
+      - moon-lander-notebooks
+  - source: sigstore-bundle-verification
+    target: sigstore-bundle-verification
+    status: not-started
+    wave: J4-sigstore
+    modules:
+      - moon-lander-sigstore
+      - moon-lander-sigstore-tck
+  - source: sigstore-identity-policy
+    target: sigstore-identity-policy
+    status: not-started
+    wave: J4-sigstore
+    modules:
+      - moon-lander-sigstore
+  - source: sigstore-signed-timestamps
+    target: sigstore-signed-timestamps
+    status: not-started
+    wave: J4-sigstore
+    modules:
+      - moon-lander-sigstore
+  - source: sigstore-trusted-root
+    target: sigstore-trusted-root
+    status: not-started
+    wave: J4-sigstore
+    modules:
+      - moon-lander-sigstore
+
+  # Out of scope (MoonBit-specific runtime, launcher, publication, or replaced by Scala stack)
+  - source: async-runtime
+    status: out-of-scope
+    note: Replaced by Kyo Async, Fiber, Clock, Timer, and Meter effects in Scala 3.
+  - source: scheduler-kernel
+    status: out-of-scope
+    note: MoonBit wasm-gc cooperative scheduler kernel; replaced by Kyo runtime on JVM/JS/Native.
+  - source: moonx-launcher
+    status: out-of-scope
+    note: MoonBit moonx launcher integration; specific to MoonBit toolchain.
+  - source: moonrun-host-driver
+    status: out-of-scope
+    note: MoonBit moonrun Wasm host driver; specific to MoonBit toolchain.
+  - source: framework-modules
+    status: out-of-scope
+    note: Scala uses sbt 2 cross-projects and Maven coordinates in place of MoonBit modules.
+  - source: framework-publication
+    status: out-of-scope
+    note: MoonBit mooncakes.io publication pipeline; replaced by Maven Central / Sonatype publishing.
+  - source: docs-site
+    status: out-of-scope
+    note: MoonBit Telescope site; replaced by Docusaurus documentation site under website/.

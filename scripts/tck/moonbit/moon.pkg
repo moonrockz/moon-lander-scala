@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/async",
+  "moonrockz/moon-lander-core" @lander,
+  "moonrockz/moonspec/async" @moonspec,
+} for "wbtest"
+
+supported_targets = "js"

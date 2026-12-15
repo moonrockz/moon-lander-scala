@@ -1,0 +1,75 @@
+name: Select CI slices
+description: Compare the checked-out merge tree with its base and reuse exact same-PR passes.
+inputs:
+  slices:
+    description: Comma-separated manual slice selection.
+    default: ''
+  github-token:
+    description: Read live PR labels, including on re-runs.
+    required: true
+outputs:
+  plan:
+    description: JSON map of slice names to run, cached or skip.
+    value: ${{ steps.resolve.outputs.plan }}
+  suffix:
+    description: PR number and code hash, empty when reuse is disabled.
+    value: ${{ steps.select.outputs.suffix }}
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        CI_SLICES: ${{ inputs.slices }}
+      run: node scripts/ci-scope.mjs select
+
+    # Lookups and saves both run on Linux, including for Windows and macOS passes.
+    - id: linux
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'linux')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-linux-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+    - id: windows
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'windows')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-windows-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+    - id: macos
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'macos')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-macos-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+    - id: js
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'js')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-js-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+    - id: native
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'native')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-native-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+    - id: tck
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'tck')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-tck-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+
+    - id: resolve
+      shell: bash
+      env:
+        STEPS: ${{ toJSON(steps) }}
+      run: node scripts/ci-scope.mjs plan

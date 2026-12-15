@@ -1,0 +1,29 @@
+/**
+ * Moon-Lander Scala theme: lunar gold + deep space navy + Scala crimson accents.
+ */
+:root {
+  --ifm-color-primary: #c8252b;
+  --ifm-color-primary-dark: #b42127;
+  --ifm-color-primary-darker: #aa1f25;
+  --ifm-color-primary-darkest: #8c1a1e;
+  --ifm-color-primary-light: #da2e35;
+  --ifm-color-primary-lighter: #dc383f;
+  --ifm-color-primary-lightest: #e2565c;
+  --ifm-code-font-size: 95%;
+  --ml-gold: #f0b429;
+  --ml-navy: #0b162c;
+  --docusaurus-highlighted-code-line-bg: rgba(200, 37, 43, 0.12);
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #ef4444;
+  --ifm-color-primary-dark: #ea2727;
+  --ifm-color-primary-darker: #e51a1a;
+  --ifm-color-primary-darkest: #bd1515;
+  --ifm-color-primary-light: #f26161;
+  --ifm-color-primary-lighter: #f47070;
+  --ifm-color-primary-lightest: #f89c9c;
+  --ifm-background-color: #091224;
+  --ifm-navbar-background-color: #0d1a33;
+  --docusaurus-highlighted-code-line-bg: rgba(240, 180, 41, 0.16);
+}
