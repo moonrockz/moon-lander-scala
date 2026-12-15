@@ -36,8 +36,16 @@ mise run hooks:install
 mise run check
 ```
 
-See [the time limit pilot](website/docs/architecture/testing-and-tcks.md) to run the same
-Gherkin scenarios against Scala and the pinned MoonBit core.
+Try the [configured greeting](website/docs/journeys/hello.md) from the repository root.
+
+```sh
+mise exec -- sbt "lander/prepareHello"
+mise exec -- java @target/hello.args
+HELLO_GREETING__NAME=Ada mise exec -- java @target/hello.args
+```
+
+See [the shared TCK](website/docs/architecture/testing-and-tcks.md) to run the same
+configuration and time limit scenarios against Scala and the pinned MoonBit modules.
 
 ## CI slices
 

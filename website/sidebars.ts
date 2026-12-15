@@ -16,6 +16,7 @@ const sidebars: SidebarsConfig = {
       label: 'User Journeys',
       items: [
         'journeys/roadmap',
+        'journeys/hello',
       ],
     },
   ],

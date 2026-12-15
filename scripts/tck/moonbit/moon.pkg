@@ -1,6 +1,8 @@
 import {
   "moonbitlang/core/async",
   "moonrockz/moon-lander-core" @lander,
+  "moonrockz/moon-lander-config" @config,
+  "moonrockz/moon-lander-config/parsers/toml" @toml,
   "moonrockz/moonspec/async" @moonspec,
 } for "wbtest"
 

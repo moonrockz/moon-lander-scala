@@ -1,0 +1,44 @@
+package moonrockz.lander.acceptance
+
+import java.nio.file.{Files, Path}
+import java.util.concurrent.TimeUnit
+import scala.jdk.CollectionConverters.*
+import scala.util.Using
+
+final private[acceptance] case class Output(status: Int, out: String, err: String)
+
+private[acceptance] object HelloProcess:
+  def inDirectory[A](run: Path => A): A =
+    val dir = Files.createTempDirectory("lander-hello")
+    try run(dir)
+    finally
+      Using.resource(Files.list(dir))(_.iterator.asScala.foreach(Files.delete))
+      Files.delete(dir)
+
+  def apply(
+      dir: Path,
+      args: Vector[String] = Vector.empty,
+      env: Map[String, String] = Map.empty,
+      main: String = "moonrockz.lander.Hello"
+  ): Output =
+    val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
+    val command = Vector(javaBin, "-cp", sys.props("lander.test.classpath"), main) ++ args
+    val out = dir.resolve("stdout")
+    val err = dir.resolve("stderr")
+    val builder = new ProcessBuilder(command.asJava)
+      .directory(dir.toFile)
+      .redirectOutput(out.toFile)
+      .redirectError(err.toFile)
+    val variables = builder.environment().asScala
+    variables.filterInPlace((k, _) =>
+      !k.toUpperCase(java.util.Locale.ROOT).startsWith("HELLO_") &&
+        !k.equalsIgnoreCase("MOON_LANDER_TRACE")
+    )
+    variables ++= env
+    val child = builder.start()
+    if !child.waitFor(30, TimeUnit.SECONDS) then
+      child.destroyForcibly().waitFor()
+      sys.error("hello did not terminate")
+    Output(child.exitValue(), Files.readString(out), Files.readString(err))
+  end apply
+end HelloProcess

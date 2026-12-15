@@ -128,6 +128,19 @@ lazy val root = (project in file("."))
     core.jvm,
     core.js,
     core.native,
+    config.jvm,
+    config.js,
+    config.native,
+    hosting.jvm,
+    hosting.js,
+    hosting.native,
+    configTck.jvm,
+    configTck.js,
+    configTck.native,
+    hostingTck.jvm,
+    hostingTck.js,
+    hostingTck.native,
+    lander,
     acceptance
   )
   .settings(
@@ -148,6 +161,19 @@ lazy val root = (project in file("."))
         "coreJVM" -> (core.jvm / Test / testFull / testResultLogger).value,
         "coreJS" -> (core.js / Test / testFull / testResultLogger).value,
         "coreNative" -> (core.native / Test / testFull / testResultLogger).value,
+        "configJVM" -> (config.jvm / Test / testFull / testResultLogger).value,
+        "configJS" -> (config.js / Test / testFull / testResultLogger).value,
+        "configNative" -> (config.native / Test / testFull / testResultLogger).value,
+        "hostingJVM" -> (hosting.jvm / Test / testFull / testResultLogger).value,
+        "hostingJS" -> (hosting.js / Test / testFull / testResultLogger).value,
+        "hostingNative" -> (hosting.native / Test / testFull / testResultLogger).value,
+        "configTckJVM" -> (configTck.jvm / Test / testFull / testResultLogger).value,
+        "configTckJS" -> (configTck.js / Test / testFull / testResultLogger).value,
+        "configTckNative" -> (configTck.native / Test / testFull / testResultLogger).value,
+        "hostingTckJVM" -> (hostingTck.jvm / Test / testFull / testResultLogger).value,
+        "hostingTckJS" -> (hostingTck.js / Test / testFull / testResultLogger).value,
+        "hostingTckNative" -> (hostingTck.native / Test / testFull / testResultLogger).value,
+        "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
       )
       (Test / testFull / testResultLogger).value.run(log, empty, "testFull")
@@ -164,29 +190,99 @@ lazy val root = (project in file("."))
     }
   )
 
-// Pure shared domain types (AppName, TimeLimit, etc.) cross-compiled across JVM, JS, and Native.
+lazy val sharedSettings = Seq(
+  scalacOptions ++= commonScalacOptions
+) ++ kyoDependencyCheckSettings
+
 lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/core"))
-  .settings(
-    name := "moon-lander-core",
-    scalacOptions ++= commonScalacOptions,
-    kyoDependencyCheckSettings,
-    libraryDependencies ++= Seq(
-      kyo("kyo-data"),
-      kyo("kyo-prelude")
-    )
-  )
+  .settings(sharedSettings, name := "moon-lander-core")
+  .settings(libraryDependencies ++= Seq(kyo("kyo-data"), kyo("kyo-prelude")))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
+
+lazy val config = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/config"))
+  .dependsOn(core)
+  .settings(sharedSettings, name := "moon-lander-config")
+  .settings(libraryDependencies += "com.lihaoyi" %% "ujson" % "4.3.2")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val hosting = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/hosting"))
+  .dependsOn(config)
+  .settings(sharedSettings, name := "moon-lander-hosting")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val configTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/config-tck"))
+  .dependsOn(config)
+  .settings(sharedSettings, name := "moon-lander-config-tck")
+  .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/hosting-tck"))
+  .dependsOn(hosting)
+  .settings(sharedSettings, name := "moon-lander-hosting-tck")
+  .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
+
+lazy val lander = (project in file("modules/lander"))
+  .enablePlugins(TestCountPlugin)
+  .dependsOn(hosting.jvm)
+  .settings(
+    sharedSettings,
+    kyoTestJvmSettings,
+    name := "moon-lander",
+    libraryDependencies += kyo("kyo-core"),
+    libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
+    prepareHello := Def.uncached {
+      val converter = fileConverter.value
+      val paths = (Runtime / fullClasspath).value
+        .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
+      val cp =
+        paths.mkString(java.io.File.pathSeparator).replace("\\", "\\\\").replace("\"", "\\\"")
+      IO.write(file("target/hello.args"), s"-cp \"$cp\" moonrockz.lander.Hello\n")
+    }
+  )
 
 // JVM-only BDD acceptance module: cucumber-scala 9.x targets the JVM runtime and executes
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(core.jvm)
+  .dependsOn(lander)
+  .settings(
+    Test / fork := true,
+    // sbt 2's worker classpath contains only the runner. Pass the actual test classpath to child JVMs.
+    Test / javaOptions += {
+      val converter = fileConverter.value
+      val paths = (Test / fullClasspath).value
+        .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
+      "-Dlander.test.classpath=" + paths.mkString(java.io.File.pathSeparator)
+    }
+  )
   .settings(
     name := "moon-lander-acceptance",
     publish / skip := true,

@@ -149,7 +149,7 @@ jobs:
           ref: ${{ steps.pin.outputs.revision }}
           path: .dev/upstream
           persist-credentials: false
-      - name: Run shared Gherkin against the pinned core
+      - name: Run shared Gherkin against the pinned core and configuration modules
         shell: bash
         run: |
           export MOON_HOME="$RUNNER_TEMP/moon"
