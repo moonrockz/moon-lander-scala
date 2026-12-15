@@ -247,7 +247,9 @@ lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
+lazy val prepareCheck = taskKey[Unit]("Write an argument file for checking settings outside sbt")
 
 lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
@@ -258,13 +260,24 @@ lazy val lander = (project in file("modules/lander"))
     name := "moon-lander",
     libraryDependencies += kyo("kyo-core"),
     libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
+    Compile / mainClass := Some("moonrockz.lander.Hello"),
+    prepareCheck := Def.uncached {
+      IO.write(
+        file("target/check.args"),
+        s"-cp \"${exampleClasspath.value}\" moonrockz.lander.Check\n"
+      )
+    },
     prepareHello := Def.uncached {
+      IO.write(
+        file("target/hello.args"),
+        s"-cp \"${exampleClasspath.value}\" moonrockz.lander.Hello\n"
+      )
+    },
+    exampleClasspath := Def.uncached {
       val converter = fileConverter.value
       val paths = (Runtime / fullClasspath).value
         .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
-      val cp =
-        paths.mkString(java.io.File.pathSeparator).replace("\\", "\\\\").replace("\"", "\\\"")
-      IO.write(file("target/hello.args"), s"-cp \"$cp\" moonrockz.lander.Hello\n")
+      paths.mkString(java.io.File.pathSeparator).replace("\\", "\\\\").replace("\"", "\\\"")
     }
   )
 

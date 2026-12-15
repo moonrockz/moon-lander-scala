@@ -25,12 +25,18 @@ object TomlConfig:
   private[lander] def read(directory: Path, file: String): Result[FileProblem, Map[String, Value]] =
     if !file.endsWith(".toml") then Result.fail(FileProblem.UnsupportedFormat)
     else
-      try parse(Files.readString(directory.resolve(file)))
+      try parseTyped(Files.readString(directory.resolve(file)))
       catch
         case _: NoSuchFileException => Result.fail(FileProblem.Missing)
         case NonFatal(_) => Result.fail(FileProblem.Unreadable)
 
   def parse(text: String): Result[FileProblem, Map[String, Value]] =
+    parseTyped(text).map(_.view.mapValues(_.marker).toMap)
+
+  /** Preserve integers and booleans for typed binding. The legacy parse method exposes kind
+    * markers.
+    */
+  def parseTyped(text: String): Result[FileProblem, Map[String, Value]] =
     val parsed = Toml.parse(text)
     if parsed.hasErrors then Result.fail(FileProblem.InvalidToml)
     else Result.succeed(fields(parsed))
@@ -46,8 +52,8 @@ object TomlConfig:
           case child: TomlTable => Value.Table(fields(child))
           case s: String => Value.Text(s)
           case _: TomlArray => Value.Array
-          case _: java.lang.Boolean => Value.Bool
-          case _: java.lang.Long => Value.Integer
+          case b: java.lang.Boolean => Value.Flag(b.booleanValue())
+          case n: java.lang.Long => Value.Whole(n.longValue())
           case _ => Value.Other
         key -> value
       }

@@ -32,7 +32,7 @@ capabilities:
   - source: configuration-core
     target: configuration-core
     status: partial
-    note: One TOML primary, defaults, environment and origins. Profiles and other sources remain open.
+    note: Typed TOML and environment overlays with origins. Profiles and other sources remain open.
     wave: J1
     modules:
       - moon-lander-config
@@ -40,7 +40,7 @@ capabilities:
   - source: configuration-binding
     target: configuration-binding
     status: partial
-    note: Exact text binding and value-free errors. Other types and derived records remain open.
+    note: Flat records, codecs, defaults and validation. Nested products and collections remain open.
     wave: J1
     modules:
       - moon-lander-config

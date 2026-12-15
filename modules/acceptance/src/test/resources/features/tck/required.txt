@@ -1,3 +1,12 @@
+@case.binding.default
+@case.binding.null-base
+@case.binding.null-missing
+@case.binding.record
+@case.binding.replaced
+@case.binding.table
+@case.binding.timeout
+@case.binding.validation
+@case.binding.wrong
 @case.config.array
 @case.config.defaults
 @case.config.environment

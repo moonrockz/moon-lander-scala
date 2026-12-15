@@ -44,6 +44,9 @@ mise exec -- java @target/hello.args
 HELLO_GREETING__NAME=Ada mise exec -- java @target/hello.args
 ```
 
+The [settings check](website/docs/journeys/check.md) binds a typed record,
+reports validation failures and demonstrates in-memory Scala codecs.
+
 See [the shared TCK](website/docs/architecture/testing-and-tcks.md) to run the same
 configuration and time limit scenarios against Scala and the pinned MoonBit modules.
 
