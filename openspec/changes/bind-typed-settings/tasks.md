@@ -78,3 +78,14 @@ overlay cases and both table provenance cases. In disposable copies,
 removing the timeout ID failed the inventory comparison and changing
 the duration to 91 seconds failed the timeout scenario. Both main specs
 are synchronized and both manifest entries remain partial.
+
+## Pull request review
+
+[The empty-table finding](https://github.com/moonrockz/moon-lander-scala/pull/3#discussion_r4929918666)
+on `c8ba923` reproduced in the R11 provider contract. The corrected resolver
+falls back to the table origin only when no leaf contributes. The regression
+covers empty sections, empty tables supplied for integers and in-memory
+records without origins. The repeated strict check passed all 128 tests
+across 17 project runs, including 16 configuration contract tests on each
+target. Running check on `[server.port]` exited with status 2 and named
+`check.toml` in the diagnostic.

@@ -102,6 +102,34 @@ abstract class TypedContract extends Test[Any]:
     assert(expected.message == "server: missing field port [file check.toml]")
   }
 
+  "R11 Empty sections and rejected empty tables retain only a real supplying origin" in {
+    val empty = Value.Table(Map.empty)
+    val file = Origin.File("check.toml")
+    def read(table: Value) =
+      val input = base.copy(file = Result.succeed(Map("server" -> table)))
+      provider.section(input, server).flatMap(binding.bind(_))
+
+    val missing = DecodeError.MissingField("port")
+    val wrong = DecodeError.Rejected("expected signed 32-bit integer", Some("port"))
+    assert(read(empty) == Result.fail(ConfigError.Decode(server, missing, Vector(file))))
+    assert(
+      read(Value.Table(Map("port" -> empty))) == Result.fail(
+        ConfigError.Decode(port, wrong, Vector(file))
+      )
+    )
+
+    val inMemory = ConfigValue.Record(Map.empty)
+    assert(
+      binding.bind(Some(ConfigNode.fromValue(inMemory))) ==
+        Result.fail(ConfigError.Decode(server, missing, Vector.empty))
+    )
+    val record = ConfigValue.Record(Map("port" -> inMemory))
+    assert(
+      binding.bind(Some(ConfigNode.fromValue(record))) ==
+        Result.fail(ConfigError.Decode(port, wrong, Vector.empty))
+    )
+  }
+
   "R10 Nested JSON null leaves a sibling and no synthetic field" in {
     val input = base.copy(env = Map("CHECK_SERVER" -> """{"limits":{"port":null,"workers":3}}"""))
     val limits = provider

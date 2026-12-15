@@ -14,7 +14,10 @@ final class ConfigNode private (
     case Value.Table(_) => fields.valuesIterator.flatMap(_.leaves)
     case _ => origin.iterator.map(rank -> _)
 
-  def sources: Vector[Origin] = leaves.toVector.sortBy(_._1).map(_._2).distinct
+  /** Blame surviving leaves in merge order, or the table itself when it has no leaves. */
+  def sources: Vector[Origin] =
+    val contributors = leaves.toVector.sortBy(_._1).map(_._2).distinct
+    if contributors.isEmpty then origin.toVector else contributors
 
   private[config] def overlay(input: Value, source: Origin, order: Int): ConfigNode =
     input match
