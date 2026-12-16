@@ -57,7 +57,7 @@ object JvmLogging:
   ): Destination =
     val writer = new RollingWriter(settings, delete)
     Destination(
-      SinkName.file(settings.stem),
+      settings.name,
       r =>
         settings.format match
           case FileFormat.Text => Format.text(r, settings.context)

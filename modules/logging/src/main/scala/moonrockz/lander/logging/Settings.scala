@@ -33,6 +33,7 @@ final case class ConsoleSettings(
     filter: Option[FilterRules] = None
 )
 final case class FileSettings[P] private[logging] (
+    name: SinkName,
     directory: P,
     stem: Stem,
     format: FileFormat,
@@ -192,7 +193,9 @@ object LoggingSettings:
         val retained = keep.node.map(_.value) match
           case Some(Value.Text(s)) if s.equalsIgnoreCase("all") => None
           case _ => Some(keep.count(31))
+        val name = SinkName.parse(id).getOrElse(f.invalid("invalid file id"))
         FileSettings(
+          SinkName.file(name),
           directory,
           stem,
           format,

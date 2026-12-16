@@ -17,7 +17,12 @@ When a session receives events, it SHALL capture time once, preserve order, limi
 
 ### Requirement: R34 Finalize the selected destinations
 
-When logging is active, the host SHALL always finalize its session after the final event, even on errors. A delivery failure SHALL change success to exit 1 and preserve a pre-existing failure. Explicit per-sink rules SHALL supersede inherited live rules, any healthy destination may enable an event, and admission SHALL charge the sum of selected UTF-8 outputs. Overlarge and full-queue losses SHALL be counted separately. Drain SHALL wait for the accepted prefix. The file adapter SHALL reject ambiguous stems and duplicate normalized file sets and avoid following links during rotation.
+The host SHALL close the session after its last event even on failure. Delivery faults SHALL turn success into exit 1 and preserve earlier failures. Drain SHALL wait for the accepted prefix. Explicit sink filters SHALL override inherited live rules. The JVM adapter SHALL reject ambiguous stems and duplicate normalized file sets and avoid following links during rotation.
+
+#### Scenario: @j1.drain @R34 Account for all selected outputs
+
+- **WHEN** any healthy destination enables an event
+- **THEN** admission charges the sum of the selected UTF-8 payloads and counts oversized records separately from full-queue drops
 
 #### Scenario: @j1.drain @R34 Failed delivery
 

@@ -29,6 +29,10 @@ class SettingsTest extends Test[Any]:
     ).getOrElse(fail("rules"))
     assert(settings.rules.allows(Some("app.db.connect"), Level.Debug))
     assert(!settings.rules.allows(Some("app.dba"), Level.Debug))
+    val other = Record(Map("directory" -> Text("other"), "stem" -> Text("app")))
+    val named = bind("files" -> Record(Map("one" -> file, "two" -> other))).getOrElse(fail("names"))
+    assert(named.files.map(_.name.value) == Vector("file.one", "file.two"))
+    assert(bind("files" -> Record(Map(" " -> file))).isFailure)
     assert(settings.files.head.stem.value == "app")
   }
 end SettingsTest

@@ -32,7 +32,7 @@ object SinkName:
     else if s.exists(_.isControl) then Result.fail(Invalid.Control)
     else Result.succeed(s)
   val console: SinkName = "console"
-  def file(stem: Stem): SinkName = "file." + stem.value
+  def file(id: SinkName): SinkName = "file." + id.value
   extension (name: SinkName) def value: String = name
 
 /** Render is pure. Write and close run sequentially on the session writer. */
