@@ -13,19 +13,22 @@ capabilities:
       - moon-lander-core
   - source: diagnostics-model
     target: diagnostics-model
-    status: not-started
+    status: partial
+    note: Codes, severity, suppression, bags and logical paths. Other locations, registry and policy remain open.
     wave: J1
     modules:
       - moon-lander-diagnostics
   - source: diagnostics-codecs
     target: diagnostics-codecs
-    status: not-started
+    status: partial
+    note: Canonical v1 application JSON and JSONL. Full metadata, bag envelope, LSP, MEP and SARIF remain open.
     wave: J1
     modules:
       - moon-lander-diagnostics
   - source: diagnostics-rendering
     target: diagnostics-rendering
-    status: not-started
+    status: partial
+    note: Compact reports and blocks for application errors. Source excerpts and styled layouts remain open.
     wave: J1
     modules:
       - moon-lander-diagnostics
@@ -66,22 +69,27 @@ capabilities:
       - moon-lander-config
   - source: logging
     target: logging
-    status: not-started
+    status: partial
+    note: Typed templates, scoped properties, live rules, Kyo and memory loggers. Two shared logging cases.
     wave: J1
     modules:
       - moon-lander-logging
   - source: logging-configuration
     target: logging-configuration
-    status: not-started
+    status: partial
+    note: Layered logging section for check. Other providers and full settings parity remain open.
     wave: J1
     modules:
       - moon-lander-logging
   - source: logging-sinks
     target: logging-sinks
-    status: not-started
+    status: partial
+    note: Managed delivery and JVM console and rolling files. Signal integration and other platform sinks remain open.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander-logging-tck
+      - moon-lander
   - source: browser-console-logging
     target: browser-console-logging
     status: not-started
@@ -90,7 +98,8 @@ capabilities:
       - moon-lander-logging
   - source: object-json-properties
     target: object-json-properties
-    status: not-started
+    status: partial
+    note: Both schemas on JVM, JS and Native with rolled JVM file tests. Other platform file checks remain open.
     wave: J1
     modules:
       - moon-lander-logging
