@@ -3,7 +3,7 @@
 ## 1. Run one manual dispatch end to end (J01-C1)
 
 - [ ] 1.1 Pin Scala CLI 1.19.0 in mise and Scala 3.9.0 in the standalone JVM scripts. Check both versions through mise and verify script formatting and strict compiler flags with the project configuration.
-- [ ] 1.2 Add failing Kyo JSON contract fixtures from the [test plan](design.md#test-plan). Use `kyo-schema-json` 1.0.0-RC7 for script codecs. Check unknown and missing fields, malformed and nested JSON, PR number boundaries, cache-hit types and exact output bytes against independent expectations and Node.
+- [ ] 1.2 Add failing Kyo JSON contract fixtures from the [test plan](design.md#test-plan). Use `kyo-schema-json` 1.0.0-RC7 for script codecs. Check unknown and missing fields, malformed and nested JSON, PR number boundaries and the requested PR after binary64 conversion, cache-hit types and exact output bytes against independent expectations and Node.
 - [ ] 1.3 Write a failing Kyo fixture for a manual `js` dispatch, then implement the thin path through `select`, `plan` and `evaluate`. Check real output files against Node for Linux and JS running, four slices skipped, no pass markers and a successful gate. Document the local invocation alongside the fixtures.
 
 ## 2. Select slices and prove reuse (J01-C2, J01-C3)

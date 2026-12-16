@@ -139,8 +139,10 @@ Exercise events, live labels, `STEPS` and `NEEDS` with literal GitHub payloads
 in `kyo-test`. Include extra fields, missing optional outputs, nulls, dynamic
 job keys and the JSON strings nested in `selected` and `plan`. Verify that
 only the string `"true"` counts as a cache hit. Check PR numbers 1 and
-9,007,199,254,740,991, then reject zero, negatives, fractions, quoted
-numbers and 9,007,199,254,740,992. Match Node on malformed outer and nested
+9,007,199,254,740,991, then reject zero, negatives, non-integral values, quoted
+numbers and 9,007,199,254,740,992. Apply the safe-integer test after binary64 conversion as Node does.
+Include exponent and rounding cases such as `1e1` and `1.0000000000000001`.
+Match Node on malformed outer and nested
 JSON, including exit status and any output written before failure.
 
 Compare literal expected output lines with the bytes in `GITHUB_OUTPUT`.
