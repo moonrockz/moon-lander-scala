@@ -22,7 +22,7 @@ that rule. A near miss can expose a bug that a successful parse cannot.
 | `10 secs` | Unknown unit `secs` with the original input |
 | `10 Seconds` | Unknown unit `Seconds` with the original input |
 
-The shared file lives under
+The cached copy of the shared file lives under
 `modules/acceptance/src/test/resources/features/tck/time_limits.feature`.
 Each scenario has a journey step, a requirement tag and a stable case ID.
 Both runners check the executed IDs against `required.txt` in the same
@@ -30,34 +30,55 @@ directory. A missing, duplicated, unexpected or skipped case fails the run.
 
 ## Run the shared cases
 
-From the Scala repository, run the JVM acceptance suite with Kyo and
-Cucumber-Scala. For the second command, install the upstream MoonBit toolchain
-(`1.0.0-rc2+ca74ebe6d`) on your path and supply a local Moon-Lander clone
-containing the commit in `openspec/port.yaml`. MoonSpec runs on Node.js.
+Start from a clean, committed Scala checkout with the mise tools installed.
 
-```bash
-mise run test:acceptance
-bash scripts/tck/check-moonbit.sh ../moon-lander
+```sh
+mise run tck:verify
+mise run tck:compare
 ```
 
-The script exports the pinned core and configuration modules into a temporary
-workspace and copies all four features there. The clone can stay on its current branch. The
-MoonBit comparison is a separate check from `mise run check`.
+Verification checks the cached inputs and runs as part of lint. Comparison
+also runs the JVM acceptance suite through Kyo and Cucumber-Scala. Use
+`mise run test:acceptance` alone while editing the Scala bindings. No step
+needs a MoonBit installation or a GitHub token.
 
-## Planned reference comparison
+## Reference comparison
 
-In J0.1 the contract owner would publish the shared kit and run MoonSpec
-upstream. Keep the current comparison until a Scala CLI script can verify
-the cached report against local Cucumber-Scala results. Pin the kit by
-revision and digest. Match the MoonBit revision in `openspec/port.yaml`
-and record each implementation commit, target, required IDs, executed IDs,
-outcomes and evidence. Follow the [shared case guidance](https://github.com/moonrockz/moonbase/blob/main/kb/standards/conformance-cases.md).
+Moon-Lander owns the four portable features and sorted inventory under
+`tests/scala-reference`. The upstream task executes the committed MoonSpec
+bindings on JS against the exact core and configuration revision named by
+`openspec/port.yaml`. A snapshot of the 29 outcomes lives in
+`conformance/reference.json`. The reviewed `conformance/lock.json` pins
+the kit commit and the SHA-256 digests of the kit and report.
 
-Use the full required list at migration time. A missing, duplicate,
-skipped, undefined or failing required case prevents a pass. Treat stale
-or missing evidence as unverified. In disposable copies, change an expected
-winner and remove a required case. Confirm the first edit fails both
-bindings and the second fails the audit.
+The Scala CLI audit reads the same feature files that Cucumber executes.
+It checks the inputs before and after the run, requires a fresh execution
+and compares the case IDs, scenario names and outcomes. Missing, duplicate,
+unexpected, skipped, undefined or failed cases prevent a pass. A successful
+comparison writes both reports to `target/tck/`. The optional `ci:tck`
+slice uploads them. The claim covers these cases on MoonBit JS and Scala
+JVM only. Follow the [shared case guidance](https://github.com/moonrockz/moonbase/blob/main/kb/standards/conformance-cases.md).
+
+### Refresh the snapshot
+
+1. Review the upstream kit, bindings and implementation pin. Use the
+   `scala-reference-<commit>` artifact for that reviewed upstream revision,
+   or reproduce it with `mise run test:scala-reference` at the same commit
+   in a full Moon-Lander checkout. Re-export if the upstream SHA changes.
+2. Compare the entire `kit/` directory with
+   `modules/acceptance/src/test/resources/features/tck/`. Preserve all
+   required cases and add Scala steps for any additions. Replace the
+   cached directory and `conformance/reference.json` with the exact export.
+3. Check the report's implementation against the port pin. Set the lock's
+   `kitRevision` to the reviewed commit and `kitSha256` to the report's kit
+   digest. Set `reportSha256` using `sha256sum conformance/reference.json`.
+   The verifier recomputes the kit digest over filenames in sorted order,
+   each followed by a zero byte and the raw SHA-256 of that file.
+   A checksum alone cannot authenticate the producer.
+4. Run `mise run lint:tck`, review the diff and commit the snapshot and lock
+   together. Run `mise run tck:compare` again. For binding changes, use
+   disposable copies to change the expected winner and confirm both
+   runners fail the same case. Remove a required ID and check rejection.
 
 ## Testing time boundaries
 

@@ -47,8 +47,9 @@ HELLO_GREETING__NAME=Ada mise exec -- java @target/hello.args
 The [settings check](website/docs/journeys/check.md) binds a typed record,
 traces deployment and profile overrides, reports validation failures and demonstrates in-memory Scala codecs.
 
-See [the shared TCK](website/docs/architecture/testing-and-tcks.md) to run the same
-configuration and time limit scenarios against Scala and the pinned MoonBit modules.
+Run `mise run tck:compare` from a clean checkout to compare fresh JVM results
+with the [pinned MoonSpec evidence](website/docs/architecture/testing-and-tcks.md).
+The Scala checkout needs no MoonBit installation.
 
 ## CI slices
 
@@ -64,7 +65,7 @@ selection. Changing a label alone does not start another run.
 | `ci:macos` | `macos` | macOS JVM and acceptance suites |
 | `ci:js` | `js` | Scala.js on Linux |
 | `ci:native` | `native` | Scala Native on Linux |
-| `ci:tck` | `tck` | The same portable Gherkin cases on the pinned MoonBit core |
+| `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
 | `ci:full` | `full` | All six slices |
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs

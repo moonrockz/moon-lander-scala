@@ -39,13 +39,13 @@ Scala CLI is the default for repository-owned automation.
    pin, Kyo JSON and the same Actions outputs and v2 pass keys. Exercise
    the policy with `mise run lint:ci` and maintainer journeys with
    `mise run test:acceptance`.
-2. Keep Cucumber-Scala under Kyo here. Arrange for Moon-Lander to run
-   MoonSpec upstream on the same kit. Carry every required ID at cutover.
-   Prove the [evidence comparison](website/docs/architecture/testing-and-tcks.md#planned-reference-comparison)
-   before replacing the Bash and MoonBit harness with a Scala CLI script.
-3. From a clean checkout without a MoonBit toolchain, exercise hooks,
-   `mise run check`, the comparison using cached evidence and release
-   preparation. Keep Node.js for Scala.js, OpenSpec and Docusaurus.
+2. **Shared evidence.** Moon-Lander owns the versioned features and
+   runs MoonSpec against the pinned modules. [Compare all 29 cases](website/docs/architecture/testing-and-tcks.md#reference-comparison)
+   with `mise run tck:compare`. Keep the cached files byte-identical.
+3. **Checkout verification.** Install the hooks and run `mise run check`,
+   `mise run tck:compare` and `mise run release:prepare` without MoonBit
+   on PATH. The last command creates local packages, POMs and draft notes.
+   Keep Node.js for Scala.js, OpenSpec and Docusaurus.
 
 Released Mission Control binaries are acceptable during the transition.
 Switch one command at a time after comparing output, errors and exit

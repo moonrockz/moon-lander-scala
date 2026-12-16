@@ -199,6 +199,13 @@ run = [
   "mise run check:docs",
 ]
 
+[tasks."release:prepare"]
+description = "Build local artifacts, POMs and draft release notes without publishing"
+run = [
+  'sbt "Compile/packageBin; makePom"',
+  "git-cliff --unreleased --output target/release-notes.md",
+]
+
 [tasks."hooks:install"]
 description = "Install the git hooks from lefthook.yml"
 run = "lefthook install"

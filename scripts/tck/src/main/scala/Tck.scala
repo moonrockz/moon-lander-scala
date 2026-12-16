@@ -1,6 +1,7 @@
 package moonrockz.tck
 
-import java.nio.file.{Files, Path}
+import java.nio.channels.FileChannel
+import java.nio.file.{Files, Path, StandardOpenOption}
 import kyo.{Json, Result, Sync, <}
 import scala.util.Using
 import scala.util.control.NonFatal
@@ -47,19 +48,27 @@ object Tck:
 
   private def compare(): Unit =
     val _ = Files.createDirectories(output)
+    // Serialize comparisons in one checkout. Closing the channel releases the lock on failure.
+    Using.resource(
+      FileChannel
+        .open(output.resolve("compare.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+    ) { channel =>
+      require(channel.tryLock() != null, "Another comparison is running")
+      compareLocked()
+    }
+
+  private def compareLocked(): Unit =
     val scalaReport = output.resolve("scala.json")
     val moonReport = output.resolve("reference.json")
     val _ = Files.deleteIfExists(scalaReport)
     val _ = Files.deleteIfExists(moonReport)
     val head = revision()
     val before = verify()
-    // A unique output makes a skipped test or an old sbt result fail closed.
-    val fresh = Files.createTempFile(output, "execution-", ".json")
+    // Never consume a prior success, even if sbt unexpectedly skips the test.
+    val fresh = Path.of("target/tck-execution.json")
+    val _ = Files.deleteIfExists(fresh)
     try
-      // sbt's long-lived server may have inherited another invocation's environment.
-      val command =
-        s"""set acceptance / Test / javaOptions += "-Dlander.tck.output=" + file("target/tck/${fresh.getFileName}").getAbsolutePath; acceptance/testFull"""
-      val process = new ProcessBuilder("sbt", command).inheritIO()
+      val process = new ProcessBuilder("mise", "run", "test:acceptance").inheritIO()
       require(process.start().waitFor() == 0, "Acceptance run failed")
       val run = checked(Audit.decode[Execution](Files.readString(fresh)))
       require(verify() == before && revision() == head, "Inputs changed during comparison")
@@ -69,7 +78,7 @@ object Tck:
       println(s"Matched ${report.cases.size} Scala JVM cases at $head. Reports in $output")
     finally
       val _ = Files.deleteIfExists(fresh)
-  end compare
+  end compareLocked
 
   private def run(args: List[String]): Unit < Sync = Sync.defer {
     args match

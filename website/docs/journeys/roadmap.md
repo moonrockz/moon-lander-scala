@@ -38,10 +38,9 @@ Scala CLI now runs CI selection, pass reuse and the aggregate gate.
 Run `mise run lint:ci` for local fixtures and Kyo laws, and
 `mise run test:acceptance` for the Cucumber-Scala retry scenarios.
 
-The MoonBit comparison still uses the pinned checkout. The next step is to
-[compare portable cases](../architecture/testing-and-tcks.md#planned-reference-comparison)
-against evidence produced upstream. Prove the hooks, full check, comparison
-and release preparation in a clean checkout before retiring the old path.
+Run `mise run tck:compare` to [compare portable cases](../architecture/testing-and-tcks.md#reference-comparison)
+against the reviewed MoonSpec report from upstream. The hooks, full check,
+comparison and local release preparation run without a MoonBit toolchain.
 
 The [shared roadmap](https://github.com/moonrockz/moonbase/blob/main/kb/plans/scala-ports.md)
 also plans a Scala port of Mission Control. J0.1 can use its existing
