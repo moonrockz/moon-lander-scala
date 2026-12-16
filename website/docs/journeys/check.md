@@ -112,3 +112,82 @@ Use `new Binding(sectionPath, codec.decoder)` to bind a section from
 `Config.section`. A decoder alone also works. Binding keeps each winning
 source in `Bound.origins`. The [shared scenarios](../architecture/testing-and-tcks.md)
 exercise binding against both implementations.
+
+## Select a deployment and profiles
+
+Continue in the temporary directory from the first example. Replace the
+example files there. Production changes the port to 8081. The metrics
+profile extends the shutdown timeout to 90 seconds.
+
+```bash
+cat > check.toml <<'TOML'
+[profiles]
+include = ["common"]
+default = ["development"]
+[profiles.groups]
+production = ["common", "metrics"]
+[server]
+port = 8080
+shutdown_timeout = "30s"
+TOML
+printf 'server.port=8081\n' > check.Production.toml
+printf 'server.shutdown_timeout="90s"\n' > check.profile.metrics.toml
+CHECK_ENVIRONMENT=Production CHECK_PROFILES=development MOON_LANDER_TRACE=1 \
+  "$java_bin" "@$check" --profiles production
+```
+
+The explicit selection overrides `development`. The group expands to
+`production, common, metrics`. The last occurrence of `common` wins.
+The first two profiles stay active even though they have no files.
+The command prints `Server settings valid` and the trace includes these lines.
+
+```text
+check server.port file check.Production.toml
+check server.shutdown_timeout file check.profile.metrics.toml
+```
+
+Disable profiles for one run, then try an invalid list and correct it.
+
+```bash
+CHECK_PROFILES=metrics MOON_LANDER_TRACE=1 \
+  "$java_bin" "@$check" --environment Production --no-profiles
+CHECK_PROFILES=common,,metrics "$java_bin" "@$check" || test "$?" = 2
+CHECK_ENVIRONMENT=Production CHECK_SERVER__PORT=8082 MOON_LANDER_TRACE=1 \
+  "$java_bin" "@$check" --profiles=common --profiles metrics
+```
+
+The first command retains Production and takes the 30-second timeout
+from `check.toml`. The second identifies `CHECK_PROFILES` and exits before
+starting the command. The last run takes the port from `CHECK_SERVER__PORT`
+and the timeout from metrics.
+
+### Selection rules
+
+- `--environment` takes precedence over `CHECK_ENVIRONMENT` and the
+  application default. Use the exact spelling in the filename. An empty
+  variable falls through. `user` and `local` are reserved in any case.
+- Use repeated `--profiles` options or comma-separated names. Names start
+  with a lowercase ASCII letter and may contain lowercase letters, digits,
+  underscores and hyphens, up to 64 characters. Empty list items fail.
+- The first specified selection wins, in order of CLI, `CHECK_PROFILES`,
+  `profiles.active`, `profiles.default` and the application fallback.
+  An empty active array keeps includes. A blank variable or `--no-profiles`
+  disables includes and profile files. Environment selection stays enabled.
+- Only an existing `check.toml` supplies profile controls and enables
+  adjacent files. `--config staging/check.toml` uses the staging directory.
+  A custom primary runs alone. A malformed selected file fails even if
+  a variable overrides its fields. Inactive files are never read.
+- The check reserves the top-level `profiles` table and the two selector
+  variables. Ordinary variables override all selected files. The greeting
+  example keeps its original single-file behavior.
+
+### Inspect a snapshot
+
+Enable each policy independently with `DiscoveryOptions`. Call
+`Discovery.resolve` with a `RunSnapshot` of variables and parsed files.
+For an incomplete tree, answer each `LoadStep.Need` with `Discovery.resume`
+and the matching `FileReply`. On `LoadStep.Done`, `snapshot.candidates`
+records selected files and missing markers. `snapshot.profiles` contains
+the selector, roots, active order, reasons and membership when enabled.
+`Check.settings(snapshot)` binds the server and keeps the snapshot beside
+it. None of these inspection operations reads the filesystem.

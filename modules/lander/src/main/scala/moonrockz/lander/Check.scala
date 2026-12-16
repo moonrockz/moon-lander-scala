@@ -80,11 +80,25 @@ object Check:
       .flatMap(binding.bind(_, Some(defaults)))
       .flatMap(validate)
 
+  /** Enable both policies for the settings example. */
+  val discovery =
+    DiscoveryOptions(environments = Some(EnvironmentPolicy()), profiles = Some(ProfilePolicy()))
+
+  /** Validated settings and the exact snapshot supplied to the command. */
+  final case class Checked(server: ServerConfig, snapshot: LayeredSnapshot)
+
+  /** Bind and validate once after all selected layers have been applied. */
+  def settings(snapshot: LayeredSnapshot): Result[ConfigError, Bound[Checked]] =
+    binding.bind(snapshot.section(key), Some(defaults)).flatMap(validate).map { bound =>
+      Bound(Checked(bound.value, snapshot), bound.origins)
+    }
+
   def main(args: Array[String]): Unit =
-    val status = Launcher.run[ServerConfig](app, args.toVector) { selection =>
+    val status = Launcher.discover[Checked](app, args.toVector, discovery) { options =>
       Sync.defer {
-        val file = TomlConfig.read(Path.of("").toAbsolutePath, selection.path(app))
-        Abort.get(settings(file, sys.env, selection))
+        Abort.get(
+          TomlConfig.discover(Path.of("").toAbsolutePath, app, options, sys.env).flatMap(settings)
+        )
       }
     }(_ => Sync.defer(println("Server settings valid")))
     sys.exit(status)

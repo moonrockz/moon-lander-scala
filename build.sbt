@@ -260,6 +260,7 @@ lazy val lander = (project in file("modules/lander"))
     name := "moon-lander",
     libraryDependencies += kyo("kyo-core"),
     libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
+    libraryDependencies += "com.google.jimfs" % "jimfs" % "1.3.1" % Test,
     Compile / mainClass := Some("moonrockz.lander.Hello"),
     prepareCheck := Def.uncached {
       IO.write(

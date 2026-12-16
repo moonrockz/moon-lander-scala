@@ -3,6 +3,8 @@ import {
   "moonrockz/moon-lander-core" @lander,
   "moonrockz/moon-lander-config" @config,
   "moonrockz/moon-lander-config/parsers/toml" @toml,
+  "moonrockz/moon-lander-config/conventions" @conventions,
+  "moonrockz/moon-lander-config/profiles" @profiles,
   "moonrockz/moonspec/async" @moonspec,
 } for "wbtest"
 

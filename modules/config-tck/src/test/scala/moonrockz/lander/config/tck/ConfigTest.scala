@@ -10,3 +10,6 @@ class TypedTest extends TypedContract:
 
 class CodecTest extends CodecContract:
   def provider = Config
+
+class DiscoveryTest extends DiscoveryContract:
+  def provider = moonrockz.lander.config.Discovery

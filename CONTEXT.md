@@ -12,6 +12,8 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Key path (`KeyPath`)** | A checked sequence of field names, written as a dotted path such as `greeting.name`. |
 | **Origin** | The source that supplied a field's winning value, including its file path or environment variable when applicable. |
 | **Primary file** | The optional application TOML file, replaced by a required file when the operator passes `--config`. |
+| **Deployment environment** | A case-sensitive name that selects one adjacent file, such as `check.Production.toml`. |
+| **Active profile** | A selected name retained in the resolved order even if it has no adjacent file. |
 | **Configuration Profile** | Opt-in ordered configuration overlay (e.g. `postgres`, `metrics`) with recorded provenance and secret redaction. |
 | **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
 | **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |
