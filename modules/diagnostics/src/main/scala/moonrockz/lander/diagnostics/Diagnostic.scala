@@ -109,8 +109,10 @@ object Render:
   }
   def compact(d: Diagnostic): String =
     val prefix = d.primary.fold("")(p => p.scheme + ":" + p.path.mkString(".") + " ")
+    val summary =
+      if d.title.isEmpty || d.title == d.message then d.message else s"${d.title} — ${d.message}"
     escape(
-      s"$prefix${d.severity} [${d.code.value}] ${if d.title.nonEmpty then d.title else d.message}"
+      s"$prefix${d.severity} [${d.code.value}] $summary"
     )
   def blocks(d: Diagnostic, showSuppressed: Boolean = true): Vector[Block] =
     if d.suppression.isDefined && !showSuppressed then Vector.empty

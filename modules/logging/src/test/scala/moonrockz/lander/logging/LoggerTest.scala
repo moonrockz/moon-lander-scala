@@ -32,6 +32,24 @@ class LoggerTest extends Test[Async]:
       assert(read("Literal", 2).str == "NaN")
     }
   }
+  "R30 filters see the assigned category in either decorator order" in {
+    val db = CategoryPrefix.parse("app.db").getOrElse(fail("prefix"))
+    val on = FilterRules(LevelFilter.Off, Map(db -> LevelFilter.AtLeast(Level.Debug)))
+    val off = FilterRules(categories = Map(db -> LevelFilter.Off))
+    for
+      memory <- Logger.memory
+      live <- FilterSwitch.init(on)
+      dbLogger = memory.category("app.db").withProperty("id", 1)
+      _ <- dbLogger.filtered(on).debug("first")
+      _ <- memory.filtered(on).category("app.db").debug("second")
+      _ <- dbLogger.filtered(live).debug("third")
+      _ <- live.set(off)
+      _ <- dbLogger.filtered(live).info("hidden {Value}", Arg.later(sys.error("disabled")))
+      events <- memory.events
+    yield
+      assert(events.map(_.message) == Vector("first", "second", "third"))
+      assert(events.forall(_.category.contains("app.db")))
+  }
   "R30 live routing, lazy encoding and isolated scopes" in {
     assert(SinkName.parse("  ").isFailure && SinkName.parse("a\nb").isFailure)
     val prefix = CategoryPrefix.parse("app.db").getOrElse(fail("prefix"))

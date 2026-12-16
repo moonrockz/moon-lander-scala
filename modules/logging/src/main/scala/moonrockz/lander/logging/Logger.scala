@@ -7,6 +7,9 @@ import moonrockz.lander.diagnostics.{Diagnostic, Severity}
 trait Logger:
   self =>
   def receive(event: LogEvent): Unit < Sync
+
+  // A category set by a downstream receiver takes precedence when it receives the event.
+  private[logging] def assignedCategory: Option[String] = None
   def enabled(@scala.annotation.unused level: Level): Boolean < Sync = true
   def enabledFor(@scala.annotation.unused category: Option[String], level: Level): Boolean < Sync =
     enabled(level)
@@ -40,12 +43,14 @@ trait Logger:
     write(level, "{Code} {Message}", Seq(Arg(d.code.value), Arg(d.message)))
 
   final def category(name: String): Logger = new Logger:
-    override def enabled(level: Level) = self.enabledFor(Some(name), level)
+    override private[logging] val assignedCategory = self.assignedCategory.orElse(Some(name))
+    override def enabled(level: Level) = self.enabledFor(assignedCategory, level)
     def receive(event: LogEvent) = self.receive(event.named(name))
 
   final def withProperty[A: LogEncoder](name: String, value: A): Logger =
     withProperties(Vector(Property(name, LogEncoder[A].encode(value))))
   final def withProperties(values: Vector[Property]): Logger = new Logger:
+    override private[logging] val assignedCategory = self.assignedCategory
     override def enabled(level: Level) = self.enabled(level)
     override def enabledFor(category: Option[String], level: Level) =
       self.enabledFor(category, level)
@@ -54,10 +59,12 @@ trait Logger:
   final def filtered(rules: FilterRules): Logger = filterBy(() => rules)
   final def filtered(switch: FilterSwitch): Logger = filterBy(() => switch.get)
   private def filterBy(current: () => FilterRules < Sync): Logger = new Logger:
+    override private[logging] val assignedCategory = self.assignedCategory
     override def enabled(level: Level) = enabledFor(None, level)
     override def enabledFor(category: Option[String], level: Level) =
       current().map(rules =>
-        if rules.allows(category, level) then self.enabledFor(category, level) else false
+        val effective = assignedCategory.orElse(category)
+        if rules.allows(effective, level) then self.enabledFor(effective, level) else false
       )
     def receive(event: LogEvent) =
       enabledFor(event.category, event.level).map(ok => if ok then self.receive(event) else ())

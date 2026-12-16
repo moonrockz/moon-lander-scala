@@ -31,6 +31,13 @@ class DiagnosticLaws extends PropertyTest[Any]:
       assert(Canonical.decodeLines(Canonical.lines(bag)) == Result.succeed(bag.items))
       assert(!Render.compact(base).exists(_.isControl))
     }
+    "a title preserves the explanation in compact and block reports" in {
+      val titled =
+        base.copy(title = "Invalid configuration", message = "Port outside allowed range")
+      val heading = Render.compact(titled)
+      assert(heading.contains(titled.title) && heading.contains(titled.message))
+      assert(Render.blocks(titled).head == Block.Heading(heading))
+    }
     "reads upstream suppression without overwriting severity" in {
       val json =
         """{"schema_version":1,"code":"server.bind","severity":"danger","message":"bad","primary":{"kind":"logical","scheme":"config","path":["a","b"]},"suppression":{"rule":"server.*","origin":"config"}}"""
