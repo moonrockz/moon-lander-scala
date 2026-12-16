@@ -51,7 +51,9 @@ object Launcher:
     interpret(
       app,
       true,
-      Host.discover[A, Sync](app, args, options)(msg => Sync.defer(System.err.println(msg)))(load)(
+      Host.discover[A, Sync](app, args, options)(msg =>
+        Sync.defer(if !Reports.machine then System.err.println(msg))
+      )(load)(
         command
       )
     )
@@ -62,7 +64,7 @@ object Launcher:
       program: Exit < (Sync & Emit[HostEvent])
   ): Int =
     import kyo.AllowUnsafe.embrace.danger
-    val trace = System.getenv("MOON_LANDER_TRACE") == "1"
+    val trace = !Reports.machine && System.getenv("MOON_LANDER_TRACE") == "1"
     val exit = Sync.Unsafe.evalOrThrow(Emit.runForeach[HostEvent](program) { event =>
       Sync.defer(if trace then System.err.println(describe(event)))
     })
@@ -75,17 +77,20 @@ object Launcher:
         println(usage)
         0
       case Exit.InvalidOption(error) =>
-        System.err.println(error.message)
-        System.err.println(usage)
+        Reports.report(error.message, Reports.configuration(error))
+        Reports.report(usage, Vector(Reports.diagnostic("command.usage", usage)))
         2
       case Exit.Usage =>
-        System.err.println(usage)
+        Reports.report(usage, Vector(Reports.diagnostic("command.usage", usage)))
         2
       case Exit.ConfigurationFailed(error) =>
-        System.err.println(error.message)
+        Reports.report(error.message, Reports.configuration(error))
         2
       case Exit.CommandFailed =>
-        System.err.println("Command failed")
+        Reports.report(
+          "Command failed",
+          Vector(Reports.diagnostic("command.failed", "Command failed"))
+        )
         1
     end match
   end interpret

@@ -137,6 +137,9 @@ lazy val root = (project in file("."))
     configTck.jvm,
     configTck.js,
     configTck.native,
+    diagnostics.jvm,
+    diagnostics.js,
+    diagnostics.native,
     hostingTck.jvm,
     hostingTck.js,
     hostingTck.native,
@@ -170,6 +173,9 @@ lazy val root = (project in file("."))
         "configTckJVM" -> (configTck.jvm / Test / testFull / testResultLogger).value,
         "configTckJS" -> (configTck.js / Test / testFull / testResultLogger).value,
         "configTckNative" -> (configTck.native / Test / testFull / testResultLogger).value,
+        "diagnosticsJVM" -> (diagnostics.jvm / Test / testFull / testResultLogger).value,
+        "diagnosticsJS" -> (diagnostics.js / Test / testFull / testResultLogger).value,
+        "diagnosticsNative" -> (diagnostics.native / Test / testFull / testResultLogger).value,
         "hostingTckJVM" -> (hostingTck.jvm / Test / testFull / testResultLogger).value,
         "hostingTckJS" -> (hostingTck.js / Test / testFull / testResultLogger).value,
         "hostingTckNative" -> (hostingTck.native / Test / testFull / testResultLogger).value,
@@ -236,6 +242,17 @@ lazy val configTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val diagnostics = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/diagnostics"))
+  .dependsOn(core)
+  .settings(sharedSettings, name := "moon-lander-diagnostics")
+  .settings(libraryDependencies ++= Seq("com.lihaoyi" %% "ujson" % "4.3.2"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
@@ -253,7 +270,7 @@ lazy val prepareCheck = taskKey[Unit]("Write an argument file for checking setti
 
 lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(hosting.jvm)
+  .dependsOn(hosting.jvm, diagnostics.jvm)
   .settings(
     sharedSettings,
     kyoTestJvmSettings,

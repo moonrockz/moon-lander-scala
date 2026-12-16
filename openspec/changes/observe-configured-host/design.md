@@ -37,3 +37,9 @@ Existing commands stay quiet by default. Introduce opt-in application wiring, ke
 ## Open Questions
 
 None for this journey.
+
+## Adversarial review
+
+Independent obs_contract review of 71eec45 found four P1 risks and one P2 compatibility gap. **Call.** Reserve stderr for JSONL when MOON_LANDER_DIAGNOSTICS=jsonl, including usage and delivery failures. Suppress trace and the human stderr console in this mode. A file sink and explicit stdout remain available. Keep each diagnostic primary as a logical location with segmented path, each v1 property as a name/value object, and emit retained diagnostics only in JSONL. R34 closes the specification gaps on shutdown and ownership.
+
+Implementation must prove each condition before landing. Tasks 1.1–1.2 and 2.2 cover stderr arbitration and independent v1 fixtures. Tasks 2.1 and 3.1 cover live per-output routing before encoding, in-flight UTF-8 totals, drain barrier, timeout and unconditional finalization. Task 3.2 covers collisions, backwards UTC, failed opening, symlinks and decoding rolled files independently of the writer.

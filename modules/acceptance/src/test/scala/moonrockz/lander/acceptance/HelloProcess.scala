@@ -33,7 +33,7 @@ private[acceptance] object HelloProcess:
     variables.filterInPlace((k, _) =>
       !k.toUpperCase(java.util.Locale.ROOT).startsWith("HELLO_") &&
         !k.toUpperCase(java.util.Locale.ROOT).startsWith("CHECK_") &&
-        !k.equalsIgnoreCase("MOON_LANDER_TRACE")
+        !k.equalsIgnoreCase("MOON_LANDER_TRACE") && !k.equalsIgnoreCase("MOON_LANDER_DIAGNOSTICS")
     )
     variables ++= env
     val child = builder.start()
