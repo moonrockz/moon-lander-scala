@@ -106,8 +106,9 @@ class CucumberAcceptanceTest extends Test[Any]:
       assert(required.nonEmpty && required.distinct == required)
       assert(executed == required.sorted, s"Expected $required, executed $executed")
       assert(Kit.read(features.resolve("tck")) == kit, "Kit changed during acceptance")
-      val output = Path.of(sys.props("lander.tck.output"))
-      val _ = Files.writeString(output, Json.encode(Execution(kit.sha256, observations)))
+      sys.env.get("LANDER_TCK_OUTPUT").foreach { output =>
+        val _ = Files.writeString(Path.of(output), Json.encode(Execution(kit.sha256, observations)))
+      }
     }
   }
 end CucumberAcceptanceTest

@@ -146,7 +146,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: tck-${{ github.sha }}-${{ github.run_attempt }}
-          path: target/tck/*.json
+          path: |
+            target/tck/reference.json
+            target/tck/scala.json
           if-no-files-found: error
 
   # This is the only check to require on main. Keep evidence from successful siblings before failing.

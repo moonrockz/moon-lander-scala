@@ -64,21 +64,28 @@ object Tck:
     val _ = Files.deleteIfExists(moonReport)
     val head = revision()
     val before = verify()
-    // Never consume a prior success, even if sbt unexpectedly skips the test.
-    val fresh = Path.of("target/tck-execution.json")
-    val _ = Files.deleteIfExists(fresh)
+    val run = freshExecution(output) { file =>
+      // A persistent sbt server can inherit an earlier caller's environment.
+      val process =
+        new ProcessBuilder("sbt", "--server", "--batch", "acceptance/testFull").inheritIO()
+      val _ = process.environment().put("LANDER_TCK_OUTPUT", file.toAbsolutePath.toString)
+      process.start().waitFor()
+    }
+    require(verify() == before && revision() == head, "Inputs changed during comparison")
+    val report = checked(Audit.compare(before, head, run))
+    val _ = Files.copy(reference, moonReport)
+    val _ = Files.writeString(scalaReport, Json.encode(report) + "\n")
+    println(s"Matched ${report.cases.size} Scala JVM cases at $head. Reports in $output")
+  end compareLocked
+
+  private[tck] def freshExecution(directory: Path)(run: Path => Int): Execution =
+    val fresh = Files.createTempFile(directory, "execution-", ".json")
     try
-      val process = new ProcessBuilder("mise", "run", "test:acceptance").inheritIO()
-      require(process.start().waitFor() == 0, "Acceptance run failed")
-      val run = checked(Audit.decode[Execution](Files.readString(fresh)))
-      require(verify() == before && revision() == head, "Inputs changed during comparison")
-      val report = checked(Audit.compare(before, head, run))
-      val _ = Files.copy(reference, moonReport)
-      val _ = Files.writeString(scalaReport, Json.encode(report) + "\n")
-      println(s"Matched ${report.cases.size} Scala JVM cases at $head. Reports in $output")
+      require(run(fresh) == 0, "Acceptance run failed")
+      require(Files.size(fresh) > 0, "No fresh Cucumber observations")
+      checked(Audit.decode[Execution](Files.readString(fresh)))
     finally
       val _ = Files.deleteIfExists(fresh)
-  end compareLocked
 
   private def run(args: List[String]): Unit < Sync = Sync.defer {
     args match

@@ -58,8 +58,26 @@ end Kit
 final case class Invalid(reason: String)
 
 object Audit:
+  // Version 1 has only required fields. Kyo keeps the last duplicate member,
+  // so a decoded record must account for every member in the original document.
+  // Count separators outside strings, allowing arbitrary order and JSON escapes.
+  private def members(json: String): Int =
+    var quoted = false
+    var escaped = false
+    var total = 0
+    json.foreach { c =>
+      if escaped then escaped = false
+      else if quoted && c == '\\' then escaped = true
+      else if c == '"' then quoted = !quoted
+      else if !quoted && c == ':' then total += 1
+    }
+    total
+
   def decode[A: Schema](data: String): Result[Invalid, A] =
-    Json.decode[A](data).mapFailure(_ => Invalid("Invalid evidence JSON"))
+    Json.decode[A](data).mapFailure(_ => Invalid("Invalid evidence JSON")).flatMap { value =>
+      if members(data) == members(Json.encode(value)) then Result.succeed(value)
+      else Result.fail(Invalid("Duplicate or unknown evidence fields"))
+    }
 
   // Fail closed if the source block changes shape. Other manifest sections may contain commits.
   def pin(manifest: String): Result[Invalid, String] =

@@ -107,4 +107,55 @@ class AuditTest extends Test[Any]:
       Files.delete(root)
     end try
   }
+  "rejects contradictory members even with a matching checksum" in {
+    val valid = Json.encode(report)
+    List(
+      valid.replace("\"format\":1", "\"format\":2,\"format\":1"),
+      valid.replace("\"outcome\":\"passed\"", "\"outcome\":\"failed\",\"outcome\":\"passed\"")
+    ).foreach { changed =>
+      assert(changed != valid)
+      val bytes = changed.getBytes(UTF_8)
+      val lock = Lock(revision, kit.sha256, Kit.sha256(bytes))
+      assert(Audit.verify(lock, kit, pin, bytes).isFailure)
+    }
+    val escaped =
+      Execution(kit.sha256, List(Observation("@case.a", """A colon: a "quote": and \""", "passed")))
+    assert(Audit.decode[Execution](Json.encode(escaped)) == Result.succeed(escaped))
+    assert(
+      Audit
+        .decode[Execution](Json.encode(escaped).replace("\"cases\":", "\"cases\":[],\"cases\":"))
+        .isFailure
+    )
+    val lock = Lock(revision, kit.sha256, "0" * 64)
+    assert(
+      Audit
+        .decode[Lock](
+          Json
+            .encode(lock)
+            .replace("\"kitRevision\":", "\"kitRevision\":\"other\",\"kitRevision\":")
+        )
+        .isFailure
+    )
+  }
+  "requires this invocation's observations even when a sibling succeeds" in {
+    val directory = Files.createTempDirectory("tck-execution")
+    val shared = directory.resolve("tck-execution.json")
+    val execution = Execution(kit.sha256, cases)
+    try
+      val missing = scala.util.Try(Tck.freshExecution(directory) { _ =>
+        val _ = Files.writeString(shared, Json.encode(execution))
+        0
+      })
+      assert(missing.failed.toOption.exists(_.getMessage.contains("No fresh Cucumber")))
+      val actual = Tck.freshExecution(directory) { file =>
+        assert(file != shared)
+        val _ = Files.writeString(file, Json.encode(execution))
+        0
+      }
+      assert(actual == execution)
+    finally
+      val _ = Files.deleteIfExists(shared)
+      Files.delete(directory)
+    end try
+  }
 end AuditTest

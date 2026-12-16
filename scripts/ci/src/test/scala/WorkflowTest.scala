@@ -12,7 +12,7 @@ class WorkflowTest extends Test[Any]:
     val tck = workflow.substring(workflow.indexOf("  tck:"), workflow.indexOf("  ci-ok:"))
     assert(tck.contains("tools: java sbt scala-cli"))
     assert(tck.contains("run: mise run tck:compare"))
-    assert(tck.contains("path: target/tck/*.json"))
+    assert(tck.contains("target/tck/reference.json") && tck.contains("target/tck/scala.json"))
     assert(!tck.contains("moonbit") && !tck.contains("scripts/tck/check-"))
     val gate = workflow.substring(workflow.indexOf("  ci-ok:"))
     val command = "scala-cli run scripts/ci --server=false -- "
