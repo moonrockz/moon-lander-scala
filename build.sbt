@@ -289,6 +289,8 @@ lazy val acceptance = (project in file("modules/acceptance"))
   .dependsOn(lander)
   .settings(
     Test / fork := true,
+    Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
+    Test / unmanagedSources += (LocalRootProject / baseDirectory).value / "scripts" / "tck" / "src" / "main" / "scala" / "Evidence.scala",
     // sbt 2's worker classpath contains only the runner. Pass the actual test classpath to child JVMs.
     Test / javaOptions += {
       val converter = fileConverter.value

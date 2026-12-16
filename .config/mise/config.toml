@@ -64,6 +64,7 @@ description = "Format the Scala sources and the sbt build"
 run = [
   'sbt "scalafmtAll; scalafmtSbt"',
   "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf",
+  "scala-cli fmt scripts/tck --scalafmt-conf .scalafmt.conf",
 ]
 
 [tasks."lint:scala"]
@@ -82,9 +83,25 @@ run = [
   "scala-cli test scripts/ci --server=false --require-tests",
 ]
 
+[tasks."tck:verify"]
+description = "Validate the pinned kit and MoonSpec report offline"
+run = "scala-cli run scripts/tck --server=false -- verify"
+
+[tasks."tck:compare"]
+description = "Compare a fresh JVM acceptance run against the pinned MoonSpec report"
+run = "scala-cli run scripts/tck --server=false -- compare"
+
+[tasks."lint:tck"]
+description = "Check TCK script formatting, evidence and audit tests"
+run = [
+  "scala-cli fmt scripts/tck --scalafmt-conf .scalafmt.conf --check",
+  "scala-cli test scripts/tck --server=false --require-tests",
+  "mise run tck:verify",
+]
+
 [tasks.lint]
 description = "Run every lint check"
-depends = ["lint:scala", "lint:yaml", "lint:ci"]
+depends = ["lint:scala", "lint:yaml", "lint:ci", "lint:tck"]
 
 [tasks."openspec:check"]
 description = "Verify the installed moonrockz-design OpenSpec schema and lock"
