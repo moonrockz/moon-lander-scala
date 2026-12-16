@@ -22,7 +22,7 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         CI_SLICES: ${{ inputs.slices }}
-      run: node scripts/ci-scope.mjs select
+      run: scala-cli run scripts/ci --server=false -- select
 
     # Lookups and saves both run on Linux, including for Windows and macOS passes.
     - id: linux
@@ -72,4 +72,4 @@ runs:
       shell: bash
       env:
         STEPS: ${{ toJSON(steps) }}
-      run: node scripts/ci-scope.mjs plan
+      run: scala-cli run scripts/ci --server=false -- plan

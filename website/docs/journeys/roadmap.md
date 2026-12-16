@@ -34,11 +34,13 @@ journey
 
 ## J0.1 — Automate a checkout with the JDK
 
-The next tooling priority is to let contributors run the repository
-without installing MoonBit. Pin Scala CLI, migrate the CI scripts with
-their regression fixtures, and [compare portable cases](../architecture/testing-and-tcks.md#planned-reference-comparison)
-against evidence produced upstream. Prove the hooks, full check, comparison
-and release preparation in a clean checkout before retiring the old path.
+Scala CLI now runs CI selection, pass reuse and the aggregate gate.
+Run `mise run lint:ci` for local fixtures and Kyo laws, and
+`mise run test:acceptance` for the Cucumber-Scala retry scenarios.
+
+Run `mise run tck:compare` to [compare portable cases](../architecture/testing-and-tcks.md#reference-comparison)
+against the reviewed MoonSpec report from upstream. The hooks, full check,
+comparison and local release preparation run without a MoonBit toolchain.
 
 The [shared roadmap](https://github.com/moonrockz/moonbase/blob/main/kb/plans/scala-ports.md)
 also plans a Scala port of Mission Control. J0.1 can use its existing

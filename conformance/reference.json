@@ -1,0 +1,186 @@
+{
+  "format": 1,
+  "kitRevision": "b9c9f538baecbd0a595b5550745bac234fb141da",
+  "kitSha256": "28433b59b6a0acf5d36d09bc9cfb93d0a27e873ca69f532417a7222568dee2bb",
+  "implementation": "1b9e87dd62a36c3e6bf9245c921b497106ef0ee7",
+  "target": "moonbit-js",
+  "runner": "MoonSpec",
+  "required": [
+    "@case.binding.default",
+    "@case.binding.null-base",
+    "@case.binding.null-missing",
+    "@case.binding.record",
+    "@case.binding.replaced",
+    "@case.binding.table",
+    "@case.binding.timeout",
+    "@case.binding.validation",
+    "@case.binding.wrong",
+    "@case.config.array",
+    "@case.config.defaults",
+    "@case.config.environment",
+    "@case.config.file",
+    "@case.config.missing",
+    "@case.config.parent-first",
+    "@case.config.parent-last",
+    "@case.config.scalar",
+    "@case.config.space",
+    "@case.profiles.disable",
+    "@case.profiles.group",
+    "@case.profiles.invalid",
+    "@case.profiles.malformed",
+    "@case.profiles.mask",
+    "@case.profiles.trim",
+    "@case.time-limits.abbreviation",
+    "@case.time-limits.case",
+    "@case.time-limits.compound",
+    "@case.time-limits.order",
+    "@case.time-limits.seconds"
+  ],
+  "cases": [
+    {
+      "id": "@case.binding.default",
+      "scenario": "The missing layout keeps the typed default",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.null-base",
+      "scenario": "A null port leaves the file values and their sources intact",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.null-missing",
+      "scenario": "A null port adds no field",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.record",
+      "scenario": "An extra key is ignored",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.replaced",
+      "scenario": "The environment replaces the last file leaf",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.table",
+      "scenario": "File and environment both contribute to an invalid port",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.timeout",
+      "scenario": "Decode a compound deadline",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.validation",
+      "scenario": "Report both violations and all three paths",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.binding.wrong",
+      "scenario": "Text cannot supply a port",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.array",
+      "scenario": "A JSON array has a distinct type",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.defaults",
+      "scenario": "No primary",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.environment",
+      "scenario": "Environment overrides an explicit file",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.file",
+      "scenario": "A file supplies only the name",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.missing",
+      "scenario": "An explicit file is required",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.parent-first",
+      "scenario": "Parent object inserted first",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.parent-last",
+      "scenario": "Parent object inserted last",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.scalar",
+      "scenario": "A parent scalar replaces a record",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.config.space",
+      "scenario": "Initial space keeps an array literal as text",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.profiles.disable",
+      "scenario": "Disabling profiles preserves the deployment environment",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.profiles.group",
+      "scenario": "Included names keep their last position and a missing group file stays active",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.profiles.invalid",
+      "scenario": "An explicit selector cannot mask an invalid base control",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.profiles.malformed",
+      "scenario": "A winning malformed variable fails",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.profiles.mask",
+      "scenario": "Explicit roots mask a malformed variable",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.profiles.trim",
+      "scenario": "The winning variable is trimmed",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.time-limits.abbreviation",
+      "scenario": "Reject an unofficial abbreviation",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.time-limits.case",
+      "scenario": "Preserve the case of an unknown unit",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.time-limits.compound",
+      "scenario": "Preserve fractional seconds in canonical text",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.time-limits.order",
+      "scenario": "Reject a larger unit after a smaller unit",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.time-limits.seconds",
+      "scenario": "Accept the full lowercase unit",
+      "outcome": "passed"
+    }
+  ]
+}

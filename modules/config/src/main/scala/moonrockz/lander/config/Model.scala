@@ -58,6 +58,10 @@ enum ConfigError:
   case Decode(path: KeyPath, reason: DecodeError, sources: Vector[Origin])
   case Validation(first: Violation, rest: Vector[Violation])
   case LoadFailed
+  case Control(source: String, path: String, rule: String)
+  case Cycle(source: String, chain: Vector[ProfileName])
+  case Limit(source: String, path: String, maximum: Int, actual: Int)
+  case UnexpectedReply(expected: FileRequest)
   case UnsetSection(key: KeyPath)
   case Missing(key: KeyPath)
   case WrongType(key: KeyPath, origin: Origin)
@@ -69,6 +73,12 @@ enum ConfigError:
       s"${path.dotted}: ${reason.rule}" + (if sources.isEmpty then ""
                                            else sources.map(_.label).mkString(" [", ", ", "]"))
     case Validation(first, rest) => (first +: rest).map(_.message).mkString("\n")
+    case Control(source, path, rule) => s"$path [$source]: $rule"
+    case Cycle(source, chain) =>
+      s"profiles.groups [$source]: cycle ${chain.map(_.value).mkString(" -> ")}"
+    case Limit(source, path, maximum, actual) =>
+      s"$path [$source]: limit $maximum exceeded ($actual)"
+    case UnexpectedReply(expected) => s"Unexpected file reply, expected ${expected.path}"
     case LoadFailed => "Configuration load failed"
     case UnsetSection(key) => s"Unset section ${key.dotted}"
     case Missing(key) => s"Missing ${key.dotted}, expected text"

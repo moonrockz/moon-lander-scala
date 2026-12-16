@@ -32,7 +32,7 @@ capabilities:
   - source: configuration-core
     target: configuration-core
     status: partial
-    note: Typed TOML and environment overlays with origins. Profiles and other sources remain open.
+    note: Ordered TOML layers and ordinary variables retain field origins. Other formats remain open.
     wave: J1
     modules:
       - moon-lander-config
@@ -46,13 +46,15 @@ capabilities:
       - moon-lander-config
   - source: configuration-conventions
     target: configuration-conventions
-    status: not-started
+    status: partial
+    note: Adjacent environment files for one project. Workspace search and hidden layouts remain open.
     wave: J1
     modules:
       - moon-lander-config
   - source: configuration-profiles
     target: configuration-profiles
-    status: not-started
+    status: partial
+    note: Selectors, groups and adjacent TOML profiles. Workspace and browser providers remain open.
     wave: J1
     modules:
       - moon-lander-config
@@ -95,7 +97,7 @@ capabilities:
   - source: host-lifecycle
     target: host-lifecycle
     status: partial
-    note: Single command with source and lifetime events. Services and signal handling remain open.
+    note: One command with opt-in selectors and source events. Services and signals remain open.
     wave: J1
     modules:
       - moon-lander-hosting

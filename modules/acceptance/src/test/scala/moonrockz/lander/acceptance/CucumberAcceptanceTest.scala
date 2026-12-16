@@ -5,6 +5,9 @@ import io.cucumber.core.runtime.Runtime
 import io.cucumber.plugin.ConcurrentEventListener
 import io.cucumber.plugin.event.{EventPublisher, Status, TestCaseFinished}
 import java.net.URI
+import java.nio.file.{Files, Path}
+import kyo.Json
+import moonrockz.tck.{Execution, Kit, Observation}
 import java.util.concurrent.ConcurrentLinkedQueue
 import kyo.test.*
 import scala.jdk.CollectionConverters.*
@@ -43,11 +46,14 @@ class CucumberAcceptanceTest extends Test[Any]:
 
   "Cucumber-Scala BDD user journeys" - {
     "execute all Gherkin scenarios cleanly with zero undefined or failed steps" in {
+      // Read the same files the audit hashed, even after an incremental sbt resource copy.
+      val features = Path.of(sys.props("lander.features"))
+      val kit = Kit.read(features.resolve("tck"))
       val collector = new OutcomeCollector
       val options = new RuntimeOptionsBuilder()
         .addGlue(URI.create("classpath:moonrockz/lander/acceptance/steps"))
         .addFeature(
-          io.cucumber.core.feature.FeatureWithLines.parse("classpath:features")
+          io.cucumber.core.feature.FeatureWithLines.parse(features.toUri.toString)
         )
         .setFailIfNoTests(true)
         .build()
@@ -75,23 +81,34 @@ class CucumberAcceptanceTest extends Test[Any]:
         val details = failures
           .map { f =>
             val errMsg = f.error.map(e => s": ${e.getMessage}").getOrElse("")
-            s"- [${f.status}] ${f.name}$errMsg"
+            s"- [${f.status}] ${f.tags.filter(_.startsWith("@case.")).mkString} ${f.name}$errMsg"
           }
           .mkString("\n")
         fail(s"Cucumber-Scala scenario failures (${failures.size}/${results.size}):\n$details")
       assert(exitStatus == 0, s"Cucumber exited with status $exitStatus")
 
-      val required = scala.util.Using.resource(
-        scala.io.Source.fromResource("features/tck/required.txt", getClass.getClassLoader)
-      )(_.getLines().toVector)
+      val ciJourneys = List("@j01.live-label", "@j01.retry", "@j01.reuse")
+      ciJourneys.foreach { tag =>
+        val matches = results.filter(_.tags.contains(tag))
+        assert(matches.size == 1, s"Expected one $tag scenario, ran ${matches.size}")
+        assert(!matches.head.tags.contains("@tck"))
+      }
+      assert(results.count(_.tags.exists(ciJourneys.contains)) == ciJourneys.size)
+
+      val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
-      val executed = portable.map { result =>
+      val observations = portable.map { result =>
         val ids = result.tags.filter(_.startsWith("@case."))
         assert(ids.size == 1, s"Expected one case ID for ${result.name}, got $ids")
-        ids.head
-      }
+        Observation(ids.head, result.name, result.status.name().toLowerCase(java.util.Locale.ROOT))
+      }.toList
+      val executed = observations.map(_.id).sorted
       assert(required.nonEmpty && required.distinct == required)
-      assert(executed.sorted == required.sorted, s"Expected $required, executed $executed")
+      assert(executed == required.sorted, s"Expected $required, executed $executed")
+      assert(Kit.read(features.resolve("tck")) == kit, "Kit changed during acceptance")
+      sys.env.get("LANDER_TCK_OUTPUT").foreach { output =>
+        val _ = Files.writeString(Path.of(output), Json.encode(Execution(kit.sha256, observations)))
+      }
     }
   }
 end CucumberAcceptanceTest

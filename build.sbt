@@ -260,6 +260,7 @@ lazy val lander = (project in file("modules/lander"))
     name := "moon-lander",
     libraryDependencies += kyo("kyo-core"),
     libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
+    libraryDependencies += "com.google.jimfs" % "jimfs" % "1.3.1" % Test,
     Compile / mainClass := Some("moonrockz.lander.Hello"),
     prepareCheck := Def.uncached {
       IO.write(
@@ -288,6 +289,8 @@ lazy val acceptance = (project in file("modules/acceptance"))
   .dependsOn(lander)
   .settings(
     Test / fork := true,
+    Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
+    Test / unmanagedSources += (LocalRootProject / baseDirectory).value / "scripts" / "tck" / "src" / "main" / "scala" / "Evidence.scala",
     // sbt 2's worker classpath contains only the runner. Pass the actual test classpath to child JVMs.
     Test / javaOptions += {
       val converter = fileConverter.value
@@ -298,6 +301,13 @@ lazy val acceptance = (project in file("modules/acceptance"))
   )
   .settings(
     name := "moon-lander-acceptance",
+    // Exercise the actual CI adapter in JVM test scope without requiring Scala CLI on JVM runners.
+    Test / unmanagedSources ++= {
+      val scripts = (LocalRootProject / baseDirectory).value / "scripts" / "ci" / "src"
+      ((scripts / "main" / "scala") * "*.scala")
+        .get() :+ (scripts / "test" / "scala" / "GitFixture.scala")
+    },
+    libraryDependencies += kyo("kyo-schema-json") % Test,
     publish / skip := true,
     scalacOptions ++= commonScalacOptions,
     kyoDependencyCheckSettings,

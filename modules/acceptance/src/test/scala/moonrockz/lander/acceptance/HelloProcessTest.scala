@@ -23,7 +23,7 @@ object FailingCommand:
     sys.exit(status)
 
 class HelloProcessTest extends Test[Any]:
-  private val newline = System.lineSeparator()
+  private val newline = java.lang.System.lineSeparator()
   private val trace = Map("MOON_LANDER_TRACE" -> "1")
 
   "R6 Preserve UTF-8 text when the process has a C locale" in

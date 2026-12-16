@@ -11,6 +11,9 @@ java = "temurin-25.0.5.1+2.0.LTS"
 # The sbt launcher. project/build.properties sets the sbt version of the build (2.1.2).
 sbt = "2.1.2"
 
+# Repository automation (compiler and libraries pinned in scripts/ci/project.scala).
+scala-cli = "1.19.0"
+
 # Node.js runs OpenSpec and the Docusaurus documentation site.
 node = "24.14.1"
 
@@ -58,7 +61,11 @@ experimental = true
 
 [tasks.format]
 description = "Format the Scala sources and the sbt build"
-run = 'sbt "scalafmtAll; scalafmtSbt"'
+run = [
+  'sbt "scalafmtAll; scalafmtSbt"',
+  "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf",
+  "scala-cli fmt scripts/tck --scalafmt-conf .scalafmt.conf",
+]
 
 [tasks."lint:scala"]
 description = "Check Scala and sbt formatting, Kyo JMH exclusions, and zero-test enforcement"
@@ -72,12 +79,29 @@ run = "yamllint --strict ."
 description = "Validate workflow syntax and exercise CI scope and aggregation with local Git fixtures"
 run = [
   "actionlint .github/workflows/ci.yml",
-  "node scripts/check-ci.mjs",
+  "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf --check",
+  "scala-cli test scripts/ci --server=false --require-tests",
+]
+
+[tasks."tck:verify"]
+description = "Validate the pinned kit and MoonSpec report offline"
+run = "scala-cli run scripts/tck --server=false -- verify"
+
+[tasks."tck:compare"]
+description = "Compare a fresh JVM acceptance run against the pinned MoonSpec report"
+run = "scala-cli run scripts/tck --server=false -- compare"
+
+[tasks."lint:tck"]
+description = "Check TCK script formatting, evidence and audit tests"
+run = [
+  "scala-cli fmt scripts/tck --scalafmt-conf .scalafmt.conf --check",
+  "scala-cli test scripts/tck --server=false --require-tests",
+  "mise run tck:verify",
 ]
 
 [tasks.lint]
 description = "Run every lint check"
-depends = ["lint:scala", "lint:yaml", "lint:ci"]
+depends = ["lint:scala", "lint:yaml", "lint:ci", "lint:tck"]
 
 [tasks."openspec:check"]
 description = "Verify the installed moonrockz-design OpenSpec schema and lock"
@@ -173,6 +197,13 @@ run = [
   "mise run build",
   "mise run test",
   "mise run check:docs",
+]
+
+[tasks."release:prepare"]
+description = "Build local artifacts, POMs and draft release notes without publishing"
+run = [
+  'sbt "Compile/packageBin; makePom"',
+  "git-cliff --unreleased --output target/release-notes.md",
 ]
 
 [tasks."hooks:install"]

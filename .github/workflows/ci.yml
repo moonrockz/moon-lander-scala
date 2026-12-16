@@ -40,6 +40,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: java scala-cli
       - uses: ./.github/actions/scope
         id: scope
         with:
@@ -127,36 +130,26 @@ jobs:
       - run: mise run test:native
 
   tck:
-    name: Pinned MoonBit conformance
+    name: Compare pinned MoonSpec evidence
     needs: scope
     if: fromJSON(needs.scope.outputs.plan || '{}').tck == 'run'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: node
-      - name: Read the upstream pin
-        id: pin
-        run: |
-          revision=$(awk '$1 == "commit:" {print $2; exit}' openspec/port.yaml)
-          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
+          tools: java sbt scala-cli
+      - run: mise run tck:compare
+      - uses: actions/upload-artifact@v7
         with:
-          repository: moonrockz/moon-lander
-          ref: ${{ steps.pin.outputs.revision }}
-          path: .dev/upstream
-          persist-credentials: false
-      - name: Run shared Gherkin against the pinned core and configuration modules
-        shell: bash
-        run: |
-          export MOON_HOME="$RUNNER_TEMP/moon"
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- '1.0.0-rc2+ca74ebe6d'
-          export PATH="$MOON_HOME/bin:$PATH"
-          moon update
-          bash scripts/tck/check-moonbit.sh .dev/upstream
+          name: tck-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            target/tck/reference.json
+            target/tck/scala.json
+          if-no-files-found: error
 
   # This is the only check to require on main. Keep evidence from successful siblings before failing.
   ci-ok:
@@ -169,11 +162,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: java scala-cli
       - name: Evaluate selected and skipped jobs
         id: evaluate
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: node scripts/ci-scope.mjs evaluate
+        run: scala-cli run scripts/ci --server=false -- evaluate
 
       - name: Write marker for successful slices
         id: marker
