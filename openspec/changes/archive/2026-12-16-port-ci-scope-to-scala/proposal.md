@@ -36,11 +36,11 @@ None. This is a behavior-preserving tooling migration (`skip_specs: true`).
 
 ### Modified Capabilities
 
-None. The current [CI policy](../../../README.md#ci-slices) remains the contract.
+None. The current [CI policy](../../../../README.md#ci-slices) remains the contract.
 
 ## Tracking
 
-[J0.1, step 1](../../../PORTING.md#j01--run-repository-automation-with-scala-cli)
+[J0.1, step 1](../../../../PORTING.md#j01--run-repository-automation-with-scala-cli)
 in the [shared Scala plan](https://github.com/moonrockz/moonbase/blob/main/kb/plans/scala-ports.md).
 
 ## Impact

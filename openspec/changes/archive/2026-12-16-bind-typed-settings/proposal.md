@@ -46,7 +46,7 @@ None.
 ### Modified Capabilities
 
 Partial ports of [Moon-Lander](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs)
-at `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7` as pinned in [PORTING.md](../../../PORTING.md).
+at `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7` as pinned in [PORTING.md](../../../../PORTING.md).
 
 - `configuration-core` retains typed scalar payloads and section presence,
   ignores null object members and tracks the sources of surviving leaves.

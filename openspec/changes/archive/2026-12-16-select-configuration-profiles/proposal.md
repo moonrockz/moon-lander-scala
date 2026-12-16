@@ -48,7 +48,7 @@ Stable steps are `j1.enable`, `j1.select`, `j1.inspect` and `j1.retry`.
 ## Tracking
 
 The tasks here track the J1.3 slice of the [pinned requirements](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs)
-for the four matching capabilities in [PORTING.md](../../../PORTING.md).
+for the four matching capabilities in [PORTING.md](../../../../PORTING.md).
 All four remain partial.
 
 ## Impact
