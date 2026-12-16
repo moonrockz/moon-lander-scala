@@ -298,6 +298,13 @@ lazy val acceptance = (project in file("modules/acceptance"))
   )
   .settings(
     name := "moon-lander-acceptance",
+    // Exercise the actual CI adapter in JVM test scope without requiring Scala CLI on JVM runners.
+    Test / unmanagedSources ++= {
+      val scripts = (LocalRootProject / baseDirectory).value / "scripts" / "ci" / "src"
+      ((scripts / "main" / "scala") * "*.scala")
+        .get() :+ (scripts / "test" / "scala" / "GitFixture.scala")
+    },
+    libraryDependencies += kyo("kyo-schema-json") % Test,
     publish / skip := true,
     scalacOptions ++= commonScalacOptions,
     kyoDependencyCheckSettings,

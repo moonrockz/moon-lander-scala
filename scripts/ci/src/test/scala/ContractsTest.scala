@@ -20,7 +20,6 @@ class ContractsTest extends Test[Any]:
         assert(event(n).isFailure, n)
       }
       assert(Wire.pull("""{"number":1}""").isFailure)
-      assert(Wire.pull("""{"number":1,"pull_request":{}}""").isFailure)
       assert(Wire.pull("""{"number":1,"pull_request":{"base":{}}}""").isSuccess)
       assert(
         Wire.labels("""{"id":1,"labels":[{"name":"ci:js","other":true}]}""") == Result.succeed(

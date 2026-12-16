@@ -29,7 +29,10 @@ object Ci:
           pr <- Wire.pull(payload)
           labels <- readLabels(repo, pr.number.toLong)
           selected <- Policy.select(event, labels, input)
-        yield checkout.compare(selected, pr.pull_request.base.sha.getOrElse(""), Some(pr), repo)
+          base <- pr.pull_request.base match
+            case Some(revision) => Result.succeed(revision)
+            case None => Result.fail(CiError("Missing pull request base"))
+        yield checkout.compare(selected, base.sha.getOrElse(""), Some(pr), repo)
       case "push" =>
         Wire
           .decode[Wire.Push](payload)

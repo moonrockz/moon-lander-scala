@@ -81,6 +81,14 @@ class CucumberAcceptanceTest extends Test[Any]:
         fail(s"Cucumber-Scala scenario failures (${failures.size}/${results.size}):\n$details")
       assert(exitStatus == 0, s"Cucumber exited with status $exitStatus")
 
+      val ciJourneys = List("@j01.live-label", "@j01.retry", "@j01.reuse")
+      ciJourneys.foreach { tag =>
+        val matches = results.filter(_.tags.contains(tag))
+        assert(matches.size == 1, s"Expected one $tag scenario, ran ${matches.size}")
+        assert(!matches.head.tags.contains("@tck"))
+      }
+      assert(results.count(_.tags.exists(ciJourneys.contains)) == ciJourneys.size)
+
       val required = scala.util.Using.resource(
         scala.io.Source.fromResource("features/tck/required.txt", getClass.getClassLoader)
       )(_.getLines().toVector)

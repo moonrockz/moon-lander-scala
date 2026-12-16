@@ -7,7 +7,7 @@ import kyo.Structure.Value
 object Wire:
   final case class Repo(full_name: Option[String]) derives Schema
   final case class Revision(sha: Option[String], repo: Option[Repo]) derives Schema
-  final case class Pull(base: Revision, head: Option[Revision]) derives Schema
+  final case class Pull(base: Option[Revision], head: Option[Revision]) derives Schema
   final case class Event(number: Double, pull_request: Pull) derives Schema
   final case class Push(before: Option[String]) derives Schema
   final case class Label(name: String) derives Schema
