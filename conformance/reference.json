@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "kitRevision": "b9c9f538baecbd0a595b5550745bac234fb141da",
-  "kitSha256": "28433b59b6a0acf5d36d09bc9cfb93d0a27e873ca69f532417a7222568dee2bb",
+  "kitRevision": "8aa722631473be5f657f02d7ba8c2670e91dfe71",
+  "kitSha256": "7fc7731fce5f05c61dbcc4d422d1014a576a6e8c1d75c9bf4c72dd44c549ff8c",
   "implementation": "1b9e87dd62a36c3e6bf9245c921b497106ef0ee7",
   "target": "moonbit-js",
   "runner": "MoonSpec",
@@ -24,6 +24,10 @@
     "@case.config.parent-last",
     "@case.config.scalar",
     "@case.config.space",
+    "@case.diagnostics.invalid",
+    "@case.diagnostics.namespace",
+    "@case.logging.context",
+    "@case.logging.template",
     "@case.profiles.disable",
     "@case.profiles.group",
     "@case.profiles.invalid",
@@ -125,6 +129,26 @@
     {
       "id": "@case.config.space",
       "scenario": "Initial space keeps an array literal as text",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.diagnostics.invalid",
+      "scenario": "Reject consecutive code separators",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.diagnostics.namespace",
+      "scenario": "Match a diagnostic namespace at a separator",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.logging.context",
+      "scenario": "Keep context separate from a bound property",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.logging.template",
+      "scenario": "Preserve an unbound hole and escaped braces",
       "outcome": "passed"
     },
     {

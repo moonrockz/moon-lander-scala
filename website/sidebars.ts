@@ -17,6 +17,8 @@ const sidebars: SidebarsConfig = {
       items: [
         'journeys/roadmap',
         'journeys/hello',
+        'journeys/check',
+        'journeys/observe',
       ],
     },
   ],

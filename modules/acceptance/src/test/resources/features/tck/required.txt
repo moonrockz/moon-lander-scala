@@ -16,6 +16,10 @@
 @case.config.parent-last
 @case.config.scalar
 @case.config.space
+@case.diagnostics.invalid
+@case.diagnostics.namespace
+@case.logging.context
+@case.logging.template
 @case.profiles.disable
 @case.profiles.group
 @case.profiles.invalid

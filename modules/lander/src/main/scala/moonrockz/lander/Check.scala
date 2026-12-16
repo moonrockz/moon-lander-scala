@@ -94,12 +94,13 @@ object Check:
     }
 
   def main(args: Array[String]): Unit =
-    val status = Launcher.discover[Checked](app, args.toVector, discovery) { options =>
+    val base = Path.of("").toAbsolutePath
+    val status = Launcher.configured[Checked](app, args.toVector, discovery, base) { options =>
       Sync.defer {
         Abort.get(
-          TomlConfig.discover(Path.of("").toAbsolutePath, app, options, sys.env).flatMap(settings)
+          TomlConfig.discover(base, app, options, sys.env).flatMap(settings)
         )
       }
-    }(_ => Sync.defer(println("Server settings valid")))
+    }(_.snapshot.section(path("logging")))((_, _) => Sync.defer(println("Server settings valid")))
     sys.exit(status)
 end Check

@@ -22,7 +22,11 @@ private[acceptance] object HelloProcess:
       main: String = "moonrockz.lander.Hello"
   ): Output =
     val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
-    val command = Vector(javaBin, "-cp", sys.props("lander.test.classpath"), main) ++ args
+    val runtime = if main == "moonrockz.lander.Check" || main.endsWith(".ObservedFailure") then
+      Vector(sys.props("lander.check.runtime"))
+    else Vector.empty
+    val command =
+      Vector(javaBin) ++ runtime ++ Vector("-cp", sys.props("lander.test.classpath"), main) ++ args
     val out = dir.resolve("stdout")
     val err = dir.resolve("stderr")
     val builder = new ProcessBuilder(command.asJava)
@@ -33,7 +37,7 @@ private[acceptance] object HelloProcess:
     variables.filterInPlace((k, _) =>
       !k.toUpperCase(java.util.Locale.ROOT).startsWith("HELLO_") &&
         !k.toUpperCase(java.util.Locale.ROOT).startsWith("CHECK_") &&
-        !k.equalsIgnoreCase("MOON_LANDER_TRACE")
+        !k.equalsIgnoreCase("MOON_LANDER_TRACE") && !k.equalsIgnoreCase("MOON_LANDER_DIAGNOSTICS")
     )
     variables ++= env
     val child = builder.start()

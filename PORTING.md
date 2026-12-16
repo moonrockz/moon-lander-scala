@@ -40,7 +40,7 @@ Scala CLI is the default for repository-owned automation.
    the policy with `mise run lint:ci` and maintainer journeys with
    `mise run test:acceptance`.
 2. **Shared evidence.** Moon-Lander owns the versioned features and
-   runs MoonSpec against the pinned modules. [Compare all 29 cases](website/docs/architecture/testing-and-tcks.md#reference-comparison)
+   runs MoonSpec against the pinned modules. [Compare all 33 cases](website/docs/architecture/testing-and-tcks.md#reference-comparison)
    with `mise run tck:compare`. Keep the cached files byte-identical.
 3. **Checkout verification.** Install the hooks and run `mise run check`,
    `mise run tck:compare` and `mise run release:prepare` without MoonBit
@@ -57,7 +57,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | Wave | User Journey | Target Modules | Status |
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
-| **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, remaining capabilities open |
+| **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | Planned |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | Planned |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |

@@ -44,10 +44,10 @@ needs a MoonBit installation or a GitHub token.
 
 ## Reference comparison
 
-Moon-Lander owns the four portable features and sorted inventory under
+Moon-Lander owns the five portable features and sorted inventory under
 `tests/scala-reference`. The upstream task executes the committed MoonSpec
-bindings on JS against the exact core and configuration revision named by
-`openspec/port.yaml`. A snapshot of the 29 outcomes lives in
+bindings on JS against the exact core, configuration, logging and diagnostics revision named by
+`openspec/port.yaml`. A snapshot of the 33 outcomes lives in
 `conformance/reference.json`. The reviewed `conformance/lock.json` pins
 the kit commit and the SHA-256 digests of the kit and report.
 
@@ -106,9 +106,9 @@ bindings compare values and origins. For example, `HELLO_GREETING={"name":"Grace
 overrides `HELLO_GREETING__NAME=Ada` in either insertion order and preserves
 a sibling title.
 
-The nine scenarios in `binding.feature` compare typed records, defaults,
+The eight scenarios in `binding.feature` compare typed records, defaults,
 null overlays, a deadline and failures with multiple contributing sources.
-Together the runners require 29 distinct IDs. Scala additionally checks
+Together the runners require 33 distinct IDs. Scala additionally checks
 exact large JSON integers, redacted diagnostics, binding-default attribution
 and in-memory codec laws. These Scala checks make no claims about MoonBit
 encoding or JSON precision.
@@ -138,3 +138,11 @@ and resumable requests. Extend `SelectorContract` with a `DiscoveryHost`
 for the optional flags. Scala also checks the group expansion against a
 simple reference traversal, exercises the limits and runs the JVM adapter
 on a case-insensitive Jimfs filesystem.
+
+The six profile cases and four observability cases complete the inventory.
+The observability bindings check code boundaries, invalid codes, scoped
+properties, escaped braces, missing holes and numeric values. The JVM
+process and rolling file tests are Scala-specific. The cross-platform
+`logging-tck` module exposes `DeliveryContract` for a destination adapter.
+It exercises the public session under backpressure, failure and virtual
+time. These tests do not establish MoonBit delivery or filesystem parity.

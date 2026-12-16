@@ -137,6 +137,15 @@ lazy val root = (project in file("."))
     configTck.jvm,
     configTck.js,
     configTck.native,
+    diagnostics.jvm,
+    diagnostics.js,
+    diagnostics.native,
+    logging.jvm,
+    logging.js,
+    logging.native,
+    loggingTck.jvm,
+    loggingTck.js,
+    loggingTck.native,
     hostingTck.jvm,
     hostingTck.js,
     hostingTck.native,
@@ -170,6 +179,15 @@ lazy val root = (project in file("."))
         "configTckJVM" -> (configTck.jvm / Test / testFull / testResultLogger).value,
         "configTckJS" -> (configTck.js / Test / testFull / testResultLogger).value,
         "configTckNative" -> (configTck.native / Test / testFull / testResultLogger).value,
+        "diagnosticsJVM" -> (diagnostics.jvm / Test / testFull / testResultLogger).value,
+        "diagnosticsJS" -> (diagnostics.js / Test / testFull / testResultLogger).value,
+        "diagnosticsNative" -> (diagnostics.native / Test / testFull / testResultLogger).value,
+        "loggingJVM" -> (logging.jvm / Test / testFull / testResultLogger).value,
+        "loggingJS" -> (logging.js / Test / testFull / testResultLogger).value,
+        "loggingNative" -> (logging.native / Test / testFull / testResultLogger).value,
+        "loggingTckJVM" -> (loggingTck.jvm / Test / testFull / testResultLogger).value,
+        "loggingTckJS" -> (loggingTck.js / Test / testFull / testResultLogger).value,
+        "loggingTckNative" -> (loggingTck.native / Test / testFull / testResultLogger).value,
         "hostingTckJVM" -> (hostingTck.jvm / Test / testFull / testResultLogger).value,
         "hostingTckJS" -> (hostingTck.js / Test / testFull / testResultLogger).value,
         "hostingTckNative" -> (hostingTck.native / Test / testFull / testResultLogger).value,
@@ -236,6 +254,39 @@ lazy val configTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val diagnostics = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/diagnostics"))
+  .dependsOn(core)
+  .settings(sharedSettings, name := "moon-lander-diagnostics")
+  .settings(libraryDependencies ++= Seq("com.lihaoyi" %% "ujson" % "4.3.2"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val logging = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/logging"))
+  .dependsOn(core, diagnostics, config)
+  .settings(sharedSettings, name := "moon-lander-logging")
+  .settings(libraryDependencies ++= Seq(kyo("kyo-core"), kyo("kyo-schema-json")))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val loggingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/logging-tck"))
+  .dependsOn(logging)
+  .settings(sharedSettings, name := "moon-lander-logging-tck")
+  .settings(libraryDependencies ++= Seq(kyo("kyo-test-api")))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
@@ -249,11 +300,14 @@ lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
 
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
+// Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
+// Remove this JDK 25 launcher option once those lazy vals no longer use sun.misc.Unsafe.
+lazy val checkRuntimeOption = "--sun-misc-unsafe-memory-access=allow"
 lazy val prepareCheck = taskKey[Unit]("Write an argument file for checking settings outside sbt")
 
 lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(hosting.jvm)
+  .dependsOn(hosting.jvm, logging.jvm, diagnostics.jvm)
   .settings(
     sharedSettings,
     kyoTestJvmSettings,
@@ -265,7 +319,7 @@ lazy val lander = (project in file("modules/lander"))
     prepareCheck := Def.uncached {
       IO.write(
         file("target/check.args"),
-        s"-cp \"${exampleClasspath.value}\" moonrockz.lander.Check\n"
+        s"$checkRuntimeOption -cp \"${exampleClasspath.value}\" moonrockz.lander.Check\n"
       )
     },
     prepareHello := Def.uncached {
@@ -289,6 +343,7 @@ lazy val acceptance = (project in file("modules/acceptance"))
   .dependsOn(lander)
   .settings(
     Test / fork := true,
+    Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,
     Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
     Test / unmanagedSources += (LocalRootProject / baseDirectory).value / "scripts" / "tck" / "src" / "main" / "scala" / "Evidence.scala",
     // sbt 2's worker classpath contains only the runner. Pass the actual test classpath to child JVMs.

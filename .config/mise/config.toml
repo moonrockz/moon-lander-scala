@@ -148,15 +148,15 @@ run = 'sbt "Test/compile"'
 
 [tasks."test:jvm"]
 description = "Run all kyo-test and cucumber-scala suites on the JVM"
-run = 'sbt "coreJVM/testFull; configJVM/testFull; hostingJVM/testFull; configTckJVM/testFull; hostingTckJVM/testFull; lander/testFull; acceptance/testFull"'
+run = 'sbt "coreJVM/testFull; configJVM/testFull; hostingJVM/testFull; configTckJVM/testFull; diagnosticsJVM/testFull; loggingJVM/testFull; loggingTckJVM/testFull; hostingTckJVM/testFull; lander/testFull; acceptance/testFull"'
 
 [tasks."test:js"]
 description = "Run all kyo-test suites on Scala.js (needs Node.js)"
-run = 'sbt "coreJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; hostingTckJS/testFull"'
+run = 'sbt "coreJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; diagnosticsJS/testFull; loggingJS/testFull; loggingTckJS/testFull; hostingTckJS/testFull"'
 
 [tasks."test:native"]
 description = "Run all kyo-test suites on Scala Native (needs clang)"
-run = 'sbt "coreNative/testFull; configNative/testFull; hostingNative/testFull; configTckNative/testFull; hostingTckNative/testFull"'
+run = 'sbt "coreNative/testFull; configNative/testFull; hostingNative/testFull; configTckNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingTckNative/testFull; hostingTckNative/testFull"'
 
 [tasks."test:acceptance"]
 description = "Run Cucumber-Scala BDD user-journey acceptance suites (JVM)"
