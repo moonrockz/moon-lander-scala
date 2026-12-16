@@ -31,7 +31,8 @@ object Reports:
     case ConfigError.Control(source, path, rule) =>
       Vector(
         diagnostic("config.control", rule).copy(
-          primary = Location.logical("config", path.split("\\.").toVector).toOption,
+          primary =
+            Location.logical("config", path.split("\\.").toVector).map(Some(_)).getOrElse(None),
           notes = Vector(source)
         )
       )
