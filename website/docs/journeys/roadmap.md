@@ -34,9 +34,12 @@ journey
 
 ## J0.1 — Automate a checkout with the JDK
 
-The next tooling priority is to let contributors run the repository
-without installing MoonBit. Pin Scala CLI, migrate the CI scripts with
-their regression fixtures, and [compare portable cases](../architecture/testing-and-tcks.md#planned-reference-comparison)
+Scala CLI now runs CI selection, pass reuse and the aggregate gate.
+Run `mise run lint:ci` for local fixtures and Kyo laws, and
+`mise run test:acceptance` for the Cucumber-Scala retry scenarios.
+
+The MoonBit comparison still uses the pinned checkout. The next step is to
+[compare portable cases](../architecture/testing-and-tcks.md#planned-reference-comparison)
 against evidence produced upstream. Prove the hooks, full check, comparison
 and release preparation in a clean checkout before retiring the old path.
 

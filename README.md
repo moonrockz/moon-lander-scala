@@ -73,14 +73,17 @@ default to Linux. A verified PR or push diff confined to `openspec/specs/`,
 `openspec/changes/` and `openspec/ears.yaml` skips all code slices. Changes to
 the upstream pin, schemas, build or CI configuration still trigger code checks.
 
-After the workflow is published, **ci-ok** is the only check to require on
+**ci-ok** is the only check to require on
 `main`. It fails if any required job fails, is cancelled or unexpectedly skips.
 On a same-repository PR, each successful slice gets a separate pass record even
 when another slice fails. A rerun reuses exact matches for the PR number and Git
 tree hash excluding requirements. Forks always run selected slices without pass
 reuse. A failed live label lookup fails the gate.
 
-Run `mise run lint:ci` for workflow syntax and scope fixtures. The full local
+Run `mise run lint:ci` for workflow syntax, [Scala CLI fixtures](scripts/ci/README.md)
+and Kyo property tests. Run `mise run test:acceptance` for the Cucumber-Scala
+label, cancellation and rerun scenarios. Both use local Git fixtures and
+require no GitHub credentials. The full local
 `mise run check` still runs all three Scala targets. The [MoonBit comparison](website/docs/architecture/testing-and-tcks.md)
 is a separate command.
 

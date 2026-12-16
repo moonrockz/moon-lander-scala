@@ -61,7 +61,10 @@ experimental = true
 
 [tasks.format]
 description = "Format the Scala sources and the sbt build"
-run = 'sbt "scalafmtAll; scalafmtSbt"'
+run = [
+  'sbt "scalafmtAll; scalafmtSbt"',
+  "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf",
+]
 
 [tasks."lint:scala"]
 description = "Check Scala and sbt formatting, Kyo JMH exclusions, and zero-test enforcement"
@@ -75,7 +78,8 @@ run = "yamllint --strict ."
 description = "Validate workflow syntax and exercise CI scope and aggregation with local Git fixtures"
 run = [
   "actionlint .github/workflows/ci.yml",
-  "node scripts/check-ci.mjs",
+  "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf --check",
+  "scala-cli test scripts/ci --server=false --require-tests",
 ]
 
 [tasks.lint]

@@ -33,13 +33,12 @@ This repository is an incremental, user-journey-driven Scala 3 and Kyo port of
 
 Prioritize this work independently of the planned Mission Control port.
 Follow the [shared Scala roadmap](https://github.com/moonrockz/moonbase/blob/main/kb/plans/scala-ports.md).
-These are migration steps. The current CI and comparison commands remain
-in effect until their replacements pass the same checks.
+Scala CLI is the default for repository-owned automation.
 
-1. Pin Scala CLI in mise and use Scala scripts by default for repository
-   automation. Port `scripts/ci-scope.mjs` and `scripts/check-ci.mjs` together.
-   Preserve live label and dispatch selection, pass reuse, the aggregate
-   gate, task names, outputs, failure behavior and platform coverage.
+1. **CI scope.** The [Scala scripts](scripts/ci/README.md) use the mise
+   pin, Kyo JSON and the same Actions outputs and v2 pass keys. Exercise
+   the policy with `mise run lint:ci` and maintainer journeys with
+   `mise run test:acceptance`.
 2. Keep Cucumber-Scala under Kyo here. Arrange for Moon-Lander to run
    MoonSpec upstream on the same kit. Carry every required ID at cutover.
    Prove the [evidence comparison](website/docs/architecture/testing-and-tcks.md#planned-reference-comparison)

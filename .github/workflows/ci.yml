@@ -40,6 +40,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: java scala-cli
       - uses: ./.github/actions/scope
         id: scope
         with:
@@ -169,11 +172,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: java scala-cli
       - name: Evaluate selected and skipped jobs
         id: evaluate
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: node scripts/ci-scope.mjs evaluate
+        run: scala-cli run scripts/ci --server=false -- evaluate
 
       - name: Write marker for successful slices
         id: marker
