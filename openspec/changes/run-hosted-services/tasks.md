@@ -1,0 +1,33 @@
+# Tasks
+
+## 1. Run a configured worker once
+
+- [ ] 1.1 Write a failing Cucumber-Scala scenario in modules/acceptance for a worker with one resource, a command that requests stop and a final log. Assert readiness, cleanup, status 0 and no duplicate lifetime events (R36, R39, R42).
+- [ ] 1.2 Add the minimal opt-in runner and JVM worker example. Verify the scenario, the existing host and selector TCKs, and a runnable Docusaurus quick start using the same configuration snapshot.
+- [ ] 1.3 Complete immutable registration and checked names and exit codes. Use kyo-test-prop ServiceNameLaws in hosting/src/test/scala for byte boundaries, device names, invisible characters, case collisions and rejection without mutation on all targets. Document the naming rules (R35).
+
+## 2. Make partial startup recoverable
+
+- [ ] 2.1 Define the public service runner contract in hosting-tck. Assert six ordered passes, late observers, shared state, omitted hooks and non-prefix eligibility. Implement the coordinator against that contract (R36–R37).
+- [ ] 2.2 Inject failures and stop requests at every startup phase. Check rollback and retry with generated LifecycleLaws and a failed-start Cucumber journey. Show the operator the expected failure trace in the guide (R37).
+
+## 3. Supervise a background worker
+
+- [ ] 3.1 Drive worker success, failure, cancellation and concurrent registration with promises in the TCK. Implement run-scoped ownership. Assert finalizer order, child termination and failure visibility (R38).
+- [ ] 3.2 Implement stop tokens and first-cause selection. Test repeated requests, cancellation checks during cleanup, command failure and completion races with OutcomeLaws. Document cooperative cancellation and the worker API (R39, R42).
+
+## 4. Stop on request or signal
+
+- [ ] 4.1 Bind the selected timeout before startup. Check default, explicit override, missing and invalid values through the launcher. Test the shared 100 ms budget just before and at expiry with Kyo virtual time. Verify continued cleanup after hook faults and final Stopped on timeout (R40).
+- [ ] 4.2 Qualify the opt-in Linux JVM adapter on the pinned JDK. Test installation failure, ownership restoration, SIGINT, SIGTERM and escalation in bounded subprocesses with explicit readiness. Document supported platforms and signal status codes (R41).
+- [ ] 4.3 Route lifecycle events, diagnostics and logging close through the worker. Test status precedence, delivery faults, JSONL isolation and final logs for shutdown and rollback in modules/acceptance. Run the documented example end to end (R42).
+
+## 5. Verify the journey across targets
+
+- [ ] 5.1 Compare eligible portable cases with independently run upstream fixtures. Preserve the existing 33 cases, record gaps and verify any additions in both runners with a failing counterexample. Link the guide and update the partial parity manifest.
+- [ ] 5.2 Pass mise run check, mise run tck:compare, the pinned source parity check and strict OpenSpec validation. Record review outcomes and supported targets. Confirm positive suite counts on JVM, JS and Native.
+
+## Workflow follow-up
+
+- Synchronize host-lifecycle, update the stale purpose and archive this completed change before opening its PR.
+- Run the delivery checkpoint and select ci:js, ci:native and ci:tck. Merge after review and green ci-ok.
