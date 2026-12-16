@@ -10,6 +10,9 @@ into Scala while preserving that workflow when a runner is unavailable.
 
 - Pin Scala CLI in mise and move the two Node CI scripts together. Keep
   `mise run lint:ci` and the Actions outputs stable.
+- Use Kyo JSON for the CI scripts. Check the GitHub input and output
+  formats, test selection and gate rules with generated cases, and exercise
+  the maintainer journeys in Cucumber-Scala.
 - Compare both implementations on the same events, Git trees and job results
   before switching the scope action and `ci-ok` together.
 - Document how contributors exercise the policy locally.
@@ -42,10 +45,11 @@ in the [shared Scala plan](https://github.com/moonrockz/moonbase/blob/main/kb/pl
 
 ## Impact
 
-Only the JVM-based repository scripts, mise tasks, CI wiring and contributor
-documentation change. No sbt project, published dependency, pure domain code
-or JVM, Scala.js or Scala Native target changes. Node remains available for
-OpenSpec, Docusaurus and Scala.js.
+The change covers the JVM scripts, mise tasks, CI wiring, contributor
+documentation and test sources in the JVM-only `acceptance` project. Use
+`kyo("kyo-schema-json")` in test scope there. Published dependencies, domain
+modules, configuration parsing and target coverage stay unchanged. Node
+remains available for OpenSpec, Docusaurus and Scala.js.
 
 Moving reference execution upstream, retiring the MoonBit harness, changing
 shared cases, porting Mission Control and changing branch protection are

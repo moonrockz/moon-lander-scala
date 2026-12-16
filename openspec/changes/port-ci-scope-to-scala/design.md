@@ -25,8 +25,13 @@ action with `java scala-cli` in scope and the aggregate job. Lint already
 installs all tools. Avoid sbt startup and any dependency on compiling the
 application in these jobs. Keep checkout credentials disabled there.
 
-**Call.** Use Scala CLI directives for standalone JVM scripts with the
-repository versions of ujson and Kyo. Keep test dependencies in test scope.
+**Owner.** Use `io.getkyo::kyo-schema-json:1.0.0-RC7` in the standalone
+Scala CLI scripts, matching the repository Kyo pin. Derive `Schema` for
+the GitHub fields we consume and use `Json.decode` and `Json.encode` at the
+process boundary. Keep optional fields distinguishable from malformed input
+so CI-2 can decide when to fail or run without reuse.
+
+**Call.** Keep test dependencies in test scope.
 Use strict compiler flags, the repository scalafmt configuration and
 `--server=false`. Model the interface along these lines.
 
@@ -126,6 +131,63 @@ sequenceDiagram
     Gate-->>CI: Pass aggregate
 ```
 
+## Test plan
+
+### JSON contracts (J01-C1, J01-C2)
+
+Exercise events, live labels, `STEPS` and `NEEDS` with literal GitHub payloads
+in `kyo-test`. Include extra fields, missing optional outputs, nulls, dynamic
+job keys and the JSON strings nested in `selected` and `plan`. Verify that
+only the string `"true"` counts as a cache hit. Check PR numbers 1 and
+9,007,199,254,740,991, then reject zero, negatives, fractions, quoted
+numbers and 9,007,199,254,740,992. Match Node on malformed outer and nested
+JSON, including exit status and any output written before failure.
+
+Compare literal expected output lines with the bytes in `GITHUB_OUTPUT`.
+Check names, order, compact JSON, lowercase values, the empty suffix and
+line endings. Encode the plan through a fixed six-field record in CI-1
+order so map iteration cannot reorder the output. Check the Node adapter
+against the same fixtures before retiring it.
+
+### Policy laws (J01-C2 to J01-C4)
+
+Run the `kyo-test-prop` suites directly with Scala CLI during migration,
+then include them in `mise run lint:ci` at cutover. Generate valid inputs
+by construction and retain a reproducible example for each failure.
+
+- **Selection.** Before Git filtering, adding a supported label can only
+  add slices. Duplicating or reordering labels or valid dispatch tokens
+  leaves the ordered, duplicate-free selection unchanged. Linux is present.
+- **Reuse.** For every selection, including an empty one, the union of
+  running and cached slices equals the selection. Only selected slices
+  with a suffix and an exact hit may move from running to cached.
+- **Gate.** Start with a passing set of job results. Remove a required
+  validation, a slice result, a plan entry or the suffix for a cached
+  slice. Each mutation must fail the verdict. A failed sibling leaves
+  eligible fresh passes intact. Failed scope yields no markers.
+
+### Maintainer journeys (J01-C2 to J01-C4)
+
+Each scenario uses a same-repository code PR with an unchanged code hash
+and available markers for prior passes. Run them with `mise run test:acceptance`
+in the existing Kyo Cucumber-Scala runner. Put `ci_scope.feature` directly under
+`modules/acceptance/src/test/resources/features/`. Give each scenario a
+distinct local tag and check that each executes once. Keep them outside
+`features/tck/` and omit `@tck` so the portable case inventory stays unchanged.
+
+| Given | When | Then |
+| --- | --- | --- |
+| Linux passed and macOS has no marker | A maintainer adds `ci:macos` and reruns with the old event payload | The live label selects macOS, Linux reuses its pass and only macOS runs among the slices |
+| Linux succeeds and macOS is cancelled | The maintainer retries the same code with the same labels | The first gate fails and retains Linux. The retry reuses Linux, runs macOS and passes when macOS and all validations succeed |
+| All selected slices passed | The maintainer reruns unchanged code with every marker available | No code slice runs, no new marker is saved and scope, lint and docs must still succeed |
+
+**Call.** Compile the same Scala adapter sources in `acceptance` test scope
+with `kyo("kyo-schema-json") % Test`. Drive the adapter with isolated Git
+fixtures, a stub label provider and simulated Actions results. Assert its
+outputs without duplicating the policy in step definitions. This keeps the
+existing JVM jobs independent of Scala CLI installation. The script tests
+separately launch the real commands to check process behavior.
+
 ## Risks / Trade-offs
 
 | Risk | Mitigation |
@@ -139,9 +201,11 @@ sequenceDiagram
 1. Keep Node active while exercising the Scala commands in a disposable
    checkout. Stub label reads and use the same synthetic merges and job data
    for both processes. Test real output handoffs and missing data.
-2. After equivalence, switch both jobs and `lint:ci` together. Retain the
-   independent fixtures, actionlint and static checks for job names, conditions,
-   marker keys and dependencies. Remove the two Node scripts.
+2. Require passing JSON fixtures, policy laws, all three maintainer journeys
+   and Node comparisons before switching both jobs and `lint:ci` together.
+   Remove the two Node scripts. Retain the independent expected outputs,
+   laws, journeys, actionlint and static checks for job names, conditions,
+   marker keys and dependencies.
 3. Run the [verification tasks](tasks.md) locally. On publication, confirm
    actual hosted timings and selected coverage before merge. Revert the
    migration as a unit if the gate regresses. Existing v2 keys remain usable.
