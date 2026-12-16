@@ -27,7 +27,12 @@ class ScopeTest extends Test[Any]:
       )
       assert(Policy.select("workflow_dispatch", Nil, "full") == Result.succeed(all))
       assert(Policy.select("workflow_dispatch", Nil, "  ") == Result.succeed(linux))
-      List("full,typo", "full,", "js,,macos").foreach { input =>
+      assert(Policy.select("workflow_dispatch", Nil, "\uFEFF\u00A0") == Result.succeed(linux))
+      assert(
+        Policy.select("workflow_dispatch", Nil, "\u00A0js,\u2007macos\u202F") ==
+          Result.succeed(Selection(Set(Linux, Js, Macos)))
+      )
+      List("full,typo", "full,", "js,,macos", "\u001cwindows", "js,\u00A0").foreach { input =>
         assert(Policy.select("workflow_dispatch", Nil, input).isFailure)
       }
       List("push", "merge_group").foreach { event =>
@@ -87,6 +92,21 @@ class ScopeTest extends Test[Any]:
         f.write("core.scala", "again")
         assert(f.pr(f.merge(), Nil).suffix != second.suffix)
     }
+  }
+
+  "Git output limits count raw bytes before requirements filtering" in {
+    val block = Array.fill[Byte](32768)(1)
+    block(block.length - 1) = 0
+    def read(extra: Int): Int =
+      val chunks = List.fill(2048)(new java.io.ByteArrayInputStream(block)) :+
+        new java.io.ByteArrayInputStream(new Array[Byte](extra))
+      import scala.jdk.CollectionConverters.*
+      val in = new java.io.SequenceInputStream(java.util.Collections.enumeration(chunks.asJava))
+      var count = 0
+      Checkout.entries(in)(_ => count += 1)
+      count
+    assert(read(0) == 2048)
+    assert(scala.util.Try(read(1)).failed.toOption.exists(_.getMessage.contains("64 MiB")))
   }
 
   "ci-ok retains only successful new passes when a selected job fails" in {

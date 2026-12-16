@@ -19,9 +19,17 @@ object Policy:
   private val names = slices.map(_.name)
   val validations = List("scope", "lint", "docs")
 
+  // Preserve ECMAScript trim for pasted dispatch input, including non-breaking spaces and BOM.
+  private def trimToken(text: String): String =
+    def space(c: Char): Boolean =
+      Character.isSpaceChar(c) || (c >= '\t' && c <= '\r') || c == '\uFEFF'
+    val first = text.indexWhere(c => !space(c))
+    if first < 0 then "" else text.substring(first, text.lastIndexWhere(c => !space(c)) + 1)
+
   def select(event: String, labels: List[String], input: String): Result[CiError, Selection] =
     val tokens = event match
-      case "workflow_dispatch" if input.strip.nonEmpty => input.split(",", -1).toList.map(_.strip)
+      case "workflow_dispatch" if trimToken(input).nonEmpty =>
+        input.split(",", -1).toList.map(trimToken)
       case "pull_request" => labels.filter(_.startsWith("ci:")).map(_.drop(3))
       case _ => Nil
     if event == "workflow_dispatch" && tokens.exists(t => t != "full" && !names.contains(t)) then

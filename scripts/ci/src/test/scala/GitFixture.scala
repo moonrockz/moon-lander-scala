@@ -1,6 +1,7 @@
 package moonrockz.ci
 
-import java.nio.file.{Files, Path}
+import java.nio.file.{AccessDeniedException, Files, LinkOption, Path}
+import java.nio.file.attribute.DosFileAttributeView
 import java.nio.charset.StandardCharsets.UTF_8
 import scala.util.Using
 import scala.jdk.CollectionConverters.*
@@ -73,5 +74,23 @@ object GitFixture:
     try f(new GitFixture(dir))
     finally
       Using.resource(Files.walk(dir)) { paths =>
-        paths.iterator().asScala.toList.reverse.foreach(Files.delete)
+        paths.iterator().asScala.toList.reverse.foreach { path =>
+          try Files.delete(path)
+          catch
+            // Git can mark loose objects read-only on Windows. Never follow links during cleanup.
+            case _: AccessDeniedException
+                if java.io.File.separator == "\\" &&
+                  Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) =>
+              Files
+                .getFileAttributeView(
+                  path,
+                  classOf[DosFileAttributeView],
+                  LinkOption.NOFOLLOW_LINKS
+                )
+                .setReadOnly(false)
+              Files.delete(path)
+        }
       }
+    end try
+  end use
+end GitFixture

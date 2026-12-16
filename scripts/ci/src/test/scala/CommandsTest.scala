@@ -49,6 +49,10 @@ class CommandsTest extends Test[Any]:
         "js":{"result":"success"},"windows":{"result":"skipped"},"macos":{"result":"skipped"},
         "native":{"result":"skipped"},"tck":{"result":"skipped"}}"""
       assert(invoke("evaluate", "NEEDS" -> needs) == "passed=[]\nok=true\n")
+      val partial = needs
+        .replace("\"suffix\":\"\"", "\"suffix\":\"7-" + "a" * 64 + "\"")
+        .replace("\"js\":{\"result\":\"success\"}", "\"js\":{\"result\":\"cancelled\"}")
+      assert(invoke("evaluate", "NEEDS" -> partial) == "passed=[\"linux\"]\nok=false\n")
     finally
       Files.delete(file)
       Files.delete(event)
