@@ -43,3 +43,17 @@ None for this journey.
 Independent obs_contract review of 71eec45 found four P1 risks and one P2 compatibility gap. **Call.** Reserve stderr for JSONL when MOON_LANDER_DIAGNOSTICS=jsonl, including usage and delivery failures. Suppress trace and the human stderr console in this mode. A file sink and explicit stdout remain available. Keep each diagnostic primary as a logical location with segmented path, each v1 property as a name/value object, and emit retained diagnostics only in JSONL. R34 closes the specification gaps on shutdown and ownership.
 
 Implementation must prove each condition before landing. Tasks 1.1–1.2 and 2.2 cover stderr arbitration and independent v1 fixtures. Tasks 2.1 and 3.1 cover live per-output routing before encoding, in-flight UTF-8 totals, drain barrier, timeout and unconditional finalization. Task 3.2 covers collisions, backwards UTC, failed opening, symlinks and decoding rolled files independently of the writer.
+
+## Verification and finding closure
+
+The design review above covered requirements. A separate implementation review of b2dd2e5 examined the diagnostic and logging wire formats, loss accounting and JVM file ownership. Its reproducible findings drove the following corrections.
+
+- **P1, typed JSON values.** The schema writer now escapes characters as strings and emits null for numeric nonfinite values, including in nested fields. LoggerTest parses both schemas independently and distinguishes a literal NaN string from numeric NaN.
+- **P1, file ownership and recovery.** The process checks ownership before opening a second marker descriptor. ObservedProcessTest exercises two local sessions and a third writer in a child JVM. FileDeliveryTest covers directory replacement, a blocked restart, pre-1970 lookalikes, incomplete JSONL tails and a retention fault followed by healthy writes.
+- **P2, diagnostics.** The logical scheme parser applies to primary and related locations. DiagnosticLaws checks scheme rejection and decoded suppression in error accounting.
+- **P2, delivery.** DeliveryContract checks raw receives after close, per-sink losses, a blocked later write during drain and expiration at the virtual deadline. Scope.acquireRelease registers shutdown with acquisition.
+- **Code review, sink identity.** A file stem can recur in a different directory. SettingsTest checks that failure reporting uses distinct checked configuration IDs for those sinks.
+
+The delivery checkpoints accepted the planned scope and directed work back to implementation and verification. The end-to-end check covers the JVM launcher, portable Kyo suites on JVM, JS and Native, and the Docusaurus build. Running the guide produced a value-free config.validation diagnostic, then the expected three host events after correction.
+
+The upstream kit at 8aa722631473be5f657f02d7ba8c2670e91dfe71 adds four observations to the existing 29. All 33 matched the independent Scala runner. A temporary wrong expected build message failed the same case.logging.context case on both sides. File, timing and lifecycle checks are local evidence. They do not establish full upstream parity.
