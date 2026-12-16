@@ -25,7 +25,7 @@ enum Severity:
 final case class Location private (scheme: String, path: Vector[String])
 object Location:
   def logical(scheme: String, path: Vector[String]): Result[DiagnosticError, Location] =
-    if scheme.isEmpty || scheme.exists(_.isControl) || path.isEmpty || path.exists(_.isEmpty) then
+    if !scheme.matches("[A-Za-z][A-Za-z0-9_.+-]*") || path.isEmpty || path.exists(_.isEmpty) then
       Result.fail(DiagnosticError.InvalidLocation)
     else Result.succeed(new Location(scheme, path))
 
@@ -37,10 +37,11 @@ enum SuppressionOrigin:
   case Inline, Config, Policy
 final case class Suppression private (
     rule: String,
+    private val prefix: Code,
     origin: SuppressionOrigin,
     reason: Option[String]
 ):
-  def matches(code: Code): Boolean = code.matchesPrefix(Suppression.base(rule).getOrElse(code))
+  def matches(code: Code): Boolean = code.matchesPrefix(prefix)
 object Suppression:
   private def base(pattern: String) =
     Code.parse(if pattern.endsWith(".*") || pattern.endsWith("-*") then pattern.dropRight(2)
@@ -51,7 +52,7 @@ object Suppression:
       reason: Option[String] = None
   ): Result[DiagnosticError, Suppression] =
     base(rule)
-      .map(_ => new Suppression(rule, origin, reason))
+      .map(code => new Suppression(rule, code, origin, reason))
       .mapFailure(_ => DiagnosticError.InvalidRule)
 
 final case class Diagnostic(
@@ -69,7 +70,7 @@ final case class Diagnostic(
   def suppress(rule: Suppression): Diagnostic =
     if severity != Severity.Error && rule.matches(code) then copy(suppression = Some(rule))
     else this
-  def failing: Boolean = severity.failing && (severity == Severity.Error || suppression.isEmpty)
+  def failing: Boolean = severity.failing && suppression.isEmpty
 end Diagnostic
 
 final case class DiagnosticBag private (

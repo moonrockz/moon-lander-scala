@@ -84,6 +84,20 @@ class FileDeliveryTest extends Test[Async]:
         )
       )
   }
+  "R34 preserve a truncated tail and resume on a clean JSON line" in Scope.run {
+    for
+      dir <- temp
+      old = dir.resolve("audit.jsonl")
+      _ <- Sync.defer(Files.writeString(old, "{\"schema"))
+      session <- Session.open(Vector(JvmLogging.file(file(dir, max = 4096))))
+      _ <- session.logger.info("resumed")
+      result <- session.close
+    yield
+      assert(result.successful && Files.readString(old) == "{\"schema")
+      assert(
+        ujson.read(Files.readString(dir.resolve("audit_001.jsonl")))("message").str == "resumed"
+      )
+  }
   "R32 UTC periods never go back" in Clock.withTimeControl { time =>
     Scope.run {
       for
@@ -121,5 +135,67 @@ class FileDeliveryTest extends Test[Async]:
       assert(end.failures.nonEmpty)
       assert(Files.readString(dir.resolve("unrelated")) == "keep")
       assert(Files.readString(dir.resolve("audit.jsonl")).contains("original"))
+  }
+  "R34 retention failure leaves the current writer healthy" in Scope.run {
+    for
+      dir <- temp
+      output = JvmLogging.fileWithRetention(
+        file(dir, retain = 1),
+        Some(_ => throw new java.io.IOException("cannot delete"))
+      )
+      session <- Session.open(Vector(output))
+      _ <- session.logger.info("a")
+      _ <- session.logger.info("b")
+      _ <- session.logger.info("c")
+      result <- session.close
+    yield
+      assert(result.written == 3 && result.failures.map(_.operation) == Vector(Operation.Retention))
+      assert(ujson.read(Files.readString(dir.resolve("audit_002.jsonl")))("message").str == "c")
+  }
+  "R34 keep files outside the supported period and avoid pruning on failed restart" in Scope.run {
+    for
+      dir <- temp
+      keep = dir.resolve("audit-19691231.jsonl")
+      _ <- Sync.defer(Files.writeString(keep, "keep"))
+      daily <- Session.open(Vector(JvmLogging.file(file(dir, rolling = "daily", retain = 1))))
+      _ <- daily.logger.info("new")
+      first <- daily.close
+      _ <- Sync.defer {
+        Files.writeString(dir.resolve("audit.jsonl"), "old")
+        Files.writeString(dir.resolve("audit_001.jsonl"), "full")
+        Files.createDirectory(dir.resolve("audit_002.jsonl"))
+      }
+      restart <- Session.open(Vector(JvmLogging.file(file(dir, retain = 1))))
+      _ <- restart.logger.info("blocked")
+      end <- restart.close
+    yield
+      assert(first.successful && Files.readString(keep) == "keep")
+      assert(!end.successful && Files.readString(dir.resolve("audit.jsonl")) == "old")
+  }
+  "R34 replacing a log directory cannot redirect rotation" in Scope.run {
+    for
+      dir <- temp
+      unrelated <- temp
+      _ <- Sync.defer(Files.writeString(unrelated.resolve("audit.jsonl"), "keep"))
+      session <- Session.open(Vector(JvmLogging.file(file(dir, retain = 1))))
+      _ <- session.logger.info("first")
+      _ <- session.drain
+      _ <- Sync.defer {
+        if java.io.File.separatorChar == '/' then
+          val saved = dir.resolveSibling(dir.getFileName.toString + ".original")
+          Files.move(dir, saved)
+          val _ = Files.createSymbolicLink(dir, unrelated)
+      }
+      _ <- session.logger.info("second")
+      result <- session.close
+      _ <- Sync.defer {
+        if Files.isSymbolicLink(dir) then
+          Files.delete(dir)
+          val _ = Files.move(dir.resolveSibling(dir.getFileName.toString + ".original"), dir)
+      }
+    yield
+      if java.io.File.separatorChar == '/' then assert(!result.successful)
+      assert(Files.readString(unrelated.resolve("audit.jsonl")) == "keep")
+      assert(!Files.exists(unrelated.resolve("audit_001.jsonl")))
   }
 end FileDeliveryTest

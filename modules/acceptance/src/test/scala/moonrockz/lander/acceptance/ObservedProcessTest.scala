@@ -104,4 +104,41 @@ level="Warning"
       out.toString
     )
   }
+
+  "R34 a local collision cannot release the first session's inter-process lock" in HelloProcess
+    .inDirectory { dir =>
+      import kyo.{Scope, Fiber, Duration}
+      import kyo.AllowUnsafe.embrace.danger
+      import moonrockz.lander.logging.Session
+      import moonrockz.lander.JvmLogging
+      Files.writeString(dir.resolve("check.toml"), file)
+      val key = KeyPath.parse("logging").getOrElse(fail("key"))
+      val section = TomlConfig
+        .discover(dir, AppName.parse("check").getOrElse(fail("app")), Check.discovery, Map.empty)
+        .getOrElse(fail("snapshot"))
+        .section(key)
+      val settings = JvmLogging.bind(section, dir).getOrElse(fail("file settings"))
+      def open = Session.open(JvmLogging.outputs(settings, true))
+      val program = Scope.run {
+        for
+          owner <- open
+          _ <- owner.logger.info("owner")
+          _ <- owner.drain
+          second <- open
+          _ <- second.logger.info("contender")
+          local <- second.close
+          other <- Sync.defer(HelloProcess(dir, env = machine, main = main))
+          _ <- owner.close
+        yield (local, other)
+      }
+      val (local, other) = Sync.Unsafe
+        .evalOrThrow(Fiber.initUnscoped(program).map(_.block(Duration.Infinity)))
+        .getOrElse(fail("session"))
+      assert(
+        !local.successful && other.status == 1 && records(other)
+          .head("code")
+          .str == "logging.delivery"
+      )
+      assert(HelloProcess(dir, env = machine, main = main).status == 0)
+    }
 end ObservedProcessTest

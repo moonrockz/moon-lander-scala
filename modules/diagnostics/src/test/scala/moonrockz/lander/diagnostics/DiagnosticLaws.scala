@@ -35,6 +35,16 @@ class DiagnosticLaws extends PropertyTest[Any]:
       val json =
         """{"schema_version":1,"code":"server.bind","severity":"danger","message":"bad","primary":{"kind":"logical","scheme":"config","path":["a","b"]},"suppression":{"rule":"server.*","origin":"config"}}"""
       val d = Canonical.decode(json).getOrElse(fail("fixture"))
+      assert(!Canonical.decode(json.replace("danger", "error")).getOrElse(fail("error")).failing)
+      assert(Canonical.decode(json.replace("config", "1 bad")).isFailure)
+      val badLabel = ujson.read(json)
+      badLabel("labels") = ujson.Arr(
+        ujson.Obj(
+          "style" -> "secondary",
+          "location" -> ujson.Obj("kind" -> "logical", "scheme" -> "1", "path" -> ujson.Arr("a"))
+        )
+      )
+      assert(Canonical.decode(ujson.write(badLabel)).isFailure)
       assert(d.severity == Severity.Danger && d.suppression.nonEmpty)
       assert(Render.blocks(d, showSuppressed = false).isEmpty)
       assert(ujson.read(Canonical.encode(d)) == ujson.read(json))

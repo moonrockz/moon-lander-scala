@@ -46,7 +46,7 @@ final case class FilterRules(
 final case class LogValue private (json: String, text: String)
 object LogValue:
   def encode[A: Schema](a: A): LogValue =
-    val json = Json.encode(a)
+    val json = summon[Schema[A]].encodeString[PropertyJson.type](a)(using PropertyJson)
     new LogValue(
       json,
       if json.startsWith("\"") then Json.decode[String](json).getOrElse(json) else json
@@ -157,3 +157,39 @@ object LogEvent:
     )
   end bind
 end LogEvent
+
+/** Only numeric NaN and infinity become null. Literal strings retain their original text. */
+private object PropertyJson extends kyo.Codec:
+  private val json = summon[Json]
+  def newReader(input: kyo.Span[Byte])(using kyo.Frame) = json.newReader(input)
+  def newWriter(): kyo.Codec.Writer = new kyo.Codec.Writer:
+    private val delegate = json.newWriter()
+    export delegate.{
+      objectStart,
+      objectEnd,
+      arrayStart,
+      arrayEnd,
+      fieldBytes,
+      string,
+      int,
+      long,
+      boolean,
+      short,
+      byte,
+      nil,
+      mapStart,
+      mapEnd,
+      bytes,
+      bigInt,
+      bigDecimal,
+      instant,
+      duration,
+      result
+    }
+    override def canWriteTopLevelNonObject = true
+    override def codecName = "Json"
+    def char(value: Char): Unit = delegate.string(value.toString)
+    def float(value: Float): Unit = if value.isFinite then delegate.float(value) else delegate.nil()
+    def double(value: Double): Unit =
+      if value.isFinite then delegate.double(value) else delegate.nil()
+end PropertyJson

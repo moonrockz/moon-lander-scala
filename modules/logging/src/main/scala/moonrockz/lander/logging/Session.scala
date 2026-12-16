@@ -23,23 +23,38 @@ object Limits:
       Result.fail(LimitError.Deadline)
     else Result.succeed(new Limits(events, bytes, record, deadline))
 
+opaque type SinkName = String
+object SinkName:
+  enum Invalid:
+    case Blank, Control
+  def parse(s: String): Result[Invalid, SinkName] =
+    if s.isBlank then Result.fail(Invalid.Blank)
+    else if s.exists(_.isControl) then Result.fail(Invalid.Control)
+    else Result.succeed(s)
+  val console: SinkName = "console"
+  def file(stem: Stem): SinkName = "file." + stem.value
+  extension (name: SinkName) def value: String = name
+
 /** Render is pure. Write and close run sequentially on the session writer. */
 final case class Destination(
-    name: String,
+    name: SinkName,
     render: LogRecord => String,
     write: (LogRecord, String) => Unit < Async,
     close: () => Unit < Async = () => (),
-    rules: Option[FilterRules] = None
+    rules: Option[FilterRules] = None,
+    maintain: () => Unit < Async = () => ()
 )
 enum Operation:
-  case Render, Write, Close
-final case class SinkFailure(target: String, operation: Operation)
+  case Render, Write, Close, Retention
+final case class SinkFailure(target: SinkName, operation: Operation)
 final case class Delivery(
     accepted: Long = 0,
     written: Long = 0,
     full: Long = 0,
     oversized: Long = 0,
     failures: Vector[SinkFailure] = Vector.empty,
+    rejected: Long = 0,
+    undelivered: Map[SinkName, Long] = Map.empty,
     timedOut: Boolean = false
 ):
   def successful: Boolean = failures.isEmpty && !timedOut && full == 0 && oversized == 0
@@ -79,16 +94,29 @@ final class Session private (
   private def eligible(i: Int, c: Option[String], l: Level, rules: FilterRules): Boolean =
     !failed(i) && outputs(i).rules.getOrElse(rules).allows(c, l)
   private def failure(i: Int, op: Operation): Unit = synchronized {
-    failed += i
-    report = report.copy(failures = report.failures :+ SinkFailure(outputs(i).name, op))
+    if op != Operation.Retention then failed += i
+    val issue = SinkFailure(outputs(i).name, op)
+    if !report.failures.contains(issue) then
+      report = report.copy(failures = report.failures :+ issue)
+  }
+  private def lost(i: Int): Unit = synchronized {
+    val key = outputs(i).name
+    report = report.copy(undelivered =
+      report.undelivered.updated(key, report.undelivered.getOrElse(key, 0L) + 1)
+    )
   }
   private def admit(event: LogEvent, time: Instant, rules: FilterRules, ack: Ack): Option[Ack] =
     synchronized {
-      if !open then None
+      if !open then
+        report = report.copy(rejected = report.rejected + 1)
+        None
       else
         val record = LogRecord(report.accepted + 1, time, event)
-        val lines = outputs.indices.iterator
-          .filter(i => eligible(i, event.category, event.level, rules))
+        val selected = outputs.indices.filter(i =>
+          outputs(i).rules.getOrElse(rules).allows(event.category, event.level)
+        )
+        val lines = selected.iterator
+          .filterNot(failed)
           .flatMap { i =>
             try Some(i -> outputs(i).render(record))
             catch
@@ -108,12 +136,14 @@ final class Session private (
           report = report.copy(full = report.full + 1)
           None
         else
+          selected.filter(failed).foreach(lost)
           report = report.copy(accepted = record.sequence)
           pending = pending.enqueue(Work(record, lines, bytes, ack))
           last = Some(ack)
           count += 1
           usedBytes += bytes
           wake()
+        end if
     }
 
   val logger: Logger = new Logger:
@@ -144,8 +174,12 @@ final class Session private (
   private def deliver(work: Work): Unit < Async =
     Kyo
       .foreachDiscard(work.lines) { (i, line) =>
-        if synchronized(failed(i)) then ()
-        else attempt(i, Operation.Write)(outputs(i).write(work.record, line))
+        if synchronized(failed(i)) then lost(i)
+        else
+          attempt(i, Operation.Write)(outputs(i).write(work.record, line)).map { _ =>
+            if synchronized(failed(i)) then lost(i)
+            else attempt(i, Operation.Retention)(outputs(i).maintain())
+          }
       }
       .map { _ =>
         synchronized {
@@ -220,6 +254,5 @@ object Session:
       filters <- FilterSwitch.init(rules)
       done <- Promise.init[Unit, Any]
       session = new Session(outputs, filters, limits, done)
-      _ <- session.start
-      _ <- Scope.ensure(session.close.unit)
-    yield session
+      managed <- Scope.acquireRelease(session.start.map(_ => session))(_.close.unit)
+    yield managed

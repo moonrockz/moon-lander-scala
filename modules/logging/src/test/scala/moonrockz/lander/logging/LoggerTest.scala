@@ -5,7 +5,35 @@ import kyo.test.*
 import kyo.test.prop.*
 
 class LoggerTest extends Test[Async]:
+  "R33 preserve literal strings, large integers and null non-finite numbers in a nested property" in {
+    val value = LogValue.encode(Vector(Double.NaN, Double.PositiveInfinity, 1.5))
+    assert(value.json == "[null,null,1.5]")
+    assert(LogValue.encode("NaN").json == "\"NaN\"")
+    assert(LogValue.encode(9007199254740993L).json == "9007199254740993")
+  }
+  "R33 nested characters and nonfinite numbers remain a single JSON line in both schemas" in {
+    val chars = Vector('\n', '"', '\\')
+    val values = Vector(Double.NegativeInfinity, Double.NaN)
+    val event = LogEvent.bind(
+      Level.Information,
+      None,
+      "{Chars} {Numbers} {Literal}",
+      Seq(Arg(LogValue.encode(chars)), Arg(LogValue.encode(values)), Arg("NaN"))
+    )
+    JsonProperties.values.foreach { mode =>
+      val line = Format.json(LogRecord(1, kyo.Instant.Epoch, event), mode)
+      assert(line.count(_ == '\n') == 1)
+      val props = ujson.read(line)("properties")
+      def read(key: String, index: Int) = mode match
+        case JsonProperties.OrderedArray => props(index)("value")
+        case JsonProperties.NamedObject => props(key)
+      assert(read("Chars", 0).arr.map(_.str).toVector == chars.map(_.toString))
+      assert(read("Numbers", 1).arr.toList == List(ujson.Null, ujson.Null))
+      assert(read("Literal", 2).str == "NaN")
+    }
+  }
   "R30 live routing, lazy encoding and isolated scopes" in {
+    assert(SinkName.parse("  ").isFailure && SinkName.parse("a\nb").isFailure)
     val prefix = CategoryPrefix.parse("app.db").getOrElse(fail("prefix"))
     val rules = FilterRules(LevelFilter.Off, Map(prefix -> LevelFilter.AtLeast(Level.Debug)))
     assert(!rules.allows(Some("app.db2"), Level.Critical))
@@ -16,7 +44,7 @@ class LoggerTest extends Test[Async]:
       switch <- FilterSwitch.init(FilterRules(LevelFilter.Off))
       count <- AtomicInt.init
       logger = memory.filtered(switch).category("app.db.query")
-      _ <- logger.debug("Hidden", Arg.later(sys.error("disabled")))
+      _ <- logger.debug("{Hidden}", Arg.later(sys.error("disabled")))
       _ <- switch.set(rules)
       _ <- logger.info("Building {Target} {Target}", Arg("wasm"), Arg("js"))
       _ <- Scope.run {
@@ -59,8 +87,8 @@ end LoggerTest
 
 private object KyoParallel:
   def run(logger: Logger, count: AtomicInt) =
-    def one(value: String) = Env.run(logger.withProperty("id", value))(
-      Log.info("Request").map(_ => count.incrementAndGet.unit)
+    def one(value: String) = Env.run(logger)(
+      Log.withProperty("id", value)(Log.info("Request")).map(_ => count.incrementAndGet.unit)
     )
     for
       a <- Fiber.init(one("A"))

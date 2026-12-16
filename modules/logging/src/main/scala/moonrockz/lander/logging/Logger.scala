@@ -92,6 +92,15 @@ object Logger:
 
   /** Forward to the active Kyo backend with the original severity visible in the rendered line. */
   val kyoBackend: Logger = new Logger:
+    override def enabled(level: Level) = kyo.Log.use { backend =>
+      val mapped = level match
+        case Level.Trace => kyo.Log.Level.trace
+        case Level.Debug => kyo.Log.Level.debug
+        case Level.Information => kyo.Log.Level.info
+        case Level.Warning => kyo.Log.Level.warn
+        case Level.Error | Level.Critical => kyo.Log.Level.error
+      mapped.enabled(backend.level)
+    }
     def receive(event: LogEvent) =
       val line = Format.line(event)
       event.level match
@@ -106,6 +115,10 @@ object Logger:
 end Logger
 
 object Log:
+  def withProperty[A: LogEncoder, B, S](name: String, value: A)(
+      body: => B < (Env[Logger] & S)
+  ): B < (Env[Logger] & S) =
+    Env.use[Logger](logger => Env.run(logger.withProperty(name, value))(body))
   def write(level: Level, template: => String, args: Arg*): Unit < (Env[Logger] & Sync) =
     Env.use[Logger](_.write(level, template, args))
   def trace(template: => String, args: Arg*) = write(Level.Trace, template, args*)
