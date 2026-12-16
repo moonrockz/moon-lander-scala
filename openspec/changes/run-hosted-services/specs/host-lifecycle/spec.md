@@ -18,7 +18,7 @@ When a developer registers a service, the host SHALL preserve registration order
 
 ### Requirement: R36 Start a configured worker
 
-When a hosted run passes preflight, the host SHALL publish value-free sources, run starting, start and started as separate passes in registration order, skip absent hooks, publish Started and then invoke the command once. All phases SHALL share the same per-run application state. Each lifetime event SHALL occur at most once and handlers registered after an event SHALL observe it immediately.
+When startup succeeds, the host SHALL publish value-free sources before the starting, start and started passes, run each pass in registration order, skip absent hooks, then publish Started. It SHALL invoke the command once only if no stop is pending after Started handlers return. All phases SHALL share the same per-run application state. Each lifetime event SHALL occur at most once and handlers registered after an event SHALL observe it immediately.
 
 #### Scenario: @j1.ready @R36 Two dependencies
 
@@ -26,9 +26,19 @@ When a hosted run passes preflight, the host SHALL publish value-free sources, r
 - **THEN** A.starting, B.starting, A.start, B.start, A.started and B.started precede Started and the command
 - **AND** a late Started handler runs once without publishing Started again
 
+#### Scenario: @j1.ready @R36 Stop from a readiness handler
+
+- **WHEN** a Started handler requests shutdown
+- **THEN** Started occurs once, the command is skipped, eligible services stop and the reason is Requested
+
 ### Requirement: R37 Clean up after partial startup
 
-If startup fails or a stop request arrives during a startup hook, the host SHALL finish the current hook, skip remaining startup, Started and the command, then publish Stopping and Stopped around cleanup. A service SHALL qualify for cleanup after its start succeeds or, if it has no start hook, after its starting step succeeds or is reached and absent. A failed start SHALL produce a failure outcome.
+If startup fails or a request is pending before or during startup, the host SHALL finish any current hook, skip remaining startup, Started and the command, then publish Stopping and Stopped around cleanup. A service SHALL qualify for cleanup after its start succeeds or, if it has no start hook, after its starting step succeeds or is reached and absent. A failed start SHALL produce a failure outcome.
+
+#### Scenario: @j1.stop @R37 Pending stop before the first service
+
+- **WHEN** Terminate is pending before the first step and A has only cleanup hooks
+- **THEN** no service becomes eligible, no hook or command runs and the status is 143
 
 #### Scenario: @j1.rollback @R37 Failure before and after eligibility
 
@@ -54,14 +64,24 @@ While a hosted command runs, the host SHALL supervise its background work. A wor
 - **WHEN** one worker fails while its sibling and the command wait
 - **THEN** both suspended operations release their resources before the first stop hook and the process exits 1
 
+#### Scenario: @j1.work @R38 Asynchronous resource release
+
+- **WHEN** a worker fails while the suspended command owns a resource whose asynchronous release waits on a gate
+- **THEN** Stopping is absent until the gate opens and the release completes exactly once before Stopping
+
 ### Requirement: R39 Preserve the first stop reason
 
-When the first terminal cause is accepted, the host SHALL retain it through completion and make repeated requests idempotent. The command and hooks SHALL be able to request stop and poll cancellation. A cancellation check that reports a requested stop SHALL end that operation without creating a failure. Cleanup SHALL still proceed.
+When the first terminal cause is accepted, the host SHALL retain it through completion and make repeated requests idempotent. The command, hooks and lifetime handlers SHALL be able to request stop and poll cancellation. A cancellation check that reports a requested stop SHALL end that operation without creating a failure. Cleanup SHALL still proceed.
 
 #### Scenario: @j1.stop @R39 Late request
 
 - **WHEN** a stop hook requests shutdown after the command has failed
 - **THEN** subsequent hooks and the outcome still identify command failure and teardown occurs only once
+
+#### Scenario: @j1.stop @R39 Request followed by failure
+
+- **WHEN** a service requests shutdown in start and fails before returning
+- **THEN** the reason remains Requested, the fault changes the exit to 1 and that service gets no stop hooks
 
 ### Requirement: R40 Stop services within one deadline
 
@@ -71,6 +91,11 @@ When shutdown starts, the host SHALL publish Stopping, run stopping, stop and st
 
 - **WHEN** B.stopping fails, A.stopping spends 60 ms and B.stop blocks under a 100 ms budget
 - **THEN** B.stop has only 40 ms left, both failures are reported and no later hook runs
+
+#### Scenario: @j1.stop @R40 Apply defaults only when absent
+
+- **WHEN** the builder sets 5 seconds and selects server.shutdown_timeout
+- **THEN** an absent setting retains 5 seconds and an explicit 100ms setting selects 100 milliseconds
 
 #### Scenario: @j1.stop @R40 Reject invalid settings before startup
 
@@ -94,6 +119,16 @@ When the opt-in Linux JVM worker receives SIGINT or SIGTERM, it SHALL request gr
 ### Requirement: R42 Report the outcome after cleanup
 
 When a hosted run finishes normally or with a recoverable failure, the launcher SHALL finalize its logging session once after the final event and fault reports. It SHALL choose the first applicable status in this order: signal, usage or configuration (2), host or cleanup failure including timeout (1), application status in 0–255, success (0). Delivery failure SHALL change only success to 1. Machine diagnostics SHALL remain value-free JSONL on stderr.
+
+#### Scenario: @j1.outcome @R42 Classify faults after startup
+
+- **WHEN** the running command reports usage or configuration failure and a stop hook also fails
+- **THEN** cleanup continues, both faults are reported in order and the final status is 2
+
+#### Scenario: @j1.outcome @R42 Late signal
+
+- **WHEN** a service receives SIGTERM during cleanup after a command failure
+- **THEN** the stop reason remains Failed and the recorded signal sets the process status to 143
 
 #### Scenario: @j1.outcome @R42 Preserve signal status
 

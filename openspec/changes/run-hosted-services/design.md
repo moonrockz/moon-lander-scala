@@ -27,11 +27,17 @@ enum StopReason:
   case StartFailed(fault: Fault)
   case Failed(fault: Fault)
 
+enum HostedCommandError:
+  case Usage
+  case Configuration(error: ConfigError)
+  case Failed(fault: Fault)
+  case StopRequested
+
 type Hook[S] = RunContext[S] => Unit < (Async & Abort[HookError])
 final case class Service[S](name: ServiceName, hooks: Map[Phase, Hook[S]])
 trait Plan[S]:
   def add(service: Service[S]): Result[RegistrationError, Plan[S]]
-  def run(state: S)(command: RunContext[S] => Unit < (Async & Abort[CommandError]))
+  def run(state: S)(command: RunContext[S] => Unit < (Async & Abort[HostedCommandError]))
     : Outcome < (Async & Scope & Emit[HostEvent])
 ```
 
@@ -39,7 +45,7 @@ Use smart constructors for names and codes. Use one versioned Unicode data sourc
 
 ### HOST-2. Track eligibility separately from readiness
 
-**Call.** A single coordinator sequences hooks and lifetime notifications. The [state transitions](#run-lifecycle) separate successful binding from readiness. Track eligibility by registration index. A count of successful starts is insufficient because an optional start can make a later service eligible earlier. In the worker example, if the resource opens but the consumer fails, only the resource closes. If the consumer fails in started, close both. Each run owns fresh state. Serialize late-handler registration with publication and invoke handlers outside the state transition.
+**Call.** A single coordinator sequences hooks and lifetime notifications. The [state transitions](#run-lifecycle) separate successful binding from readiness. Check pending requests before visiting the first registration and between steps, even when no hook is supplied. Track eligibility by registration index. A count of successful starts is insufficient because an optional start can make a later service eligible earlier. In the worker example, if the resource opens but the consumer fails, only the resource closes. If the consumer fails in started, close both. Each run owns fresh state. Serialize late-handler registration with publication and invoke handlers outside the state transition. Recheck the stop token before admitting the command after Started handlers return.
 
 #### Run lifecycle
 
@@ -48,7 +54,9 @@ stateDiagram-v2
   [*] --> Preflight
   Preflight --> Done: help or invalid inputs
   Preflight --> Starting: bound
-  Starting --> Running: all passes succeeded
+  Starting --> Ready: all passes succeeded
+  Ready --> Running: Started handlers returned without stop
+  Ready --> Stopping: handler requested stop
   Starting --> Stopping: failure or request
   Running --> Stopping: completion, failure or request
   Stopping --> Finalizing: cleanup complete or timed out
@@ -58,13 +66,13 @@ stateDiagram-v2
 
 ### HOST-3. Supervise work inside the run
 
-**Call.** Use Kyo Scope, Fiber and a first-cause promise. A checked stop token exposes a cheap cancellation read and a typed stop check. Keep the token and terminal outcome local to the run. Accept worker registrations only while the run admits work. Register ownership before exposing a child. A background worker failure records a named fault and wakes the coordinator even while the command is suspended. Normal worker return does not end the run. Preserve the first cause independently from later fault aggregation.
+**Call.** Use Kyo Scope, Fiber and a first-cause promise. A checked stop token exposes a cheap cancellation read and a typed stop check. Keep the token and terminal outcome local to the run. Accept worker registrations only while the run admits work. Register ownership before exposing a child. A background worker failure records a named fault and wakes the coordinator even while the command is suspended. Normal worker return does not end the run. Preserve the first cause independently from later fault aggregation, first requested application code and first observed signal. A late SIGTERM can override the exit code without rewriting an earlier failure reason.
 
-Interrupt and join cooperative child work and run command finalizers before starting stop hooks. Never interrupt the coordinator from a hook requesting its own stop. Represent requested cancellation separately from failure, including during cleanup. Treat an unexpected nonfatal exception like a typed failure and keep raw exceptions out of public diagnostics. No detached polling fiber per service.
+Keep a coordinator-owned work scope inside the lifetime of the services. On stop, close admissions, interrupt and join cooperative child work, then wait for asynchronous releases before publishing Stopping. Kyo RC7 Fiber.interruptAwait alone can return before asynchronous finalizers. Use an explicit completion acknowledgement for each managed asynchronous release, including the failure path. Have the coordinator await these acknowledgements without interrupting its own scope. Never interrupt the coordinator from a hook requesting its own stop. Represent requested cancellation separately from failure, including during cleanup. Treat an unexpected nonfatal exception like a typed failure and keep raw exceptions out of public diagnostics. No detached polling fiber per service.
 
 ### HOST-4. Bind limits and finish logging once
 
-**Call.** Reuse the parsed discovery options, single layered snapshot and checked `TimeLimit` decoder used by `check`. The example selects `server.shutdown_timeout`. Bind the configured value before opening any file. Use one Kyo Clock budget for the entire stop phase. Expiry interrupts the active hook and suppresses further hook dispatch. Publish Stopped and report faults from a protected finalizer outside the expired operation. The logging session remains open for final reports and has its own existing bounded close. Preserve R29, R32 and R34. Use a pure outcome reducer to apply R42 independently from the stop reason.
+**Call.** Reuse the parsed discovery options, single layered snapshot and checked `TimeLimit` decoder used by `check`. The example selects `server.shutdown_timeout`. Bind the configured value before opening any log file. Decode the optional selected key from the snapshot before applying defaults. A missing key preserves a builder override. The worker argument file must use the same pinned JDK runtime option as check to keep machine stderr parseable. Use one Kyo Clock budget for the entire stop phase. Expiry interrupts the active hook and suppresses further hook dispatch. Publish Stopped and report faults from a protected finalizer outside the expired operation. The logging session remains open for final reports and has its own existing bounded close. Preserve R29, R32 and R34. Use a pure outcome reducer to apply R42 independently from the stop reason.
 
 ### HOST-5. Keep signal ownership at the process boundary
 
@@ -86,3 +94,16 @@ Interrupt and join cooperative child work and run command finalizers before star
 ## Migration Plan
 
 Introduce the opt-in runner and example alongside the current commands. Keep the one-shot host and selector TCK green. Rollback removes the worker entry and new registration surface without changing existing configuration formats.
+
+## Independent review and closure criteria
+
+The requirements checkpoint cleared planning. The independent host_challenge adversarial review of 634611a found four issues. The revised plan incorporates the following checks as implementation gates. OpenSpec validation verifies structure only. All four behavior checks remain open.
+
+| Finding | Evidence and correction | Required proof |
+| --- | --- | --- |
+| P1 startup stop | Pinned hosting run_test.mbt line 350 and signals_wbtest.mbt line 114 require checks before the first step and after Started. | Tasks 2.1–2.2 must prove no premature eligibility, no command invocation, one cleanup and the expected status for each trace in R36–R37. |
+| P1 asynchronous release | A gated JVM probe on Scala 3.9.0 and Kyo 1.0.0-RC7 showed a completed child with a pending release after interruptAwait. HOST-3 requires explicit release acknowledgement. | Task 3.1 must hold asynchronous cleanup behind a promise and prove no Stopping until release on JVM, JS and Native. |
+| P2 fault classification | The existing CommandError only exposes Failed. HostedCommandError preserves the usage and configuration cases in pinned hosting run_wbtest.mbt line 312. | Task 4.3 must prove both error categories survive a failing cleanup hook with status 2. |
+| P2 timeout defaults | Check supplies 30 seconds when the key is absent. HOST-4 preserves the builder value and validates before opening logs. | Task 4.1 must prove missing, valid and invalid overrides against a non-default builder. |
+
+The signal adapter and platform claims require the process tests in task 4.2. Do not mark these items complete until the corresponding tests pass.
