@@ -18,13 +18,13 @@ object Worker:
   private val binding = new Binding(section, ConfigDecoder.derived[Settings])
   final private[lander] case class State(settings: Settings, logger: Logger)
   private[lander] type Command = RunContext[State] => Work
-  final private case class Ready(
+  final private[lander] case class Ready(
       settings: Bound[Settings],
       timeout: TimeLimit,
       logging: LoggingSettings[Path]
   )
 
-  private def bind(
+  private[lander] def bind(
       snapshot: LayeredSnapshot,
       base: Path,
       fallback: TimeLimit
@@ -174,5 +174,5 @@ object Worker:
 
   def main(args: Array[String]): Unit =
     val (plan, command) = example()
-    sys.exit(launch(args.toVector, Signals.none, plan, command))
+    sys.exit(launch(args.toVector, WorkerSignals.platform, plan, command))
 end Worker
