@@ -228,9 +228,11 @@ format="jsonl"
       "R42 signal status survives timeout and delivery failures" in HelloProcess.inDirectory {
         dir =>
           Files.writeString(dir.resolve("blocked"), "file")
+          // Allow the real JVM to reach the blocked hook under load. ServiceContract checks
+          // the exact 99/100 ms boundary using Kyo virtual time.
           Files.writeString(
             dir.resolve("worker.toml"),
-            "server.shutdown_timeout='100ms'\n" + toml.replace("\".\"", "\"blocked\"")
+            "server.shutdown_timeout='2s'\n" + toml.replace("\".\"", "\"blocked\"")
           )
           val out = HelloProcess(
             dir,
