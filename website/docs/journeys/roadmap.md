@@ -53,7 +53,7 @@ released binaries while that work proceeds.
 | J1.1 | [Run a configured greeting](hello.md) |
 | J1.2 and J1.3 | [Validate typed settings and select deployment profiles](check.md) |
 | J1.4 and J1.5 | [Diagnose a failure and configure structured logs](observe.md) |
-| J1.6 | Run hosted services and handle graceful shutdown (planned) |
+| J1.6 | [Run hosted services and handle graceful shutdown](worker.md) |
 | J1.7 | Embed and control a host (planned) |
 | J1.8 | Configure a browser app and log to its console (planned) |
 | J1.9 | Verify remaining contracts, performance and ergonomics (planned) |

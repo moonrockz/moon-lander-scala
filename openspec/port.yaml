@@ -106,7 +106,9 @@ capabilities:
   - source: host-lifecycle
     target: host-lifecycle
     status: partial
-    note: One command with opt-in selectors and source events. Services and signals remain open.
+    note: >-
+      Ordered service lifetimes on JVM, JS and Native. Linux JVM worker signals verified.
+      Embedded controls and other process adapters remain open.
     wave: J1
     modules:
       - moon-lander-hosting

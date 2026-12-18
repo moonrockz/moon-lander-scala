@@ -7,6 +7,8 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | --- | --- |
 | **Application (`AppName`)** | Validated, immutable identifier for an application built on Moon-Lander. |
 | **Host** | Runtime lifecycle container that loads configuration, starts hosted services, handles shutdown signals, and drains resources cleanly within a `TimeLimit`. |
+| **Service plan** | Immutable registrations for a run. Each eligible service receives cleanup even after partial startup. |
+| **Stop reason** | First terminal cause accepted in a run. Later faults or a signal can change the exit status. |
 | **TimeLimit** | Validated positive finite duration used for timeouts, shutdown budgets, and deadlines (bridged cleanly to Kyo `Duration`). |
 | **Diagnostic** | Structured, typed error/warning/info record with stable code, severity, source span/location, and pluggable rendering. |
 | **Key path (`KeyPath`)** | A checked sequence of field names, written as a dotted path such as `greeting.name`. |

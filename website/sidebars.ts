@@ -19,6 +19,7 @@ const sidebars: SidebarsConfig = {
         'journeys/hello',
         'journeys/check',
         'journeys/observe',
+        'journeys/worker',
       ],
     },
   ],
