@@ -6,32 +6,18 @@ import moonrockz.lander.core.{AppName, TimeLimit}
 
 /** Shared terminal decisions are serialized. Hooks and handler effects always run outside the lock.
   */
-final private class Coordinator[S](val state: S, wake: Fiber.Promise[Unit, Any])
-    extends RunContext[S]:
-  private var first = Option.empty[StopReason]
-  private var signal = Option.empty[SignalKind]
-  private var application = Option.empty[ExitCode]
-  private var faults = Vector.empty[Fault]
+final private class Coordinator[S](
+    val state: S,
+    wake: Fiber.Promise[Unit, Any],
+    val control: RunState
+) extends RunContext[S]:
   private var published = Set.empty[Lifetime]
   private var handlers = Map.empty[Lifetime, Vector[() => Operation]]
 
-  def reason = Sync.defer(synchronized(first))
-  def exit(code: ExitCode) = Sync.defer(synchronized {
-    if application.isEmpty then application = Some(code)
-  })
-  def requestStop = finish(StopReason.Requested)
-
-  private def finish(cause: StopReason): Unit < Sync = Sync.defer {
-    synchronized {
-      if first.isEmpty then first = Some(cause)
-      cause match
-        case StopReason.Signal(kind) if signal.isEmpty => signal = Some(kind)
-        case StopReason.StartFailed(fault) => faults :+= fault
-        case StopReason.Failed(fault) => faults :+= fault
-        case _ => ()
-    }
-    wake.completeUnitDiscard
-  }
+  def reason = control.reason
+  def exit(code: ExitCode) = control.exit(code)
+  def requestStop = control.requestStop()
+  private def finish(cause: StopReason) = control.finish(cause)
 
   private def attempt[E](where: Fault, startup: Boolean = false)(
       body: => Unit < (Async & Abort[HostedCommandError] & E)
@@ -41,7 +27,7 @@ final private class Coordinator[S](val state: S, wake: Fiber.Promise[Unit, Any])
         false
       )
     Abort.run[HostedCommandError](Async.defer(body)).map {
-      case Result.Success(_) => true
+      case Result.Success(_) => control.sample.map(_ => true)
       case Result.Failure(HostedCommandError.StopRequested) => requestStop.map(_ => false)
       case Result.Failure(HostedCommandError.Usage) if where == Fault.Command => failed(Fault.Usage)
       case Result.Failure(HostedCommandError.Configuration(error)) if where == Fault.Command =>
@@ -90,16 +76,14 @@ final private class Coordinator[S](val state: S, wake: Fiber.Promise[Unit, Any])
         .map(_ => wake.get)
     }
 
-  def run[A](
+  def run(
       app: AppName,
       services: Vector[Service[S]],
       origins: Map[KeyPath, Origin],
       timeout: TimeLimit,
-      signals: Signals,
       observe: HostEvent => Unit < Async,
-      command: RunContext[S] => Work,
-      after: Vector[Fault] => A < Async
-  ): (Outcome, A) < Async =
+      command: RunContext[S] => Work
+  ): Outcome < Async =
     import Phase.*
     val eligible = scala.collection.mutable.BitSet.empty
     def step(index: Int, phase: Phase, startup: Boolean): Boolean < Async =
@@ -151,15 +135,6 @@ final private class Coordinator[S](val state: S, wake: Fiber.Promise[Unit, Any])
         _ <- publish(Lifetime.Stopped, observe(HostEvent.Stopped(app)))
       yield ()
 
-    Scope
-      .run {
-        signals
-          .install(kind => finish(StopReason.Signal(kind)))
-          .map { installed =>
-            if installed then lifecycle else finish(StopReason.StartFailed(Fault.SignalOwnership))
-          }
-          .map(_ => after(this.synchronized(faults)))
-      }
-      .map(result => (this.synchronized(Outcome(first.get, faults, signal, application)), result))
+    lifecycle.andThen(control.outcome)
   end run
 end Coordinator

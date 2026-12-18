@@ -26,7 +26,7 @@ enum Fault:
   case Configuration(error: ConfigError)
 
 enum StopReason:
-  case Completed, Requested
+  case Completed, Requested, Embedder
   case Signal(kind: SignalKind)
   case StartFailed(fault: Fault)
   case Failed(fault: Fault)
@@ -55,7 +55,9 @@ type Hook[S] = RunContext[S] => Operation
 final case class Service[S](name: ServiceName, hooks: Map[Phase, Hook[S]])
 
 /** Each invocation owns its token, event handlers and supervised fibers. */
-trait RunContext[S]:
+trait RunContext[S] extends StopToken:
+  def control: RunControl
+  def stopRequested: Boolean < Sync = control.stopRequested
   def state: S
   def requestStop: Unit < Sync
   def reason: Option[StopReason] < Sync
@@ -121,7 +123,6 @@ final class ServicePlan[S] private (
   )(command: RunContext[S] => Work): Outcome < Async =
     runFinalized[Unit](app, state, origins, timeout, signals)(observe)(command)(_ => ()).map(_._1)
 
-  /** Keep the signal lease through the launcher's final fault reports and log drain. */
   private[lander] def runFinalized[A](
       app: AppName,
       state: S,
@@ -132,17 +133,34 @@ final class ServicePlan[S] private (
       observe: HostEvent => Unit < Async
   )(command: RunContext[S] => Work)(after: Vector[Fault] => A < Async): (Outcome, A) < Async =
     Fiber.Promise.init[Unit, Any].map { wake =>
-      new Coordinator(state, wake).run(
-        app,
-        services,
-        origins,
-        timeout,
-        signals,
-        observe,
-        command,
-        after
-      )
+      val control = new RunState(wake, false, None)
+      Sync.ensure(control.close) {
+        Scope
+          .run {
+            Enclosing
+              .lifecycle(
+                control,
+                wake,
+                app,
+                state,
+                services,
+                origins,
+                timeout,
+                SignalSource.Installed(signals),
+                observe,
+                command
+              )
+              .map(o => after(o.faults))
+          }
+          .map(a => control.outcome.map(o => (o, a)))
+      }
     }
+
+  def enclosing(
+      origins: Map[KeyPath, Origin] = Map.empty,
+      timeout: TimeLimit = Shutdown.default
+  ): EnclosingRunner[S] =
+    new EnclosingRunner[S](services, origins, timeout)
 end ServicePlan
 object ServicePlan:
   def empty[S]: ServicePlan[S] = new ServicePlan(Vector.empty, Map.empty)

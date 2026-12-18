@@ -306,6 +306,7 @@ lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello 
 lazy val checkRuntimeOption = "--sun-misc-unsafe-memory-access=allow"
 lazy val prepareCheck = taskKey[Unit]("Write an argument file for checking settings outside sbt")
 lazy val prepareWorker = taskKey[Unit]("Write an argument file for the hosted worker")
+lazy val prepareParent = taskKey[Unit]("Write an argument file for the enclosing parent")
 
 lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
@@ -318,6 +319,12 @@ lazy val lander = (project in file("modules/lander"))
     libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
     libraryDependencies += "com.google.jimfs" % "jimfs" % "1.3.1" % Test,
     Compile / mainClass := Some("moonrockz.lander.Hello"),
+    prepareParent := Def.uncached {
+      IO.write(
+        file("target/parent.args"),
+        s"$checkRuntimeOption -cp \"${exampleClasspath.value}\" moonrockz.lander.Parent\n"
+      )
+    },
     prepareWorker := Def.uncached {
       IO.write(
         file("target/worker.args"),
