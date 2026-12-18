@@ -48,3 +48,36 @@ computation use `token.stopRequested`. A foreign callback can use
 `control.callbacks` for synchronous requests. Discard these handles when
 the child returns. Their observations freeze and stale calls cannot affect
 another run.
+
+## Keep the parent's listeners
+
+The default `SignalSource.Quiet` starts no watcher. Use
+`SignalSource.Installed(owner)` for an exclusive handler lease or
+`SignalSource.External(reader)` to keep listeners and escalation in the
+parent. Implement `SignalProbe.read` as a cheap, thread-safe, non-throwing
+read of an optional Interrupt or Terminate. Don't call back into the host.
+Publish a persistent level. A pulse between samples can be missed.
+
+The external path checks at lifecycle boundaries, on synchronous polls
+and every 50 ms while suspended. The first observed kind sticks for that
+run, including a consuming read. A repeat never escalates. On a busy JS
+thread, poll the token directly and arrange for another thread to set
+an atomic flag. Run the Node worker and timer tests with
+`mise exec -- sbt "hostingJS/testFull"`. This covers Node workers with
+shared memory. Browser isolation and OS signal installation on JS and
+Native are outside this example.
+
+## Hand back the result
+
+Supply `Reporting(report, finalizeRun, complete)` to the runner. Report
+receives the outcome after Stopped. Finalization can choose a checked
+replacement code. Completion receives that outcome and a code snapshot
+exactly once. The parent can publish its own message or keep the values in
+memory. A failed stage changes zero to one. A signal during completion can
+still change `result.selected` without rewriting the callback's snapshot.
+
+Cancelling a waiter requests normal shutdown. Keep the execution inside
+its owning scope. That scope waits for command and sibling releases,
+reverse cleanup, reporting and signal release. The service deadline can
+still cut short the stop passes. It doesn't bound your completion function,
+so make sure that function can finish without the cancelled waiter.
