@@ -8,7 +8,7 @@ A desktop application or parent CLI needs to stop its child host without exiting
 
 - Give an owner a per-run control through a public hook. Preserve an embedder stop as a distinct first cause, with an optional checked exit code.
 - Let the owner supply a synchronous typed signal reader. Support both an idle command waiting for work and a busy callback that cannot yield.
-- Return the real outcome and report the selected exit code once after cleanup and log delivery. Leave the decision to exit to the caller.
+- Return the real outcome and report the selected exit code once after cleanup and bounded log close. Distinguish confirmed delivery from work still unsettled at timeout. Leave the decision to exit to the caller.
 - **BREAKING** Adding `Embedder` to `StopReason` requires callers with exhaustive matches to cover it. Existing one-shot and standalone worker calls retain their defaults.
 
 ### J1.7 — Embed and control a host
@@ -46,5 +46,6 @@ J1.7 follows the local J1.6 hosted runner. The source is [enclosing-host-control
 ## Impact
 
 - `hosting` and `hostingTck` on JVM, Scala.js and Scala Native own the controls, execution and public contract suite. Use the existing Kyo core and test dependencies. Keep Node APIs in JS tests.
+- `logging` and `loggingTck` on JVM, Scala.js and Scala Native supply and verify the bounded close snapshot used by the configured adapter. Preserve public session and sink contracts.
 - `lander` and `acceptance` on JVM provide a returning configured launcher, the parent example, Cucumber-Scala scenarios and process regressions. Reuse current logging and configuration. Keep pure domain modules free of I/O. No new runtime dependency is planned. Use the build's `kyo(...)` helper for any necessary Kyo dependency.
 - Update the Docusaurus guide, roadmap, terminology and port manifest with the evidence obtained. Keep the shared 33-case kit unchanged.

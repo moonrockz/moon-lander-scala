@@ -27,7 +27,7 @@ trait StopToken:
 trait RunControl extends StopToken:
   def token: StopToken
   def reason: Option[StopReason] < Sync
-  def requestStop: Unit < Sync
+  def requestStop(code: Option[ExitCode] = None): Unit < Sync
   def stopFromEmbedder(code: Option[ExitCode] = None): Unit < Sync
 
 trait SignalProbe:
@@ -67,9 +67,9 @@ sequenceDiagram
 
 ### OWN-2. Separate the stop cause from status selection
 
-**Call.** Keep a request slot distinct from the first cause. A request with no code consumes that slot. Preserve the Scala first application code rule for `ctx.exit` (covered by `OutcomeLaws`). In the new path an explicit code on the first accepted stop request takes precedence over an ordinary application code. If absent, fall back to the application code or zero. Store the effective choice in the existing outcome's application field. Preserve the R42 ordering of signal, usage or configuration, other fault, then application choice. No change to `requestStop` or existing one-shot callers.
+**Call.** Carry a first-request slot separately from the first terminal cause and the current application choice. In the enclosing path, serialize ordinary application writes and the first request with the same reducer. The latest ordinary write wins. Only the first request can write an explicit code and a first request with no code leaves the application choice intact. A second request never writes it. In pinned `pkgs/hosting/run_wbtest.mbt` lines 407–429, 3 followed by request 4 selects 4. A subsequent cleanup write of 5 selects 5 despite another request for 9. Check the same rule for Embedder. Preserve signal, usage or configuration, other failure, application choice and success precedence in that order.
 
-The pinned `pkgs/hosting/lifetime.mbt` also has a mutable last-set application code. Port the first-request rule and keep J1.6's existing first-write behavior for multiple independent application writes. Document that difference in the parity notes. Exercise both interleavings of owner close and command return. If completion wins, a callback holding a stale control cannot change the completed status. A later observed signal may still change the selected exit before sealing.
+Keep the existing J1.6 entry's first-write behavior (covered by `OutcomeLaws`) using an internal selection policy fixed at entry. The new enclosing entry follows the pinned chronology. Both policies share the coordinator. Document the distinction and test the two entry points side by side. Expose the optional checked code on the control's ordinary request as well as its owner request. Keep the old parameterless context method. Reject new stop-code writes after a terminal cause already ended execution, while allowing cleanup to set the application choice before the outcome is captured. Never infer a reason from a code. A late observed signal may still change final status before sealing.
 
 ### OWN-3. Sample the parent's level reader from the same run
 
@@ -81,7 +81,7 @@ Use one supervised watcher per external run while no signal is retained. Match t
 
 ### OWN-4. Return the hosted result after protected reporting
 
-**Call.** Extract the worker's launch boundary into a returning configured JVM adapter. Keep the process exit in `Worker.main`. Offer the same completion pipeline to ordinary portable hosted runs, including Scala.js and Scala Native, without imposing file I/O. The following contract sketch separates a preflight exit from a genuine hosted outcome.
+**Call.** Extract the worker's launch boundary into a returning configured JVM adapter. Keep the process exit in `Worker.main`. Offer the same completion pipeline to ordinary portable hosted runs, including Scala.js and Scala Native, without imposing file I/O. The public adapter constructs an outcome at the point where a launch decision is made. Its process exit and the completion snapshot can differ.
 
 ```scala
 enum ReportingError:
@@ -91,9 +91,6 @@ type Finalize = ExitCode => ExitCode < (Async & Abort[ReportingError])
 type Complete = (Outcome, ExitCode) => Unit < (Async & Abort[ReportingError])
 
 final case class RunResult(outcome: Outcome, selected: ExitCode)
-enum LaunchResult:
-  case Preflight(exit: Exit)
-  case Hosted(result: RunResult)
 
 trait EnclosingRunner[S]:
   def run(app: AppName, state: S, source: SignalSource,
@@ -102,13 +99,32 @@ trait EnclosingRunner[S]:
   )(command: RunContext[S] => Work): RunResult < Async
 ```
 
-Supply registrations, bound origins and the selected timeout when constructing the runner. After Stopped, capture the immutable hosted outcome, then report faults and run finalization with the current code. Convert delivery failure only on success. A successful custom finalizer can return a new checked code, as in pinned `console/console_wbtest.mbt` line 133. Resample the signal before each selection. Pass the outcome and the then-selected code once to completion. Resample after the callback and join signal observation before returning the final code. A late signal can select 143 while the callback retains 7 and the outcome still records Embedder. A failed finalizer or callback, including a nonfatal throw, changes only zero to 1. Never re-enter the callback to report its own failure.
+Supply registrations, bound origins and the selected timeout when constructing the runner. After Stopped on a started lifecycle, capture the immutable hosted outcome, then report faults and run finalization with the current code. Convert delivery failure only on success. A successful custom finalizer can return a new checked code, as in pinned `console/console_wbtest.mbt` line 133. Resample the signal before each selection. Pass the outcome and the then-selected code once to completion. Resample after the callback and join signal observation before returning the final code. A late signal can select 143 while the callback retains 7 and the outcome still records Embedder. A failed finalizer or callback, including a nonfatal throw, changes only zero to 1. Never re-enter the callback to report its own failure.
 
-The configured adapter owns the session. Close it even on timeout or prior close, then run any user completion. Make fault reports and close unconditional on the returned-outcome path. Keep session and signal ownership through completion. A typed J1.6 signal-ownership refusal already produces a host outcome and gets completion. Help, preflight rejection or exceptions before an outcome follow their original paths with resource cleanup and no synthetic outcome. A command-time configuration fault is a hosted outcome.
+The configured adapter owns the session. Use the bounded close result described in OWN-5 before user completion, including after service timeout or prior close. Make fault reports and close unconditional on the returned-outcome path. Keep session and signal ownership through completion. A typed J1.6 signal-ownership refusal already produces a host outcome and gets completion. For the returning configured entry, preserve the pinned preflight outcomes in `pkgs/hosting/configuration.mbt` lines 204–228 and `run.mbt` lines 140–165 and 276–280. Help returns Requested. Usage, invalid options and configuration errors return StartFailed with the appropriate typed fault. Pass each through the same finalization and completion pipeline without starting services or opening a logging session. Keep the existing help and diagnostic output exactly once. Sample an external reader for these outcomes, retaining the preflight reason. A factory error translated into StartFailed is also a returned outcome. Only a construction or installation exception that escapes before any outcome bypasses the callback. Release any acquired resources and propagate that exception. A configuration fault inside a running command stays Failed and takes the normal cleanup path.
 
-Protect the ordered reporting sequence from caller cancellation. Kyo RC7's `Async.uninterruptible` alone can lose the interrupted waiter's continuation. Arrange ownership in an enclosing scope with an explicit acknowledgment completed on every reporting path, including errors. Install the release barrier before exposing the cancellable wait. The owner of the scope must await that acknowledgment before releasing resources. Use gated tests to prove the handoff and closing order. The shared service deadline ends before reporting. The logging session retains its own bound.
+Protect shutdown from the instant a terminal cause is accepted, including child interruption, the work-scope drain, reverse service passes, Stopped, reports, log close and completion. Install the owner barrier before exposing the control. Run the coordinator in a scope owned independently of the cancellable wait. On waiter cancellation request normal shutdown if still active and await the coordinator acknowledgment before the enclosing scope can finish. The deadline must still interrupt an over-budget stop hook. Release signals last and expose the result through the owner even when an individual waiter was interrupted.
 
-### OWN-5. Exercise public observations in independent runners
+Kyo RC7's `Async.uninterruptible` shields the operation while its waiter remains interruptible. Complete the owner acknowledgment on every reporting path, including errors. Use gated tests to prove the handoff and closing order. The shared service deadline ends before reporting. The logging session retains its own bound.
+
+### OWN-5. Bound log close and preserve uncertainty
+
+**Call.** `Session.close` currently seals admission on entry. On expiry it interrupts the writer and can return before the worker's `finished` acknowledgment. Retain R32's bound. Provide the configured owner with a read-only close snapshot, separate from the two-argument portable callback. Publish it before completion, with states for no session, acknowledged close and timed-out close. A timeout does not certify physical resource closure. The JVM adapter can supply this observation by closing over it when adapting the configured callback to `Complete`. Keep delivery types out of portable hosting.
+
+```scala
+final case class SinkCounts(confirmed: Long, lost: Long, unsettled: Long)
+enum LogClose:
+  case NoSession
+  case Acknowledged(delivery: Delivery, counts: Map[SinkName, SinkCounts])
+  case TimedOut(delivery: Delivery, counts: Map[SinkName, SinkCounts])
+
+type ConfiguredComplete =
+  (Outcome, ExitCode, LogClose) => Unit < (Async & Abort[ReportingError])
+```
+
+Count selected work per sink at acceptance. In one consistent snapshot partition each sink's selected deliveries into confirmed writes, known losses and unsettled work. Never subtract fan-out writes from an event count. A blocked close can time out even with zero unsettled writes. Freeze the first close result for the adapter, including early or concurrent close. Keep the existing public delivery API compatible. Do not reissue destination close or wait for a second deadline. A sink that resumes late cannot rewrite the callback's observation. Test both a blocked write with a second record queued and an independently blocked close under Kyo virtual time. Verify a healthy second destination and repeat close as counterexamples.
+
+### OWN-6. Exercise public observations in independent runners
 
 **Call.** Add a parameterized `EnclosingContract` beside `ServiceContract` with injected public runner, event recorder, probe and completion recorder. Exercise all three Scala targets. Compare complete event order, reason, faults, delivery result, callback snapshot and final code. Drive races with Kyo promises. Check 49 ms and 50 ms virtual-time boundaries with the sleeper registered before advancement.
 
@@ -122,7 +138,7 @@ Compare public traces with the pinned `enclosing_test.mbt`, `foreign_probe.js_wb
 | --- | --- |
 | A retained handle keeps a large application alive | Hold only per-run decisions and sever probe and wakeup references on sealing. |
 | A parent probe re-enters the host or blocks | Document the reader contract and test concurrent consuming reads without invoking callbacks under the state lock. |
-| A cancelled wait abandons reporting | Gate both drain and callback, cancel the waiter and verify acknowledgment before releasing the owner scope. |
+| A cancelled wait abandons shutdown | Gate release, B.stop, drain and callback separately. Verify both ordinary and expired paths through lease release. |
 | A timed-out JS test leaves a busy worker | Bound the parent process and require termination even on failure. |
 
 ## Migration Plan
