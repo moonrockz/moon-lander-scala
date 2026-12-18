@@ -20,26 +20,41 @@ object ProbeWorker:
         Phase.Stop -> (ctx =>
           ctx.reason.map { reason =>
             mode match
-              case "usage" | "configuration" | "status" => Abort.fail(HostedCommandError.Failed)
+              case "usage" | "report" | "configuration" | "status" =>
+                Abort.fail(HostedCommandError.Failed)
               case "late" | "escalate" | "timeout" =>
                 mark(reason.toString).map(_ => Fiber.never.map(_.get))
               case _ => ctx.state.logger.info(reason.toString)
           }
         ),
-        Phase.Stopped -> (ctx => ctx.state.logger.info("Final hook"))
+        Phase.Stopped -> (ctx =>
+          if mode == "escalate" then mark("Final hook") else ctx.state.logger.info("Final hook")
+        )
       )
     )
     val plan = ServicePlan.empty[Worker.State].add(service).getOrElse(sys.error("fixture"))
     val command: Worker.Command = ctx =>
       mode match
-        case "usage" => Abort.fail(HostedCommandError.Usage)
+        case "usage" | "report" => Abort.fail(HostedCommandError.Usage)
         case "configuration" => Abort.fail(HostedCommandError.Configuration(ConfigError.LoadFailed))
         case "late" => Abort.fail(HostedCommandError.Failed)
         case "status" => ctx.exit(ExitCode.from(3).getOrElse(sys.error("code")))
         case "success" => ()
         case _ => mark("Ready").map(_ => Fiber.never.map(_.get))
-    sys.exit(Worker.launch(Vector.empty, WorkerSignals.platform, plan, command))
+    val signals = if mode == "report" then gateReports() else WorkerSignals.platform
+    sys.exit(Worker.launch(Vector.empty, signals, plan, command))
   end main
+  // Hold the first machine diagnostic until a real TERM has reached the stop token.
+  private def gateReports(): Signals =
+    val received = new java.util.concurrent.CountDownLatch(1)
+    System.setErr(new java.io.PrintStream(System.err):
+      override def write(bytes: Array[Byte], offset: Int, length: Int): Unit =
+        if received.getCount > 0 then
+          System.out.println("Reporting")
+          require(received.await(10, TimeUnit.SECONDS))
+        super.write(bytes, offset, length))
+    receive => WorkerSignals.platform.install(kind => receive(kind).map(_ => received.countDown()))
+
 end ProbeWorker
 
 class WorkerProcessTest extends Test[Any]:
@@ -131,6 +146,31 @@ format="jsonl"
             assert(messages(dir).forall(_.startsWith("host.signals")))
           }
       }
+      "R42 retains both diagnostics when TERM arrives after Stopped" in HelloProcess.inDirectory {
+        dir =>
+          Files.writeString(dir.resolve("worker.toml"), toml)
+          val out = HelloProcess(
+            dir,
+            Vector("report"),
+            machine,
+            probe,
+            Some { (p, r) =>
+              expect(r, "Reporting")
+              signal(p, "TERM")
+            }
+          )
+          assert(
+            out.status == 143 && codes(out) == Vector("command.usage", "host.hook"),
+            out.toString
+          )
+          assert(
+            messages(dir).takeRight(3).map(_.takeWhile(_ != ' ')) == Vector(
+              "Stopped",
+              "command.usage",
+              "host.hook"
+            )
+          )
+      }
       "gracefully closes the real inbox on TERM and INT" in {
         for (kind, status) <- Vector(("TERM", 143), ("INT", 130)) do
           HelloProcess.inDirectory { dir =>
@@ -164,7 +204,7 @@ format="jsonl"
             }
           )
           assert(out.status == 130 && out.err.isEmpty, out.toString)
-          assert(!messages(dir).contains("Stopped"))
+          assert(!out.out.contains("Final hook"))
       }
       "R42 late TERM changes status while failure and timeout remain visible" in HelloProcess
         .inDirectory { dir =>

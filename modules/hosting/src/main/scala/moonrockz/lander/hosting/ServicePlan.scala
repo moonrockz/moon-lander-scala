@@ -119,8 +119,29 @@ final class ServicePlan[S] private (
   )(
       observe: HostEvent => Unit < Async
   )(command: RunContext[S] => Work): Outcome < Async =
+    runFinalized[Unit](app, state, origins, timeout, signals)(observe)(command)(_ => ()).map(_._1)
+
+  /** Keep the signal lease through the launcher's final fault reports and log drain. */
+  private[lander] def runFinalized[A](
+      app: AppName,
+      state: S,
+      origins: Map[KeyPath, Origin],
+      timeout: TimeLimit,
+      signals: Signals
+  )(
+      observe: HostEvent => Unit < Async
+  )(command: RunContext[S] => Work)(after: Vector[Fault] => A < Async): (Outcome, A) < Async =
     Fiber.Promise.init[Unit, Any].map { wake =>
-      new Coordinator(state, wake).run(app, services, origins, timeout, signals, observe, command)
+      new Coordinator(state, wake).run(
+        app,
+        services,
+        origins,
+        timeout,
+        signals,
+        observe,
+        command,
+        after
+      )
     }
 end ServicePlan
 object ServicePlan:

@@ -137,19 +137,24 @@ object Worker:
           settings.limits
         )
         state = State(ready.settings.value, session.logger)
-        outcome <- plan.run(app, state, ready.settings.origins, ready.timeout, signals)(event =>
-          Launcher.record(state.logger, trace, event)
-        )(command)
-        _ <- Kyo.foreachDiscard(outcome.faults)(fault => report(fault, state.logger))
-        delivery <- session.close
+        result <- plan.runFinalized(app, state, ready.settings.origins, ready.timeout, signals)(
+          event => Launcher.record(state.logger, trace, event)
+        )(command) { faults =>
+          Kyo
+            .foreachDiscard(faults)(fault => report(fault, state.logger))
+            .map(_ => session.close)
+            .map { delivery =>
+              if !delivery.successful then
+                Reports.report(
+                  "Log delivery failed",
+                  Vector(Reports.diagnostic("logging.delivery", "Log delivery failed"))
+                )
+              delivery.successful
+            }
+        }
       yield
-        if delivery.successful then outcome.status
-        else
-          Reports.report(
-            "Log delivery failed",
-            Vector(Reports.diagnostic("logging.delivery", "Log delivery failed"))
-          )
-          if outcome.status == 0 then 1 else outcome.status
+        val (outcome, delivered) = result
+        if !delivered && outcome.status == 0 then 1 else outcome.status
       end for
     }
     Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity))).getOrElse(1)

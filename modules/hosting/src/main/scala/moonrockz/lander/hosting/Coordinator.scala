@@ -90,15 +90,16 @@ final private class Coordinator[S](val state: S, wake: Fiber.Promise[Unit, Any])
         .map(_ => wake.get)
     }
 
-  def run(
+  def run[A](
       app: AppName,
       services: Vector[Service[S]],
       origins: Map[KeyPath, Origin],
       timeout: TimeLimit,
       signals: Signals,
       observe: HostEvent => Unit < Async,
-      command: RunContext[S] => Work
-  ): Outcome < Async =
+      command: RunContext[S] => Work,
+      after: Vector[Fault] => A < Async
+  ): (Outcome, A) < Async =
     import Phase.*
     val eligible = scala.collection.mutable.BitSet.empty
     def step(index: Int, phase: Phase, startup: Boolean): Boolean < Async =
@@ -152,10 +153,13 @@ final private class Coordinator[S](val state: S, wake: Fiber.Promise[Unit, Any])
 
     Scope
       .run {
-        signals.install(kind => finish(StopReason.Signal(kind))).map { installed =>
-          if installed then lifecycle else finish(StopReason.StartFailed(Fault.SignalOwnership))
-        }
+        signals
+          .install(kind => finish(StopReason.Signal(kind)))
+          .map { installed =>
+            if installed then lifecycle else finish(StopReason.StartFailed(Fault.SignalOwnership))
+          }
+          .map(_ => after(this.synchronized(faults)))
       }
-      .map(_ => this.synchronized(Outcome(first.get, faults, signal, application)))
+      .map(result => (this.synchronized(Outcome(first.get, faults, signal, application)), result))
   end run
 end Coordinator

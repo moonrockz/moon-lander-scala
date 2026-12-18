@@ -283,4 +283,54 @@ abstract class ServiceContract extends Test[Async]:
         assert(trace == Vector("Started", "Stopping", "Stopped"))
     }
   }
+
+  "R36 R37 a failing readiness handler prevents dispatch and still cleans up" in {
+    val p = plan(
+      service(
+        "A",
+        Phase.Started -> (ctx => ctx.on(Lifetime.Started)(Abort.fail(HostedCommandError.Failed))),
+        Phase.Stop -> (ctx => note(ctx.state, "close"))
+      )
+    )
+    for
+      t <- AtomicRef.init(Vector.empty[String])
+      out <- p.run(app, t)(events(t))(_ => note(t, "command"))
+      trace <- t.get
+    yield
+      assert(out.status == 1 && out.faults == Vector(Fault.Observer(Lifetime.Started)))
+      assert(trace == Vector("Started", "Stopping", "close", "Stopped"))
+  }
+
+  "R38 cancellation waits for an asynchronous worker release before Stopping" in Scope.run {
+    for
+      t <- AtomicRef.init(Vector.empty[String])
+      active <- Fiber.Promise.init[Unit, Any]
+      entered <- Fiber.Promise.init[Unit, Any]
+      release <- Fiber.Promise.init[Unit, Any]
+      run <- Fiber.init(plan().run(app, t)(events(t)) { ctx =>
+        for
+          _ <- ctx.fork(name("worker")) {
+            Scope
+              .ensure(
+                entered.completeUnitDiscard.map(_ => release.get).map(_ => note(t, "released"))
+              )
+              .map(_ => active.completeUnitDiscard)
+              .map(_ => Fiber.never.map(_.get))
+          }
+          _ <- active.get
+          _ <- ctx.requestStop
+          _ <- Fiber.never.map(_.get)
+        yield ()
+      })
+      _ <- entered.get
+      pending <- run.poll
+      before <- t.get
+      _ <- release.completeUnitDiscard
+      out <- run.get
+      after <- t.get
+    yield
+      assert(pending.isEmpty && before == Vector("Started"))
+      assert(out.reason == StopReason.Requested && out.status == 0)
+      assert(after == Vector("Started", "released", "Stopping", "Stopped"))
+  }
 end ServiceContract
