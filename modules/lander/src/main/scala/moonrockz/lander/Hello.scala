@@ -72,7 +72,7 @@ object Launcher:
     })
     finish(app, discovery, exit)
 
-  private def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
+  private[lander] def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
     val extra =
       if discovery then " [--environment NAME] [--profiles LIST ... | --no-profiles]" else ""
     val usage = s"Usage: ${app.value} [--config PATH | --config=PATH | -h | --help]$extra"
@@ -133,16 +133,7 @@ object Launcher:
         }
       }(value => Async.defer(command(value, logger)))
       Emit
-        .runForeach[HostEvent](program) { event =>
-          Sync.defer {
-            if trace then System.err.println(describe(event))
-            val host = logger.category("host").withProperty("App", app.value)
-            event match
-              case HostEvent.Source(_, key, origin) =>
-                host.debug("Source {Key} {Origin}", Arg(key.dotted), Arg(origin.label))
-              case other => host.info(other.productPrefix)
-          }
-        }
+        .runForeach[HostEvent](program)(event => record(logger, trace, event))
         .map { exit =>
           val status = finish(app, true, exit)
           current match
@@ -165,4 +156,13 @@ object Launcher:
     }
     Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity))).getOrElse(1)
   end configured
+  private[lander] def record(logger: Logger, trace: Boolean, event: HostEvent): Unit < Async =
+    Sync.defer {
+      if trace then System.err.println(describe(event))
+      val host = logger.category("host").withProperty("App", event.app.value)
+      event match
+        case HostEvent.Source(_, key, origin) =>
+          host.debug("Source {Key} {Origin}", Arg(key.dotted), Arg(origin.label))
+        case other => host.info(other.productPrefix)
+    }
 end Launcher

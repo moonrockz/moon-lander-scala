@@ -22,9 +22,12 @@ private[acceptance] object HelloProcess:
       main: String = "moonrockz.lander.Hello"
   ): Output =
     val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
-    val runtime = if main == "moonrockz.lander.Check" || main.endsWith(".ObservedFailure") then
-      Vector(sys.props("lander.check.runtime"))
-    else Vector.empty
+    val runtime =
+      if main.endsWith("Worker") || main == "moonrockz.lander.Check" || main.endsWith(
+          ".ObservedFailure"
+        )
+      then Vector(sys.props("lander.check.runtime"))
+      else Vector.empty
     val command =
       Vector(javaBin) ++ runtime ++ Vector("-cp", sys.props("lander.test.classpath"), main) ++ args
     val out = dir.resolve("stdout")
@@ -36,6 +39,7 @@ private[acceptance] object HelloProcess:
     val variables = builder.environment().asScala
     variables.filterInPlace((k, _) =>
       !k.toUpperCase(java.util.Locale.ROOT).startsWith("HELLO_") &&
+        !k.toUpperCase(java.util.Locale.ROOT).startsWith("WORKER_") &&
         !k.toUpperCase(java.util.Locale.ROOT).startsWith("CHECK_") &&
         !k.equalsIgnoreCase("MOON_LANDER_TRACE") && !k.equalsIgnoreCase("MOON_LANDER_DIAGNOSTICS")
     )
