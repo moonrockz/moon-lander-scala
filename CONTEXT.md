@@ -9,6 +9,10 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Host** | Runtime lifecycle container that loads configuration, starts hosted services, handles shutdown signals, and drains resources cleanly within a `TimeLimit`. |
 | **Service plan** | Immutable registrations for a run. Each eligible service receives cleanup even after partial startup. |
 | **Stop reason** | First terminal cause accepted in a run. Later faults or a signal can change the exit status. |
+| **Run control** | Per-run authority to request an application or embedder stop. Its read-only token permits synchronous polling. |
+| **Signal probe** | Parent-owned reader of the current interrupt or termination level. Each child retains its first observed signal. |
+| **Completion** | One handoff of an immutable outcome and selected code after reporting. A later signal can still change the return code. |
+| **Log close** | Frozen per-sink delivery counts at acknowledgement or deadline, or an indication that no session opened. |
 | **TimeLimit** | Validated positive finite duration used for timeouts, shutdown budgets, and deadlines (bridged cleanly to Kyo `Duration`). |
 | **Diagnostic** | Structured, typed error/warning/info record with stable code, severity, source span/location, and pluggable rendering. |
 | **Key path (`KeyPath`)** | A checked sequence of field names, written as a dotted path such as `greeting.name`. |

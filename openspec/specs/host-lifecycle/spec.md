@@ -9,8 +9,8 @@ startup succeeds and release resources before reporting the outcome.
 
 This partial J1 specification tracks the revision pinned in
 `openspec/port.yaml`. The service runner supports JVM, JS and Native.
-The dedicated Linux JVM worker owns process signals. Embedded controls
-and other process adapters remain open.
+The dedicated Linux JVM worker owns process signals. See R43–R48 in
+`enclosing-host-controls` for per-run controls and returning completion.
 
 ## Requirements
 

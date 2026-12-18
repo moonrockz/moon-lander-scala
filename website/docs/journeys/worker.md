@@ -116,3 +116,8 @@ The first signal takes precedence, followed by usage or configuration (2),
 host or cleanup failure (1), the first application code, and success (0).
 Delivery failure changes only success to 1. A late signal changes the process
 status while preserving the first stop reason.
+
+For a parent-owned process, see [Embed and control a host](parent.md).
+The worker delegates configured execution to `ConfiguredHost.run` and
+selects the installed signal adapter explicitly. A parent can keep its own
+listeners, request a child stop and receive completion without exiting.

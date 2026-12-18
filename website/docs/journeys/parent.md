@@ -81,3 +81,30 @@ its owning scope. That scope waits for command and sibling releases,
 reverse cleanup, reporting and signal release. The service deadline can
 still cut short the stop passes. It doesn't bound your completion function,
 so make sure that function can finish without the cancelled waiter.
+
+## Launch a configured JVM child
+
+Use `ConfiguredHost.run` with the app, arguments, directory and discovery
+options. Supply a binding function that returns `Configured[A]` with
+settings, their origins, a shutdown limit and JVM logging settings.
+The factory receives the bound value and session and returns a
+`Child[S]` with initial state, service plan and command, or a typed fault.
+[Worker](https://github.com/moonrockz/moon-lander-scala/blob/main/modules/lander/src/main/scala/moonrockz/lander/Worker.scala)
+shows the adapter in use. Only the standalone main exits.
+
+The configured completion function receives `(outcome, code, close)`.
+Help returns Requested. Rejected arguments or configuration return
+StartFailed. These preflight paths use `LogClose.NoSession` and skip the
+factory. A returned factory fault or signal lease refusal also reaches
+completion. A thrown construction or installation error propagates after
+resource release without manufacturing a result.
+
+On the session path the launcher reports faults and calls
+`session.closeSnapshot` before custom finalization. This seals admission.
+The first close owns the logging drain limit (five seconds by default),
+including when application code closes early. Later closes return the same
+snapshot. `Acknowledged` and `TimedOut` include delivery status and counts
+per sink. Confirmed writes, known losses and unsettled work partition the
+deliveries selected at admission for each sink. A destination can block
+during close even when every write is confirmed. Timeout changes an otherwise
+successful code to 1 and gives no guarantee of physical closure.
