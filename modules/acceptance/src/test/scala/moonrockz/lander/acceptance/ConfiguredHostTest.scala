@@ -4,12 +4,62 @@ import java.nio.file.Path
 import kyo.{Check as _, ExitCode as _, *}
 import kyo.test.*
 import moonrockz.lander.{Check, Child, ConfiguredComplete, ConfiguredHost, Worker}
-import moonrockz.lander.config.ConfigError
+import moonrockz.lander.config.{ConfigError, DiscoveryOptions}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
 import moonrockz.lander.logging.{Destination, LogClose, Session, SinkName}
 
+/** Probe the real stderr stream without changing the test runner's process-wide settings. */
+object NoProfilesWorker:
+  def main(args: Array[String]): Unit =
+    import kyo.AllowUnsafe.embrace.danger
+    val app = AppName.parse("worker").getOrElse(sys.error("name"))
+    val base = Path.of("").toAbsolutePath
+    val run = ConfiguredHost.run[Worker.Settings, Unit](
+      app,
+      args.toVector,
+      base,
+      DiscoveryOptions(),
+      destinations = _ => Vector.empty
+    )(
+      Worker.bind(_, base, Shutdown.default)
+    )((_, _) =>
+      Result.succeed(Child((), ServicePlan.empty[Unit], _ => Sync.defer(println("started"))))
+    )
+    val result = Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity)))
+    sys.exit(result.map(_.selected.value).getOrElse(1))
+  end main
+end NoProfilesWorker
+
 class ConfiguredHostTest extends Test[Async]:
+  "R26 disabled profiles warn once before discovery and keep JSONL clean" in HelloProcess
+    .inDirectory { base =>
+      val main = "moonrockz.lander.acceptance.NoProfilesWorker"
+      val selection = Vector("--profiles", "metrics")
+      val missing = selection ++ Vector("--config", "missing.toml")
+      val warning = "Profile selection ignored because profiles are off"
+      val success = HelloProcess(base, selection, main = main)
+      val failure = HelloProcess(base, missing, main = main)
+      val machine = HelloProcess(base, missing, Map("MOON_LANDER_DIAGNOSTICS" -> "jsonl"), main)
+      assert(
+        success.status == 0 && success.out.trim == "started" && success.err.linesIterator.toList == List(
+          warning
+        ),
+        success.toString
+      )
+      val lines = failure.err.linesIterator.toList
+      assert(
+        failure.status == 2 && failure.out.isEmpty && lines.size == 2 && lines.head == warning,
+        failure.toString
+      )
+      assert(
+        machine.status == 2 && machine.err.linesIterator
+          .map(line => ujson.read(line)("code").str)
+          .toList == List("config.load"),
+        machine.toString
+      )
+    }
+
   private val app = AppName.parse("worker").getOrElse(sys.error("name"))
   private val shutdownLimit = TimeLimit.ofMillis(100).getOrElse(sys.error("timeout"))
   private val dir = Path.of("").toAbsolutePath.resolve("missing-child-test-directory")

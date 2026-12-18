@@ -1,7 +1,7 @@
 package moonrockz.lander
 
 import java.nio.file.Path
-import kyo.{ExitCode as _, *}
+import kyo.{ExitCode as _, System as _, *}
 import moonrockz.lander.config.{Bound, ConfigError, DiscoveryOptions, LayeredSnapshot}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
@@ -113,7 +113,8 @@ object ConfiguredHost:
       .defer {
         Host.select(args, discovery) match
           case Left(exit) => preflight(exit)
-          case Right((options, _)) =>
+          case Right((options, warning)) =>
+            if !Reports.machine then warning.foreach(message => System.err.println(message))
             TomlConfig.discover(base, app, options, env) match
               case Result.Success(snapshot) =>
                 bind(snapshot) match
