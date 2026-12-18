@@ -97,7 +97,7 @@ Introduce the opt-in runner and example alongside the current commands. Keep the
 
 ## Independent review and closure criteria
 
-The requirements checkpoint cleared planning. The independent host_challenge adversarial review of 634611a found four issues. The revised plan incorporates the following checks as implementation gates. OpenSpec validation verifies structure only. All four behavior checks remain open.
+The requirements checkpoint cleared planning. The independent host_challenge adversarial review of 634611a found four issues. The revised plan incorporates the following checks as implementation gates. OpenSpec validation verifies structure only. The implementation evidence below records the results of all four behavior checks.
 
 | Finding | Evidence and correction | Required proof |
 | --- | --- | --- |
@@ -107,3 +107,37 @@ The requirements checkpoint cleared planning. The independent host_challenge adv
 | P2 timeout defaults | Check supplies 30 seconds when the key is absent. HOST-4 preserves the builder value and validates before opening logs. | Task 4.1 must prove missing, valid and invalid overrides against a non-default builder. |
 
 The signal adapter and platform claims require the process tests in task 4.2. Do not mark these items complete until the corresponding tests pass.
+
+## Implementation and review evidence
+
+The implementation uses an immutable `ServicePlan` and a per-run coordinator.
+The observer is an explicit Kyo callback so the launcher can reuse the
+one-shot event interpreter. `HostedCommandError` is shared by hooks and
+commands. The coordinator records the service and phase for hook faults.
+The command and workers use scoped `Fiber.init`. The enclosing work scope
+awaits each owned scope's drain before service teardown. Both the command
+and worker release gates in `ServiceContract` would fail if a join alone
+allowed Stopping to run early.
+
+| Review concern | Verified behavior |
+| --- | --- |
+| Startup admission and rollback | The TCK covers pending termination, readiness stop or failure, sparse eligibility and retry. Generated traces cover interruption in the three forward passes. |
+| Asynchronous release | The sibling failure and requested cancellation cases gate cleanup with promises and check the complete trace after release. |
+| Fault priority | JVM subprocesses exercise command usage, configuration and application status alongside failing cleanup. |
+| Shutdown budget | Launcher tests cover 30 s, 5 s, 100 ms and invalid overrides. The virtual clock holds shutdown open at 99 ms and expires it at 100 ms. |
+| P1 inherited ignored signals | Independent probes showed that a normal return from handler installation could still leave the signal ignored. The adapter now rejects either ignored disposition and restores prior handlers before returning failure. |
+| P2 final report interruption | A signal after Stopped could lose diagnostics. The lease now spans fault reporting and log close. A gated subprocess sends TERM during reporting and checks both faults and status 143. |
+| P3 escalation evidence | A second signal can halt during a file write. The escalation test checks a synchronous final-hook marker instead of reading a potentially partial file. |
+
+The independent delivery checkpoint after corrections returned **continue**.
+The [parity notes](https://github.com/moonrockz/moon-lander-scala/blob/main/PORTING.md#j16-host-evidence) distinguish the
+independent upstream fixtures from the unchanged automated kit.
+
+The local Strict gate passed on 2026-12-18. TestCountPlugin recorded 288
+passing tests in 85 suites across 26 projects with no skips. Each JVM,
+Scala.js and Scala Native hosting project ran 7 tests and each hosting
+contract project ran 17. The Linux JVM acceptance project ran 20 tests,
+including both worker scenarios through Cucumber-Scala. Both guide paths,
+the Docusaurus production build, strict OpenSpec validation and the pinned
+Mission Control port check passed. The fresh JVM comparison at ba438ac
+matched all 33 pinned MoonSpec cases. No host cases were added to that kit.
