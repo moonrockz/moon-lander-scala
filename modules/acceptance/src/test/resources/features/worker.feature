@@ -4,3 +4,8 @@ Feature: Run a configured worker
     When I run a configured worker for one item
     Then the worker announces readiness and exits successfully
     And the worker file shows ordered startup and cleanup exactly once
+
+  @j1.rollback @R37 @R42
+  Scenario: Release the inbox when the consumer cannot start
+    When I run a single-item worker with an empty inbox
+    Then the worker rolls back without announcing readiness

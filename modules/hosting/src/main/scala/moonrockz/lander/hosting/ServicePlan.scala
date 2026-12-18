@@ -86,11 +86,23 @@ object Shutdown:
           .decode(node)
           .mapFailure(e => ConfigError.Decode(key, e, node.sources))
 
+/** Public execution boundary for adapters and the hosting contract suite. */
+trait HostedRunner[S]:
+  def run(
+      app: AppName,
+      state: S,
+      origins: Map[KeyPath, Origin] = Map.empty,
+      timeout: TimeLimit = Shutdown.default,
+      signals: Signals = Signals.none
+  )(
+      observe: HostEvent => Unit < Async
+  )(command: RunContext[S] => Work): Outcome < Async
+
 /** Immutable, reusable registration order. All mutable state belongs to a single execution. */
 final class ServicePlan[S] private (
     val services: Vector[Service[S]],
     private val index: Map[String, ServiceName]
-):
+) extends HostedRunner[S]:
   def add(service: Service[S]): Result[RegistrationError, ServicePlan[S]] =
     val key = ServiceName.folded(service.name)
     index.get(key) match
@@ -101,9 +113,9 @@ final class ServicePlan[S] private (
   def run(
       app: AppName,
       state: S,
-      origins: Map[KeyPath, Origin] = Map.empty,
-      timeout: TimeLimit = Shutdown.default,
-      signals: Signals = Signals.none
+      origins: Map[KeyPath, Origin],
+      timeout: TimeLimit,
+      signals: Signals
   )(
       observe: HostEvent => Unit < Async
   )(command: RunContext[S] => Work): Outcome < Async =
