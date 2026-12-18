@@ -78,7 +78,7 @@ object Enclosing:
   private[lander] def select(control: RunState, current: ExitCode): ExitCode < Sync =
     control.outcome.map(_.signal.fold(current)(s => code(s.status)))
 
-  private[lander] def launch(source: SignalSource)(
+  private[lander] def launch(source: SignalSource, initial: Option[StopReason] = None)(
       body: (RunState, Fiber.Promise[Unit, Any]) => RunResult < (Scope & Async)
   ): Execution < (Scope & Sync) =
     val probe = source match
@@ -86,7 +86,7 @@ object Enclosing:
       case _ => None
     for
       wake <- Fiber.Promise.init[Unit, Any]
-      control = new RunState(wake, true, probe)
+      control = new RunState(wake, true, probe, initial)
       gate <- Fiber.Promise.init[Unit, Any]
       fiber <- Scope.acquireRelease(Fiber.initUnscoped {
         Sync.ensure(control.close) {
@@ -97,7 +97,9 @@ object Enclosing:
               watch.andThen(body(control, wake))
             })
             .map(result =>
-              select(control, result.selected).map(code => result.copy(selected = code))
+              control.seal.map(last =>
+                result.copy(selected = last.signal.fold(result.selected)(s => code(s.status)))
+              )
             )
         }
       }) { f =>

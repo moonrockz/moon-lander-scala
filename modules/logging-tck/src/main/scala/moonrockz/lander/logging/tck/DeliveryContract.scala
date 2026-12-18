@@ -128,4 +128,58 @@ abstract class DeliveryContract extends Test[Async]:
       }
     }
   }
+  List(true, false).foreach { writing =>
+    s"R47 one bounded snapshot for concurrent closers with blocked write = $writing" in Clock
+      .withTimeControl { time =>
+        Scope.run {
+          for
+            entered <- Fiber.Promise.init[Unit, Any]
+            release <- Fiber.Promise.init[Unit, Any]
+            closed <- AtomicInt.init
+            block = () => entered.completeUnitDiscard.andThen(release.get)
+            healthy = Destination(name("healthy"), _.event.message, (_, _) => ())
+            bad = Destination(
+              name("bad"),
+              _.event.message,
+              (_, _) => Sync.defer(sys.error("broken"))
+            )
+            gate = adapt(
+              Destination(
+                name("gate"),
+                _.event.message,
+                (_, _) => if writing then block() else (),
+                () => closed.incrementAndGet.andThen(if writing then Kyo.unit else block())
+              )
+            )
+            session <- Session.open(Vector(healthy, bad, gate))
+            _ <- session.logger.info("first")
+            _ <- if writing then entered.get else Kyo.unit
+            _ <- session.logger.info("queued")
+            first <- Fiber.init(session.closeSnapshot)
+            _ <- entered.get
+            _ <- time.awaitPendingSleepers(1)
+            _ <- time.advance(4999.millis, Duration.Zero)
+            second <- Fiber.init(session.closeSnapshot)
+            before <- first.poll
+            _ <- time.advance(1.millis, Duration.Zero)
+            a <- first.get
+            b <- second.get
+            _ <- release.completeUnitDiscard
+            c <- session.closeSnapshot
+            n <- closed.get
+          yield
+            assert(before.isEmpty && a == b && a == c && n <= 1)
+            a match
+              case LogClose.TimedOut(delivery, counts) =>
+                assert(delivery.timedOut && delivery.accepted == 2)
+                val pending = if writing then 1L else 0L
+                assert(counts(name("healthy")) == SinkCounts(2L - pending, 0, pending))
+                assert(
+                  counts(name("gate")) == SinkCounts(if writing then 0 else 2, 0, 2L * pending)
+                )
+                assert(counts(name("bad")) == SinkCounts(0, 2, 0))
+              case _ => fail("close should time out")
+        }
+      }
+  }
 end DeliveryContract

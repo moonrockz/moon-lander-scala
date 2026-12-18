@@ -121,38 +121,25 @@ final class ServicePlan[S] private (
   )(
       observe: HostEvent => Unit < Async
   )(command: RunContext[S] => Work): Outcome < Async =
-    runFinalized[Unit](app, state, origins, timeout, signals)(observe)(command)(_ => ()).map(_._1)
-
-  private[lander] def runFinalized[A](
-      app: AppName,
-      state: S,
-      origins: Map[KeyPath, Origin],
-      timeout: TimeLimit,
-      signals: Signals
-  )(
-      observe: HostEvent => Unit < Async
-  )(command: RunContext[S] => Work)(after: Vector[Fault] => A < Async): (Outcome, A) < Async =
     Fiber.Promise.init[Unit, Any].map { wake =>
       val control = new RunState(wake, false, None)
       Sync.ensure(control.close) {
         Scope
           .run {
-            Enclosing
-              .lifecycle(
-                control,
-                wake,
-                app,
-                state,
-                services,
-                origins,
-                timeout,
-                SignalSource.Installed(signals),
-                observe,
-                command
-              )
-              .map(o => after(o.faults))
+            Enclosing.lifecycle(
+              control,
+              wake,
+              app,
+              state,
+              services,
+              origins,
+              timeout,
+              SignalSource.Installed(signals),
+              observe,
+              command
+            )
           }
-          .map(a => control.outcome.map(o => (o, a)))
+          .andThen(control.seal)
       }
     }
 

@@ -59,12 +59,14 @@ end Decision
 final private[lander] class RunState(
     initial: Fiber.Promise[Unit, Any],
     chronological: Boolean,
-    reader: Option[SignalProbe]
+    reader: Option[SignalProbe],
+    initialCause: Option[StopReason] = None
 ) extends RunControl:
   private val sampling = new Object
   private var probe = reader
   private var wake = Some(initial): Option[Fiber.Promise[Unit, Any]]
-  private var decision = Decision(chronological)
+  private var decision =
+    initialCause.fold(Decision(chronological))(cause => Decision(chronological).finish(cause))
   val token: StopToken = new StopToken:
     def stopRequested = RunState.this.stopRequested
 
@@ -100,6 +102,9 @@ final private[lander] class RunState(
       synchronized { wake = None }
     }
   }
+
+  /** Join observation first, then close admission to decisions before reading the final code. */
+  def seal: Outcome < Sync = sample.andThen(close).andThen(outcome)
   def outcome: Outcome < Sync = sample.map(_ => synchronized(decision.outcome))
   def reason = sample.map(_ => synchronized(decision.first))
   def stopRequested = reason.map(_.isDefined)

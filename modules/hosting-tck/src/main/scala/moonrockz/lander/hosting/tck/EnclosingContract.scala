@@ -389,4 +389,60 @@ abstract class EnclosingContract extends Test[Async]:
         }
     }
   }
+
+  "R44 a request while readiness is being published prevents command admission" in Scope.run {
+    for
+      captured <- Fiber.Promise.init[RunControl, Any]
+      ready <- Fiber.Promise.init[Unit, Any]
+      resume <- Fiber.Promise.init[Unit, Any]
+      calls <- AtomicInt.init
+      p = plan(
+        service(
+          "one",
+          Phase.Start -> (ctx => captured.completeDiscard(Result.succeed(ctx.control)))
+        )
+      )
+      execution <- p.start(app, ()) {
+        case HostEvent.Started(_) => ready.completeUnitDiscard.andThen(resume.get)
+        case _ => ()
+      }(_ => calls.incrementAndGet.unit)
+      control <- captured.get
+      _ <- ready.get
+      _ <- control.stopFromEmbedder()
+      _ <- resume.completeUnitDiscard
+      result <- execution.await
+      n <- calls.get
+    yield assert(n == 0 && result.outcome.reason == StopReason.Embedder)
+  }
+
+  "R44 leaving an active execution's scope requests shutdown and joins completion" in {
+    for
+      ready <- Fiber.Promise.init[Unit, Any]
+      trace <- AtomicRef.init(Vector.empty[String])
+      _ <- Scope.run {
+        plan()
+          .start(
+            app,
+            (),
+            reporting = Reporting(complete = (o, _) => note(trace, o.reason.toString))
+          )(events(trace))(_ => ready.completeUnitDiscard.andThen(never))
+          .andThen(ready.get)
+      }
+      seen <- trace.get
+    yield assert(seen == Vector("Started", "Stopping", "Stopped", "Requested"))
+  }
+
+  "R48 a replacement code and throwing completion cannot hide a retained signal" in {
+    for
+      seen <- AtomicRef.init(Vector.empty[Int])
+      source = SignalSource.External(new SignalProbe:
+        def read = Some(SignalKind.Interrupt))
+      reporting = Reporting(
+        finalizeRun = _ => code(7),
+        complete = (_, c) => seen.updateAndGet(_ :+ c.value).map(_ => sys.error("complete"))
+      )
+      result <- plan().run(app, (), source, reporting)(_ => ())(_ => ())
+      codes <- seen.get
+    yield assert(codes == Vector(130) && result.selected.value == 130)
+  }
 end EnclosingContract
