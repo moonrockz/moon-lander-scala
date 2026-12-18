@@ -64,6 +64,6 @@ private[hosting] object IdentifierData:
   )
   val _ = Files.writeString(
     Path.of("modules/hosting/src/main/scala/moonrockz/lander/hosting/IdentifierData.scala"),
-    source
+    source + "end IdentifierData\n"
   )
 end generate
