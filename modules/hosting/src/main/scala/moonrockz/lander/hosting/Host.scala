@@ -47,7 +47,19 @@ object Host extends Host with DiscoveryHost:
   )(
       load: DiscoveryOptions => Bound[A] < (S & Abort[ConfigError])
   )(command: A => Unit < (S & Abort[CommandError])): Exit < (S & Emit[HostEvent]) =
-    invoke(app, Arguments.parse(args, true)) { selected =>
+    select(args, options) match
+      case Left(exit) => exit
+      case Right((selected, warning)) =>
+        invoke(app, Right(selected))(o =>
+          warning.fold[Bound[A] < (S & Abort[ConfigError])](load(o))(s => note(s).map(_ => load(o)))
+        )(command)
+
+  /** Parse deployment selection without announcing readiness. */
+  def select(
+      args: Vector[String],
+      options: DiscoveryOptions
+  ): Either[Exit, (DiscoveryOptions, Option[String])] =
+    Arguments.parse(args, true).map { selected =>
       val resolved = options.copy(
         primary =
           if selected.primary == Selection.ImplicitFile then options.primary else selected.primary,
@@ -56,11 +68,12 @@ object Host extends Host with DiscoveryHost:
         else selected.selection
       )
       if options.profiles.isEmpty && selected.selection != SelectionMode.Unspecified then
-        note("Profile selection ignored because profiles are off").map(_ =>
-          load(resolved.copy(selection = SelectionMode.Unspecified))
+        (
+          resolved.copy(selection = SelectionMode.Unspecified),
+          Some("Profile selection ignored because profiles are off")
         )
-      else load(resolved)
-    }(command)
+      else (resolved, None)
+    }
 
   private def invoke[A, S](app: AppName, parsed: Either[Exit, DiscoveryOptions])(
       load: DiscoveryOptions => Bound[A] < (S & Abort[ConfigError])

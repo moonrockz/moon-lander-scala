@@ -2,11 +2,15 @@
 
 ## Purpose
 
-Run one configured command with predictable output, observable lifetime
-events and a process exit code suitable for scripts.
+Run a configured command with predictable lifetime events and an exit
+status suitable for scripts. R6 describes the one-shot host. The opt-in
+service runner uses R35–R42 to supervise work, delay readiness until
+startup succeeds and release resources before reporting the outcome.
 
-This partial J1 specification tracks the upstream revision pinned in
-`openspec/port.yaml`. One command with opt-in selectors and source events. Services and signals remain open.
+This partial J1 specification tracks the revision pinned in
+`openspec/port.yaml`. The service runner supports JVM, JS and Native.
+The dedicated Linux JVM worker owns process signals. See R43–R48 in
+`enclosing-host-controls` for per-run controls and returning completion.
 
 ## Requirements
 
@@ -90,3 +94,141 @@ they were ignored and leave profile processing off.
 
 - **WHEN** the host registers profile flags without enabling the policy and receives --profiles metrics
 - **THEN** it reports the ignored selection and reads no profile file
+
+### Requirement: R35 Register a service once
+
+When a developer registers a service, the host SHALL preserve registration order and reject invalid or case-equivalent names without changing the prior plan. Names SHALL start with XID_Start, continue with XID_Continue, hyphen or dot, fit 128 UTF-8 bytes and exclude invisible characters, trailing dots and Windows device basenames per the pinned host contract. Comparison SHALL use the pinned per-character uppercase then lowercase mapping without normalization.
+
+#### Scenario: @j1.register @R35 Conflicting registrations
+
+- **WHEN** the developer registers db.primary followed by DB.Primary
+- **THEN** the second registration reports a duplicate identifying both names and the first plan remains runnable
+
+#### Scenario: @j1.register @R35 Portable identity
+
+- **WHEN** a developer tries données, CON.log, a trailing dot and a 129-byte identifier
+- **THEN** only données succeeds
+
+### Requirement: R36 Start a configured worker
+
+When startup succeeds, the host SHALL publish value-free sources before the starting, start and started passes, run each pass in registration order, skip absent hooks, then publish Started. It SHALL invoke the command once only if no stop is pending after Started handlers return. All phases SHALL share the same per-run application state. Each lifetime event SHALL occur at most once and handlers registered after an event SHALL observe it immediately.
+
+#### Scenario: @j1.ready @R36 Two dependencies
+
+- **WHEN** A and B supply every hook
+- **THEN** A.starting, B.starting, A.start, B.start, A.started and B.started precede Started and the command
+- **AND** a late Started handler runs once without publishing Started again
+
+#### Scenario: @j1.ready @R36 Stop from a readiness handler
+
+- **WHEN** a Started handler requests shutdown
+- **THEN** Started occurs once, the command is skipped, eligible services stop and the reason is Requested
+
+### Requirement: R37 Clean up after partial startup
+
+If startup fails or a request is pending before or during startup, the host SHALL finish any current hook, skip remaining startup, Started and the command, then publish Stopping and Stopped around cleanup. A service SHALL qualify for cleanup after its start succeeds or, if it has no start hook, after its starting step succeeds or is reached and absent. A failed start SHALL produce a failure outcome.
+
+#### Scenario: @j1.stop @R37 Pending stop before the first service
+
+- **WHEN** Terminate is pending before the first step and A has only cleanup hooks
+- **THEN** no service becomes eligible, no hook or command runs and the status is 143
+
+#### Scenario: @j1.rollback @R37 Failure before and after eligibility
+
+- **WHEN** A has no start hook, B.start fails and C has a start hook that has not run
+- **THEN** only A receives cleanup and a fresh run can retry without inheriting state
+
+#### Scenario: @j1.rollback @R37 Failure during the last startup pass
+
+- **WHEN** B.started fails after A and B have started
+- **THEN** both receive cleanup with B first in each pass and the command never runs
+
+#### Scenario: @j1.stop @R37 Stop during startup
+
+- **WHEN** A requests a stop in its successful start hook and B has an explicit start hook
+- **THEN** B.start never runs, A receives cleanup and the outcome records a requested stop
+
+### Requirement: R38 Supervise background work
+
+While a hosted command runs, the host SHALL supervise its background work. A worker failure SHALL stop the run and remain observable. On stop, the host SHALL interrupt suspended work, run its finalizers before service teardown and leave no live cooperative child after return. A normal worker return SHALL leave the command running.
+
+#### Scenario: @j1.work @R38 Failed worker
+
+- **WHEN** one worker fails while its sibling and the command wait
+- **THEN** both suspended operations release their resources before the first stop hook and the process exits 1
+
+#### Scenario: @j1.work @R38 Asynchronous resource release
+
+- **WHEN** a worker fails while the suspended command owns a resource whose asynchronous release waits on a gate
+- **THEN** Stopping is absent until the gate opens and the release completes exactly once before Stopping
+
+### Requirement: R39 Preserve the first stop reason
+
+When the first terminal cause is accepted, the host SHALL retain it through completion and make repeated requests idempotent. The command, hooks and lifetime handlers SHALL be able to request stop and poll cancellation. A cancellation check that reports a requested stop SHALL end that operation without creating a failure. Cleanup SHALL still proceed.
+
+#### Scenario: @j1.stop @R39 Late request
+
+- **WHEN** a stop hook requests shutdown after the command has failed
+- **THEN** subsequent hooks and the outcome still identify command failure and teardown occurs only once
+
+#### Scenario: @j1.stop @R39 Request followed by failure
+
+- **WHEN** a service requests shutdown in start and fails before returning
+- **THEN** the reason remains Requested, the fault changes the exit to 1 and that service gets no stop hooks
+
+### Requirement: R40 Stop services within one deadline
+
+When shutdown starts, the host SHALL publish Stopping, run stopping, stop and stopped in separate reverse-registration passes over eligible services, then publish Stopped. It SHALL report each hook failure and continue. The stop phase SHALL share one 30-second default budget, overridable by the application then by a selected configuration key. Expiry SHALL interrupt the active hook, skip remaining hooks, report timeout and still publish Stopped.
+
+#### Scenario: @j1.stop @R40 Partial failure and shared budget
+
+- **WHEN** B.stopping fails, A.stopping spends 60 ms and B.stop blocks under a 100 ms budget
+- **THEN** B.stop has only 40 ms left, both failures are reported and no later hook runs
+
+#### Scenario: @j1.stop @R40 Apply defaults only when absent
+
+- **WHEN** the builder sets 5 seconds and selects server.shutdown_timeout
+- **THEN** an absent setting retains 5 seconds and an explicit 100ms setting selects 100 milliseconds
+
+#### Scenario: @j1.stop @R40 Reject invalid settings before startup
+
+- **WHEN** the selected shutdown key has value 0s
+- **THEN** the process exits 2 without opening a log file or running any service hook
+
+### Requirement: R41 Handle process signals in the worker
+
+When the opt-in Linux JVM worker receives SIGINT or SIGTERM, it SHALL request graceful shutdown with the corresponding Interrupt or Terminate reason and return 130 or 143 respectively for a signal stop. A second handled signal during signal shutdown SHALL terminate immediately with its own status. Other commands SHALL keep their existing signal behavior.
+
+#### Scenario: @j1.stop @R41 Graceful termination
+
+- **WHEN** the operator sends SIGTERM after the worker announces readiness
+- **THEN** cleanup sees Terminate, the final log contains Stopped and the process exits 143
+
+#### Scenario: @j1.stop @R41 Escalation
+
+- **WHEN** the operator sends SIGINT while a stop hook is waiting after SIGTERM
+- **THEN** the process exits 130 without completing the remaining hooks
+
+### Requirement: R42 Report the outcome after cleanup
+
+When a hosted run finishes normally or with a recoverable failure, the launcher SHALL finalize its logging session once after the final event and fault reports. It SHALL choose the first applicable status in this order: signal, usage or configuration (2), host or cleanup failure including timeout (1), application status in 0–255, success (0). Delivery failure SHALL change only success to 1. Machine diagnostics SHALL remain value-free JSONL on stderr.
+
+#### Scenario: @j1.outcome @R42 Classify faults after startup
+
+- **WHEN** the running command reports usage or configuration failure and a stop hook also fails
+- **THEN** cleanup continues, both faults are reported in order and the final status is 2
+
+#### Scenario: @j1.outcome @R42 Late signal
+
+- **WHEN** a service receives SIGTERM during cleanup after a command failure
+- **THEN** the stop reason remains Failed and the recorded signal sets the process status to 143
+
+#### Scenario: @j1.outcome @R42 Preserve signal status
+
+- **WHEN** a termination stop also encounters a timeout and delivery failure
+- **THEN** the process reports both faults, retains status 143 and emits no human traces on machine stderr
+
+#### Scenario: @j1.outcome @R42 Complete all stop passes
+
+- **WHEN** a command sets status 3 and B.stop fails
+- **THEN** A.stop, B.stopped and A.stopped still run in order and the process exits 1

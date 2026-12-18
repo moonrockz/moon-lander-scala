@@ -19,14 +19,25 @@ private[acceptance] object HelloProcess:
       dir: Path,
       args: Vector[String] = Vector.empty,
       env: Map[String, String] = Map.empty,
-      main: String = "moonrockz.lander.Hello"
+      main: String = "moonrockz.lander.Hello",
+      interact: Option[(Process, java.io.BufferedReader) => Unit] = None,
+      prefix: Vector[String] = Vector.empty
   ): Output =
     val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
-    val runtime = if main == "moonrockz.lander.Check" || main.endsWith(".ObservedFailure") then
-      Vector(sys.props("lander.check.runtime"))
-    else Vector.empty
+    val runtime =
+      if main.endsWith(".Parent") || main.endsWith(
+          "Worker"
+        ) || main == "moonrockz.lander.Check" || main.endsWith(
+          ".ObservedFailure"
+        )
+      then Vector(sys.props("lander.check.runtime"))
+      else Vector.empty
     val command =
-      Vector(javaBin) ++ runtime ++ Vector("-cp", sys.props("lander.test.classpath"), main) ++ args
+      prefix ++ Vector(javaBin) ++ runtime ++ Vector(
+        "-cp",
+        sys.props("lander.test.classpath"),
+        main
+      ) ++ args
     val out = dir.resolve("stdout")
     val err = dir.resolve("stderr")
     val builder = new ProcessBuilder(command.asJava)
@@ -36,14 +47,23 @@ private[acceptance] object HelloProcess:
     val variables = builder.environment().asScala
     variables.filterInPlace((k, _) =>
       !k.toUpperCase(java.util.Locale.ROOT).startsWith("HELLO_") &&
+        !k.toUpperCase(java.util.Locale.ROOT).startsWith("WORKER_") &&
         !k.toUpperCase(java.util.Locale.ROOT).startsWith("CHECK_") &&
         !k.equalsIgnoreCase("MOON_LANDER_TRACE") && !k.equalsIgnoreCase("MOON_LANDER_DIAGNOSTICS")
     )
     variables ++= env
+    if interact.isDefined then
+      val _ = builder.redirectOutput(ProcessBuilder.Redirect.PIPE)
     val child = builder.start()
-    if !child.waitFor(30, TimeUnit.SECONDS) then
-      child.destroyForcibly().waitFor()
-      sys.error("hello did not terminate")
-    Output(child.exitValue(), Files.readString(out), Files.readString(err))
+    try
+      interact.foreach(f => f(child, child.inputReader()))
+      if !child.waitFor(30, TimeUnit.SECONDS) then sys.error(s"$main did not terminate")
+      val stdout = if interact.isEmpty then Files.readString(out)
+      else child.inputReader().lines().iterator().asScala.mkString("\n")
+      Output(child.exitValue(), stdout, Files.readString(err))
+    finally
+      if child.isAlive then
+        val _ = child.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
+      child.getInputStream.close()
   end apply
 end HelloProcess

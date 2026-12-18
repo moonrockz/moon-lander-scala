@@ -1,0 +1,110 @@
+---
+sidebar_position: 6
+---
+
+# Embed and control a host (J1.7)
+
+A parent can shut down its child without exiting the process. Try the JVM
+[Parent example](https://github.com/moonrockz/moon-lander-scala/blob/main/modules/lander/src/main/scala/moonrockz/lander/Parent.scala)
+from the repository root.
+
+```bash
+mise exec -- sbt "lander/prepareParent"
+mise exec -- java @target/parent.args
+```
+
+```text
+Stopping Embedder
+First Embedder 7
+Stopping Completed
+Second Completed 0
+Parent alive
+```
+
+Call `plan.enclosing().start` inside a Kyo scope. In a Start hook, hand
+`ctx.control` to the owner. Wait for a separate command-ready promise if
+the command must run before shutdown. In the example, the first child waits
+indefinitely until the parent calls `control.stopFromEmbedder(Some(seven))`,
+where `seven` is a checked `ExitCode`. Await the execution for its immutable
+outcome and selected code. Use `plan.enclosing().run` for a single wait.
+
+## Who closed the host?
+
+Add `StopReason.Embedder` to exhaustive matches. A request from application
+code yields Requested. The first terminal reason survives cleanup even if
+a later signal changes the selected status. Only the first stop request can
+supply a code. Omission consumes that opportunity and preserves any previous
+application code. A request after completion or failure cannot supply one.
+
+In the enclosing entry, `ctx.exit(three)` followed by a request for four
+selects four. A cleanup write of five then wins, even if a second request
+supplies nine. The older `ServicePlan.run` keeps its first application write.
+A signal takes precedence over usage or configuration errors, then other
+failures, then the application code (zero by default).
+
+Hand observers only `val token: StopToken = control.token`. In a Kyo
+computation use `token.stopRequested`. A foreign callback can use
+`token.stopRequestedNow()` synchronously. The owner can capture
+`control.callbacks` for synchronous requests. Discard these handles when
+the child returns. Their observations freeze and stale calls cannot affect
+another run.
+
+## Keep the parent's listeners
+
+The default `SignalSource.Quiet` starts no watcher. Use
+`SignalSource.Installed(owner)` for an exclusive handler lease or
+`SignalSource.External(reader)` to keep listeners and escalation in the
+parent. Implement `SignalProbe.read` as a cheap, thread-safe, non-throwing
+read of an optional Interrupt or Terminate. Don't call back into the host.
+Publish a persistent level. A pulse between samples can be missed.
+
+The external path checks at lifecycle boundaries, on synchronous polls
+and every 50 ms while suspended. The first observed kind sticks for that
+run, including a consuming read. A repeat never escalates. On a busy JS
+thread, poll the token directly and arrange for another thread to set
+an atomic flag. Run the Node worker and timer tests with
+`mise exec -- sbt "hostingJS/testFull"`. This covers Node workers with
+shared memory. Browser isolation and OS signal installation on JS and
+Native are outside this example.
+
+## Hand back the result
+
+Supply `Reporting(report, finalizeRun, complete)` to the runner. Report
+receives the outcome after Stopped. Finalization can choose a checked
+replacement code. Completion receives that outcome and a code snapshot
+exactly once. The parent can publish its own message or keep the values in
+memory. A failed stage changes zero to one. A signal during completion can
+still change `result.selected` without rewriting the callback's snapshot.
+
+Cancelling a waiter requests normal shutdown. Keep the execution inside
+its owning scope. That scope waits for command and sibling releases,
+reverse cleanup, reporting and signal release. The service deadline can
+still cut short the stop passes. It doesn't bound your completion function,
+so make sure that function can finish without the cancelled waiter.
+
+## Launch a configured JVM child
+
+Use `ConfiguredHost.run` with the app, arguments, directory and discovery
+options. Supply a binding function that returns `Configured[A]` with
+settings, their origins, a shutdown limit and JVM logging settings.
+The factory receives the bound value and session and returns a
+`Child[S]` with initial state, service plan and command, or a typed fault.
+[Worker](https://github.com/moonrockz/moon-lander-scala/blob/main/modules/lander/src/main/scala/moonrockz/lander/Worker.scala)
+shows the adapter in use. Only the standalone main exits.
+
+The configured completion function receives `(outcome, code, close)`.
+Help returns Requested. Rejected arguments or configuration return
+StartFailed. These preflight paths use `LogClose.NoSession` and skip the
+factory. A returned factory fault or signal lease refusal also reaches
+completion. A thrown construction or installation error propagates after
+resource release without manufacturing a result.
+
+On the session path the launcher reports faults and calls
+`session.closeSnapshot` before custom finalization. This seals admission.
+The first close owns the logging drain limit (five seconds by default),
+including when application code closes early. Later closes return the same
+snapshot. `Acknowledged` and `TimedOut` include delivery status and counts
+per sink. Confirmed writes, known losses and unsettled work partition the
+deliveries selected at admission for each sink. A destination can block
+during close even when every write is confirmed. Timeout changes an otherwise
+successful code to 1 and gives no guarantee of physical closure.

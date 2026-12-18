@@ -239,6 +239,7 @@ lazy val hosting = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("modules/hosting"))
   .dependsOn(config)
   .settings(sharedSettings, name := "moon-lander-hosting")
+  .settings(libraryDependencies += kyo("kyo-core"))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
@@ -304,6 +305,8 @@ lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello 
 // Remove this JDK 25 launcher option once those lazy vals no longer use sun.misc.Unsafe.
 lazy val checkRuntimeOption = "--sun-misc-unsafe-memory-access=allow"
 lazy val prepareCheck = taskKey[Unit]("Write an argument file for checking settings outside sbt")
+lazy val prepareWorker = taskKey[Unit]("Write an argument file for the hosted worker")
+lazy val prepareParent = taskKey[Unit]("Write an argument file for the enclosing parent")
 
 lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
@@ -316,6 +319,18 @@ lazy val lander = (project in file("modules/lander"))
     libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
     libraryDependencies += "com.google.jimfs" % "jimfs" % "1.3.1" % Test,
     Compile / mainClass := Some("moonrockz.lander.Hello"),
+    prepareParent := Def.uncached {
+      IO.write(
+        file("target/parent.args"),
+        s"$checkRuntimeOption -cp \"${exampleClasspath.value}\" moonrockz.lander.Parent\n"
+      )
+    },
+    prepareWorker := Def.uncached {
+      IO.write(
+        file("target/worker.args"),
+        s"$checkRuntimeOption -cp \"${exampleClasspath.value}\" moonrockz.lander.Worker\n"
+      )
+    },
     prepareCheck := Def.uncached {
       IO.write(
         file("target/check.args"),

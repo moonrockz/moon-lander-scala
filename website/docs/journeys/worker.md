@@ -1,0 +1,123 @@
+---
+sidebar_position: 5
+---
+
+# Run a hosted worker (J1.6)
+
+The JVM worker opens a directory stream, selects the first `*.job` entry and
+checks its size in a supervised fiber. It never writes to the job. Use a fresh
+directory so the selected file is unambiguous. The example scans once at startup.
+
+## Run one job
+
+From the repository root, with no `WORKER_` environment overrides, run
+
+```bash
+mise exec -- sbt "lander/prepareWorker"
+worker="$PWD/target/worker.args"
+java_bin="$(mise which java)"
+cd "$(mktemp -d)"
+cat >worker.toml <<'TOML'
+[worker]
+once = true
+
+[server]
+shutdown_timeout = "5s"
+
+[logging.console]
+enabled = false
+
+[logging.files.audit]
+directory = "."
+format = "jsonl"
+rolling = "size"
+TOML
+printf 'sample\n' >sample.job
+"$java_bin" "@$worker"
+cat audit.jsonl
+```
+
+Expect `Ready` on stdout and status 0. In the audit file, the six messages are
+`Opened`, `Started`, `Processed`, `Stopping`, `Closed`, `Stopped`. The reader
+requests shutdown once it has processed the item.
+
+To see rollback, rename `sample.job` to `sample.done` and run the same command
+again. Expect status 1, no readiness line and `consumer Start failed` on stderr.
+The log appends `Opened`, `Stopping`, `Closed`, `Stopped` and the fault
+`host.hook consumer Start failed`. Only the inbox qualified for cleanup.
+
+The worker uses the [same selection options as check](check.md) and reads the
+worker, shutdown and logging settings from one snapshot. Set
+`MOON_LANDER_DIAGNOSTICS=jsonl` for machine diagnostics on stderr. An invalid
+limit such as `0s` exits 2 before service startup or opening an audit file.
+
+## Stop a running worker
+
+Set `once = false` (the default) and run the command in the foreground.
+It waits after its scan, even when no job was present. On Linux with the
+pinned Temurin 25 JDK, wait for `Ready`, then press Ctrl+C for SIGINT (130)
+or send SIGTERM (143) from another terminal. Both drain the log after
+`Stopped`. A second handled signal during shutdown immediately halts the JVM
+with the second signal's status. Buffered records can be lost on that path.
+
+Only this launcher installs process handlers. The Linux worker fails with
+`host.signals` if it cannot acquire both, including an inherited ignored
+signal. Some shells ignore SIGINT for background jobs. With GNU coreutils,
+use `env --default-signal=INT,TERM "$java_bin" "@$worker" &` in that case.
+The portable API supports typed stop requests on JVM, JS and Native.
+Process signal handling on other platforms remains unqualified.
+
+## Register your own services
+
+Use `ServicePlan.empty[S]` and retain the new plan returned by each successful
+`add`. Every hook receives the same per-run state. For example, given a
+checked `app: AppName` and a logger, a minimal plan looks like this.
+
+```scala
+import kyo.*
+import moonrockz.lander.hosting.*
+import moonrockz.lander.logging.Logger
+
+val registered = ServiceName.parse("inbox").flatMap { name =>
+  ServicePlan.empty[Logger].add(Service[Logger](name, Map(
+    Phase.Start -> (ctx => ctx.state.info("Opened")),
+    Phase.Stop  -> (ctx => ctx.state.info("Closed"))
+  )))
+}
+
+def run(plan: ServicePlan[Logger]): Outcome < Async =
+  plan.run(app, logger)(event => logger.info(event.productPrefix)) { ctx =>
+    ctx.requestStop
+  }
+```
+
+Names use Unicode 18 XID_Start followed by XID_Continue, hyphens or dots.
+The limit is 128 UTF-8 bytes. Invisible identifier characters, a trailing
+dot and Windows device basenames such as `CON.log`, `LPT0` and `COM9` are
+rejected. Registration compares each scalar after full uppercase then
+lowercase mapping, preserving spelling without normalization. Thus
+`Straße` conflicts with `STRASSE`. Duplicate errors include both names.
+
+| Stage | Observable behavior |
+| --- | --- |
+| Startup | Sources precede the Starting, Start and Started passes in registration order. A service qualifies for cleanup after Start succeeds, or after its Starting step succeeds if Start is absent. |
+| Readiness | `ctx.on(Lifetime.Started)` can request stop before command dispatch. Late subscribers run immediately. |
+| Work | Use `ctx.fork(name)(work)` for a supervised worker and `Scope.ensure` for asynchronous releases. Normal worker return leaves the command running. A worker failure cancels its peers and the command. |
+| Stop | `ctx.requestStop` is idempotent. Poll `ctx.cancelled`, use `ctx.check` for typed cancellation and read `ctx.reason` for the first cause. |
+| Cleanup | After work releases, Stopping, Stop and Stopped hooks run in separate reverse passes. Faults accumulate. The final Stopped notification and reporting run outside the hook deadline. |
+
+`Shutdown.bind` uses the selected key if present, otherwise the supplied
+limit, otherwise 30 seconds. All stop passes share this budget. Cancellation
+is cooperative. The budget excludes command unwinding and the log drain,
+and cannot preempt blocking foreign code.
+
+Set an application status with `ctx.exit` and `ExitCode.from(n)` for 0 through 255.
+The first signal takes precedence, followed by usage or configuration (2),
+host or cleanup failure (1), the first application code, and success (0).
+Delivery failure changes only success to 1. A late signal changes the process
+status while preserving the first stop reason.
+
+For a parent-owned process, see [Embed and control a host](parent.md).
+The worker delegates configured execution to `ConfiguredHost.run` and
+selects the installed signal adapter explicitly. A parent can keep its own
+listeners, request a child stop and receive completion without exiting.

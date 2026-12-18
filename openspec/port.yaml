@@ -106,17 +106,26 @@ capabilities:
   - source: host-lifecycle
     target: host-lifecycle
     status: partial
-    note: One command with opt-in selectors and source events. Services and signals remain open.
+    note: >-
+      Ordered service lifetimes on JVM, JS and Native. Linux JVM worker signals verified.
+      See enclosing-host-controls for parent ownership. Other process adapters remain open.
     wave: J1
     modules:
       - moon-lander-hosting
       - moon-lander-hosting-tck
   - source: enclosing-host-controls
     target: enclosing-host-controls
-    status: not-started
+    status: partial
+    note: >-
+      Per-run controls, external signals and protected completion on JVM, JS and Native.
+      Configured launcher on JVM. Node worker and Linux process evidence only.
+      Shared automated cases for these controls remain open.
     wave: J1
     modules:
       - moon-lander-hosting
+      - moon-lander-hosting-tck
+      - moon-lander-logging
+      - moon-lander
 
   # Journey 2: In-process messaging, actors, and eventing bridges
   - source: mediator

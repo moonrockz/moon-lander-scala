@@ -59,6 +59,19 @@ final case class Delivery(
 ):
   def successful: Boolean = failures.isEmpty && !timedOut && full == 0 && oversized == 0
 
+final case class SinkCounts(confirmed: Long, lost: Long, unsettled: Long)
+
+/** A timeout freezes what was known at the bound, independently of physical closure. */
+enum LogClose:
+  case NoSession
+  case Acknowledged(delivery: Delivery, counts: Map[SinkName, SinkCounts])
+  case TimedOut(delivery: Delivery, counts: Map[SinkName, SinkCounts])
+
+  def successful: Boolean = this match
+    case NoSession => true
+    case Acknowledged(d, _) => d.successful
+    case TimedOut(_, _) => false
+
 /** Admission, shutdown and sequence barriers share one short critical section. Only the worker
   * performs destination I/O, always outside that section.
   */
@@ -66,7 +79,8 @@ final class Session private (
     outputs: Vector[Destination],
     val filters: FilterSwitch,
     limits: Limits,
-    finished: Promise[Unit, Any]
+    finished: Promise[Unit, Any],
+    closed: Promise[LogClose, Any]
 ):
   private type Ack = Promise[Unit, Any]
   final private case class Work(
@@ -83,6 +97,8 @@ final class Session private (
   private var count = 0
   private var open = true
   private var report = Delivery()
+  private val admitted = Array.fill(outputs.size)(0L)
+  private val confirmed = Array.fill(outputs.size)(0L)
   private var worker = Option.empty[Fiber[Unit, Any]]
   private def wake(): Option[Ack] =
     val p = waiting
@@ -136,6 +152,7 @@ final class Session private (
           report = report.copy(full = report.full + 1)
           None
         else
+          selected.foreach(i => admitted(i) += 1)
           selected.filter(failed).foreach(lost)
           report = report.copy(accepted = record.sequence)
           pending = pending.enqueue(Work(record, lines, bytes, ack))
@@ -166,7 +183,9 @@ final class Session private (
     Abort.run[Throwable](Async.defer(body)).map {
       case Result.Success(_) =>
         synchronized {
-          if op == Operation.Write then report = report.copy(written = report.written + 1)
+          if op == Operation.Write then
+            confirmed(i) += 1
+            report = report.copy(written = report.written + 1)
         }
       case _ => failure(i, op)
     }
@@ -218,29 +237,59 @@ final class Session private (
       })
       .map(f => synchronized { worker = Some(f) })
 
-  private def await(ack: Ack, closing: Boolean): Delivery < Async =
-    Abort.run[Timeout](Async.timeout(limits.deadline)(ack.uninterruptible.map(_.get))).map {
-      case Result.Success(_) => status
-      case _ if closing =>
-        val active = synchronized {
-          report = report.copy(timedOut = true)
-          worker
-        }
-        active match
-          case Some(f) => f.interrupt.map(_ => status)
-          case None => status
-      case _ => status.map(_.copy(timedOut = true))
-    }
+  private def await(ack: Ack): Boolean < Async =
+    Abort
+      .run[Timeout](Async.timeout(limits.deadline)(ack.uninterruptible.map(_.get)))
+      .map(_.isSuccess)
+
   def drain: Delivery < Async = Sync.defer(synchronized(last)).map {
-    case Some(ack) => await(ack, false)
+    case Some(ack) =>
+      await(ack).map(ok => status.map(d => if ok then d else d.copy(timedOut = true)))
     case None => status
   }
-  def close: Delivery < Async = Sync.defer {
-    val p = synchronized {
-      open = false
-      wake()
+
+  private def freeze(acknowledged: Boolean): LogClose = synchronized {
+    if !acknowledged then report = report.copy(timedOut = true)
+    val counts = outputs.indices
+      .groupMapReduce(i => outputs(i).name)(i => (admitted(i), confirmed(i))) {
+        case ((a, b), (c, d)) => (a + c, b + d)
+      }
+      .map { case (name, (total, written)) =>
+        val lost = report.undelivered.getOrElse(name, 0L)
+        name -> SinkCounts(written, lost, total - written - lost)
+      }
+    if acknowledged then LogClose.Acknowledged(report, counts)
+    else LogClose.TimedOut(report, counts)
+  }
+
+  /** The first closer owns the only deadline. Interrupted waiters cannot strand the rest. */
+  def closeSnapshot: LogClose < Async = Async.uninterruptible {
+    Sync.defer {
+      val leader = synchronized {
+        if !open then None
+        else
+          open = false
+          Some(wake())
+      }
+      leader match
+        case None => closed.get
+        case Some(p) =>
+          signal(p).andThen(await(finished)).map { ok =>
+            val snapshot = freeze(ok)
+            val stop: Unit < Sync = if ok then ()
+            else
+              synchronized(worker) match
+                case Some(f) => f.interrupt.unit
+                case None => ()
+            stop.andThen(closed.completeDiscard(Result.succeed(snapshot))).map(_ => snapshot)
+          }
     }
-    signal(p).map(_ => if synchronized(report.timedOut) then status else await(finished, true))
+  }
+
+  def close: Delivery < Async = closeSnapshot.map {
+    case LogClose.Acknowledged(d, _) => d
+    case LogClose.TimedOut(d, _) => d
+    case LogClose.NoSession => status
   }
 end Session
 
@@ -253,6 +302,7 @@ object Session:
     for
       filters <- FilterSwitch.init(rules)
       done <- Promise.init[Unit, Any]
-      session = new Session(outputs, filters, limits, done)
+      closed <- Promise.init[LogClose, Any]
+      session = new Session(outputs, filters, limits, done, closed)
       managed <- Scope.acquireRelease(session.start.map(_ => session))(_.close.unit)
     yield managed

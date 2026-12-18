@@ -57,7 +57,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | Wave | User Journey | Target Modules | Status |
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
-| **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check |
+| **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | Planned |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | Planned |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
@@ -65,3 +65,56 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
 `moonrun-host-driver`, `framework-modules`, `framework-publication`, Telescope `docs-site`) are
 explicitly recorded as `out-of-scope` in [openspec/port.yaml](openspec/port.yaml).
+
+## J1.6 host evidence
+
+The [worker guide](website/docs/journeys/worker.md) exercises the JVM launcher.
+For the pinned [MoonBit hosting package](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/hosting),
+`moon test pkgs/hosting --target js` passed 220 tests. The following manual
+comparison uses independently executed fixtures. The 33 automated shared cases
+are unchanged. None of these additional observations extends the shared kit.
+
+| Observable result | Pinned upstream fixture | Scala evidence |
+| --- | --- | --- |
+| Device names and case-equivalent registrations fail, while the first service remains registered | `names_test.mbt`, `host_test.mbt` lines 51 and 77 | `ServiceNameLaws` |
+| Six separate passes, one readiness event, late handlers and reverse cleanup | `run_test.mbt` lines 180 and 269 | `ServiceContract` R36 and R40 |
+| Pending stop excludes all services, failure cleans up only eligible services, request in Started skips the command | `signals_wbtest.mbt` line 114, `engine_wbtest.mbt` lines 95, 130 and 664 | `LifecycleLaws`, `ServiceContract` R36–R37, `worker.feature` |
+| First reason survives another request or fault, late signal changes status | `engine_wbtest.mbt` lines 569, 726 and 779 | `OutcomeLaws`, `ServiceContract` R39, `WorkerProcessTest` |
+| Timeout ends hook dispatch and retains signal status, usage or binding faults exit 2 | `shutdown_timeout_wbtest.mbt` lines 2 and 220, `run_wbtest.mbt` line 312 | `ServiceContract` R40 and `WorkerProcessTest` R42 |
+
+The Scala tests use Kyo promises for asynchronous releases and virtual time
+for the 99 ms and 100 ms observations. The upstream suite exercises its own
+runtime. There is no paired virtual-clock boundary or Kyo supervision case in
+the pinned report. Linux JVM process tests qualify only the worker on the
+pinned JDK. See J1.7 below for enclosing controls.
+
+The [Scala CLI generator](scripts/unicode/Generate.scala) checks the hashes
+of the Unicode 18 inputs. A one-off comparison against the pin's
+`moonbit-community/unicode-data` 0.9.0 matched all 1,404 XID_Start and
+1,642 XID_Continue range boundaries and 1,581 nonidentity mappings for
+identifier scalars. Regeneration requires the three UCD files listed in the
+generator and the [Unicode license](scripts/unicode/LICENSE.txt). Normal
+builds use the checked-in tables.
+
+## J1.7 enclosing host evidence
+
+The [parent guide](website/docs/journeys/parent.md) covers an in-process
+owner. At the same [pinned revision](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/hosting),
+independent JS runs passed 220 hosting tests and 17 console tests.
+The table compares public observations manually. These fixtures do not
+increase the 33 automated shared cases.
+
+| Observable result | Pinned fixture under `pkgs/hosting` | Scala evidence |
+| --- | --- | --- |
+| The owner closes an active command with no code or with 7. Both services clean up in reverse. Earlier requests and failures survive. | `enclosing_test.mbt` lines 8, 59 and 71 | `enclosing.feature`, `EnclosingContract` R43–R44 |
+| Write 3, request 4 and optionally write 5. Request 9 cannot change the result. | `run_wbtest.mbt` line 407 | `EnclosingContract` R43 and `StopDecisionLaws`. The earlier J1.6 entry keeps its first-write rule. |
+| Idle timer polling, a parent flag and a late signal are observable without a current task. | `foreign_probe.js_wbtest.mbt` lines 9, 25 and 49 | `ForeignCallbackTest` uses a real Node timer and two Scala.js workers. The observed hook reasons and statuses are Signal(Interrupt) with 130 and Signal(Terminate) with 143. `ForeignThreadTest` separately covers JVM polling. |
+| Finalization precedes one completion. A late signal can change only the final code. | `console/console_wbtest.mbt` | `EnclosingContract` R47–R48, including TERM during drain (143, 143) and during completion (0, 143) |
+| Help, usage and configuration failure bypass services. | `configuration.mbt` lines 204–228 and `run.mbt` lines 140–165 | `ConfiguredHostTest` exercises returning JVM launch with and without pending Interrupt. |
+
+Kyo virtual time qualifies the 49/50 ms watcher boundary, service expiry
+and bounded log close independently. There is no paired upstream
+virtual-clock, per-sink uncertainty or Kyo scope-drain trace in the shared
+kit. The Node worker evidence does not qualify browsers. The external
+reader leaves signal handling with the parent. Native process signal
+installation and non-Linux worker escalation remain unverified.
