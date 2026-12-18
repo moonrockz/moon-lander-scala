@@ -144,3 +144,37 @@ Compare public traces with the pinned `enclosing_test.mbt`, `foreign_probe.js_wb
 ## Migration Plan
 
 Build the portable runner alongside the current API, route the configured worker through the proven reporting boundary and keep existing argument files and defaults. Update exhaustive `StopReason` matches and the guide. Roll back the new entry and the worker delegation together, preserving the J1.6 lifecycle and signal regression tests.
+
+## Implementation evidence
+
+Local verification at `e1ec379592dc34e55c265d9a7f15e4a3f8cd0167` passed `mise run check`, including
+strict OpenSpec validation and Docusaurus type checking and production build.
+The table counts the sbt test suites once, excluding the separate CI and
+TCK tooling runs.
+
+| Target | Suites | Tests passed |
+| --- | ---: | ---: |
+| JVM | 39 | 154 |
+| JS | 28 | 105 |
+| Native | 27 | 103 |
+
+- `lander/prepareParent` followed by `java @target/parent.args` printed
+  Stopping Embedder, First Embedder 7, Stopping Completed, Second Completed 0
+  and Parent alive. Cucumber checks these lines and the parent exit status.
+- `EnclosingContract` passed 16 tests per target. Gated waiter interruption
+  covered work release, ordinary and expired stop, drain and completion.
+  TERM during drain produced 143 at callback and return. During completion
+  the callback kept 0 and the return was 143.
+- The Node timer and real shared-memory workers passed on Scala.js.
+  The JVM foreign thread and all nine Linux worker process tests passed.
+  The process test for a failed sink and blocked stop uses a two-second
+  shutdown budget after a loaded JVM expired before reaching the hook at
+  100 ms. The portable service test checks 99 and 100 ms under virtual time.
+- The logging TCK froze per-sink counts for a blocked write and a blocked
+  destination close. The 14 configured launcher tests included a callback
+  with a timed-out snapshot, early close and escaping errors.
+- `mission-control-tools port check --source ../moon-lander` passed at
+  `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. `mise run tck:compare`
+  matched all 33 unchanged cases on the clean implementation commit.
+  [Independent comparisons and remaining gaps](https://github.com/moonrockz/moon-lander-scala/blob/main/PORTING.md#j17-enclosing-host-evidence)
+  remain separate from that count.
