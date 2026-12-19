@@ -30,3 +30,9 @@ active=["metrics"]
     assert(position.line() == 2 && position.column() == 8)
   }
 end BrowserDocumentTest
+
+class JvmBrowserReplayTest extends Test[Any]:
+  "R58 parse the common browser bundle on the JVM" in
+    assert(
+      moonrockz.lander.cases.BrowserCases.verify(Some(TomlConfig.parseDocument)).distinct.size == 6
+    )

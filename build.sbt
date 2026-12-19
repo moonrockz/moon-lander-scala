@@ -247,12 +247,17 @@ lazy val hosting = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+def browserCases = Def.setting {
+  (LocalRootProject / baseDirectory).value / "browser-tests" / "cases" / "BrowserCases.scala"
+}
+
 lazy val configTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/config-tck"))
   .dependsOn(config)
   .settings(sharedSettings, name := "moon-lander-config-tck")
+  .settings(Test / unmanagedSources += browserCases.value)
   .settings(libraryDependencies += kyo("kyo-test-api"))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
@@ -318,6 +323,7 @@ lazy val lander = (project in file("modules/lander"))
     sharedSettings,
     kyoTestJvmSettings,
     name := "moon-lander",
+    Test / unmanagedSources += browserCases.value,
     libraryDependencies += kyo("kyo-core"),
     libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
     libraryDependencies += "com.google.jimfs" % "jimfs" % "1.3.1" % Test,
@@ -402,6 +408,7 @@ lazy val browser = (project in file("modules/browser"))
   )
 
 lazy val browserExample = (project in file("modules/browser-example"))
+  .settings(Compile / unmanagedSources += browserCases.value)
   .enablePlugins(ScalaJSPlugin)
   .dependsOn(browser)
   .settings(

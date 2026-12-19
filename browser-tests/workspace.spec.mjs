@@ -79,3 +79,10 @@ test('Profiles use only active files and preserve explicit overrides', async ({p
   expect(result.orderedResult).toEqual({values:{host:'workspace',port:9000},profiles:[],
     origins:{host:'/workspace/acme.toml',port:'none'},reports:['/defaults/acme.toml','/workspace/acme.toml','none']})
 })
+
+test('Replay the same typed TOML bundle in the page',async ({page}) => {
+  await page.goto('/')
+  expect(await page.evaluate(() => replay())).toEqual([
+    'hosted-override','local-user','ambiguous','selected-profile','invalid-input','environment'
+  ])
+})

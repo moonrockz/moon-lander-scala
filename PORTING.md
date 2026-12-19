@@ -16,6 +16,24 @@ This repository is an incremental, user-journey-driven Scala 3 and Kyo port of
 | Requirements | `openspec/specs/<capability>/spec.md` at that commit |
 | Source & tests | `pkgs/` and `tests/` at that commit |
 
+### J1.8 browser evidence
+
+The [local browser bundle](browser-tests/cases/BrowserCases.scala) projects
+the pinned mounts, selected-file, profile and error cases onto TOML.
+`configTck` replays the same typed documents on JVM, Scala.js under Node
+and Native. The JVM and page also parse the source strings independently.
+The browser gate checks the bundle digest and exact case IDs. Observations
+cover signed integers, the environment override, file order, origin labels,
+profile selection, ambiguity, decode failure and malformed TOML. The page
+suite separately exercises actual transport, HTML File objects, read-only
+handles, cancellation, cleanup and limits. WebKit uses a fresh temporary
+profile for origin-private storage because a private session rejected it.
+
+Coverage is partial. Native replay does not prove native TOML parsing.
+Mixed YAML, JSON, JSON5, Ion, arbitrary precision, append/exclusion policies
+and skipped-source assertions in the upstream parity fixture remain outside
+this projection. The 33 shared cases have separate evidence.
+
 ## Porting Philosophy
 
 1. **Functional & contractual equivalence where it matters:** Preserve observable behavior,
