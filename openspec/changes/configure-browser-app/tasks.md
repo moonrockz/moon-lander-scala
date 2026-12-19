@@ -27,8 +27,8 @@
 
 ## 5. Save explicitly and reload
 
-- [ ] 5.1 Implement R55 store opening, mounting, confirmed writes and exact-file removal. With isolated namespaces verify reload, alternate roots, two namespaces, absence on repeated removal and no storage changes on load. Document the save and remount example.
-- [ ] 5.2 Add R55 failure tests for blocked APIs, revoked grants, quota and failed close. Prove case aliases at every segment cannot mutate existing data, successful cleanup removes only a proven fresh file and failed replacement preserves prior contents. Pause a new save before writer acquisition, queue a second save via another root in the same namespace and fail the first. Confirm cleanup completes before the second write and its contents survive. Inject failed removal and uncertain ownership. Verify the original failure and document recovery.
+- [x] 5.1 Implement R55 store opening, mounting, confirmed writes and exact-file removal. With isolated namespaces verify reload, alternate roots, two namespaces, absence on repeated removal and no storage changes on load. Document the save and remount example.
+- [x] 5.2 Add R55 failure tests for blocked APIs, revoked grants, quota and failed close. Prove case aliases at every segment cannot mutate existing data, successful cleanup removes only a proven fresh file and failed replacement preserves prior contents. Pause a new save before writer acquisition, queue a second save via another root in the same namespace and fail the first. Confirm cleanup completes before the second write and its contents survive. Inject failed removal and uncertain ownership. Verify the original failure and document recovery.
 
 ## 6. Inspect direct and queued events
 

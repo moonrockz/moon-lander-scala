@@ -81,3 +81,23 @@ by the caller. An explicit override wins last.
 When upgrading exhaustive matches, add `Origin.Explicit` for a caller override
 (source label `none`) and `ConfigError.Ambiguous(paths)` for competing
 workspace candidates. Report only the virtual paths to the user.
+
+## Save and reopen
+
+```scala
+for
+  store <- Store.open("preferences", "/state")
+  path <- Abort.get(RelativePath.parse("acme.toml"))
+  _ <- store.writeText(path, "server.port=8080")
+  reopened <- Store.open("preferences", "/restored")
+  settings <- BrowserConfig.discover(app, Vector(reopened.mount))
+yield settings
+```
+
+Only explicit writes and removals change the files. A successful save has
+closed its writer. Handles opened in the same JavaScript realm share a queue
+per namespace, even at different virtual roots. Other tabs are independent.
+On quota failure, check the leftover flag before retrying a first save.
+Inspect the exact file and remove it only if it is safe to discard. Failed
+replacements preserve earlier contents. `store.remove(path)` returns false
+for absent files and directories. The adapter cannot request access for you.
