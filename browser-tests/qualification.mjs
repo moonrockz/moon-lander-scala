@@ -1,5 +1,5 @@
 // A passing subset cannot qualify the entire browser slice.
-export const cases = ['WEB-1', 'Acme', 'Transport', 'Cleanup', 'Disconnect']
+export const cases = ['WEB-1', 'Acme', 'Transport', 'Cleanup', 'Disconnect', 'Workspace', 'Profiles']
 export function complete(engines, results) {
   return engines.length > 0 && engines.every(engine =>
     cases.every(id => results.some(row => row.engine === engine && row.id === id && row.status === 'passed'))

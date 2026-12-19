@@ -47,7 +47,9 @@ final class LayeredSnapshot private[config] (
     root: ConfigNode,
     val environment: Option[EnvironmentName],
     val profiles: Option[ProfileResolution],
-    val candidates: Vector[Candidate]
+    val candidates: Vector[Candidate],
+    private[config] val fileLayers: Vector[(Origin, Value)],
+    private[config] val variables: Vector[(Origin, Value)]
 ):
   /** Look up a merged section without consulting the input sources again. */
   def section(key: KeyPath): Option[ConfigNode] = root.at(key.segments)
@@ -219,8 +221,18 @@ object Discovery extends DiscoveryProvider:
               else input.defaults
               val root = Config.merge(defaults, layers ++ variables.filterNot(reserved))
               Result.succeed(
-                LoadStep.Done(new LayeredSnapshot(root, environment, profiles, report))
+                LoadStep.Done(
+                  new LayeredSnapshot(
+                    root,
+                    environment,
+                    profiles,
+                    report,
+                    layers,
+                    variables.filterNot(reserved)
+                  )
+                )
               )
+          end match
         }
   end Run
 end Discovery

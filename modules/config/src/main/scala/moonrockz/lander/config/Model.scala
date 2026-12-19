@@ -21,18 +21,20 @@ object KeyPath:
 
 /** The single source responsible for a winning value. */
 enum Origin:
-  case BindingDefault, Defaults
+  case BindingDefault, Defaults, Explicit
   case File(path: String)
   case Environment(variable: String)
 
   /** The source name follows the pinned configuration API. */
   def source: String = this match
+    case Explicit => "none"
     case BindingDefault => "binding-default"
     case Defaults => "defaults"
     case File(path) => path
     case Environment(_) => "environment"
 
   def label: String = this match
+    case Explicit => "none"
     case BindingDefault => "binding-default"
     case Defaults => "defaults"
     case File(path) => s"file $path"
@@ -58,6 +60,7 @@ enum ConfigError:
   case Decode(path: KeyPath, reason: DecodeError, sources: Vector[Origin])
   case Validation(first: Violation, rest: Vector[Violation])
   case LoadFailed
+  case Ambiguous(paths: Vector[String])
   case Control(source: String, path: String, rule: String)
   case Cycle(source: String, chain: Vector[ProfileName])
   case Limit(source: String, path: String, maximum: Int, actual: Int)
@@ -80,6 +83,7 @@ enum ConfigError:
       s"$path [$source]: limit $maximum exceeded ($actual)"
     case UnexpectedReply(expected) => s"Unexpected file reply, expected ${expected.path}"
     case LoadFailed => "Configuration load failed"
+    case Ambiguous(paths) => "Ambiguous configuration files " + paths.mkString(", ")
     case UnsetSection(key) => s"Unset section ${key.dotted}"
     case Missing(key) => s"Missing ${key.dotted}, expected text"
     case WrongType(key, source) => s"Expected text for ${key.dotted} from ${source.label}"

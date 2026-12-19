@@ -20,9 +20,9 @@
 
 ## 4. Discover a project and preserve its sources
 
-- [ ] 4.1 Implement ordered portable planning, profile resolution and workspace boundaries. Test R51 and R57 against the pinned primary, hidden, local, user, environment and profile examples, including disabled overlays, denied reads, ambiguity, explicit final values and masked invalid lower layers. Update exhaustive matches and show migration examples.
-- [ ] 4.2 Add selected-file support. Drive a real HTML input, compare exact listings and origins, and prove browser text decoding, no picker or upload and no unrelated content reads. Run R54 on all required engines and document caller-owned path mapping.
-- [ ] 4.3 Implement read-only handle traversal. Compare real handles with selected-file results, simulate lost permission and wrong kinds, and assert no creation, permission prompt or fallback. Document how handle coverage differs from native picker availability.
+- [x] 4.1 Implement ordered portable planning, profile resolution and workspace boundaries. Test R51 and R57 against the pinned primary, hidden, local, user, environment and profile examples, including disabled overlays, denied reads, ambiguity, explicit final values and masked invalid lower layers. Update exhaustive matches and show migration examples.
+- [x] 4.2 Add selected-file support. Drive a real HTML input, compare exact listings and origins, and prove browser text decoding, no picker or upload and no unrelated content reads. Run R54 on all required engines and document caller-owned path mapping.
+- [x] 4.3 Implement read-only handle traversal. Compare real handles with selected-file results, simulate lost permission and wrong kinds, and assert no creation, permission prompt or fallback. Document how handle coverage differs from native picker availability.
 - [ ] 4.4 Implement the QA-1 TOML bundle and compare portable replay with JVM and real-page loads. Prove differences in digest, case IDs, typed values, origin labels, report order and expected error locations fail the comparison. Document mixed-format exclusions. Record the R49–R54 and R57 evidence and gaps in PORTING.md beside the source pin.
 
 ## 5. Save explicitly and reload

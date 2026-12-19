@@ -8,6 +8,9 @@ import scala.util.Try
 
 enum LoadFailure:
   case InvalidMount
+  case Denied(path: String)
+  case Unsupported(path: String)
+  case Quota(path: String, leftover: Boolean)
   case Http(path: String, status: Int)
   case Transport(path: String)
   case Aborted(path: String)
@@ -29,6 +32,8 @@ final private[browser] class ReadRun(
     signal: Option[js.Dynamic]
 ):
   private var snapshot = Snapshot.empty(limits)
+  var handles = Map.empty[VirtualPath, js.Dynamic]
+  def current: Snapshot = snapshot
   private var remaining = limits.bytes
   private var entries = limits.entries.toLong - mounts.map(_.entries.toLong).sum
   def available: Int = remaining
@@ -58,6 +63,9 @@ final private[browser] class ReadRun(
         case None =>
           mounts.find(_.root.containsPath(path)) match
             case None => Abort.fail(refused(MountError.Outside))
+            case Some(mount: Directory)
+                if path != mount.root && snapshot.lookup(Request.ListDir(path.parent)).isEmpty =>
+              request(Request.ListDir(path.parent)).map(_ => request(req))
             case Some(mount) =>
               val relative = path.value.drop(mount.root.value.length).stripPrefix("/")
               for

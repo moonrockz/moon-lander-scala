@@ -62,3 +62,22 @@ Each load allows 4096 entries including inferred directories, 8192 requests and
 limits. A denied response fails the load. Only HTTP 404 counts as missing.
 Pass an AbortSignal to cancel pending work. The next load starts with a fresh
 snapshot.
+
+## Discover a project
+
+Pair each selected `File` with a relative virtual path in
+`Selected.create("/workspace", files)`. The page owns the input element and
+the mapping. For an already granted directory, use
+`Directory.create("/workspace", handle)`. No picker is required. The test
+uses a real origin-private directory for portability across engines.
+
+Pass mounts to `BrowserConfig.discover` with an optional working directory
+and search boundary. The search checks the primary and hidden application
+paths at each level, stops at the grant, and applies enabled profile files,
+then local and user overrides. Use `BrowserConfig.load` with a `ProjectPlan`
+for explicitly ordered files before and after a primary. Variables are supplied
+by the caller. An explicit override wins last.
+
+When upgrading exhaustive matches, add `Origin.Explicit` for a caller override
+(source label `none`) and `ConfigError.Ambiguous(paths)` for competing
+workspace candidates. Report only the virtual paths to the user.

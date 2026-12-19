@@ -4,6 +4,8 @@ import {gzipSync} from 'node:zlib'
 
 const app = gzipSync(readFileSync('dist/app.js'))
 const routes = new Map([
+  ["/defaults/acme.toml", "server.port=7070"],
+  ["/workspace/acme.toml", "server.host='workspace'"],
   ['/acme.toml', '[server]\nport=8080\n'],
   ['/types.toml', 'large=9007199254740993\nmin=-9223372036854775808\nmax=9223372036854775807\n"a.b"=1\na.b=2\n[profiles]\nactive=["metrics"]\n'],
   ['/bad.toml','[server]\nport = ]'],
