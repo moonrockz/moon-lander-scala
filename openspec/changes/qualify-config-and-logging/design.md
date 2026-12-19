@@ -20,6 +20,29 @@ create another implementation of Moon Lander.
 
 ## Decisions
 
+### CI-1. Keep qualification outside the delivery pipeline
+
+**Owner.** J1.9 runs only on explicit request. It adds no CI jobs, slices,
+labels, required checks or changes to `ci-ok`. This includes `ci:full`,
+manual workflow dispatch and scheduled automation. An advisory CI job
+would still consume runner time. Qualification results never block a merge
+or release.
+
+**Call.** Expose standalone `mise run qualify:*` entry points. Keep the
+driver, inventory, Kyo tests, laws, consumer and Playwright configuration
+under `scripts/qualification/`, outside the aggregated sbt projects,
+`scripts/ci`, `scripts/tck` and `browser-tests`. Load their dependencies
+only on demand. Keep ordinary cucumber-scala and TCK discovery unchanged.
+Render documentation from checked-in prose and summaries without executing
+tools or requiring generated reports.
+
+Qualification may invoke existing checks or consume their evidence. The
+reverse dependency is forbidden, including through task dependencies,
+test discovery, setup scripts and hooks. Preserve the existing J1.8 browser
+checks and the 33-case TCK comparison. Verify isolation once during
+implementation using the manual procedure in task 4.2. Do not add that
+procedure to CI.
+
 ### APP-1. Install Acme from packages
 
 **Call.** Introduce `mise run qualify:consumer` with a Scala CLI driver. Stage
@@ -50,11 +73,12 @@ runs for direct and bounded delivery with drain and close. Capture real calls
 in Chromium, Firefox and WebKit. Drive errors by changing the served fixture,
 keeping test-only exports out of the consumer.
 
-Keep the existing JVM cucumber-scala journey for the portable repair sequence
-and extend it for missing observables. Browser-specific assertions belong in
-Playwright. Reuse configTck and loggingTck public inputs, independent expected
-outcomes and the profile-control regression from PR #8. Run typed document
-replay on all three Scala targets. Verify actual decoding only where exercised.
+Reuse the existing JVM cucumber-scala journey for the portable repair sequence.
+Cover missing observables in the isolated qualification harness. Run the new
+page assertions only through its own Playwright configuration. Reuse
+configTck and loggingTck public inputs, independent expected outcomes and
+the profile-control regression from PR #8. Run typed document replay on
+all three Scala targets. Verify actual decoding only where exercised.
 
 ### MAP-1. Track claims at the source boundary
 
@@ -62,7 +86,8 @@ replay on all three Scala targets. Verify actual decoding only where exercised.
 requirement headings and body digests from the ten named spec blobs at the
 exact Git commit in openspec/port.yaml. Verify extraction against a supplied
 upstream clone with `git show` and no checkout changes. Commit the resulting
-inventory and per-spec blob identities so normal validation works offline.
+inventory and per-spec blob identities for offline checks performed by
+`mise run qualify:report`. Keep `mise run validate` independent of this inventory.
 Fail the source check on pin, identity or digest drift. Reject missing,
 duplicate or additional rows even when totals agree. At this pin the counts
 are 53 core, 17 binding, 46 conventions, 21 profiles, 13 browser configuration,
@@ -179,11 +204,10 @@ time thresholds until repeated measurements demonstrate stable variance.
 
 ## Migration Plan
 
-**Call.** Keep existing CI selection and the 33-case gate. Add offline inventory
-checks to validation. Run the independent consumer and source comparison for
-qualification, with timing outside ordinary PRs. Document reproducible commands
-and the measured revision in the guide. Roll back by removing the additional
-tooling and guide links without altering application data or existing tests.
+**Call.** Introduce the manual commands under CI-1. Document how to run
+each one independently and identify the measured revision in the guide.
+Roll back by removing the standalone commands, tooling and guide links.
+Existing checks, application data and tests remain unchanged.
 
 ## Planning review
 

@@ -8,6 +8,9 @@ build can use the packaged library and what that minimal application costs.
 
 ## What Changes
 
+- Keep J1.9 manual. A maintainer explicitly runs the desired `qualify:*`
+  command. CI, hooks, normal checks and release preparation stay independent
+  of qualification tooling, evidence and results.
 - Give maintainers a reproducible qualification report for configuration and
   logging. Account for every pinned requirement in scope, show the target and
   evidence behind each claim, and name unverified behaviors.
@@ -55,11 +58,13 @@ from PORTING.md. Under upstream `openspec/specs/` the scope is
 `logging-configuration`, `logging-sinks`, `browser-console-logging` and
 `object-json-properties`.
 
-Use the existing `core`, `diagnostics`, `config`, `logging`, `configTck` and
-`loggingTck` projects on JVM, Scala.js and Native. Exercise `browser` on Scala.js
+For manual qualification, use `core`, `diagnostics`, `config`, `logging`,
+`configTck` and `loggingTck` on JVM, Scala.js and Native. Exercise `browser` on Scala.js
 and `lander` and `acceptance` on JVM. Keep I/O in adapters, Scala CLI automation
 and test drivers. Pure modules stay pure. Reuse minimal Kyo dependencies via
-`kyo(...)`. Keep the standalone fixture separate from `browserExample`.
+`kyo(...)`. Keep qualification fixtures and tests outside the default build
+and test discovery paths. Reuse existing tests without adding J1.9 work
+to their normal execution.
 
 Out of scope are publishing a release, implementing every missing upstream
 feature, moving the pin, treating Native replay as parsing, setting universal

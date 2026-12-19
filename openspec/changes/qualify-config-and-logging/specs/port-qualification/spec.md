@@ -8,7 +8,7 @@ Help developers evaluate the Scala port with a reproducible consumer, target-spe
 
 ### Requirement: R63 Qualify a separate consumer
 
-When a maintainer qualifies a revision, the check SHALL build a separate application using locally staged packages from that revision and the documented public setup. It SHALL fail if a required package is missing or comes from a different build.
+When a maintainer explicitly requests consumer qualification for a revision, the check SHALL build a separate application using locally staged packages from that revision and the documented public setup. It SHALL fail if a required package is missing or comes from a different build.
 
 #### Scenario: @j1.install @R63 Start from an empty application directory
 
@@ -77,3 +77,19 @@ When a maintainer records the results, the guide SHALL identify reproducible com
 
 - **WHEN** the consumer succeeds but a mixed-format case remains unverified
 - **THEN** the summary links the evidence and remaining work, retains partial status for the affected capability and makes no claim of complete parity
+
+### Requirement: R68 Run qualification only on explicit request
+
+Unless a maintainer explicitly invokes a J1.9 qualification command, the project SHALL leave its tooling, tests, inventory checks, consumer builds, reports and measurements idle. CI, commit and push hooks, normal checks, merge decisions and release preparation SHALL remain independent of qualification results and prerequisites.
+
+#### Scenario: @j1.decide @R68 Keep every CI selection independent
+
+- **WHEN** a pull request, push, merge queue or manual CI run selects any combination of slices, including full coverage
+- **THEN** no job installs qualification-only dependencies, executes qualification or requires its outputs
+- **AND** the aggregate result is unchanged by missing, stale or failed qualification evidence
+
+#### Scenario: @j1.decide @R68 Contain a manual failure
+
+- **WHEN** a maintainer explicitly runs qualification with an invalid inventory
+- **THEN** the requested inventory check reports the error and fails
+- **AND** subsequent routine validation, tests, documentation builds and release preparation need no inventory repair or successful qualification run
