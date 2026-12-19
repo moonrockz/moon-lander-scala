@@ -32,9 +32,9 @@
 
 ## 6. Inspect direct and queued events
 
-- [ ] 6.1 Add reusable `loggingTck` observations and generated `ConsolePayloadLaws` for R59–R61. Verify lazy filtering, clock reads, six methods, escaping, typed nested data, non-finite numbers, context order, duplicate and special keys, and argument count. Extend the example with live filtering and document its defaults.
-- [ ] 6.2 Integrate the bounded destination. Check R62 full payload charging, ordered drain, queue pressure, isolated failure, confirmed counts and single close using Kyo promises and virtual time. Document the session path.
-- [ ] 6.3 Run the real DevTools matrix for both paths with all required engines. Compare forwarded calls, observed events, frozen metadata and reports against the pinned JS fixtures. Assert exact strings for R60 escapes, LF, TAB and four-space indentation on both paths. Record console parity and the WasmGC exclusion in PORTING.md.
+- [x] 6.1 Add reusable `loggingTck` observations and generated `ConsolePayloadLaws` for R59–R61. Verify lazy filtering, clock reads, six methods, escaping, typed nested data, non-finite numbers, context order, duplicate and special keys, and argument count. Extend the example with live filtering and document its defaults.
+- [x] 6.2 Integrate the bounded destination. Check R62 full payload charging, ordered drain, queue pressure, isolated failure, confirmed counts and single close using Kyo promises and virtual time. Document the session path.
+- [x] 6.3 Run the real DevTools matrix for both paths with all required engines. Compare forwarded calls, observed events, frozen metadata and reports against the pinned JS fixtures. Assert exact strings for R60 escapes, LF, TAB and four-space indentation on both paths. Record console parity and the WasmGC exclusion in PORTING.md.
 
 ## 7. Verify the integrated journey before J1.9
 

@@ -34,6 +34,12 @@ Mixed YAML, JSON, JSON5, Ion, arbitrary precision, append/exclusion policies
 and skipped-source assertions in the upstream parity fixture remain outside
 this projection. The 33 shared cases have separate evidence.
 
+Direct and bounded console delivery ran on Chromium, Firefox and WebKit.
+The checks compare methods, escaped messages, argument counts, metadata,
+filter changes, clock reads and drain reports. Store tests cover isolated
+profiles, remounting and controlled concurrent writes. The MoonBit WasmGC
+import ABI and transactions across tabs are outside this Scala.js scope.
+
 ## Porting Philosophy
 
 1. **Functional & contractual equivalence where it matters:** Preserve observable behavior,

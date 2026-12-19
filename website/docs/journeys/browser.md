@@ -101,3 +101,38 @@ On quota failure, check the leftover flag before retrying a first save.
 Inspect the exact file and remove it only if it is safe to discard. Failed
 replacements preserve earlier contents. `store.remove(path)` returns false
 for absent files and directories. The adapter cannot request access for you.
+
+## Log to the console
+
+`BrowserConsole.logger()` defaults to Information. Calls run synchronously
+inside Kyo Sync. Add `context = true` to include scoped properties. Template
+values remain inspectable in the second console argument. Context is omitted
+by default. Avoid passing sensitive values as arguments.
+
+```scala
+for
+  live <- FilterSwitch.init(FilterRules())
+  log = BrowserConsole.logger(live = Some(live)).category("app")
+  _ <- log.debug("hidden")
+  _ <- live.set(FilterRules(LevelFilter.AtLeast(Level.Debug)))
+  _ <- log.debug("visible")
+yield ()
+```
+
+For bounded delivery, open a session inside a scope.
+
+```scala
+Scope.run {
+  for
+    session <- Session.open(Vector(BrowserConsole.destination()))
+    _ <- session.logger.info("Loaded {Count} settings", Arg(1))
+    _ <- session.drain
+    report <- session.close
+  yield report
+}
+```
+
+The record budget includes UTF-8 text and JSON metadata. Inspect `report`
+for oversized records, full queues and delivery failures. Run `logDirect()`
+and `await logQueued()` in the example to compare the same eight events.
+The error-level messages in this demonstration are intentional.
