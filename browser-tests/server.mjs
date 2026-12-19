@@ -8,6 +8,7 @@ const routes = new Map([
   ['/types.toml', 'large=9007199254740993\nmin=-9223372036854775808\nmax=9223372036854775807\n"a.b"=1\na.b=2\n[profiles]\nactive=["metrics"]\n'],
   ['/bad.toml','[server]\nport = ]'],
 ])
+const closed = new Set()
 createServer((req,res) => {
   const path = new URL(req.url,'http://localhost').pathname
   if (path === '/') {
@@ -23,6 +24,20 @@ createServer((req,res) => {
     res.write('pending')
     return
   }
+  if (path.startsWith("/stopped/")) return res.end(String(closed.has(path.split("/")[2])))
+  if (path.startsWith("/transfer/")) {
+    const id = path.split("/")[2]
+    res.on("close", () => { closed.add(id); clearInterval(interval) })
+    const interval = setInterval(() => res.write("12345678"), 20)
+    return
+  }
+  if (path === "/compressed/acme.toml") { res.setHeader("Content-Encoding","gzip"); return res.end(gzipSync(routes.get("/acme.toml"))) }
+  if (path === "/invalid/acme.toml") { res.write(Buffer.from([255])); return }
+  if (path === "/live/acme.toml") { res.write("12345678"); return }
+  if (path === "/redirect/acme.toml") { res.writeHead(302,{location:"/acme.toml"}); return res.end() }
+  if (path === "/denied/acme.toml") { res.statusCode = 403; return res.end("sentinel") }
+  if (path === "/wrong/acme.toml") return res.end("server.port=true")
+  if (path === "/broken/acme.toml") return res.end(routes.get("/bad.toml"))
   if (!routes.has(path)) res.statusCode = 404
   res.end(routes.get(path))
 }).listen(4179,'127.0.0.1')

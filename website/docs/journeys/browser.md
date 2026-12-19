@@ -48,3 +48,17 @@ to handle failures and `BrowserRuntime.run` to expose the resulting Kyo program
 as a JavaScript Promise. The example uses an explicit manifest and no process
 environment. For the automated run install Playwright's Chromium, Firefox and
 WebKit builds in `browser-tests` and run `npm test` with the manual server stopped.
+
+## Grant access to files
+
+A version 1 manifest declares relative files and optional empty directories.
+For example, `Hosted.create("/defaults", base, Vector("acme.toml", "other/x.toml"), Vector("empty"))`
+authorizes only those files. Child listings use exact spelling. Dot segments,
+duplicate entries and overlapping virtual roots fail before any read. A percent
+sign in a name is literal. Reads omit credentials and refuse redirects.
+
+Each load allows 4096 entries including inferred directories, 8192 requests and
+8 MiB of decoded transport bytes by default. Use `Budgets.create` to set positive
+limits. A denied response fails the load. Only HTTP 404 counts as missing.
+Pass an AbortSignal to cancel pending work. The next load starts with a fresh
+snapshot.
