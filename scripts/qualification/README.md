@@ -48,3 +48,31 @@ SHA-256 from that heading up to the next heading or EOF. Repinning requires
 reviewing the new rows, counts, digest and mappings together. Only the
 manual report needs this register offline. It checks the pin, all ten
 totals, identities and digest without reading an upstream working tree.
+
+## Reading a comparison
+
+On a clean commit with the browser prerequisites installed, run
+`mise run qualify:report`. It runs the portable configuration TCK with
+[additional profile cases](probes/ProfileTest.scala) loaded only for this
+sbt session, the logging tests and TCK, the full existing browser suite,
+isolated overlay checks and the packaged consumer. No edits to Acme or
+the library are needed. Repair errors in the served TOML before retrying in
+the same page. Keep settings and backend URLs out of error messages.
+
+In `target/qualification/`, version 1 of `local.json` contains the
+revision, source pin, production size, passing observations and 214 source
+rows. Join a row's target and keys to the evidence at that revision.
+The [mapping](src/main/scala/Mappings.scala) names exact tests. Both
+`repair-direct` and `repair-queued` exercise R63 and R64. The browser
+Console case exercises filtering, level order, metadata, drain and close.
+JVM, Node and Native replay typed documents for R58. Only a real browser
+counts here for the page adapter. The MoonBit wasm-gc import ABI is excluded.
+
+Partial rows carry remaining work. Unverified rows need a specific test.
+Excluded rows give a reason. A verified row requires a separate review
+of every obligation. This first mapping makes no whole-requirement claims.
+Only a successful `mise run tck:compare` produces `report.json` with the
+shared JVM case IDs and kit revision. For individual outcomes see
+`target/tck/{scala,reference}.json`. A missing or failed comparison leaves
+`local.json` with no shared claim. Rerun after restoring the pinned inputs.
+All outputs are local and disposable.

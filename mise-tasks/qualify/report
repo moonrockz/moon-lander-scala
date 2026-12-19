@@ -1,0 +1,3 @@
+#!/usr/bin/env sh
+#MISE description="Manual port qualification (report)"
+exec scala-cli run scripts/qualification/project.scala scripts/qualification/src/main/scala --server=false -- report "$@"

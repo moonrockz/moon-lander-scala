@@ -153,6 +153,7 @@ object Qualification:
       Sync.Unsafe.evalOrThrow(Sync.defer {
         args.toList match
           case List("source", repo) => Inventory.check(Path.of(repo))
+          case List("report") => Evidence.run()
           case List("consumer") =>
             temporary { dir =>
               Packages.build(dir)
