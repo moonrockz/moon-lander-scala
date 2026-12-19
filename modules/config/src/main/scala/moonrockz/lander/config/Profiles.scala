@@ -56,6 +56,11 @@ enum SelectionMode:
   case Unspecified, Disabled
   case Selected(names: Vector[ProfileName])
 
+  /** Only a winning blank variable disables profile processing. */
+  private[config] def effective(raw: Option[String]): SelectionMode = this match
+    case Unspecified if raw.exists(_.forall(ProfileName.space)) => Disabled
+    case _ => this
+
 /** Optional fallback when neither an option nor a variable names an environment. */
 final case class EnvironmentPolicy(default: Option[EnvironmentName] = None)
 
@@ -185,12 +190,12 @@ private[config] object Profiles:
             .getOrElse(Selector.Fallback -> policy.fallback)
           ProfileGroups.expand(policy, base, file, selector, roots)
         }
-    selection match
-      case SelectionMode.Disabled => disabled("--no-profiles")
+    selection.effective(raw) match
+      case SelectionMode.Disabled =>
+        disabled(if selection == SelectionMode.Disabled then "--no-profiles" else variable)
       case SelectionMode.Selected(roots) => enabled(Some(Selector.Explicit -> roots))
       case SelectionMode.Unspecified =>
         raw match
-          case Some(s) if s.forall(ProfileName.space) => disabled(variable)
           case Some(s) =>
             ProfileName
               .list(s, variable)

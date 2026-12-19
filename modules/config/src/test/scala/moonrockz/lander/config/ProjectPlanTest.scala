@@ -93,4 +93,65 @@ class ProjectPlanTest extends Test[Any]:
         assert(settings.section(controls).isEmpty)
         assert(settings.platform.isEmpty)
   }
+
+  private val local = path("/workspace/acme.local.toml")
+  private val user = path("/workspace/acme.user.toml")
+  private val controls = Map("profiles" -> Value.Table(Map("active" -> Value.Whole(42))))
+  private val profilesKey = KeyPath.parse("profiles").getOrElse(sys.error("key"))
+  private val enabled = DiscoveryOptions(profiles = Some(ProfilePolicy()))
+  private val layered = ProjectPlan(
+    app,
+    primary,
+    enabled,
+    before = Vector(lower),
+    after = Vector(local, user),
+    optionalAfter = Set(local, user)
+  )
+
+  private def layers(withControls: Set[VirtualPath])(using AssertScope) =
+    Vector(lower, primary, local, user).zipWithIndex.foldLeft(Snapshot.empty(Budgets.standard)) {
+      case (snapshot, (file, index)) =>
+        val data = if withControls(file) then fields(index) ++ controls else fields(index)
+        snapshot
+          .reply(Request.ReadFile(file), Answer.Document(Result.succeed(data)))
+          .getOrElse(fail("reply"))
+    }
+
+  "R23 only the standard primary can supply profile controls" in {
+    Vector(lower, local, user).foreach { file =>
+      assert(
+        ProjectPlan.resolve(layered, layers(Set(file))) ==
+          Result.fail(ConfigError.Control(file.value, "profiles", "requires standard primary"))
+      )
+    }
+    assert(
+      ProjectPlan.resolve(layered.copy(overrides = controls), layers(Set.empty)) ==
+        Result.fail(ConfigError.Control("none", "profiles", "requires standard primary"))
+    )
+  }
+
+  "R22 disabling profiles strips controls and preserves the winning ordinary fields" in {
+    val ready = layers(Set(lower, local, user))
+    Vector(
+      layered.copy(options = enabled.copy(selection = SelectionMode.Disabled)),
+      layered.copy(variables = Map("ACME_PROFILES" -> " \t")),
+      layered.copy(options = enabled.copy(selection = SelectionMode.Disabled), overrides = controls)
+    ).foreach { request =>
+      ProjectPlan.resolve(request, ready).getOrElse(fail("load")) match
+        case ProjectStep.Need(_) => fail("extra read")
+        case ProjectStep.Done(settings) =>
+          assert(settings.section(profilesKey).isEmpty)
+          val port = settings.section(server).get.fields("port")
+          assert(port.value == Value.Whole(3) && port.origin.contains(Origin.File(user.value)))
+          assert(settings.reports == Vector(lower, primary, local, user).map(_.value))
+    }
+  }
+
+  "R22 profiles remain application data when the policy is absent" in {
+    val request = layered.copy(options = DiscoveryOptions())
+    ProjectPlan.resolve(request, layers(Set(lower))).getOrElse(fail("load")) match
+      case ProjectStep.Need(_) => fail("extra read")
+      case ProjectStep.Done(settings) =>
+        assert(settings.section(profilesKey).get.fields("active").value == Value.Whole(42))
+  }
 end ProjectPlanTest

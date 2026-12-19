@@ -65,6 +65,9 @@ object ProjectPlan:
   def resolve(plan: ProjectPlan, cache: Snapshot): Result[ConfigError, ProjectStep] =
     type Layer = (Origin, Value)
     type Step = Result[ConfigError, ProjectStep]
+    def overlay(source: String, fields: Map[String, Value]) =
+      plan.options.overlay(source, fields, plan.variables.get(plan.app.envPrefix + "_PROFILES"))
+
     def files(paths: List[VirtualPath], optional: Set[VirtualPath], values: Vector[Layer])(
         next: Vector[Layer] => Step
     ): Step =
@@ -78,21 +81,25 @@ object ProjectPlan:
             case Some(Answer.Missing) =>
               Result.fail(ConfigError.File(path.value, FileProblem.Missing))
             case Some(Answer.Document(data)) =>
-              data.mapFailure(ConfigError.File(path.value, _)).flatMap { fields =>
-                files(tail, optional, values :+ (Origin.File(path.value) -> Value.Table(fields)))(
-                  next
-                )
-              }
+              data
+                .mapFailure(ConfigError.File(path.value, _))
+                .flatMap(overlay(path.value, _))
+                .flatMap { fields =>
+                  files(tail, optional, values :+ (Origin.File(path.value) -> Value.Table(fields)))(
+                    next
+                  )
+                }
             case _ => Result.fail(ConfigError.LoadFailed)
+          end match
 
     def finish(first: Vector[Layer], snapshot: LayeredSnapshot, assembly: ProjectAssembly): Step =
       files(plan.after.toList, plan.optionalAfter, Vector.empty) { last =>
-        val explicit =
-          Option.when(plan.overrides.nonEmpty)(Origin.Explicit -> Value.Table(plan.overrides))
-        val fileLayers = first ++ assembly.files ++ last
-        val root = Config.merge(assembly.defaults, fileLayers ++ assembly.variables ++ explicit)
-        val reports = (fileLayers ++ explicit).map(_._1.source)
-        Result.succeed(
+        overlay(Origin.Explicit.source, plan.overrides).map { overrides =>
+          val explicit =
+            Option.when(overrides.nonEmpty)(Origin.Explicit -> Value.Table(overrides))
+          val fileLayers = first ++ assembly.files ++ last
+          val root = Config.merge(assembly.defaults, fileLayers ++ assembly.variables ++ explicit)
+          val reports = (fileLayers ++ explicit).map(_._1.source)
           ProjectStep.Done(
             new ProjectSettings(
               root,
@@ -103,7 +110,7 @@ object ProjectPlan:
               plan.cwd
             )
           )
-        )
+        }
       }
 
     def consume(first: Vector[Layer], step: LoadStep): Step = step match

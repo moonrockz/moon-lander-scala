@@ -10,7 +10,18 @@ final case class DiscoveryOptions(
     environment: Option[EnvironmentName] = None,
     profiles: Option[ProfilePolicy] = None,
     selection: SelectionMode = SelectionMode.Unspecified
-)
+):
+  /** Surrounding layers cannot select profiles, even when read before the primary. */
+  private[config] def overlay(
+      source: String,
+      fields: Map[String, Value],
+      profileVariable: => Option[String]
+  ): Result[ConfigError, Map[String, Value]] =
+    if profiles.isEmpty || !fields.contains("profiles") then Result.succeed(fields)
+    else if selection.effective(profileVariable) == SelectionMode.Disabled then
+      Result.succeed(fields - "profiles")
+    else Result.fail(ConfigError.Control(source, "profiles", "requires standard primary"))
+end DiscoveryOptions
 
 /** The parsed document or the reason the adapter could not supply it. */
 type FileContent = Result[FileProblem, Map[String, Value]]
@@ -211,13 +222,12 @@ object Discovery extends DiscoveryProvider:
     ): Step = remaining match
       case request :: rest =>
         read(request, profiles) { (outcome, fields) =>
-          if fields.contains("profiles") && profiles.exists(!_.disabled) then
-            Result.fail(ConfigError.Control(request.path, "profiles", "requires standard primary"))
-          else
+          options.overlay(request.path, fields, input.env.get(variable)).flatMap { values =>
             val next = if outcome == Outcome.Loaded then
-              layers :+ (Origin.File(request.path) -> Value.Table(ordinary(fields)))
+              layers :+ (Origin.File(request.path) -> Value.Table(values))
             else layers
             load(rest, profiles, report :+ Candidate(request, outcome), next)
+          }
         }
       case Nil =>
         val env = if profiles.isDefined then input.env - variable else input.env
