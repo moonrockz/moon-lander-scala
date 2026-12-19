@@ -170,16 +170,23 @@ These numbers describe one machine and carry no latency threshold.
 
 ## Priorities for the next comparison
 
-1. **Configuration correctness.** Add conflicting YAML, JSON and TOML
-   layers with a scalar replacing an object. Verify the winning field and
-   origin on each parsing target before relying on mixed inputs.
-2. **Delivery under pressure.** J1.10 hardened multi-sink bounded overload,
-   failed-sink byte relief, reentrancy/observer isolation, and immediate
-   post-timeout `drain` across JVM, Scala.js, and Scala Native (`logging-tck`
-   and `logging_overload.feature`), compared independently against the pinned
-   upstream `logging-hosting-async/session` suite (20/20 JS tests; see
-   `PORTING.md`). Adding shared-kit reference cases to `conformance/` and
-   non-JVM OS rolling file sinks remain open.
-3. **Browser adoption cost.** Inspect the linked dependency contributions
-   and repeat the same Acme measurements before recommending a smaller
-   build. Measure startup separately on a representative device.
+1. **Configuration correctness (hardened in J1.11).** Portable YAML 1.2
+   (`Default`/`Strict`), JSON/JSON5, and TOML parsers, mixed-format merge
+   precedence (including scalar-over-object and object-over-scalar
+   replacement with exact provenance), display redaction, secret-reference
+   isolation, ordered `FormatLayers`, nested product/collection/map/root
+   binding, and Kyo `Schema` interop (`SchemaConfig`) are now verified in
+   `moon-lander-config`, `moon-lander-config-tck`, and `mixed_config.feature`.
+   Amazon Ion, external secret resolvers, and browser multi-format loading
+   remain outside this slice.
+2. **Delivery under pressure (hardened in J1.10).** J1.10 hardened multi-sink
+   bounded overload, failed-sink byte relief, reentrancy/observer isolation,
+   and immediate post-timeout `drain` across JVM, Scala.js, and Scala Native
+   (`logging-tck` and `logging_overload.feature`), compared independently
+   against the pinned upstream `logging-hosting-async/session` suite (20/20
+   JS tests; see `PORTING.md`). Adding shared-kit reference cases to
+   `conformance/` and non-JVM OS rolling file sinks remain open.
+3. **Browser adoption cost (next — Priority 3).** Inspect the linked
+   dependency contributions and repeat the same Acme measurements before
+   recommending a smaller build. Measure startup separately on a
+   representative device.

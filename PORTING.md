@@ -194,6 +194,45 @@ reentrant observer/error-formatter rejection, and post-timeout `drain` are not y
 pinned 33-case `modules/acceptance/src/test/resources/features/tck/` snapshot. Non-JVM OS rolling
 file sinks also remain open, so `logging-sinks` stays `partial` in `openspec/port.yaml`.
 
+## J1.11 — Mixed-format configuration and nested binding evidence
+
+Priority 1 from the J1.9 audit is now implemented in `moon-lander-config`,
+`moon-lander-config-tck`, `moon-lander` (`ConfigLoader`), and
+`modules/acceptance` (`mixed_config.feature`) without altering the 33
+frozen shared `@tck` cases or existing `TomlConfig`/`BrowserToml` contracts:
+
+- **Portable parsers (`Formats.toml`, `Formats.yaml(Default|Strict)`, `Formats.json5`):**
+  Pure zero-dependency Scala 3 parsers cross-compiled for JVM, Scala.js,
+  and Scala Native with lexeme-consistent signed 64-bit integers and
+  IEEE-754 floats, duplicate-key rejection, non-mapping root rejection,
+  1-based CRLF-normalized error positions, and bounded YAML alias-expansion
+  limits (blocking Billion Laughs and cyclic aliases). `TomlFormat` is
+  cross-checked against JVM `org.tomlj` in `ConfigLoaderTest`.
+- **Mixed-format merge, redaction, and secret isolation (`MixedConfig`, `Redaction`, `SecretRef`):**
+  Conflicting JSON/JSON5, YAML, and TOML layers verify scalar-over-object
+  and object-over-scalar replacement, stale descendant provenance clearing,
+  null-overlay and null-only table preservation, `Replace`/`Append`/`MergeByKey`
+  list policies with rank-ordered multi-source provenance, pure display
+  redaction across tables and sequences, and atomic `Value.Secret(SecretRef)`
+  leaves.
+- **Nested binding and Kyo `Schema` interop (`Binding`, `ConfigCodec`, `SchemaConfig`):**
+  Supports nested products, `Vector`/`List`/`Chunk`, `Map[String, A]`,
+  finite `Double`, `Binding.root`, deep nested default overlays, deep leaf
+  `Bound.origins`, indexed decode paths (`targets[1].level`), non-resolving
+  `SecretRef` binding, and direct `kyo.Schema[A]` streaming via `kyo.Codec`.
+- **Ordered multi-format discovery (`FormatLayers`, `FormatGroup`, `MixedDiscovery`, `ConfigLoader`):**
+  Checks `<app>.<ext>`, `.<app>/<app>.<ext>`, and `.config/<app>/config.<ext>`,
+  enforcing cross-format ambiguity when unordered, intra-group ambiguity
+  when ordered, and declared group precedence independent of parser
+  registration order.
+
+Remaining J1 hardening priority for follow-up PRs:
+
+1. **Priority 3 — Acme browser bundle adoption cost:**
+   Inspect linked dependency contributions in the Acme Scala.js production
+   bundle (12.9 MB raw / 2.09 MB gzip at J1.9) and measure startup separately
+   before recommending a leaner browser dependency profile.
+
 ## J2.1 — Typed mediator evidence
 
 The [greeting journey](website/docs/journeys/mediator.md) covers the first

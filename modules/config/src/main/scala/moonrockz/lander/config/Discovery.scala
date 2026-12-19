@@ -55,7 +55,7 @@ final case class Candidate(request: FileRequest, outcome: Outcome)
 
 /** Immutable settings, selection and candidate evidence from the same load. */
 final class LayeredSnapshot private[config] (
-    root: ConfigNode,
+    val root: ConfigNode,
     val environment: Option[EnvironmentName],
     val profiles: Option[ProfileResolution],
     val candidates: Vector[Candidate],

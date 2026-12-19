@@ -14,6 +14,12 @@ object Reports:
 
   private def field(key: KeyPath): Location =
     Location.logical("config", key.dotted.split("\\.").toVector).getOrElse(sys.error("invalid key"))
+
+  private def decodeLocation(path: DecodePath): Option[Location] =
+    path.toKeyPath.flatMap(k =>
+      Location.logical("config", k.dotted.split("\\.").toVector).map(Some(_)).getOrElse(None)
+    )
+
   def configuration(error: ConfigError): Vector[Diagnostic] = error match
     case ConfigError.Validation(first, rest) =>
       (first +: rest).map { issue =>
@@ -27,6 +33,13 @@ object Reports:
       Vector(
         diagnostic("config.decode", reason.rule)
           .copy(primary = Some(field(key)), notes = sources.map(_.label))
+      )
+    case ConfigError.DecodeAt(path, reason, sources) =>
+      val loc = decodeLocation(path)
+      val pathNote = if loc.isEmpty then Vector(path.render) else Vector.empty
+      Vector(
+        diagnostic("config.decode", reason.rule)
+          .copy(primary = loc, notes = pathNote ++ sources.map(_.label))
       )
     case ConfigError.Control(source, path, rule) =>
       Vector(

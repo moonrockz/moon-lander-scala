@@ -8,15 +8,20 @@ enum Value:
   case Table(fields: Map[String, Value])
   case Elements(items: Vector[Value])
   case Whole(value: Long)
+  case Decimal(value: Double)
   case Flag(value: Boolean)
+  case Secret(ref: SecretRef)
   case Bool, Integer, Array, Other
 
   def marker: Value = this match
     case Elements(_) => Array
     case Whole(_) => Integer
+    case Decimal(_) => Other
     case Flag(_) => Bool
+    case Secret(_) => Other
     case Table(children) => Table(children.view.mapValues(_.marker).toMap)
     case other => other
+end Value
 
 /** A snapshot only retains declared keys. Bindings never consult process state. */
 trait Config:

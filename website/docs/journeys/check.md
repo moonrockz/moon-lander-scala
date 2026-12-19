@@ -191,3 +191,43 @@ records selected files and missing markers. `snapshot.profiles` contains
 the selector, roots, active order, reasons and membership when enabled.
 `Check.settings(snapshot)` binds the server and keeps the snapshot beside
 it. None of these inspection operations reads the filesystem.
+
+## Combine YAML, JSON5, and TOML layers (J1.10)
+
+Use `MixedConfig.load` (portable across JVM, Scala.js, and Scala Native)
+or `ConfigLoader.discover` (JVM filesystem) to merge conflicting JSON/JSON5,
+YAML 1.2 (`Default` or `Strict`), and TOML documents with exact per-leaf
+provenance, display redaction, and nested binding:
+
+```scala
+import kyo.{Chunk, Schema}
+import moonrockz.lander.config.*
+
+final case class Tls(enabled: Boolean, port: Int) derives ConfigCodec
+final case class Service(tls: Tls, tags: Vector[String]) derives ConfigCodec
+
+val merged = MixedConfig.load(
+  Vector(
+    RawLayer("base.json5", "{ /* defaults */ service: { tls: { enabled: true, port: 443 }, tags: ['v1'] } }"),
+    RawLayer("env.yaml", "service:\n  tls:\n    port: 8443\n"),
+    RawLayer("local.toml", "[service]\ntags = [\"v2\"]\n")
+  )
+)
+```
+
+- **Scalar/object replacement:** Overlaying a scalar over a table clears
+  all stale descendant origins; overlaying a table over a scalar replaces
+  it cleanly. Null overlays leave lower layers intact.
+- **Nested binding & Kyo `Schema`:** Bind nested products, `Vector`/`List`/`Chunk`,
+  `Map[String, A]`, finite `Double`, and full root configs with
+  `Binding.root[A]`, or bridge any `kyo.Schema[A]` (including sealed `enum`
+  ADTs) directly with `SchemaConfig.bind` / `SchemaConfig.bindRoot`.
+- **Safe diagnostics & redaction:** Call `merged.redacted()` to mask
+  sensitive keys (`password`, `token`, `secret`, `api_key`, etc.) across
+  tables and sequences without mutating the snapshot. Secret references
+  (`{ env = "TOKEN" }`) decode only into `SecretRef` and are never resolved
+  during load or bind.
+- **Ordered format layers:** Use `FormatGroup` and `FormatLayers` with
+  `MixedDiscovery` / `ConfigLoader.discover` to control cross-format
+  precedence independently of parser registration order while still
+  rejecting intra-group ambiguity.

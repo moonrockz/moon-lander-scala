@@ -30,7 +30,7 @@ final case class ProjectPlan(
 )
 
 final class ProjectSettings private[config] (
-    root: ConfigNode,
+    val root: ConfigNode,
     val reports: Vector[String],
     val profiles: Vector[ProfileName],
     val environment: Option[EnvironmentName],

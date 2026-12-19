@@ -53,7 +53,8 @@ class CucumberAcceptanceTest extends Test[Any]:
       val options = new RuntimeOptionsBuilder()
         .addGlue(URI.create("classpath:moonrockz/lander/acceptance/steps"))
         .addFeature(
-          io.cucumber.core.feature.FeatureWithLines.parse(features.toUri.toString)
+          io.cucumber.core.feature.FeatureWithLines
+            .create(features.toUri, java.util.Collections.emptySet())
         )
         .setFailIfNoTests(true)
         .build()
