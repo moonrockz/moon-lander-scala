@@ -149,6 +149,8 @@ lazy val root = (project in file("."))
     hostingTck.jvm,
     hostingTck.js,
     hostingTck.native,
+    browser,
+    browserExample,
     lander,
     acceptance
   )
@@ -191,6 +193,7 @@ lazy val root = (project in file("."))
         "hostingTckJVM" -> (hostingTck.jvm / Test / testFull / testResultLogger).value,
         "hostingTckJS" -> (hostingTck.js / Test / testFull / testResultLogger).value,
         "hostingTckNative" -> (hostingTck.native / Test / testFull / testResultLogger).value,
+        "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
       )
@@ -386,4 +389,24 @@ lazy val acceptance = (project in file("modules/acceptance"))
       kyo("kyo-core") % Test,
       "io.cucumber" %% "cucumber-scala" % cucumberScalaVersion % Test
     )
+  )
+
+lazy val browser = (project in file("modules/browser"))
+  .enablePlugins(ScalaJSPlugin, TestCountPlugin)
+  .dependsOn(config.js, logging.js)
+  .settings(
+    sharedSettings,
+    kyoTestJsSettings,
+    name := "moon-lander-browser",
+    Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule))
+  )
+
+lazy val browserExample = (project in file("modules/browser-example"))
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(browser)
+  .settings(
+    sharedSettings,
+    publish / skip := true,
+    Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule)),
+    Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (LocalRootProject / baseDirectory).value / "browser-tests" / "dist" / "linked"
   )

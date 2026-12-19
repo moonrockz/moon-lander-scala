@@ -2,7 +2,15 @@
   "name": "moon-lander-scala-browser-tests",
   "private": true,
   "type": "module",
-  "scripts": { "test": "playwright test" },
-  "dependencies": { "smol-toml": "1.9.1" },
-  "devDependencies": { "@playwright/test": "1.66.0", "esbuild": "0.28.2" }
+  "scripts": {
+    "test": "playwright test",
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "smol-toml": "1.9.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "esbuild": "0.28.2"
+  }
 }

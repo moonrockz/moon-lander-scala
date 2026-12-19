@@ -152,7 +152,7 @@ run = 'sbt "coreJVM/testFull; configJVM/testFull; hostingJVM/testFull; configTck
 
 [tasks."test:js"]
 description = "Run all kyo-test suites on Scala.js (needs Node.js)"
-run = 'sbt "coreJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; diagnosticsJS/testFull; loggingJS/testFull; loggingTckJS/testFull; hostingTckJS/testFull"'
+run = 'sbt "coreJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; diagnosticsJS/testFull; loggingJS/testFull; loggingTckJS/testFull; hostingTckJS/testFull; browser/testFull"'
 
 [tasks."test:native"]
 description = "Run all kyo-test suites on Scala Native (needs clang)"
