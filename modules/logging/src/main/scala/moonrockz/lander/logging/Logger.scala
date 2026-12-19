@@ -10,6 +10,10 @@ trait Logger:
 
   // A category set by a downstream receiver takes precedence when it receives the event.
   private[logging] def assignedCategory: Option[String] = None
+  private[logging] def isCurrentlyReentrant: Boolean < Sync = false
+  private[logging] def isReentrant: Boolean < Sync = false
+  private[logging] def withSyncBindGuard[A](body: => A): A = body
+  private[logging] def bindGuarded[A](body: => A): Option[A] < Sync = Sync.defer(Some(body))
   def enabled(@scala.annotation.unused level: Level): Boolean < Sync = true
   def enabledFor(@scala.annotation.unused category: Option[String], level: Level): Boolean < Sync =
     enabled(level)
@@ -20,9 +24,17 @@ trait Logger:
       args: Seq[Arg] = Seq.empty,
       error: Option[Throwable] = None
   ): Unit < Sync =
-    enabledFor(None, level).map { allowed =>
-      if allowed then receive(LogEvent.bind(level, None, template, args, error.map(_.toString)))
-      else ()
+    isReentrant.map { reentrant =>
+      if reentrant then ()
+      else
+        enabledFor(None, level).map { allowed =>
+          if allowed then
+            bindGuarded(LogEvent.bind(level, None, template, args, error.map(_.toString))).map {
+              case Some(event) => receive(event)
+              case None => ()
+            }
+          else ()
+        }
     }
   final def trace(template: => String, args: Arg*): Unit < Sync = write(Level.Trace, template, args)
   final def debug(template: => String, args: Arg*): Unit < Sync = write(Level.Debug, template, args)
@@ -44,6 +56,10 @@ trait Logger:
 
   final def category(name: String): Logger = new Logger:
     override private[logging] val assignedCategory = self.assignedCategory.orElse(Some(name))
+    override private[logging] def isCurrentlyReentrant = self.isCurrentlyReentrant
+    override private[logging] def isReentrant = self.isReentrant
+    override private[logging] def withSyncBindGuard[A](body: => A) = self.withSyncBindGuard(body)
+    override private[logging] def bindGuarded[A](body: => A) = self.bindGuarded(body)
     override def enabled(level: Level) = self.enabledFor(assignedCategory, level)
     def receive(event: LogEvent) = self.receive(event.named(name))
 
@@ -51,6 +67,10 @@ trait Logger:
     withProperties(Vector(Property(name, LogEncoder[A].encode(value))))
   final def withProperties(values: Vector[Property]): Logger = new Logger:
     override private[logging] val assignedCategory = self.assignedCategory
+    override private[logging] def isCurrentlyReentrant = self.isCurrentlyReentrant
+    override private[logging] def isReentrant = self.isReentrant
+    override private[logging] def withSyncBindGuard[A](body: => A) = self.withSyncBindGuard(body)
+    override private[logging] def bindGuarded[A](body: => A) = self.bindGuarded(body)
     override def enabled(level: Level) = self.enabled(level)
     override def enabledFor(category: Option[String], level: Level) =
       self.enabledFor(category, level)
@@ -60,6 +80,10 @@ trait Logger:
   final def filtered(switch: FilterSwitch): Logger = filterBy(() => switch.get)
   private def filterBy(current: () => FilterRules < Sync): Logger = new Logger:
     override private[logging] val assignedCategory = self.assignedCategory
+    override private[logging] def isCurrentlyReentrant = self.isCurrentlyReentrant
+    override private[logging] def isReentrant = self.isReentrant
+    override private[logging] def withSyncBindGuard[A](body: => A) = self.withSyncBindGuard(body)
+    override private[logging] def bindGuarded[A](body: => A) = self.bindGuarded(body)
     override def enabled(level: Level) = enabledFor(None, level)
     override def enabledFor(category: Option[String], level: Level) =
       current().map(rules =>
@@ -88,13 +112,32 @@ object Logger:
     def receive(event: LogEvent) = ()
 
   def fanOut(loggers: Logger*): Logger = new Logger:
+    override private[logging] def isCurrentlyReentrant: Boolean < Sync =
+      if loggers.isEmpty then false
+      else Kyo.foreach(loggers)(_.isCurrentlyReentrant).map(_.forall(identity))
+    override private[logging] def isReentrant: Boolean < Sync =
+      isCurrentlyReentrant.map { allReentrant =>
+        if allReentrant then Kyo.foreachDiscard(loggers)(_.isReentrant).map(_ => true)
+        else false
+      }
+    override private[logging] def withSyncBindGuard[A](body: => A): A =
+      def loop(idx: Int): A =
+        if idx >= loggers.length then body
+        else loggers(idx).withSyncBindGuard(loop(idx + 1))
+      loop(0)
+    override private[logging] def bindGuarded[A](body: => A): Option[A] < Sync =
+      Sync.defer(Some(withSyncBindGuard(body)))
     override def enabled(level: Level) = enabledFor(None, level)
     override def enabledFor(category: Option[String], level: Level) =
       Kyo.foreach(loggers)(_.enabledFor(category, level)).map(_.contains(true))
     def receive(event: LogEvent) = Kyo.foreachDiscard(loggers) { logger =>
-      logger
-        .enabledFor(event.category, event.level)
-        .map(ok => if ok then logger.receive(event) else ())
+      logger.isReentrant.map { reentrant =>
+        if reentrant then ()
+        else
+          logger
+            .enabledFor(event.category, event.level)
+            .map(ok => if ok then logger.receive(event) else ())
+      }
     }
 
   /** Forward to the active Kyo backend with the original severity visible in the rendered line. */

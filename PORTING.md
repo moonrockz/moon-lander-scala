@@ -166,6 +166,34 @@ cases), release preparation, strict OpenSpec validation and the 33-case
 comparison all passed with zero probe hits. No recurring isolation check
 is required.
 
+## J1.10 — Logging sink overload evidence
+
+At the pinned [MoonBit revision](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/session),
+`moon test pkgs/logging-hosting-async/session --target js` passed 20 of 20 tests.
+The table below records independent comparison of bounded overload, fault isolation,
+reentrancy, and close/drain outcomes across JVM, Scala.js, and Scala Native without
+modifying the locked 33-case shared kit (`conformance/lock.json`).
+
+| Observable behavior | Pinned upstream fixture (`session_cases_wbtest.mbt`) | Scala evidence (JVM, JS, Native + JVM BDD) |
+| --- | --- | --- |
+| Stalled sink fills bounded queue alongside healthy sibling, drops newest and oversized, delivers ordered prefix on release | `case_stalled_writer_bounds_queue_by_count`, `case_byte_limit_counts_every_destination_and_in_flight`, `case_oversized_record_counted_without_eviction` | `DeliveryContract` R76, `DeliveryOverloadLaws`, `logging_overload.feature` |
+| Healthy first sink writes record 1 while stalled second sink times out under overload | `case_timeout_at_second_destination_counts_front_once`, `case_drain_timeout_ends_close_and_counts_undelivered` | `DeliveryContract` R76 (Kyo virtual time), `logging_overload.feature` |
+| Failed destination stops, frees queue byte budget, and counts render/write loss without stopping healthy siblings | `case_failed_destination_stops_and_others_continue` | `DeliveryContract` R76 (including concurrent write+render and render-all-failed regressions), `logging_overload.feature` |
+| Observer and error formatter reentrant log attempts are rejected without blocking concurrent producers | `case_log_call_from_observer_is_reentrant`, `case_log_call_from_error_show_is_reentrant` | `DeliveryContract` R77, `SessionConcurrencyTest` (JVM threads), `logging_overload.feature` |
+| Concurrent and subsequent `drain` calls settle immediately on timed-out close | `case_drain_after_timeout_returns_false` | `DeliveryContract` R78 (Kyo virtual time), `logging_overload.feature` |
+
+Documented Scala divergences from the pinned MoonBit session:
+
+1. **Per-sink timeout accounting:** Scala `LogClose.TimedOut` reports `SinkCounts(confirmed, lost, unsettled)` separately so callers distinguish confirmed destination failures (`lost`) from deadline-interrupted records (`unsettled`), preserving `confirmed + lost + unsettled == admitted`. Upstream folds abandoned records into `DestinationReport.undelivered`.
+2. **Deadline freeze boundary:** Scala freezes `LogClose.TimedOut` at exact `limits.deadline` (preserving R47's virtual-clock boundary), whereas upstream adds up to 1,000 ms post-cancel grace (`500ms + 500ms`).
+3. **Success predicate:** Scala `Delivery.successful` treats `failures`, `timedOut`, `full`, and `oversized` as unsuccessful (preserving existing host exit codes) while excluding `reentrant`; upstream `SessionReport::delivery_failed()` excludes all admission drops and retention failures.
+
+Missing shared-kit reference cases (recorded independently of the Scala virtual-time tests):
+multi-sink bounded overload recovery, second-destination stall timeout, failed-sink byte relief,
+reentrant observer/error-formatter rejection, and post-timeout `drain` are not yet part of the
+pinned 33-case `modules/acceptance/src/test/resources/features/tck/` snapshot. Non-JVM OS rolling
+file sinks also remain open, so `logging-sinks` stays `partial` in `openspec/port.yaml`.
+
 ## J2.1 — Typed mediator evidence
 
 The [greeting journey](website/docs/journeys/mediator.md) covers the first
