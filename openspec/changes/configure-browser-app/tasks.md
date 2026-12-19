@@ -2,7 +2,7 @@
 
 ## 1. Run the first configured page
 
-- [ ] 1.1 Write a failing JVM Cucumber-Scala journey in `modules/acceptance` and a real page assertion for R49, R59 and R61. Check Acme's 8080 and 9090 values, distinct origins and numeric Count without disclosing the settings in logs. Confirm the initial failure names the missing behavior.
+- [x] 1.1 Write a failing JVM Cucumber-Scala journey in `modules/acceptance` and a real page assertion for R49, R59 and R61. Check Acme's 8080 and 9090 values, distinct origins and numeric Count without disclosing the settings in logs. Confirm the initial failure names the missing behavior.
 - [ ] 1.2 Register the optional `browser` project, non-published example and locked browser harness. Check the linked ES module and an independent core consumer for accidental imports. Extend aggregation, `checkTestCounts` and `test:js` for new test-bearing projects and verify positive Kyo leaf counts.
 - [ ] 1.3 Prove WEB-1 on Chromium, Firefox and WebKit before dependent work. Exercise browser Promise success, failure and cancellation, typed TOML including unsafe-to-round integers, Kyo UTC time, direct logging and session drain. Compare documents and failure kinds with the JVM. Verify a malformed file against independent diagnostics and an injected position at line 7, column 3. Record versions, license and results. Stop on missing engine or failed feasibility and report the blocker.
 - [ ] 1.4 Complete the smallest hosted manifest, override, binding and console path using the public package. Run both 1.1 scenarios, confirm no process globals and publish a runnable Docusaurus quick start with consumer installation and a tested fixture.
