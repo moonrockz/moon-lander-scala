@@ -1,0 +1,73 @@
+# Spec Delta
+
+## Purpose
+
+Help developers evaluate the Scala port with a reproducible consumer, target-specific contract evidence and measurements of observable costs.
+
+## ADDED Requirements
+
+### Requirement: R63 Qualify a separate consumer
+
+When a maintainer qualifies a revision, the check SHALL build a separate application using locally staged packages from that revision and the documented public setup. It SHALL fail if a required package is missing or comes from a different build.
+
+#### Scenario: @j1.install @R63 Start from an empty application directory
+
+- **WHEN** a developer follows the guide with only the staged library, documented tools and declared dependencies
+- **THEN** the page loads without project source directories, test fixtures, Node globals or shims
+- **AND** it obtains port 9090 from the supplied variable, then 8080 from the hosted file after removing the variable
+
+#### Scenario: @j1.install @R63 Reject stale dependencies
+
+- **WHEN** a required staged library artifact is removed but a previous build remains cached
+- **THEN** qualification fails naming the missing artifact before any success can be recorded
+
+### Requirement: R64 Recover from a bad setting
+
+When a page binds malformed or mistyped settings, the consumer SHALL expose the typed failure and available safe location, omit configured values and private URLs, and support a corrected load in the same session.
+
+#### Scenario: @j1.repair @R64 Repair and retry
+
+- **WHEN** the developer tries malformed TOML, then a boolean port, then a valid integer
+- **THEN** the first two outcomes distinguish syntax and binding failures and identify the virtual source
+- **AND** the successful retry reports the correct origin and logs the count once per selected delivery path
+- **AND** neither diagnostics nor application logs contain the sentinel input or backend URL
+
+### Requirement: R65 Account for each pinned requirement
+
+When comparing the ten configuration and logging capabilities, the report SHALL identify every pinned requirement exactly once by capability and upstream identity. For each applicable target it SHALL distinguish verified behavior, partial evidence, gaps and documented exclusions. A positive claim SHALL identify the tested behavior, revision, target and passing case.
+
+#### Scenario: @j1.compare @R65 Reject incomplete evidence
+
+- **WHEN** a requirement disappears, is duplicated or refers to an unknown source revision, or a claimed case is absent, stale, skipped or failed
+- **THEN** the check fails with the affected identity and reason
+- **AND** a gap with a stated limitation and next action remains visible without counting as a pass
+
+#### Scenario: @j1.compare @R65 Respect evidence boundaries
+
+- **WHEN** Native replays typed documents and a page also parses TOML
+- **THEN** the report attributes parsing only to targets where parsing was exercised
+- **AND** a missing upstream execution is recorded separately from successful independent Scala tests
+
+### Requirement: R66 Report reproducible application costs
+
+When a measurement run completes, it SHALL identify the build, toolchain, host, engine, workloads and sample counts. It SHALL report raw and compressed production bytes, discovery cost by depth, and separate filtered, direct and bounded logging costs with delivery counts.
+
+#### Scenario: @j1.measure @R66 Compare like workloads
+
+- **WHEN** two measurements differ in engine, build mode or workload definition
+- **THEN** their raw results remain available and the comparison identifies the incompatibility without a speedup claim
+
+#### Scenario: @j1.measure @R66 Detect invalid samples
+
+- **WHEN** a run lacks samples, uses the qualification bundle as the application, delivers fewer events than expected or produces the wrong origin
+- **THEN** the result is invalid and cannot replace a baseline
+- **AND** elapsed time alone cannot fail a functional check
+
+### Requirement: R67 Explain the adoption decision
+
+When a maintainer records the results, the guide SHALL identify reproducible commands, setup friction, supported paths, remaining risks and prioritized follow-ups, and SHALL distinguish shared reference cases from Scala-only observations.
+
+#### Scenario: @j1.decide @R67 Retain partial coverage
+
+- **WHEN** the consumer succeeds but a mixed-format case remains unverified
+- **THEN** the summary links the evidence and remaining work, retains partial status for the affected capability and makes no claim of complete parity

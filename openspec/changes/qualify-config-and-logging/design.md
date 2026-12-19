@@ -1,0 +1,172 @@
+# Design
+
+## Context
+
+The [proposal](proposal.md) follows Acme from installation to an adoption
+decision. At `4085b2c`, `browserExample` depends directly on the browser project.
+Its fast-linked module includes replay cases and several exported probes.
+`browser-tests/build.mjs` exposes all exports. The resulting file answers a
+functional question but overstates what a minimal consumer needs to ship.
+The ten pinned source specs contain 214 requirement headings. The shared
+33-case comparison covers a different set of behaviors.
+
+## Goals / Non-Goals
+
+Make the [qualification contract](specs/port-qualification/spec.md) reproducible
+from a clean checkout. Keep all measurements outside library hot paths. Treat
+an upstream-only gap as a planning input. A regression in promised local behavior
+blocks qualification. This change does not expand the public library API or
+create another implementation of Moon Lander.
+
+## Decisions
+
+### APP-1. Install Acme from packages
+
+**Call.** Introduce `mise run qualify:consumer` with a Scala CLI driver. Stage
+the JS closure of core, config, diagnostics, logging and browser into a unique
+temporary Maven repository using packageBin and makePom outputs with one
+run-specific version. Avoid the build's remote publish destination and the
+user's local repository. Verify coordinates and file digests against the staging
+manifest and resolved classpath. Only third-party dependencies may come from
+shared caches. Remove a transitive artifact as a negative control.
+
+Copy a small documented sbt 2 application outside the checkout. It declares
+the Scala.js plugin and browser coordinate, ES modules and locked npm inputs
+including smol-toml. Use a clean output directory, fullLinkJS and esbuild
+minification. Exclude test classes, example exports and checkout paths.
+Serve the built output over loopback. A second maintainer can run the same
+instructions without a published snapshot. Record required manual edits,
+unclear messages and recovery steps. A project dependency would hide missing
+POM edges.
+
+### APP-2. Repair a bad setting using public types
+
+**Call.** A clean page loads a hosted Acme file, binds Server and displays a
+safe result. First try an invalid TOML token, then a boolean port, then an
+integer with and without an explicit environment override. Match typed errors
+before rendering. Assert virtual path, available position, 9090 and 8080
+origins, absence of sentinel data and the exact Count payload. Use separate
+runs for direct and bounded delivery with drain and close. Capture real calls
+in Chromium, Firefox and WebKit. Drive errors by changing the served fixture,
+keeping test-only exports out of the consumer.
+
+Keep the existing JVM cucumber-scala journey for the portable repair sequence
+and extend it for missing observables. Browser-specific assertions belong in
+Playwright. Reuse configTck and loggingTck public inputs, independent expected
+outcomes and the profile-control regression from PR #8. Run typed document
+replay on all three Scala targets. Verify actual decoding only where exercised.
+
+### MAP-1. Track claims at the source boundary
+
+**Call.** Add a reviewed inventory under the qualification tooling. Extract
+requirement headings and body digests from the ten named spec blobs at the
+exact Git commit in openspec/port.yaml. Verify extraction against a supplied
+upstream clone with `git show` and no checkout changes. Commit the resulting
+inventory and per-spec blob identities so normal validation works offline.
+Fail the source check on pin, identity or digest drift. Reject missing,
+duplicate or additional rows even when totals agree. At this pin the counts
+are 53 core, 17 binding, 46 conventions, 21 profiles, 13 browser configuration,
+22 logging, 4 logging configuration, 27 sinks, 6 browser console and 5 object
+JSON properties. Recalculate on explicit repin only.
+
+Use one row per capability and exact title, with a target breakdown for
+JVM, Scala.js under Node, Native and each browser. Require an explicit reason
+for inapplicability. Target records reference local requirements and stable
+case keys, or describe an unmapped gap and next action. A partially exercised
+requirement lists the remainder. Whole-requirement verification requires
+reviewed coverage of all obligations, including failure scenarios. Neither
+similar names nor a green suite count proves equivalence.
+
+#### Evidence flow
+
+```mermaid
+flowchart LR
+  Pin[Pinned spec blobs] --> Catalog[Reviewed inventory]
+  Catalog --> Check[Validate identities and claims]
+  Cases[Scala and page observations] --> Check
+  Kit[Pinned reference comparison] --> Check
+  Check --> Report[Target evidence and remaining work]
+```
+
+**Call.** In the [evidence flow](#evidence-flow), keep a source of evidence
+separate from the claim it supports. Match fresh successful case records to
+the exact revision, target and case key. Require the existing kit comparison
+for shared claims. Record local-only coverage and missing reference runs
+separately. Begin with R22/R23 control authority and R59–R62 console behavior.
+Use gap entries wherever executable case evidence is unavailable. Never
+rewrite the shared kit, promote partial mappings automatically or consume a
+prior green report after failure.
+
+### MAP-2. Separate evidence validation from execution
+
+**Call.** Use Scala CLI, Kyo and the repository's JSON approach for a
+versioned local report. Translate wire data into checked immutable values.
+Proposed signatures omit constructors and wire codecs.
+
+```scala
+opaque type Revision = String
+opaque type CaseKey = String
+final case class RequirementId(capability: Capability, title: Title)
+enum Coverage:
+  case Verified(passes: NonEmptyPasses)
+  case Partial(passes: NonEmptyPasses, remaining: Gap)
+  case Unverified(remaining: Gap)
+  case Excluded(reason: Reason)
+enum Problem:
+  case WrongPin, MissingEvidence, DuplicateIdentity, InvalidSample, SetupFailed
+def assess(input: Inventory, observations: Observations): Result[Problem, Report]
+def qualify(run: Run): Report < (Async & Abort[Problem] & Scope)
+```
+
+Parse identities once. Index observations by target and key for a linear join
+in the number of records and references. Keep I/O and cleanup in the driver.
+Use Kyo tests and generated laws for reorderings, collisions and mismatched
+targets. Match the 33-case evidence through the existing scripts/tck verifier.
+Use scoped scratch directories, safe diagnostics and atomic report replacement.
+
+### COST-1. Measure comparable work
+
+**Call.** Add an explicit `mise run qualify:measure` command on a clean commit.
+Record compressed bytes with a fixed gzip setting and raw emitted JS bytes
+including chunks, excluding maps. Measure only the APP-1 production output.
+A separate benchmark entry point may import the same packaged code. Its
+instrumentation and result collection never enter the application size.
+
+Measure a warmed Chromium page with deterministic local inputs. Run five
+warm-up batches and 30 recorded batches per workload. Report raw samples,
+median and nearest-rank p95 per operation. Use monotonic real time for
+measurements. Reserve Kyo virtual time for timeout and ordering tests.
+
+- Discover the same root project from depths 0, 4 and 16 with selected File
+  objects. Run 50 fresh loads per batch. Hold input bytes constant, check
+  origins and record list and file reads separately from elapsed time.
+- Use 1,000 attempts per batch with the same template and numeric property.
+  Compare a no-log loop, filtered calls, direct calls and bounded calls.
+  Intercept console delivery with a counting sink for timing and identify
+  that cost boundary in the report. Keep real DevTools forwarding in APP-2.
+  Verify zero filtered evaluations and exactly 1,000 deliveries on each
+  enabled path. Size the queue to avoid expected loss. Report admission and
+  drain completion separately and close each session.
+
+Reject nonfinite or nonpositive durations, missing outputs, wrong counts and
+wrong origins. Record OS, CPU, engine build, tool versions, mode, workload
+parameters and revision. Compare across revisions only with matching
+conditions. Establish the first baseline on a documented host. Defer hard
+time thresholds until repeated measurements demonstrate stable variance.
+
+## Risks / Trade-offs
+
+| Risk | Mitigation |
+| --- | --- |
+| An empty report looks complete | Require the full inventory and nonempty evidence for selected scenarios. |
+| Build caches disguise missing packages | Use unique versions, resolved artifact hashes and a deliberately incomplete repository. |
+| Measurement noise obscures regressions | Keep elapsed time advisory and check work counts deterministically. |
+| A large audit blocks delivery | Deliver one configuration and one logging observation first, then account for all gaps by family. |
+
+## Migration Plan
+
+**Call.** Keep existing CI selection and the 33-case gate. Add offline inventory
+checks to validation. Run the independent consumer and source comparison for
+qualification, with timing outside ordinary PRs. Document reproducible commands
+and the measured revision in the guide. Roll back by removing the additional
+tooling and guide links without altering application data or existing tests.
