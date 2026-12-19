@@ -56,9 +56,8 @@ released binaries while that work proceeds.
 | J1.6 | [Run hosted services and handle graceful shutdown](worker.md) |
 | J1.7 | [Embed and control a host](parent.md) |
 | J1.8 | [Configure a browser app and log to its console](browser.md) |
-| J1.9 | Verify remaining contracts, performance and ergonomics (planned) |
+| J1.9 | [Evaluate configuration and logging](qualification.md) |
 
-J1.9 will check the remaining configuration and logging contracts against the
-pinned source, measure browser bundle size, discovery cost and logging overhead,
-and review the installation steps and typed errors with a fresh consumer.
-The browser journey currently covers TOML and the JavaScript console.
+J1.9 provides a manual adoption guide, per-target contract evidence and
+browser measurements. Its tools run only on explicit request. Mixed-format
+workspaces and cross-platform sink behavior remain open.
