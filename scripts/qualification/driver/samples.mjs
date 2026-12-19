@@ -68,7 +68,13 @@ export async function calibrate(name, quantum, run, frozen) {
   }
   throw new Error(name + ' exhausted calibration')
 }
+export function parseBaseline(text) {
+  const baseline = JSON.parse(text)
+  validate(baseline)
+  return baseline
+}
 export function validate(report) {
+  assert.ok(report && typeof report === 'object', 'expected a measurement report')
   assert.equal(report.format, 1)
   assert.match(report.revision, /^[a-f0-9]{40}$/)
   assert.ok(Number.isFinite(report.quantum) && report.quantum > 0)
@@ -81,6 +87,7 @@ export function validate(report) {
     'scala',
     'scalaJS',
     'sbt',
+    'toml',
     'playwright',
     'esbuild',
     'mode',
@@ -88,6 +95,7 @@ export function validate(report) {
   ]) {
     assert.ok(report.conditions[field]?.trim(), field)
   }
+  assert.match(report.conditions.workloadSha256, /^[a-f0-9]{64}$/)
   for (const n of [report.size.raw, report.size.gzip]) assert.ok(Number.isSafeInteger(n) && n > 0)
   assert.deepEqual(Object.keys(report.runs).sort(), [...workloads].sort())
   for (const name of workloads) {

@@ -87,6 +87,14 @@ object Evidence:
     yield Hit(target.name, name)
   end portable
 
+  private[qualification] def overlayHits(file: Path): List[Hit] =
+    val engines = read[List[String]](file)
+    require(
+      engines.sorted == Target.pages.map(_.name).sorted,
+      "Expected one overlay result each for chromium, firefox and webkit"
+    )
+    engines.map(Hit(_, Mappings.overlay))
+
   private def pages(): Consumer =
     // The existing full reporter requires a successful Console case on each engine.
     exec(root, "mise", "run", "test:browser:full")
@@ -95,9 +103,9 @@ object Evidence:
       exec(dir, node, "consumer.mjs")
       exec(dir, node, "overlay.mjs", root.resolve("browser-tests/dist/app.js").toString)
       val consumer = read[Consumer](dir.resolve("consumer.json"))
-      val extra = for t <- Target.pages; key <- List(Mappings.console, Mappings.overlay)
-      yield Hit(t.name, key)
-      consumer.copy(passed = consumer.passed ++ extra)
+      val console = Target.pages.map(t => Hit(t.name, Mappings.console))
+      val overlays = overlayHits(dir.resolve("overlay.json"))
+      consumer.copy(passed = consumer.passed ++ console ++ overlays)
     }
 
   def publish(dir: Path, local: Report)(compare: => Shared): Unit =

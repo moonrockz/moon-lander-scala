@@ -1,10 +1,11 @@
 // Use the independent J1.8 workspace adapter, never the measured production bundle.
 import assert from 'node:assert/strict'
 import { chromium, firefox, webkit } from '@playwright/test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { withPage } from './page.mjs'
 
 const app = readFileSync(process.argv[2])
+const passed = []
 for (const engine of [chromium, firefox, webkit]) {
   await withPage(engine, app, async (page, url) => {
     await page.goto(url)
@@ -25,4 +26,6 @@ for (const engine of [chromium, firefox, webkit]) {
     assert.equal(disabled.origins.port, '/workspace/acme.local.toml')
     console.log(engine.name(), 'overlay passed')
   })
+  passed.push(engine.name())
 }
+writeFileSync('overlay.json', JSON.stringify(passed))

@@ -12,12 +12,12 @@ import {
   summary,
   validate,
   differences,
+  parseBaseline,
 } from './samples.mjs'
 
 const require = createRequire(import.meta.url)
 const [, , revision, java, previous] = process.argv
-const baseline = previous && JSON.parse(readFileSync(previous, 'utf8'))
-if (baseline) validate(baseline)
+const baseline = previous === undefined ? undefined : parseBaseline(readFileSync(previous, 'utf8'))
 const { size } = await bundle('linked/main.js', ['runAcme'])
 const { code } = await bundle('benchmark/main.js', ['runAcme', 'discover', 'logging'])
 const workloadHash = createHash('sha256')

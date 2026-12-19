@@ -56,6 +56,17 @@ class CoverageLaws extends PropertyTest[Any]:
     }
 
 class EvidenceTest extends Test[Any]:
+  "R65 overlay passes require one observation per engine" in
+    IO.temporary { dir =>
+      val file = dir.resolve("overlay.json")
+      val engines = Target.pages.map(_.name)
+      for invalid <- List(engines.tail, engines.head :: engines, "unknown" :: engines.tail) do
+        IO.write(file, kyo.Json.encode(invalid))
+        assert(scala.util.Try(Evidence.overlayHits(file)).isFailure)
+      IO.write(file, kyo.Json.encode(engines.reverse))
+      assert(Evidence.overlayHits(file).toSet == engines.map(Hit(_, Mappings.overlay)).toSet)
+    }
+
   "R65 a missing reference leaves local evidence and removes the stale combined report" in {
     import Examples.*
     IO.temporary { dir =>

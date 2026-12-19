@@ -9,6 +9,7 @@ import {
   check,
   checksum,
   differences,
+  parseBaseline,
   summary,
   validate,
   workloads,
@@ -65,6 +66,8 @@ function report() {
     scala: '3',
     scalaJS: '1',
     sbt: '2',
+    toml: '1.9.1',
+    workloadSha256: 'a'.repeat(64),
     playwright: '1',
     esbuild: '0.28',
     mode: 'esm',
@@ -77,7 +80,7 @@ function report() {
       units: 1,
       samples,
       msPerOperation: summary(samples),
-      admissionPerOperation: summary(samples, 'admission'),
+      ...(id === 'bounded' ? { admissionPerOperation: summary(samples, 'admission') } : {}),
     }
   }
   return {
@@ -134,4 +137,15 @@ test('reject invalid records before replacing a baseline and retain mismatched c
     assert.deepEqual(differences(baseline, next), [field])
   }
   assert.equal(JSON.stringify(baseline), raw)
+})
+
+test('an explicit baseline must contain a complete measurement report', () => {
+  for (const raw of ['null', 'false', '0', '""', '{}']) assert.throws(() => parseBaseline(raw))
+  const baseline = report()
+  assert.deepEqual(parseBaseline(JSON.stringify(baseline)), baseline)
+  for (const field of ['toml', 'workloadSha256']) {
+    const partial = report()
+    delete partial.conditions[field]
+    assert.throws(() => parseBaseline(JSON.stringify(partial)))
+  }
 })
