@@ -149,6 +149,12 @@ lazy val root = (project in file("."))
     hostingTck.jvm,
     hostingTck.js,
     hostingTck.native,
+    mediator.jvm,
+    mediator.js,
+    mediator.native,
+    mediatorTck.jvm,
+    mediatorTck.js,
+    mediatorTck.native,
     browser,
     browserExample,
     lander,
@@ -193,6 +199,12 @@ lazy val root = (project in file("."))
         "hostingTckJVM" -> (hostingTck.jvm / Test / testFull / testResultLogger).value,
         "hostingTckJS" -> (hostingTck.js / Test / testFull / testResultLogger).value,
         "hostingTckNative" -> (hostingTck.native / Test / testFull / testResultLogger).value,
+        "mediatorJVM" -> (mediator.jvm / Test / testFull / testResultLogger).value,
+        "mediatorJS" -> (mediator.js / Test / testFull / testResultLogger).value,
+        "mediatorNative" -> (mediator.native / Test / testFull / testResultLogger).value,
+        "mediatorTckJVM" -> (mediatorTck.jvm / Test / testFull / testResultLogger).value,
+        "mediatorTckJS" -> (mediatorTck.js / Test / testFull / testResultLogger).value,
+        "mediatorTckNative" -> (mediatorTck.native / Test / testFull / testResultLogger).value,
         "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
@@ -307,6 +319,28 @@ lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val mediator = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/mediator"))
+  .dependsOn(logging)
+  .settings(sharedSettings, name := "moon-lander-mediator")
+  .settings(libraryDependencies += kyo("kyo-core"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val mediatorTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/mediator-tck"))
+  .dependsOn(mediator)
+  .settings(sharedSettings, name := "moon-lander-mediator-tck")
+  .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
 // Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
@@ -364,7 +398,7 @@ lazy val lander = (project in file("modules/lander"))
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(lander)
+  .dependsOn(lander, mediator.jvm)
   .settings(
     Test / fork := true,
     Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,

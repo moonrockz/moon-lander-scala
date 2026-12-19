@@ -23,6 +23,7 @@ const sidebars: SidebarsConfig = {
         'journeys/parent',
         'journeys/browser',
         'journeys/qualification',
+        'journeys/mediator',
       ],
     },
   ],

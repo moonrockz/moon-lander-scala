@@ -82,7 +82,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | Planned |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | [J2.1 typed mediator](website/docs/journeys/mediator.md) available. Actors and bridges remain planned. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | Planned |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
 
@@ -165,3 +165,24 @@ probe. After clearing that log, the ordinary check (418 tests and 36 page
 cases), release preparation, strict OpenSpec validation and the 33-case
 comparison all passed with zero probe hits. No recurring isolation check
 is required.
+
+## J2.1 — Typed mediator evidence
+
+The [greeting journey](website/docs/journeys/mediator.md) covers the first
+part of J2. The comparison below is by inspection of the pinned MoonBit
+specs, package and acceptance fixtures. Scala executes its own cases. No
+mediator case is in the 33-case shared MoonSpec report.
+
+| Pinned fixture | Scala evidence |
+| --- | --- |
+| `tests/mediator-acceptance` send, context, publish and middleware | `mediator.feature`, `MediatorUnitTest` and `MediatorContract` R69–72 cover typed routing, order, transforms and aggregate recovery. `PublishLaws` checks immutable positions and redaction. |
+| `tests/mediator-async-acceptance` overlap, failure order, interruption and deadlines | `MediatorContract` R73–75 uses promises, cancellation of send and both publish modes, and Kyo virtual time at 49 and 50 ms. |
+| `tests/mediator-composition-acceptance/runtime_wbtest.mbt` and `pkgs/mediator/async/interop_test.mbt` | Suspended reply, success-only after, cleanup and explicit nested publish tests exercise composition on the Scala targets. |
+
+Both capabilities remain partial. The Scala API uses immutable vectors and
+a shared Kyo dispatch type. Immediate and suspended subscriptions have flat
+positions by default. Explicitly registering an existing publish reproduces
+grouping without a separate MoonBit wrapped-topic alternative. JVM, Scala.js
+under Node and Scala Native do not qualify Wasm, WasmGC, embedded host
+suspension or the MoonBit runtime drivers. No paired upstream execution
+or performance comparison is claimed.

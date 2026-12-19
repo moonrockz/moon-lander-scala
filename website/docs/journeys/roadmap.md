@@ -61,3 +61,9 @@ released binaries while that work proceeds.
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. Mixed-format
 workspaces and cross-platform sink behavior remain open.
+
+## J2 — Compose in-process messaging
+
+Start with [J2.1 — Route commands and events through a typed mediator](mediator.md).
+The mediator and its public TCK cover JVM, Scala.js and Scala Native.
+Typed actors and `eventing-scala` bridges remain planned.
