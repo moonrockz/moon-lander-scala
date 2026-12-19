@@ -142,3 +142,26 @@ virtual-clock, per-sink uncertainty or Kyo scope-drain trace in the shared
 kit. The Node worker evidence does not qualify browsers. The external
 reader leaves signal handling with the parent. Native process signal
 installation and non-Linux worker escalation remain unverified.
+
+## J1.9 — Manual configuration and logging evidence
+
+The [adoption guide](website/docs/journeys/qualification.md) records
+the packaged consumer setup and two measurement runs. At `2549c3e`,
+the [reviewed inventory](scripts/qualification/inventory.tsv) matched
+214 headings in ten pinned capabilities. Across six targets 78 entries
+had partial evidence, 1,149 lacked a mapping to a passing case and 57
+were excluded. The 33 shared comparisons apply to JVM only. Retain the
+partial manifest statuses. Typed replay on Native cannot prove browser
+TOML parsing or upstream equivalence.
+
+Use the [manual commands](scripts/qualification/README.md) to reproduce
+the evidence or review a new pin. Keep all qualification inputs and
+outputs independent of normal tests, CI and release preparation.
+Prioritize mixed-format precedence, sink overload and startup cost.
+
+The one-time isolation check used a disposable clone with the inventory
+and qualification outputs absent. A manual invocation tripped a failing
+probe. After clearing that log, the ordinary check (418 tests and 36 page
+cases), release preparation, strict OpenSpec validation and the 33-case
+comparison all passed with zero probe hits. No recurring isolation check
+is required.

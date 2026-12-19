@@ -21,6 +21,8 @@ const sidebars: SidebarsConfig = {
         'journeys/observe',
         'journeys/worker',
         'journeys/parent',
+        'journeys/browser',
+        'journeys/qualification',
       ],
     },
   ],

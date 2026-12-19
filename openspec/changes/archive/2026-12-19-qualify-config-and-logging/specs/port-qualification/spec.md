@@ -1,0 +1,95 @@
+# Spec Delta
+
+## Purpose
+
+Help developers evaluate the Scala port with a reproducible consumer, target-specific contract evidence and measurements of observable costs.
+
+## ADDED Requirements
+
+### Requirement: R63 Qualify a separate consumer
+
+When a maintainer explicitly requests consumer qualification for a revision, the check SHALL build a separate application using locally staged packages from that revision and the documented public setup. It SHALL fail if a required package is missing or comes from a different build.
+
+#### Scenario: @j1.install @R63 Start from an empty application directory
+
+- **WHEN** a developer follows the guide with only the staged library, documented tools and declared dependencies
+- **THEN** the page loads without project source directories, test fixtures, Node globals or shims
+- **AND** it obtains port 9090 from the supplied variable, then 8080 from the hosted file after removing the variable
+
+#### Scenario: @j1.install @R63 Reject stale dependencies
+
+- **WHEN** a required staged library artifact is removed but a previous build remains cached
+- **THEN** qualification fails naming the missing artifact before any success can be recorded
+
+### Requirement: R64 Recover from a bad setting
+
+When a page binds malformed or mistyped settings, the consumer SHALL expose the typed failure and available safe location, omit configured values and private URLs, and support a corrected load in the same session.
+
+#### Scenario: @j1.repair @R64 Repair and retry
+
+- **WHEN** the developer tries malformed TOML, then a boolean port, then a valid integer
+- **THEN** the first two outcomes distinguish syntax and binding failures and identify the virtual source
+- **AND** the successful retry reports the correct origin and logs the count once per selected delivery path
+- **AND** neither diagnostics nor application logs contain the sentinel input or backend URL
+
+### Requirement: R65 Account for each pinned requirement
+
+When comparing the ten configuration and logging capabilities, the report SHALL identify every pinned requirement exactly once by capability and upstream identity. For each applicable target it SHALL distinguish verified behavior, partial evidence, gaps and documented exclusions. A positive claim SHALL identify the tested behavior, revision, target and passing case.
+
+#### Scenario: @j1.compare @R65 Reject incomplete evidence
+
+- **WHEN** a requirement disappears, is duplicated or refers to an unknown source revision, or a claimed case is absent, stale, skipped or failed
+- **THEN** the check fails with the affected identity and reason
+- **AND** a gap with a stated limitation and next action remains visible without counting as a pass
+
+#### Scenario: @j1.compare @R65 Respect evidence boundaries
+
+- **WHEN** Native replays typed documents and a page also parses TOML
+- **THEN** the report attributes parsing only to targets where parsing was exercised
+- **AND** a missing upstream execution is recorded separately from successful independent Scala tests
+
+### Requirement: R66 Report reproducible application costs
+
+When a measurement run completes, it SHALL identify the build, toolchain, host, engine, workloads, timer resolution, repetitions and sample counts. It SHALL report raw and compressed production bytes, discovery cost by depth, and separate filtered, direct and bounded logging costs with delivery counts.
+
+#### Scenario: @j1.measure @R66 Compare like workloads
+
+- **WHEN** two measurements differ in engine, build mode or workload definition
+- **THEN** their raw results remain available and the comparison identifies the incompatibility without a speedup claim
+
+#### Scenario: @j1.measure @R66 Handle short operations
+
+- **WHEN** a single unit of work is shorter than the clock resolution
+- **THEN** calibration increases the work per interval before sampling and normalizes by the actual operation count
+- **AND** a zero recorded duration invalidates the run without replacing existing evidence
+
+#### Scenario: @j1.measure @R66 Detect invalid samples
+
+- **WHEN** a run lacks samples, uses the qualification bundle as the application, delivers fewer events than expected or produces the wrong origin
+- **THEN** the result is invalid and cannot replace a baseline
+- **AND** elapsed time alone cannot fail a functional check
+
+### Requirement: R67 Explain the adoption decision
+
+When a maintainer records the results, the guide SHALL identify reproducible commands, setup friction, supported paths, remaining risks and prioritized follow-ups, and SHALL distinguish shared reference cases from Scala-only observations.
+
+#### Scenario: @j1.decide @R67 Retain partial coverage
+
+- **WHEN** the consumer succeeds but a mixed-format case remains unverified
+- **THEN** the summary links the evidence and remaining work, retains partial status for the affected capability and makes no claim of complete parity
+
+### Requirement: R68 Run qualification only on explicit request
+
+Unless a maintainer explicitly invokes a J1.9 qualification command, the project SHALL leave its tooling, tests, inventory checks, consumer builds, reports and measurements idle. CI, commit and push hooks, normal checks, merge decisions and release preparation SHALL remain independent of qualification results and prerequisites.
+
+#### Scenario: @j1.decide @R68 Keep every CI selection independent
+
+- **WHEN** a pull request, push, merge queue or manual CI run selects any combination of slices, including full coverage
+- **THEN** no job installs qualification-only dependencies, executes qualification or requires its outputs
+- **AND** the aggregate result is unchanged by missing, stale or failed qualification evidence
+
+#### Scenario: @j1.decide @R68 Contain a manual failure
+
+- **WHEN** a maintainer explicitly runs qualification with an invalid inventory
+- **THEN** the requested inventory check reports the error and fails
+- **AND** subsequent routine validation, tests, documentation builds and release preparation need no inventory repair or successful qualification run
