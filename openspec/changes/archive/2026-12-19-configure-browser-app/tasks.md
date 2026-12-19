@@ -57,7 +57,7 @@ validation passed all 17 items. Mission Control accepted both partial mappings.
 
 `mise run tck:compare` matched all 33 Scala JVM cases against the unchanged
 MoonSpec JS evidence at `1b9e87d` with kit `8aa7226`. The browser cases are
-additional local evidence. The [J1.9 roadmap](../../../website/docs/journeys/roadmap.md)
+additional local evidence. The [J1.9 roadmap](../../../../website/docs/journeys/roadmap.md)
 tracks remaining contracts, performance measurements and consumer ergonomics.
 
 ## Workflow follow-up
