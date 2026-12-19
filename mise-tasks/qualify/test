@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
 #MISE description="Check manual qualification tooling"
 set -eu
+npm ci --prefix scripts/qualification/driver --no-audit --no-fund
+node --test scripts/qualification/driver/*.test.mjs
 exec scala-cli test scripts/qualification/project.scala scripts/qualification/src --server=false --require-tests

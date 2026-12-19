@@ -154,6 +154,8 @@ object Qualification:
         args.toList match
           case List("source", repo) => Inventory.check(Path.of(repo))
           case List("report") => Evidence.run()
+          case List("measure") => Measurements.run(None)
+          case List("measure", "--baseline", path) => Measurements.run(Some(Path.of(path)))
           case List("consumer") =>
             temporary { dir =>
               Packages.build(dir)

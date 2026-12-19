@@ -76,3 +76,36 @@ shared JVM case IDs and kit revision. For individual outcomes see
 `target/tck/{scala,reference}.json`. A missing or failed comparison leaves
 `local.json` with no shared claim. Rerun after restoring the pinned inputs.
 All outputs are local and disposable.
+
+## Measure locally
+
+Run `mise run qualify:measure` on a clean commit. It records
+`target/qualification/measure.json` and leaves that first baseline intact
+on later runs. Repeat with the same command or supply an explicit file
+with `mise run qualify:measure -- --baseline target/qualification/measure.json`.
+Keep the original file when comparing revisions. Move it aside to calibrate
+a new baseline. Compare only reports with matching conditions and multipliers.
+Valid repetitions have unique names, including incompatible runs, which exit
+with a diagnostic. Invalid samples never replace a good run.
+
+Only the production link with the runAcme export contributes to size. It
+uses fullLinkJS, ES modules, esbuild browser bundling and minification with
+no splitting or source maps, then Node gzip level 9. The second link adds
+a benchmark-only mount observer and logging loops. No benchmark code or
+workspace test export enters the production bundle.
+
+A unit is 50 fresh load snapshots at depth 0, 4 or 16 against one selected
+File, or 1,000 iterations of a no-log Kyo loop, filtered debug, direct info
+or bounded info. The no-log loop verifies a checksum. The others check
+lazy evaluation, numeric metadata and count with a counting console.
+Each load must have one root file read and depth + 1 lists. Timings include
+validation inside the loop. The bounded path reserves up to 64,000 events
+with 512 bytes per event and measures admission and drain separately.
+Opening and closing are outside the timed interval. No production timeout
+or virtual-clock test depends on measurement duration.
+
+Run five warm-up units. Calibrate using three consecutive intervals,
+doubling up to 4,096 units with a safety margin on the first run. Frozen
+multipliers must still cover both 20 ticks and 5 ms. The 30 raw intervals
+per workload include operation counts. Durations and per-operation summaries
+are in milliseconds. Timings vary with host load and JIT optimization.
