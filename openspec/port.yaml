@@ -57,14 +57,18 @@ capabilities:
   - source: configuration-profiles
     target: configuration-profiles
     status: partial
-    note: Selectors, groups and adjacent TOML profiles. Browser mounts support bounded workspace discovery.
+    note: >-
+      Selectors, groups and adjacent TOML profiles. Disabled selectors and illegal
+      overlay controls tested on JVM, JS, Native and three browsers. Layered groups remain open.
     wave: J1
     modules:
       - moon-lander-config
   - source: browser-configuration
     target: browser-configuration
     status: partial
-    note: Explicit Scala.js mounts, bounded TOML discovery and origin-private saves. Mixed formats remain open.
+    note: >-
+      Explicit mounts, bounded discovery, origin-private saves and TOML repair on
+      three engines. Native replays typed inputs. Mixed formats remain open.
     wave: J1
     modules:
       - moon-lander-browser
@@ -95,7 +99,7 @@ capabilities:
   - source: browser-console-logging
     target: browser-console-logging
     status: partial
-    note: Direct and bounded Scala.js console delivery on three engines. Excludes the WasmGC ABI.
+    note: Filtering, ordered direct and bounded events with metadata on three engines. Excludes the WasmGC ABI.
     wave: J1
     modules:
       - moon-lander-browser
