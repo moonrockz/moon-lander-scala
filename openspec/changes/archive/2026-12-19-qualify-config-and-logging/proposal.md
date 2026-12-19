@@ -34,7 +34,7 @@ None. Existing application behavior remains the oracle for local regression test
 
 ## Tracking
 
-J1.9 in [the roadmap](../../../website/docs/journeys/roadmap.md) follows J1.8
+J1.9 in [the roadmap](../../../../website/docs/journeys/roadmap.md) follows J1.8
 in PR #8. The user journey is **Decide whether to adopt the Scala port**.
 
 ```mermaid
