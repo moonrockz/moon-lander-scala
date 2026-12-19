@@ -38,7 +38,7 @@
 
 ## 7. Verify the integrated journey before J1.9
 
-- [ ] 7.1 Run the documented page from a clean consumer, update the roadmap and port manifest only to the demonstrated level, and confirm both capability mappings with `mission-control-tools port check --source ../moon-lander`.
+- [x] 7.1 Run the documented page from a clean consumer, update the roadmap and port manifest only to the demonstrated level, and confirm both capability mappings with `mission-control-tools port check --source ../moon-lander`.
 - [ ] 7.2 Pass `mise run check`, strict OpenSpec validation and `mise run release:prepare`. Record positive per-engine and per-target counts. Run `mise run tck:compare` on a clean commit and confirm the unchanged 33 shared cases. Record remaining contract, performance and ergonomics work for J1.9.
 
 ## Workflow follow-up

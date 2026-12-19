@@ -33,8 +33,12 @@ mise trust
 mise install
 mise run hooks:install
 (cd website && mise exec -- npm ci)
+(cd browser-tests && mise exec -- npm ci && mise exec -- npx playwright install chromium firefox webkit)
 mise run check
 ```
+
+See the [browser journey](website/docs/journeys/browser.md) for the Scala.js example.
+Use a [supported Playwright host](browser-tests/README.md) for full local checks.
 
 Try the [configured greeting](website/docs/journeys/hello.md) from the repository root.
 

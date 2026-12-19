@@ -397,6 +397,7 @@ lazy val acceptance = (project in file("modules/acceptance"))
     )
   )
 
+// Browser APIs and the ESM TOML parser only exist on Scala.js. The example tests a separate consumer.
 lazy val browser = (project in file("modules/browser"))
   .enablePlugins(ScalaJSPlugin, TestCountPlugin)
   .dependsOn(config.js, logging.js)
