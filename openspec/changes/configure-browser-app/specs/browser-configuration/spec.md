@@ -112,7 +112,7 @@ When the app supplies relative paths paired with browser files or a directory ha
 
 ### Requirement: R55 Scope persistent changes to an explicit store
 
-When a caller explicitly opens a store, the adapter SHALL validate its single-segment namespace and virtual root before accessing origin-private storage. It SHALL confine writes and named file removals to that library-owned namespace, await successful close before reporting a save and leave loads read-only. It SHALL never substitute another storage mechanism.
+Before OPFS access the adapter SHALL validate the namespace segment and virtual root. Only explicit writes and removals may mutate that namespace. Loads stay read-only. No fallback is allowed. Within a JS realm it SHALL serialize mutations by origin and namespace across handles through cleanup, confirm saves only after close, preserve prior data and original errors, and remove failed creations only with proof of ownership.
 
 #### Scenario: @j1.save @R55 Remount and isolate
 
@@ -125,6 +125,22 @@ When a caller explicitly opens a store, the adapter SHALL validate its single-se
 - **WHEN** a file or ancestor differs only in case on case-insensitive storage
 - **THEN** writing that path fails without changing the existing entry or creating an alias
 - **AND** unsupported storage, denial, quota failure and failed close are errors, never successful writes
+
+#### Scenario: @j1.save @R55 Reopened handles share a namespace
+
+- **WHEN** a first save under `/state` pauses after creating a file and another handle queues a save to the same relative path under `/restored` in that namespace
+- **THEN** the second save waits for the first writer's failure and cleanup to settle
+- **AND** after the second save succeeds its contents survive reopening
+
+#### Scenario: @j1.recover @R55 Cleanup failure
+
+- **WHEN** a quota failure interrupts a first save and removing the new file also fails
+- **THEN** the caller receives the quota failure and a safe indication that the file may remain
+
+#### Scenario: @j1.recover @R55 Uncertain ownership
+
+- **WHEN** a failed save cannot establish that it still owns the new file
+- **THEN** cleanup leaves the file untouched and reports the original failure
 
 #### Scenario: @j1.mount @R55 No hidden persistence
 
@@ -173,5 +189,5 @@ When qualifying browser support, the project SHALL first demonstrate asynchronou
 
 #### Scenario: @j1.page @R58 Cross-target evidence
 
-- **WHEN** portable equivalent snapshots are exercised on JVM, Scala.js and Native and the page consumes the browser fixture
-- **THEN** a mismatch in values, origins, reports or typed failures fails the comparison
+- **WHEN** JVM, Scala.js and Native replay the same TOML cases and the page loads the corresponding files
+- **THEN** a mismatch in case IDs, fixture digest, typed values, origins, ordered reports, typed failures or expected positions fails the comparison

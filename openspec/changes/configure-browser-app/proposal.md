@@ -7,7 +7,7 @@ A Scala.js app can run Moon-Lander code in Node today, but a page cannot yet bin
 ## What Changes
 
 - Load layered configuration in a browser through explicit, bounded mounts. Support hosted manifests, selected files, supplied directory handles and an opt-in origin private file system (OPFS) store.
-- **BREAKING** Extend the core origin and error enums for explicit value overlays and ambiguous workspace candidates. Existing exhaustive matches need corresponding cases.
+- **BREAKING** Add `Origin.Explicit` (source label `none`) for explicit value overlays and `ConfigError.Ambiguous` for competing workspace candidates. Existing exhaustive matches need corresponding cases.
 - Send escaped text and inspectable values to the browser console through a direct logger or a bounded logging session.
 - Ship a small browser example, reusable contracts and a real-engine check. Demonstrate the example with a typed port and an explicit override, without printing configuration contents.
 

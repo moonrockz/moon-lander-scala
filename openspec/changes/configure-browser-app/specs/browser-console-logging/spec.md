@@ -22,7 +22,7 @@ When an application selects the browser logger, it SHALL emit enabled events syn
 
 ### Requirement: R60 Route escaped text by level
 
-When an enabled event reaches either console path, it SHALL call the matching console method with plain text containing UTC time, level code, optional category, rendered message and optional error. The text SHALL escape control characters, omit ANSI effects and carry no trailing line terminator.
+When an enabled event reaches either console path, it SHALL call the matching console method with plain text containing UTC time, level code, optional category, rendered message and optional error. The text SHALL preserve LF and TAB and escape all other C0 controls, DEL and C1 controls as `\xNN` with two lowercase hexadecimal digits. It SHALL indent each message continuation and each error line by four spaces, omit ANSI effects and carry no trailing line terminator.
 
 #### Scenario: @j1.console @R60 Six levels
 
@@ -32,8 +32,9 @@ When an enabled event reaches either console path, it SHALL call the matching co
 
 #### Scenario: @j1.console @R60 Control text and Unicode
 
-- **WHEN** category, template, property and error include ESC, carriage return, NUL and non-ASCII text
-- **THEN** the line retains printable Unicode and displays escaped controls without executable terminal sequences
+- **WHEN** the message and error contain multiple lines, tabs, ESC, carriage return, NUL and non-ASCII text
+- **THEN** both console paths retain printable Unicode and tabs and display `\x1b`, `\x0d` and `\x00` for those unsafe controls
+- **AND** LF starts a new line with four spaces before the continuation or error text
 
 ### Requirement: R61 Preserve inspectable structured metadata
 
