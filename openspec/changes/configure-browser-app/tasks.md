@@ -14,8 +14,8 @@
 
 ## 3. Load a bounded snapshot
 
-- [ ] 3.1 Add checked paths, roots, manifests, inputs and budgets in the pure configuration layer. Verify R50 and R53 with smart-constructor tests and generated `MountLaws` under `src/test/scala`. Check root overlap, literal percent, empty directories, spelling, collisions and invalid bases before backend calls. Document valid manifests.
-- [ ] 3.2 Add a reusable `configTck` contract for file and direct-child requests plus `SnapshotLaws` for request identity, known absence, caching, no progress and independent loads. Run R52 cases on JVM, JS and Native. Prove no extra read of an unrelated file.
+- [x] 3.1 Add checked paths, roots, manifests, inputs and budgets in the pure configuration layer. Verify R50 and R53 with smart-constructor tests and generated `MountLaws` under `src/test/scala`. Check root overlap, literal percent, empty directories, spelling, collisions and invalid bases before backend calls. Document valid manifests.
+- [x] 3.2 Add a reusable `configTck` contract for file and direct-child requests plus `SnapshotLaws` for request identity, known absence, caching, no progress and independent loads. Run R52 cases on JVM, JS and Native. Prove no extra read of an unrelated file.
 - [ ] 3.3 Finish hosted transport, safe error mapping and cancellation. Use real routes and controlled streams to test R53, R56 and R57 at, below and above each limit, including compressed or lengthless bodies, invalid UTF-8, cleanup failure and late answers. Assert upstream stops, listeners and locks are released and secrets stay absent. Document the limits and abort semantics.
 
 ## 4. Discover a project and preserve its sources

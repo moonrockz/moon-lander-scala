@@ -13,3 +13,6 @@ class CodecTest extends CodecContract:
 
 class DiscoveryTest extends DiscoveryContract:
   def provider = moonrockz.lander.config.Discovery
+
+class SnapshotTest extends SnapshotContract:
+  def fresh = moonrockz.lander.config.Snapshot.empty(moonrockz.lander.config.Budgets.standard)
