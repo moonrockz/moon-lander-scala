@@ -48,8 +48,7 @@ final class LayeredSnapshot private[config] (
     val environment: Option[EnvironmentName],
     val profiles: Option[ProfileResolution],
     val candidates: Vector[Candidate],
-    private[config] val fileLayers: Vector[(Origin, Value)],
-    private[config] val variables: Vector[(Origin, Value)]
+    private[config] val assembly: Option[ProjectAssembly]
 ):
   /** Look up a merged section without consulting the input sources again. */
   def section(key: KeyPath): Option[ConfigNode] = root.at(key.segments)
@@ -89,6 +88,21 @@ object Discovery extends DiscoveryProvider:
       options: DiscoveryOptions,
       input: RunSnapshot
   ): Result[ConfigError, LoadStep] =
+    start(app, options, input, retainLayers = false)
+
+  private[config] def resolveProject(
+      app: AppName,
+      options: DiscoveryOptions,
+      input: RunSnapshot
+  ): Result[ConfigError, LoadStep] =
+    start(app, options, input, retainLayers = true)
+
+  private def start(
+      app: AppName,
+      options: DiscoveryOptions,
+      input: RunSnapshot,
+      retainLayers: Boolean
+  ): Result[ConfigError, LoadStep] =
     val variable = app.envPrefix + "_ENVIRONMENT"
     val environment: Result[ConfigError, Option[EnvironmentName]] = options.environments match
       case None => Result.succeed(None)
@@ -98,16 +112,17 @@ object Discovery extends DiscoveryProvider:
           case (givenName, _) => Result.succeed(givenName.orElse(policy.default))
     environment.flatMap { selected =>
       val env = if options.environments.isDefined then input.env - variable else input.env
-      new Run(app, options, input.copy(env = env), selected).start()
+      new Run(app, options, input.copy(env = env), selected, retainLayers).start()
     }
-  end resolve
+  end start
 
   private type Layers = Vector[(Origin, Value)]
   final private class Run(
       app: AppName,
       options: DiscoveryOptions,
       input: RunSnapshot,
-      environment: Option[EnvironmentName]
+      environment: Option[EnvironmentName],
+      retainLayers: Boolean
   ):
     private val primary = options.primary.path(app)
     private val directory = primary.take(primary.lastIndexOf('/') + 1)
@@ -219,7 +234,8 @@ object Discovery extends DiscoveryProvider:
               val defaults = if profiles.isDefined then
                 input.defaults.filterNot(_._1.segments.head == "profiles")
               else input.defaults
-              val root = Config.merge(defaults, layers ++ variables.filterNot(reserved))
+              val ordinaryVariables = variables.filterNot(reserved)
+              val root = Config.merge(defaults, layers ++ ordinaryVariables)
               Result.succeed(
                 LoadStep.Done(
                   new LayeredSnapshot(
@@ -227,8 +243,7 @@ object Discovery extends DiscoveryProvider:
                     environment,
                     profiles,
                     report,
-                    layers,
-                    variables.filterNot(reserved)
+                    Option.when(retainLayers)(ProjectAssembly(defaults, layers, ordinaryVariables))
                   )
                 )
               )

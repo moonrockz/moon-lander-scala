@@ -3,6 +3,17 @@ package moonrockz.lander.config
 import kyo.Result
 import moonrockz.lander.core.AppName
 
+/** Explicit caller context. Virtual paths use slash separators on every platform. */
+enum ProjectPlatform:
+  case Linux, MacOs, Windows
+
+/** Only project replay needs to insert layers before the environment. */
+final private[config] case class ProjectAssembly(
+    defaults: Map[KeyPath, String],
+    files: Vector[(Origin, Value)],
+    variables: Vector[(Origin, Value)]
+)
+
 /** One primary with optional convention overlays. Surrounding sources are ordered. */
 final case class ProjectPlan(
     app: AppName,
@@ -13,14 +24,18 @@ final case class ProjectPlan(
     defaults: Map[KeyPath, String] = Map.empty,
     variables: Map[String, String] = Map.empty,
     overrides: Map[String, Value] = Map.empty,
-    optionalAfter: Set[VirtualPath] = Set.empty
+    optionalAfter: Set[VirtualPath] = Set.empty,
+    platform: Option[ProjectPlatform] = None,
+    cwd: Option[VirtualPath] = None
 )
 
 final class ProjectSettings private[config] (
     root: ConfigNode,
     val reports: Vector[String],
     val profiles: Vector[ProfileName],
-    val environment: Option[EnvironmentName]
+    val environment: Option[EnvironmentName],
+    val platform: Option[ProjectPlatform],
+    val cwd: Option[VirtualPath]
 ):
   def section(path: KeyPath): Option[ConfigNode] = root.at(path.segments)
 
@@ -70,12 +85,12 @@ object ProjectPlan:
               }
             case _ => Result.fail(ConfigError.LoadFailed)
 
-    def finish(first: Vector[Layer], snapshot: LayeredSnapshot): Step =
+    def finish(first: Vector[Layer], snapshot: LayeredSnapshot, assembly: ProjectAssembly): Step =
       files(plan.after.toList, plan.optionalAfter, Vector.empty) { last =>
         val explicit =
           Option.when(plan.overrides.nonEmpty)(Origin.Explicit -> Value.Table(plan.overrides))
-        val fileLayers = first ++ snapshot.fileLayers ++ last
-        val root = Config.merge(plan.defaults, fileLayers ++ snapshot.variables ++ explicit)
+        val fileLayers = first ++ assembly.files ++ last
+        val root = Config.merge(assembly.defaults, fileLayers ++ assembly.variables ++ explicit)
         val reports = (fileLayers ++ explicit).map(_._1.source)
         Result.succeed(
           ProjectStep.Done(
@@ -83,14 +98,19 @@ object ProjectPlan:
               root,
               reports,
               snapshot.profiles.toVector.flatMap(_.active),
-              snapshot.environment
+              snapshot.environment,
+              plan.platform,
+              plan.cwd
             )
           )
         )
       }
 
     def consume(first: Vector[Layer], step: LoadStep): Step = step match
-      case LoadStep.Done(snapshot) => finish(first, snapshot)
+      case LoadStep.Done(snapshot) =>
+        snapshot.assembly match
+          case Some(assembly) => finish(first, snapshot, assembly)
+          case None => Result.fail(ConfigError.LoadFailed)
       case LoadStep.Need(req, state) =>
         VirtualPath.parse(req.path).mapFailure(_ => ConfigError.LoadFailed).flatMap { path =>
           val request = Request.ReadFile(path)
@@ -106,7 +126,11 @@ object ProjectPlan:
     files(plan.before.toList, Set.empty, Vector.empty) { first =>
       val options = plan.options.copy(primary = Selection.ExplicitFile(plan.primary.value))
       Discovery
-        .resolve(plan.app, options, RunSnapshot(env = plan.variables, defaults = plan.defaults))
+        .resolveProject(
+          plan.app,
+          options,
+          RunSnapshot(env = plan.variables, defaults = plan.defaults)
+        )
         .flatMap(consume(first, _))
     }
   end resolve

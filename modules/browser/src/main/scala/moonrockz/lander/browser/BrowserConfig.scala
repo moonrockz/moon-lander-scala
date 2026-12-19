@@ -22,12 +22,14 @@ object BrowserConfig:
       signal: Option[js.Dynamic] = None
   ): Read[ProjectSettings] = Sync.defer {
     Abort
-      .get(MountRoots.create(mounts.map(_.root), None).mapFailure(_ => LoadFailure.InvalidMount))
+      .get(
+        MountRoots.create(mounts.map(_.root), plan.cwd).mapFailure(_ => LoadFailure.InvalidMount)
+      )
       .map { roots =>
         val paths = plan.before ++ Vector(plan.primary) ++ plan.after
         paths.find(path => roots.route(path).isFailure) match
           case Some(path) => Abort.fail(LoadFailure.Refused(path.value, MountError.Outside))
-          case None => drive(plan, new ReadRun(mounts, limits, signal))
+          case None => drive(plan.copy(cwd = Some(roots.cwd)), new ReadRun(mounts, limits, signal))
       }
   }
 
@@ -39,6 +41,9 @@ object BrowserConfig:
       boundary: Option[VirtualPath] = None,
       options: DiscoveryOptions = DiscoveryOptions(),
       variables: Map[String, String] = Map.empty,
+      before: Vector[VirtualPath] = Vector.empty,
+      overrides: Map[String, Value] = Map.empty,
+      platform: Option[ProjectPlatform] = None,
       limits: Budgets = Budgets.standard,
       signal: Option[js.Dynamic] = None
   ): Read[ProjectSettings] = Sync.defer {
@@ -64,7 +69,11 @@ object BrowserConfig:
                   app,
                   primary,
                   options,
+                  before = before,
                   after = adjacent,
+                  overrides = overrides,
+                  platform = platform,
+                  cwd = cwd.orElse(mounts.headOption.map(_.root)),
                   variables = variables,
                   optionalAfter = adjacent.toSet
                 ),
@@ -84,6 +93,7 @@ object BrowserConfig:
         MountRoots.create(mounts.map(_.root), cwd).mapFailure(_ => LoadFailure.InvalidMount)
       )
       root <- Abort.get(roots.route(roots.cwd).mapFailure(_ => LoadFailure.InvalidMount))
+      _ <- Abort.when(before.exists(p => roots.route(p).isFailure))(LoadFailure.InvalidMount)
       stop = boundary.getOrElse(root)
       _ <- Abort
         .when(!root.containsPath(stop) || !stop.containsPath(roots.cwd))(LoadFailure.InvalidMount)

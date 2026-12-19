@@ -6,15 +6,18 @@ import moonrockz.lander.core.AppName
 import scala.scalajs.js
 import scala.util.Try
 
+enum Operation:
+  case ReadFile, ListDir, OpenStore, WriteFile, RemoveFile, VerifyEntry
+
 enum LoadFailure:
   case InvalidMount
-  case Denied(path: String)
-  case Unsupported(path: String)
-  case Quota(path: String, leftover: Boolean)
-  case Http(path: String, status: Int)
-  case Transport(path: String)
-  case Aborted(path: String)
-  case Refused(path: String, reason: MountError)
+  case Denied(path: String, operation: Operation = Operation.ReadFile)
+  case Unsupported(path: String, operation: Operation = Operation.ReadFile)
+  case Quota(path: String, leftover: Boolean, operation: Operation = Operation.ReadFile)
+  case Http(path: String, status: Int, operation: Operation = Operation.ReadFile)
+  case Transport(path: String, operation: Operation = Operation.ReadFile)
+  case Aborted(path: String, operation: Operation = Operation.ReadFile)
+  case Refused(path: String, reason: MountError, operation: Operation = Operation.ReadFile)
   case Core(failure: CoreFailure)
 
 private[browser] type Read[A] = A < (Async & Abort[LoadFailure])
@@ -41,7 +44,8 @@ final private[browser] class ReadRun(
     if bytes > remaining then Abort.fail(LoadFailure.Refused(path, MountError.Budget))
     else Sync.defer(remaining -= bytes)
   def observe(path: String, count: Int): Read[Unit] =
-    if count > entries then Abort.fail(LoadFailure.Refused(path, MountError.Budget))
+    if count > entries then
+      Abort.fail(LoadFailure.Refused(path, MountError.Budget, Operation.ListDir))
     else Sync.defer(entries -= count)
   def aborted: Boolean = signal.exists(_.aborted.asInstanceOf[Boolean])
   def listen(callback: js.Function0[Unit]): Unit =
@@ -54,8 +58,11 @@ final private[browser] class ReadRun(
     }
   def request(req: Request): Read[Answer] = Sync.defer {
     val path = req.target
-    def refused(e: MountError) = LoadFailure.Refused(path.value, e)
-    if aborted then Abort.fail(LoadFailure.Aborted(path.value))
+    val operation = req match
+      case Request.ListDir(_) => Operation.ListDir
+      case Request.ReadFile(_) => Operation.ReadFile
+    def refused(e: MountError) = LoadFailure.Refused(path.value, e, operation)
+    if aborted then Abort.fail(LoadFailure.Aborted(path.value, operation))
     else if entries < 0 then Abort.fail(refused(MountError.Budget))
     else
       snapshot.lookup(req) match
@@ -70,14 +77,25 @@ final private[browser] class ReadRun(
               val relative = path.value.drop(mount.root.value.length).stripPrefix("/")
               for
                 _ <- Abort.get(snapshot.reserve(req).mapFailure(refused))
-                answer <- req match
-                  case Request.ReadFile(_) => mount.fetch(path, relative, this)
-                  case Request.ListDir(_) => mount.list(path, relative, this)
-                _ <- Abort.when(aborted)(LoadFailure.Aborted(path.value))
+                response <- Abort.run[LoadFailure] {
+                  req match
+                    case Request.ReadFile(_) => mount.fetch(path, relative, this)
+                    case Request.ListDir(_) => mount.list(path, relative, this)
+                }
+                // An entry can disappear between enumerating a directory and opening it.
+                // Let the planner decide whether this request is required or optional.
+                answer <- Abort.get(response match
+                  case Result.Failure(
+                        LoadFailure.Core(CoreFailure(ConfigError.File(_, FileProblem.Missing), _))
+                      ) =>
+                    Result.succeed(Answer.Missing)
+                  case other => other)
+                _ <- Abort.when(aborted)(LoadFailure.Aborted(path.value, operation))
                 next <- Abort.get(snapshot.reply(req, answer).mapFailure(refused))
               yield
                 snapshot = next
                 answer
+              end for
     end if
   }
 end ReadRun

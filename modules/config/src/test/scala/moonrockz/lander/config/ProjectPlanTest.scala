@@ -75,4 +75,22 @@ class ProjectPlanTest extends Test[Any]:
             .contains(Origin.Environment("ACME_SERVER__PORT"))
         )
   }
+  "R51 profile controls cannot return through defaults on replay" in {
+    val controls = KeyPath.parse("profiles.active").getOrElse(fail("key"))
+    val request = ProjectPlan(
+      app,
+      primary,
+      DiscoveryOptions(profiles = Some(ProfilePolicy()), selection = SelectionMode.Disabled),
+      defaults = Map(controls -> "unused")
+    )
+    val ready = Snapshot
+      .empty(Budgets.standard)
+      .reply(Request.ReadFile(primary), Answer.Document(Result.succeed(fields(10))))
+      .getOrElse(fail("reply"))
+    ProjectPlan.resolve(request, ready).getOrElse(fail("load")) match
+      case ProjectStep.Need(_) => fail("extra read")
+      case ProjectStep.Done(settings) =>
+        assert(settings.section(controls).isEmpty)
+        assert(settings.platform.isEmpty)
+  }
 end ProjectPlanTest

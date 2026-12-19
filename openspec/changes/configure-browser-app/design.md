@@ -163,3 +163,16 @@ The independent adversarial review by `browser_plan_challenge` at `3ab8225` foun
 | P2. The JVM wrapper loses parse positions. | `TomlConfig.scala:89–92` returns only InvalidToml on parse failure. | WEB-1 and task 1.3 check independent diagnostics and the supplied position from `tests/browser/mounts.spec.ts:219–229`. |
 | P2. Full parity exceeds TOML scope. | `tests/browser-parity/parity.mbt:26–48` uses the mixed inputs in `tests/config-fixture/fixture.mbt:12–53`. | QA-1 lists the local cases and exclusions. Task 4.4 must detect mismatches against the fixed observations. |
 | P2. Escaping every control changes multiline output. | `pkgs/logging/formatting/text.mbt:20–22,82–110` preserves LF and TAB. See `tests/browser/logging.spec.ts:75–89`. | R60 specifies the exceptions and indentation. Task 6.3 must verify exact text on both paths. |
+
+## Implementation review
+
+Codex reviewed the implementation from `8c416ee` through `24d4d09` against
+the code-review checklist for OpenSpec agreement, typed errors and test
+coverage. The review confirmed these P2 findings. Locations refer to
+`24d4d09`. Task 7.2 records the verification of the corrections.
+
+| Location and contract | Counterexample | Correction and closure check |
+| --- | --- | --- |
+| `BrowserConfig.scala:35`, `ProjectPlan.scala:78` (R51) | Discovery could not combine hosted defaults, a nested working directory, an explicit platform and a final override. Replay could restore disabled profile controls from defaults. | Preserve caller inputs and replay only the filtered layers. Check the ordered workspace in Profiles and the disabled defaults in ProjectPlanTest on all targets. |
+| `Hosted.scala:11,73` (R54, R57) | A vanished optional file could end a load. A denial did not distinguish listing from reading. A quota error omitted the virtual root. | Return missing to the planner. Assert the surviving local value, exact operations and mounted paths in Workspace, Profiles, Cleanup, Serialization and Ownership. These five tests failed against the prior Chromium bundle. |
+| `browser-tests/feasibility.spec.mjs:6` (R58) | An unexpected page exception was printed and console errors could pass unnoticed. | Fail each case on uncaught errors and accept only the expected fixture diagnostics. A temporary Chromium test injecting a console error failed the new guard. All 36 original cases passed with the guard enabled. |

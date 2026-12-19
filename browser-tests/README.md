@@ -11,5 +11,7 @@ From the repo root `mise run test:browser` runs the PR matrix and
 Strict and release preparation. Run the installation above after a lockfile
 change. If a browser fails at launch, check the Playwright build and shared
 libraries on a supported host. Missing engines, empty results and skipped cases
-fail the qualification reporter. A missing module export indicates that the
+fail the qualification reporter. Uncaught page exceptions and unexpected console
+errors fail each case, including cases that use temporary storage profiles.
+A missing module export indicates that the
 example needs relinking before bundling.

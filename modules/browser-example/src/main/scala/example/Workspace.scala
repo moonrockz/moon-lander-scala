@@ -71,14 +71,19 @@ object Workspace:
         for
           lower <- Abort.get(Hosted.create("/defaults", base + "defaults/", Vector("acme.toml")))
           upper <- Abort.get(Hosted.create("/workspace", base + "workspace/", Vector("acme.toml")))
-          plan = ProjectPlan(
+          settings <- BrowserConfig.discover(
             app,
-            path("/workspace/acme.toml"),
+            Vector(lower, upper),
+            cwd = Some(path("/workspace/src")),
+            platform = Some(ProjectPlatform.Windows),
             before = Vector(path("/defaults/acme.toml")),
             overrides = Map("server" -> Value.Table(Map("port" -> Value.Whole(9000))))
           )
-          settings <- BrowserConfig.load(plan, Vector(lower, upper))
-        yield show(settings)
+        yield
+          val result = show(settings)
+          result.platform = settings.platform.map(_.toString).orNull
+          result.cwd = settings.cwd.map(_.value).orNull
+          result
       }
       .map(_.foldOrThrow(identity, error => js.Dynamic.literal(error = error.toString)))
   }

@@ -7,22 +7,24 @@ import scala.scalajs.js.JSConverters.*
 import scala.scalajs.concurrent.JSExecutionContext.Implicits.queue
 
 private[browser] object Files:
-  def classify(path: String, error: Throwable): LoadFailure = error match
+  def classify(path: String, operation: Operation, error: Throwable): LoadFailure = error match
     case js.JavaScriptException(reason) if reason != null =>
       reason.asInstanceOf[js.Dynamic].name.asInstanceOf[js.UndefOr[String]].toOption match
-        case Some("NotAllowedError" | "SecurityError") => LoadFailure.Denied(path)
-        case Some("QuotaExceededError") => LoadFailure.Quota(path, false)
+        case Some("NotAllowedError" | "SecurityError") => LoadFailure.Denied(path, operation)
+        case Some("QuotaExceededError") => LoadFailure.Quota(path, false, operation)
         case Some("NotFoundError" | "TypeMismatchError") =>
           LoadFailure.Core(CoreFailure(ConfigError.File(path, FileProblem.Missing)))
-        case _ => LoadFailure.Transport(path)
-    case _ => LoadFailure.Transport(path)
+        case _ => LoadFailure.Transport(path, operation)
+    case _ => LoadFailure.Transport(path, operation)
 
-  def call(path: String, run: ReadRun)(operation: => js.Dynamic): Read[js.Dynamic] = Sync.defer {
+  def call(path: String, run: ReadRun, kind: Operation = Operation.ReadFile)(
+      operation: => js.Dynamic
+  ): Read[js.Dynamic] = Sync.defer {
     val result = scala.concurrent.Promise[js.Dynamic]()
     val abort: js.Function0[Unit] = () =>
       result.tryFailure(new RuntimeException("aborted"))
       ()
-    if run.aborted then Abort.fail(LoadFailure.Aborted(path))
+    if run.aborted then Abort.fail(LoadFailure.Aborted(path, kind))
     else
       run.listen(abort)
       Sync.ensure(Sync.defer(run.remove(abort))) {
@@ -34,7 +36,7 @@ private[browser] object Files:
           .map(r =>
             Abort.get(
               r.mapFailure(e =>
-                if run.aborted then LoadFailure.Aborted(path) else classify(path, e)
+                if run.aborted then LoadFailure.Aborted(path, kind) else classify(path, kind, e)
               )
             )
           )
@@ -89,11 +91,12 @@ final class Directory private (val root: VirtualPath, handle: js.Dynamic) extend
   private[browser] def list(path: VirtualPath, relative: String, run: ReadRun): Read[Answer] =
     child(path, run).map {
       case Some(dir) if dir.kind.asInstanceOf[String] == "directory" =>
-        if js.typeOf(dir.values) != "function" then Abort.fail(LoadFailure.Unsupported(path.value))
+        if js.typeOf(dir.values) != "function" then
+          Abort.fail(LoadFailure.Unsupported(path.value, Operation.ListDir))
         else
-          val iterator = dir.values()
+          lazy val iterator = dir.values()
           def loop(names: Vector[String]): Read[Answer] =
-            Files.call(path.value, run)(iterator.next()).map { item =>
+            Files.call(path.value, run, Operation.ListDir)(iterator.next()).map { item =>
               if item.done.asInstanceOf[Boolean] then Answer.Children(names.sorted)
               else
                 val name = item.value.name.asInstanceOf[String]

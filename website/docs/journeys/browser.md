@@ -74,9 +74,16 @@ uses a real origin-private directory for portability across engines.
 Pass mounts to `BrowserConfig.discover` with an optional working directory
 and search boundary. The search checks the primary and hidden application
 paths at each level, stops at the grant, and applies enabled profile files,
-then local and user overrides. Use `BrowserConfig.load` with a `ProjectPlan`
-for explicitly ordered files before and after a primary. Variables are supplied
-by the caller. An explicit override wins last.
+then local and user overrides. Use `before` to layer hosted defaults underneath
+the discovered project. For explicitly ordered files on both sides of a
+primary, use `BrowserConfig.load` with a `ProjectPlan`. Caller-supplied
+variables follow the files and `overrides` wins last.
+
+The returned settings preserve the mounted working directory and the optional
+`ProjectPlatform` you supply. Without an explicit directory, discovery starts
+at the first mount root. It never infers a platform from the page. Backend
+failures identify the operation and virtual path. If a file disappears after
+listing, the loader treats it as missing and continues only for optional layers.
 
 When upgrading exhaustive matches, add `Origin.Explicit` for a caller override
 (source label `none`) and `ConfigError.Ambiguous(paths)` for competing
