@@ -57,15 +57,17 @@ capabilities:
   - source: configuration-profiles
     target: configuration-profiles
     status: partial
-    note: Selectors, groups and adjacent TOML profiles. Workspace and browser providers remain open.
+    note: Selectors, groups and adjacent TOML profiles. Browser mounts support bounded workspace discovery.
     wave: J1
     modules:
       - moon-lander-config
   - source: browser-configuration
     target: browser-configuration
-    status: not-started
+    status: partial
+    note: Explicit Scala.js mounts, bounded TOML discovery and origin-private saves. Mixed formats remain open.
     wave: J1
     modules:
+      - moon-lander-browser
       - moon-lander-config
   - source: logging
     target: logging
@@ -92,9 +94,11 @@ capabilities:
       - moon-lander
   - source: browser-console-logging
     target: browser-console-logging
-    status: not-started
+    status: partial
+    note: Direct and bounded Scala.js console delivery on three engines. Excludes the WasmGC ABI.
     wave: J1
     modules:
+      - moon-lander-browser
       - moon-lander-logging
   - source: object-json-properties
     target: object-json-properties

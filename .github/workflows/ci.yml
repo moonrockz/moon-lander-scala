@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       slices:
-        description: 'Linux plus optional slices (comma-separated windows, macos, js, native, tck, or full)'
+        description: 'Linux plus optional slices (comma-separated windows, macos, js, native, tck, browser, or full)'
         type: string
         default: linux
 
@@ -151,13 +151,35 @@ jobs:
             target/tck/scala.json
           if-no-files-found: error
 
+  browser:
+    name: Scala.js in browsers
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').browser == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: npm ci
+        working-directory: browser-tests
+      - if: github.event_name == 'workflow_dispatch'
+        working-directory: browser-tests
+        run: npx playwright install --with-deps chromium firefox webkit
+      - if: github.event_name != 'workflow_dispatch'
+        working-directory: browser-tests
+        run: npx playwright install --with-deps chromium firefox
+      - run: mise run test:browser
+        if: github.event_name != 'workflow_dispatch'
+      - run: mise run test:browser:full
+        if: github.event_name == 'workflow_dispatch'
+
   # This is the only check to require on main. Keep evidence from successful siblings before failing.
   ci-ok:
     name: ci-ok
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [scope, lint, docs, linux, windows, macos, js, native, tck]
+    needs: [scope, lint, docs, linux, windows, macos, js, native, tck, browser]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -221,6 +243,14 @@ jobs:
         with:
           path: ci-passed.txt
           key: ci-tck-passed-v2-${{ needs.scope.outputs.suffix }}
+
+      - name: Save browser pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'browser')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-browser-passed-v2-${{ needs.scope.outputs.suffix }}
 
       - name: Require every selected slice and all validation jobs
         if: always() && steps.evaluate.outputs.ok != 'true'

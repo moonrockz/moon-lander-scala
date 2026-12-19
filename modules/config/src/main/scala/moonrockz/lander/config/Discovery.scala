@@ -10,7 +10,18 @@ final case class DiscoveryOptions(
     environment: Option[EnvironmentName] = None,
     profiles: Option[ProfilePolicy] = None,
     selection: SelectionMode = SelectionMode.Unspecified
-)
+):
+  /** Surrounding layers cannot select profiles, even when read before the primary. */
+  private[config] def overlay(
+      source: String,
+      fields: Map[String, Value],
+      profileVariable: => Option[String]
+  ): Result[ConfigError, Map[String, Value]] =
+    if profiles.isEmpty || !fields.contains("profiles") then Result.succeed(fields)
+    else if selection.effective(profileVariable) == SelectionMode.Disabled then
+      Result.succeed(fields - "profiles")
+    else Result.fail(ConfigError.Control(source, "profiles", "requires standard primary"))
+end DiscoveryOptions
 
 /** The parsed document or the reason the adapter could not supply it. */
 type FileContent = Result[FileProblem, Map[String, Value]]
@@ -47,7 +58,8 @@ final class LayeredSnapshot private[config] (
     root: ConfigNode,
     val environment: Option[EnvironmentName],
     val profiles: Option[ProfileResolution],
-    val candidates: Vector[Candidate]
+    val candidates: Vector[Candidate],
+    private[config] val assembly: Option[ProjectAssembly]
 ):
   /** Look up a merged section without consulting the input sources again. */
   def section(key: KeyPath): Option[ConfigNode] = root.at(key.segments)
@@ -87,6 +99,21 @@ object Discovery extends DiscoveryProvider:
       options: DiscoveryOptions,
       input: RunSnapshot
   ): Result[ConfigError, LoadStep] =
+    start(app, options, input, retainLayers = false)
+
+  private[config] def resolveProject(
+      app: AppName,
+      options: DiscoveryOptions,
+      input: RunSnapshot
+  ): Result[ConfigError, LoadStep] =
+    start(app, options, input, retainLayers = true)
+
+  private def start(
+      app: AppName,
+      options: DiscoveryOptions,
+      input: RunSnapshot,
+      retainLayers: Boolean
+  ): Result[ConfigError, LoadStep] =
     val variable = app.envPrefix + "_ENVIRONMENT"
     val environment: Result[ConfigError, Option[EnvironmentName]] = options.environments match
       case None => Result.succeed(None)
@@ -96,16 +123,17 @@ object Discovery extends DiscoveryProvider:
           case (givenName, _) => Result.succeed(givenName.orElse(policy.default))
     environment.flatMap { selected =>
       val env = if options.environments.isDefined then input.env - variable else input.env
-      new Run(app, options, input.copy(env = env), selected).start()
+      new Run(app, options, input.copy(env = env), selected, retainLayers).start()
     }
-  end resolve
+  end start
 
   private type Layers = Vector[(Origin, Value)]
   final private class Run(
       app: AppName,
       options: DiscoveryOptions,
       input: RunSnapshot,
-      environment: Option[EnvironmentName]
+      environment: Option[EnvironmentName],
+      retainLayers: Boolean
   ):
     private val primary = options.primary.path(app)
     private val directory = primary.take(primary.lastIndexOf('/') + 1)
@@ -194,13 +222,12 @@ object Discovery extends DiscoveryProvider:
     ): Step = remaining match
       case request :: rest =>
         read(request, profiles) { (outcome, fields) =>
-          if fields.contains("profiles") && profiles.exists(!_.disabled) then
-            Result.fail(ConfigError.Control(request.path, "profiles", "requires standard primary"))
-          else
+          options.overlay(request.path, fields, input.env.get(variable)).flatMap { values =>
             val next = if outcome == Outcome.Loaded then
-              layers :+ (Origin.File(request.path) -> Value.Table(ordinary(fields)))
+              layers :+ (Origin.File(request.path) -> Value.Table(values))
             else layers
             load(rest, profiles, report :+ Candidate(request, outcome), next)
+          }
         }
       case Nil =>
         val env = if profiles.isDefined then input.env - variable else input.env
@@ -217,10 +244,20 @@ object Discovery extends DiscoveryProvider:
               val defaults = if profiles.isDefined then
                 input.defaults.filterNot(_._1.segments.head == "profiles")
               else input.defaults
-              val root = Config.merge(defaults, layers ++ variables.filterNot(reserved))
+              val ordinaryVariables = variables.filterNot(reserved)
+              val root = Config.merge(defaults, layers ++ ordinaryVariables)
               Result.succeed(
-                LoadStep.Done(new LayeredSnapshot(root, environment, profiles, report))
+                LoadStep.Done(
+                  new LayeredSnapshot(
+                    root,
+                    environment,
+                    profiles,
+                    report,
+                    Option.when(retainLayers)(ProjectAssembly(defaults, layers, ordinaryVariables))
+                  )
+                )
               )
+          end match
         }
   end Run
 end Discovery

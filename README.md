@@ -33,8 +33,12 @@ mise trust
 mise install
 mise run hooks:install
 (cd website && mise exec -- npm ci)
+(cd browser-tests && mise exec -- npm ci && mise exec -- npx playwright install chromium firefox webkit)
 mise run check
 ```
+
+See the [browser journey](website/docs/journeys/browser.md) for the Scala.js example.
+Use a [supported Playwright host](browser-tests/README.md) for full local checks.
 
 Try the [configured greeting](website/docs/journeys/hello.md) from the repository root.
 
@@ -66,7 +70,14 @@ selection. Changing a label alone does not start another run.
 | `ci:js` | `js` | Scala.js on Linux |
 | `ci:native` | `native` | Scala Native on Linux |
 | `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
-| `ci:full` | `full` | All six slices |
+| `ci:browser` | `browser` | Chromium and Firefox on PRs. Manual runs also require WebKit. |
+| `ci:full` | `full` | All seven slices |
+
+PRs automatically select browser checks for browser modules and tests, core,
+configuration, diagnostics, logging, their contracts, build inputs and CI
+selection. Renames and deletions count. An uncertain comparison runs the
+browser job without reuse. A manual browser run always starts fresh and
+cannot consume a two-engine PR pass.
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
 all three Scala targets. Manual runs start fresh. Main pushes and merge groups

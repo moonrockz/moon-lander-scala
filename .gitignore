@@ -42,3 +42,7 @@ website/.cache-loader/
 
 # AI working documents (specs, plans, scratch, reference checkouts)
 .dev/
+
+# Browser test output
+browser-tests/dist/
+browser-tests/test-results/

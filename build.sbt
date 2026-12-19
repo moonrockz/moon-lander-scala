@@ -149,6 +149,8 @@ lazy val root = (project in file("."))
     hostingTck.jvm,
     hostingTck.js,
     hostingTck.native,
+    browser,
+    browserExample,
     lander,
     acceptance
   )
@@ -191,6 +193,7 @@ lazy val root = (project in file("."))
         "hostingTckJVM" -> (hostingTck.jvm / Test / testFull / testResultLogger).value,
         "hostingTckJS" -> (hostingTck.js / Test / testFull / testResultLogger).value,
         "hostingTckNative" -> (hostingTck.native / Test / testFull / testResultLogger).value,
+        "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
       )
@@ -244,12 +247,17 @@ lazy val hosting = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+def browserCases = Def.setting {
+  (LocalRootProject / baseDirectory).value / "browser-tests" / "cases" / "BrowserCases.scala"
+}
+
 lazy val configTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/config-tck"))
   .dependsOn(config)
   .settings(sharedSettings, name := "moon-lander-config-tck")
+  .settings(Test / unmanagedSources += browserCases.value)
   .settings(libraryDependencies += kyo("kyo-test-api"))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
@@ -315,6 +323,7 @@ lazy val lander = (project in file("modules/lander"))
     sharedSettings,
     kyoTestJvmSettings,
     name := "moon-lander",
+    Test / unmanagedSources += browserCases.value,
     libraryDependencies += kyo("kyo-core"),
     libraryDependencies += "org.tomlj" % "tomlj" % "1.1.1",
     libraryDependencies += "com.google.jimfs" % "jimfs" % "1.3.1" % Test,
@@ -386,4 +395,26 @@ lazy val acceptance = (project in file("modules/acceptance"))
       kyo("kyo-core") % Test,
       "io.cucumber" %% "cucumber-scala" % cucumberScalaVersion % Test
     )
+  )
+
+// Browser APIs and the ESM TOML parser only exist on Scala.js. The example tests a separate consumer.
+lazy val browser = (project in file("modules/browser"))
+  .enablePlugins(ScalaJSPlugin, TestCountPlugin)
+  .dependsOn(config.js, logging.js)
+  .settings(
+    sharedSettings,
+    kyoTestJsSettings,
+    name := "moon-lander-browser",
+    Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule))
+  )
+
+lazy val browserExample = (project in file("modules/browser-example"))
+  .settings(Compile / unmanagedSources += browserCases.value)
+  .enablePlugins(ScalaJSPlugin)
+  .dependsOn(browser)
+  .settings(
+    sharedSettings,
+    publish / skip := true,
+    Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule)),
+    Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (LocalRootProject / baseDirectory).value / "browser-tests" / "dist" / "linked"
   )

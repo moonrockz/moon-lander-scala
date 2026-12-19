@@ -3,7 +3,7 @@ package moonrockz.ci
 import kyo.Result
 
 enum Slice:
-  case Linux, Windows, Macos, Js, Native, Tck
+  case Linux, Windows, Macos, Js, Native, Tck, Browser
   def name: String = toString.toLowerCase(java.util.Locale.ROOT)
 
 enum Decision:
@@ -37,6 +37,25 @@ object Policy:
     else
       val requested = tokens.toSet + "linux"
       Result.succeed(Selection(slices.filter(s => requested("full") || requested(s.name)).toSet))
+
+  def browserInput(path: String): Boolean =
+    List(
+      "browser-tests/",
+      "modules/browser/",
+      "modules/browser-example/",
+      "modules/config/",
+      "modules/logging/",
+      "modules/core/",
+      "modules/diagnostics/",
+      "modules/config-tck/",
+      "modules/logging-tck/",
+      "project/",
+      "scripts/ci/",
+      ".github/actions/",
+      ".github/workflows/",
+      ".config/mise/"
+    ).exists(path.startsWith) ||
+      Set("build.sbt", "version.sbt", ".jvmopts", ".sbtopts")(path)
 
   def plan(selection: Selection, hits: Set[Slice]): Map[Slice, Decision] =
     slices.map { slice =>

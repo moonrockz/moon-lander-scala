@@ -20,7 +20,8 @@ object Wire:
       macos: String,
       js: String,
       native: String,
-      tck: String
+      tck: String,
+      browser: String
   ) derives Schema
 
   def decode[A: Schema](input: String): Result[CiError, A] =
@@ -52,7 +53,15 @@ object Wire:
         def state(s: Slice) = decisions(s).name
         import Slice.*
         Json.encode(
-          Plan(state(Linux), state(Windows), state(Macos), state(Js), state(Native), state(Tck))
+          Plan(
+            state(Linux),
+            state(Windows),
+            state(Macos),
+            state(Js),
+            state(Native),
+            state(Tck),
+            state(Browser)
+          )
         )
       }
     }
