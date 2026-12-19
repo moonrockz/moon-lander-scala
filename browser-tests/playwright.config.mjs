@@ -6,6 +6,7 @@ export default defineConfig({
   projects: ['chromium','firefox','webkit'].map(browserName => ({
     name: browserName, use: { browserName }
   })),
+  reporter: process.env.BROWSER_GATE ? [["list"], ["./qualification.mjs"]] : "list",
   forbidOnly: true,
   retries: 0,
   workers: 3

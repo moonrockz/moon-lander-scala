@@ -45,23 +45,28 @@ final class Checkout(directory: Path, environment: Map[String, String]):
     HexFormat.of().formatHex(digest.digest())
 
   def compare(selection: Selection, base: String, pr: Option[Wire.Event], repo: String): Selection =
-    if !base.matches("[0-9a-f]{40}") || base.forall(_ == '0') then selection
+    val unknown =
+      if pr.isDefined then selection.copy(slices = selection.slices + Slice.Browser) else selection
+    if !base.matches("[0-9a-f]{40}") || base.forall(_ == '0') then unknown
     else
       try
         if pr.exists(e =>
             parent(1) != base || !e.pull_request.head.flatMap(_.sha).contains(parent(2))
           )
-        then selection
+        then unknown
         else
           var changed = false
           var code = false
+          var browser = false
           git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--") { input =>
             Checkout.entries(input) { entry =>
               changed = true
-              if !requirement(new String(entry, UTF_8)) then code = true
+              val path = new String(entry, UTF_8)
+              if !requirement(path) then code = true
+              if Policy.browserInput(path) then browser = true
             }
           }
-          if !changed then selection
+          if !changed then unknown
           else if !code then Selection(Set.empty)
           else
             val sameRepo = pr.filter(e =>
@@ -70,13 +75,17 @@ final class Checkout(directory: Path, environment: Map[String, String]):
                 .flatMap(_.full_name)
                 .contains(repo)
             )
-            selection.copy(suffix = sameRepo.map(e => e.number.toLong.toString + "-" + codeHash()))
+            (if browser then unknown else selection).copy(suffix =
+              sameRepo.map(e => e.number.toLong.toString + "-" + codeHash())
+            )
       catch
         case NonFatal(_) =>
           System.err.println(
             "Cannot prove the diff or code hash. Running all selected slices without reuse."
           )
-          selection
+          unknown
+    end if
+  end compare
 end Checkout
 
 object Checkout:

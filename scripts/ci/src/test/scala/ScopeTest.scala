@@ -9,6 +9,7 @@ import Slice.*
 
 class ScopeTest extends Test[Any]:
   private val linux = Selection(Set(Linux))
+  private val withBrowser = Selection(Set(Linux, Browser))
   private val all = Selection(Slice.values.toSet)
 
   "select" - {
@@ -46,7 +47,7 @@ class ScopeTest extends Test[Any]:
         Json.encode(event).replace("\"base\":", "\"labels\":[{\"name\":\"ci:macos\"}],\"base\":")
       def select(payload: String, labels: Result[CiError, List[String]]) =
         Ci.select("pull_request", payload, f.repo, "", f.checkout, (_, _) => labels)
-      assert(select(stale, Result.succeed(Nil)) == Result.succeed(linux))
+      assert(select(stale, Result.succeed(Nil)) == Result.succeed(withBrowser))
       assert(select(stale, Result.succeed(List("ci:full"))) == Result.succeed(all))
       val unavailable = Result.fail(CiError("API down"))
       assert(select(stale, unavailable) == unavailable)
@@ -65,12 +66,38 @@ class ScopeTest extends Test[Any]:
         assert(f.checkout.compare(linux, "0" * 40, None, f.repo) == linux)
         assert(f.checkout.compare(linux, "1" * 40, None, f.repo) == linux)
         val pr = event.pull_request
-        assert(f.pr(event.copy(pull_request = pr.copy(head = None)), Nil) == linux)
+        assert(f.pr(event.copy(pull_request = pr.copy(head = None)), Nil) == withBrowser)
         val wrong = Some(Wire.Revision(Some("2" * 40), None))
-        assert(f.pr(event.copy(pull_request = pr.copy(head = wrong)), Nil) == linux)
-        assert(f.pr(event.copy(pull_request = pr.copy(base = wrong)), Nil) == linux)
+        assert(f.pr(event.copy(pull_request = pr.copy(head = wrong)), Nil) == withBrowser)
+        assert(f.pr(event.copy(pull_request = pr.copy(base = wrong)), Nil) == withBrowser)
         f.git("mv", "core.scala", "openspec/specs/x/old.md")
         assert(f.pr(f.merge(), Nil).slices == linux.slices)
+    }
+
+    "include browser inputs on additions, moves, deletion and live opt-in" in GitFixture.use { f =>
+      val name = "modules/logging/src/Logger.scala"
+      f.write("docs/readme.md", "text")
+      assert(f.pr(f.merge(), Nil).slices == linux.slices)
+      assert(f.pr(f.merge(), List("ci:browser")).slices == withBrowser.slices)
+      f.write(name, "log")
+      assert(f.pr(f.merge(), List("ci:js")).slices == Set(Linux, Js, Browser))
+      val prior = f.git("rev-parse", "HEAD")
+      f.git("mv", name, "docs/old")
+      val head = f.merge()
+      val changed = f.git(
+        "commit-tree",
+        f.git("write-tree"),
+        "-m",
+        "rename",
+        "-p",
+        prior,
+        "-p",
+        head.pull_request.head.flatMap(_.sha).get
+      )
+      f.git("update-ref", "HEAD", changed)
+      val pr = head.pull_request.copy(base = Some(Wire.Revision(Some(prior), None)))
+      assert(f.pr(head.copy(pull_request = pr), Nil).slices == withBrowser.slices)
+      assert(Policy.select("workflow_dispatch", Nil, "browser") == Result.succeed(withBrowser))
     }
 
     "hashes raw entries and preserves earlier code changes under spec edits" in GitFixture.use {
@@ -83,7 +110,9 @@ class ScopeTest extends Test[Any]:
         val expected = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
         assert(first == linux.copy(suffix = Some("7-" + expected)))
         val fork = event.pull_request.head.map(_.copy(repo = Some(Wire.Repo(Some("fork/repo")))))
-        assert(f.pr(event.copy(pull_request = event.pull_request.copy(head = fork)), Nil) == linux)
+        assert(
+          f.pr(event.copy(pull_request = event.pull_request.copy(head = fork)), Nil) == linux
+        )
         f.write("openspec/specs/x/spec.md", "new rule")
         assert(f.pr(f.merge(), Nil) == first)
         f.write("openspec/port.yaml", "pin")
@@ -116,7 +145,8 @@ class ScopeTest extends Test[Any]:
       "windows" -> "skip",
       "js" -> "skip",
       "native" -> "run",
-      "tck" -> "skip"
+      "tck" -> "skip",
+      "browser" -> "skip"
     )
     val jobs = states.map((s, d) => s -> (if d == "run" then "success" else "skipped")) ++
       List("scope", "lint", "docs").map(_ -> "success")
@@ -131,6 +161,6 @@ class ScopeTest extends Test[Any]:
       assert(Policy.evaluate(states, jobs.updated(s, "success"), true).failures.nonEmpty)
     }
     assert(Policy.evaluate(states, jobs, false).failures.nonEmpty)
-    assert(Policy.evaluate(Map.empty, jobs, true).failures.size == 6)
+    assert(Policy.evaluate(Map.empty, jobs, true).failures.size == Slice.values.length)
   }
 end ScopeTest

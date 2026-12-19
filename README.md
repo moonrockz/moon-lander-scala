@@ -66,7 +66,14 @@ selection. Changing a label alone does not start another run.
 | `ci:js` | `js` | Scala.js on Linux |
 | `ci:native` | `native` | Scala Native on Linux |
 | `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
-| `ci:full` | `full` | All six slices |
+| `ci:browser` | `browser` | Chromium and Firefox on PRs. Manual runs also require WebKit. |
+| `ci:full` | `full` | All seven slices |
+
+PRs automatically select browser checks for browser modules and tests, core,
+configuration, diagnostics, logging, their contracts, build inputs and CI
+selection. Renames and deletions count. An uncertain comparison runs the
+browser job without reuse. A manual browser run always starts fresh and
+cannot consume a two-engine PR pass.
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
 all three Scala targets. Manual runs start fresh. Main pushes and merge groups

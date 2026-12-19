@@ -158,6 +158,20 @@ run = 'sbt "coreJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/
 description = "Run all kyo-test suites on Scala Native (needs clang)"
 run = 'sbt "coreNative/testFull; configNative/testFull; hostingNative/testFull; configTckNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingTckNative/testFull; hostingTckNative/testFull"'
 
+[tasks."test:browser"]
+description = "Test the linked browser consumer in Chromium and Firefox"
+run = [
+  "sbt browserExample/fastLinkJS",
+  "cd browser-tests && node qualification.test.mjs && npm run build && BROWSER_GATE=pr npm test -- --project=chromium --project=firefox",
+]
+
+[tasks."test:browser:full"]
+description = "Qualify the browser consumer on all three engines"
+run = [
+  "sbt browserExample/fastLinkJS",
+  "cd browser-tests && node qualification.test.mjs && npm run build && BROWSER_GATE=full npm test",
+]
+
 [tasks."test:acceptance"]
 description = "Run Cucumber-Scala BDD user-journey acceptance suites (JVM)"
 run = 'sbt "acceptance/testFull"'
@@ -196,12 +210,14 @@ run = [
   "mise run validate",
   "mise run build",
   "mise run test",
+  "mise run test:browser:full",
   "mise run check:docs",
 ]
 
 [tasks."release:prepare"]
 description = "Build local artifacts, POMs and draft release notes without publishing"
 run = [
+  "mise run test:browser:full",
   'sbt "Compile/packageBin; makePom"',
   "git-cliff --unreleased --output target/release-notes.md",
 ]

@@ -33,7 +33,7 @@ class ContractsTest extends Test[Any]:
           "linux":{"outputs":{"cache-hit":$hit}},"native":{"outcome":"skipped"}}""")
       val key = "7-" + "a" * 64
       val cached =
-        """{"linux":"cached","windows":"skip","macos":"skip","js":"skip","native":"skip","tck":"skip"}"""
+        """{"linux":"cached","windows":"skip","macos":"skip","js":"skip","native":"skip","tck":"skip","browser":"skip"}"""
       assert(plan("\"true\"", key) == Result.succeed(cached))
       assert(plan("\"true\"", "") == Result.succeed(cached.replace("cached", "run")))
       List("true", "null", "1", "\"True\"", "\"false\"").foreach { value =>

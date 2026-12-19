@@ -68,6 +68,14 @@ runs:
         key: ci-tck-passed-v2-${{ steps.select.outputs.suffix }}
         lookup-only: true
 
+    - id: browser
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'browser')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-browser-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+
     - id: resolve
       shell: bash
       env:

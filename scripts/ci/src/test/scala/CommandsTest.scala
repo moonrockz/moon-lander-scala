@@ -7,7 +7,7 @@ import kyo.test.*
 class CommandsTest extends Test[Any]:
   private val dispatch = """["linux","js"]"""
   private val states =
-    """{"linux":"run","windows":"skip","macos":"skip","js":"run","native":"skip","tck":"skip"}"""
+    """{"linux":"run","windows":"skip","macos":"skip","js":"run","native":"skip","tck":"skip","browser":"skip"}"""
 
   "manual dispatch passes real output files between commands" in {
     val file = Files.createTempFile("ci-output-", ".txt")
@@ -47,7 +47,7 @@ class CommandsTest extends Test[Any]:
       val needs = s"""{"scope":{"result":"success","outputs":{"plan":$encoded,"suffix":""}},
         "lint":{"result":"success"},"docs":{"result":"success"},"linux":{"result":"success"},
         "js":{"result":"success"},"windows":{"result":"skipped"},"macos":{"result":"skipped"},
-        "native":{"result":"skipped"},"tck":{"result":"skipped"}}"""
+        "native":{"result":"skipped"},"tck":{"result":"skipped"},"browser":{"result":"skipped"}}"""
       assert(invoke("evaluate", "NEEDS" -> needs) == "passed=[]\nok=true\n")
       val partial = needs
         .replace("\"suffix\":\"\"", "\"suffix\":\"7-" + "a" * 64 + "\"")

@@ -9,8 +9,8 @@
 
 ## 2. Qualify the browser gate
 
-- [ ] 2.1 Add Scala CLI scope tests and implement CI-1 selection, dispatch, cache separation, live labels and aggregate checks. Cover relevant changes, renamed and deleted inputs, unknown comparisons, requirements-only changes and unrelated PRs with `mise run lint:ci`. Document selection in the CI guide.
-- [ ] 2.2 Add mise tasks for the two-engine PR run and three-engine full run. Wire selected PRs to `ci-ok` and full runs to manual dispatch, Strict and release preparation. Demonstrate red results for absent engines, a skipped expected case, empty results and a failing WebKit assertion. Record installation and troubleshooting steps.
+- [x] 2.1 Add Scala CLI scope tests and implement CI-1 selection, dispatch, cache separation, live labels and aggregate checks. Cover relevant changes, renamed and deleted inputs, unknown comparisons, requirements-only changes and unrelated PRs with `mise run lint:ci`. Document selection in the CI guide.
+- [x] 2.2 Add mise tasks for the two-engine PR run and three-engine full run. Wire selected PRs to `ci-ok` and full runs to manual dispatch, Strict and release preparation. Demonstrate red results for absent engines, a skipped expected case, empty results and a failing WebKit assertion. Record installation and troubleshooting steps.
 
 ## 3. Load a bounded snapshot
 
