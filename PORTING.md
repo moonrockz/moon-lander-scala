@@ -82,7 +82,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | [J2.1 typed mediator](website/docs/journeys/mediator.md) available. Actors and bridges remain planned. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | [J2.1 typed mediator](website/docs/journeys/mediator.md) and [J2.2 typed actors](website/docs/journeys/actors.md) available. Bridges remain planned. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | Planned |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
 
@@ -186,3 +186,25 @@ grouping without a separate MoonBit wrapped-topic alternative. JVM, Scala.js
 under Node and Scala Native do not qualify Wasm, WasmGC, embedded host
 suspension or the MoonBit runtime drivers. No paired upstream execution
 or performance comparison is claimed.
+
+## J2.2 — Typed actor evidence
+
+The [counter journey](website/docs/journeys/actors.md) ports anonymous state
+actors from the pinned `actors` specification. Moon-Lander owns the upstream
+contracts and shared cases. These Scala tests are local evidence, outside the
+shared MoonSpec score.
+
+| Pinned fixture under `tests/actors-acceptance` | Scala evidence |
+| --- | --- |
+| `counter.mbt` | R76 in `actors.feature` and `ActorContract` covers private state, suspension, independent consumers and typed reads. |
+| `mailbox.mbt` | R77 checks exact capacity, backpressure, cancellation and queued work. `MailboxLaws` and `PolicyTest` check policy inputs. |
+| `request.mbt` | R78 covers mixed reply types, out-of-order and duplicate replies, caller cancellation and one virtual deadline across admission and response. |
+| `lifetime.mbt` | R79–80 cover close during drain, independent joins, cancellation, scope exit, cleanup and retained failure causes. |
+
+Parity is partial. Scala uses typed message constructors and exhaustive handlers,
+with a send-only reference and a separate owner handle. Join returns an explicit
+outcome. A failed actor leaves siblings running. Async initialization, bounded async
+cleanup, supervision, names, directories, receive programs, services, responders,
+general destinations and topics remain open. Coordination, runtime events, scheduling,
+workers and eventing bridges have separate entries. No Wasm, GraalVM Native Image,
+paired upstream execution or performance evidence is claimed.

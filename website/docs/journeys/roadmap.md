@@ -65,5 +65,6 @@ workspaces and cross-platform sink behavior remain open.
 ## J2 — Compose in-process messaging
 
 Start with [J2.1 — Route commands and events through a typed mediator](mediator.md).
-The mediator and its public TCK cover JVM, Scala.js and Scala Native.
-Typed actors and `eventing-scala` bridges remain planned.
+Continue with [J2.2 — Run a typed counter](actors.md) for bounded admission,
+request deadlines and scoped shutdown. Both journeys include public TCKs
+for JVM, Scala.js and Scala Native. The `eventing-scala` bridges remain planned.

@@ -21,6 +21,10 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Deployment environment** | A case-sensitive name that selects one adjacent file, such as `check.Production.toml`. |
 | **Active profile** | A selected name retained in the resolved order even if it has no adjacent file. |
 | **Configuration Profile** | Opt-in ordered configuration overlay (e.g. `postgres`, `metrics`) with recorded provenance and secret redaction. |
+| **Actor** | Scoped consumer that processes one typed message at a time and owns its current state. |
+| **Actor reference** | Send-only access to a single actor lifetime. Its owner keeps a handle that can shut the actor down. |
+| **Mailbox admission** | Acceptance of a message into the actor's FIFO queue. A bounded mailbox counts queued messages and excludes the active handler. |
+| **Reply port** | Typed destination for the first answer to one request. The port expires on reply, abandonment or actor termination. |
 | **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
 | **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |
 | **Functional Core / Kyo Shell** | Pure, immutable, total domain models paired with explicit Kyo effect boundaries (`Abort`, `Env`, `Emit`, `Clock`, `Resource`, `Async`). |
