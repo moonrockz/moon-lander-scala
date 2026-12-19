@@ -39,7 +39,26 @@
 ## 7. Verify the integrated journey before J1.9
 
 - [x] 7.1 Run the documented page from a clean consumer, update the roadmap and port manifest only to the demonstrated level, and confirm both capability mappings with `mission-control-tools port check --source ../moon-lander`.
-- [ ] 7.2 Pass `mise run check`, strict OpenSpec validation and `mise run release:prepare`. Record positive per-engine and per-target counts. Run `mise run tck:compare` on a clean commit and confirm the unchanged 33 shared cases. Record remaining contract, performance and ergonomics work for J1.9.
+- [x] 7.2 Pass `mise run check`, strict OpenSpec validation and `mise run release:prepare`. Record positive per-engine and per-target counts. Run `mise run tck:compare` on a clean commit and confirm the unchanged 33 shared cases. Record remaining contract, performance and ergonomics work for J1.9.
+
+## Verification evidence
+
+On clean commit `de5809f`, `mise run check` passed. The sbt test-count guard
+reported 170 JVM tests including acceptance, 123 Scala.js tests under Node
+and 116 Scala Native tests. Chromium, Firefox and WebKit each passed all 12
+page cases. The same 36 cases passed again during `mise run release:prepare`.
+Packaging and POM generation succeeded locally. The default git-cliff
+configuration skipped the original non-conventional commit `ae07df9`.
+
+The corrections in the implementation review are verified by ProjectPlanTest
+on all three Scala targets and the page tests on all three engines. The
+independent delivery checkpoint returned **continue**. Strict OpenSpec
+validation passed all 17 items. Mission Control accepted both partial mappings.
+
+`mise run tck:compare` matched all 33 Scala JVM cases against the unchanged
+MoonSpec JS evidence at `1b9e87d` with kit `8aa7226`. The browser cases are
+additional local evidence. The [J1.9 roadmap](../../../website/docs/journeys/roadmap.md)
+tracks remaining contracts, performance measurements and consumer ergonomics.
 
 ## Workflow follow-up
 
