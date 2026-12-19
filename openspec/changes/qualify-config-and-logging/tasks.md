@@ -7,14 +7,14 @@ make them invoke qualification or depend on its outputs.
 
 ## 1. Try Acme from a separate build
 
-- [ ] 1.1 Specify the R63–R64 repair sequence first. Reuse the existing portable cucumber-scala scenario in `modules/acceptance` and add an isolated Chromium test against a temporary consumer. Demonstrate failure on an absent package and document the expected success log.
-- [ ] 1.2 Stage the five JS packages and implement APP-1 with Scala CLI. Add Kyo tests in `scripts/qualification/src/test/scala` for missing, stale and substituted artifacts. Run `mise run qualify:consumer` and prove that removing a transitive artifact fails even after a successful run.
-- [ ] 1.3 Build the standalone page from the guide and exercise APP-2 with direct logging. Verify port, origin and Count, record production bytes and link one configuration and one logging observation in a sample report clearly marked incomplete.
+- [x] 1.1 Specify the R63–R64 repair sequence first. Reuse the existing portable cucumber-scala scenario in `modules/acceptance` and add an isolated Chromium test against a temporary consumer. Demonstrate failure on an absent package and document the expected success log.
+- [x] 1.2 Stage the five JS packages and implement APP-1 with Scala CLI. Add Kyo tests in `scripts/qualification/src/test/scala` for missing, stale and substituted artifacts. Run `mise run qualify:consumer` and prove that removing a transitive artifact fails even after a successful run.
+- [x] 1.3 Build the standalone page from the guide and exercise APP-2 with direct logging. Verify port, origin and Count, record production bytes and link one configuration and one logging observation in a sample report clearly marked incomplete.
 
 ## 2. Make recovery and source claims reproducible
 
-- [ ] 2.1 Extend the consumer to both delivery paths in Chromium, Firefox and WebKit. Check syntax and binding failures, sentinel redaction and successful retry in one session per path. Run the documented setup from a clean directory and record prerequisites, edits and recovery instructions.
-- [ ] 2.2 Add `mise run qualify:source -- ../moon-lander` for MAP-1. Generate the reviewed inventory from pinned Git objects. Test wrong pins, missing blobs and duplicate headings. Reconcile all ten per-spec totals and document offline verification.
+- [x] 2.1 Extend the consumer to both delivery paths in Chromium, Firefox and WebKit. Check syntax and binding failures, sentinel redaction and successful retry in one session per path. Run the documented setup from a clean directory and record prerequisites, edits and recovery instructions.
+- [x] 2.2 Add `mise run qualify:source -- ../moon-lander` for MAP-1. Generate the reviewed inventory from pinned Git objects. Test wrong pins, missing blobs and duplicate headings. Reconcile all ten per-spec totals and document offline verification.
 - [ ] 2.3 Build MAP-2 with Kyo tests and `CoverageLaws` in Scala CLI test sources. Verify permutations, duplicate keys, expired evidence, wrong targets, skipped cases, incomplete registers and invalid exclusions. Run offline inventory validation only within the manual `mise run qualify:report` command. Document the report format and verify an invalid inventory fails that command.
 - [ ] 2.4 Map the five configuration capabilities. Exercise R22/R23 through reusable `config-tck` cases on JVM, JS and Native and real browser inputs. Confirm disabled selectors and illegal overlays retain the promised behavior. Record unsupported cases and distinguish document replay from parsing.
 - [ ] 2.5 Map the five logging capabilities. Reuse `logging-tck` observations and add any missing probes to the isolated harness for filtered, direct and queued calls. Run the portable suites and page checks, verify event counts, metadata, ordering and close, and document target-specific exclusions.

@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+#MISE description="Check manual qualification tooling"
+set -eu
+exec scala-cli test scripts/qualification/project.scala scripts/qualification/src --server=false --require-tests
