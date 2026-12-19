@@ -138,14 +138,20 @@ capabilities:
   # Journey 2: In-process messaging, actors, and eventing bridges
   - source: mediator
     target: mediator
-    status: not-started
+    status: partial
+    note: >-
+      Typed send, middleware and ordered failure reports tested on JVM, JS and Native.
+      Scala uses immutable vectors. No shared upstream mediator cases.
     wave: J2
     modules:
       - moon-lander-mediator
       - moon-lander-mediator-tck
   - source: mediator-async
     target: mediator-async
-    status: not-started
+    status: partial
+    note: >-
+      Kyo overlap, cancellation, cleanup and virtual deadlines on JVM, JS and Native.
+      Explicit topic grouping replaces implicit wrapping. No Wasm or embedded driver evidence.
     wave: J2
     modules:
       - moon-lander-mediator

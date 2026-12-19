@@ -1,11 +1,11 @@
 import { test, expect } from './storage.mjs'
 
-test('Persistence remounts exact files and isolates namespaces', async ({ page }) => {
+test('Persistence remounts exact files and isolates namespaces', async ({ page, storageId }) => {
   await page.goto('/')
   expect(
-    await page.evaluate(async () => {
-      const first = await openStore('first', '/state')
-      const second = await openStore('second', '/state')
+    await page.evaluate(async (namespace) => {
+      const first = await openStore(namespace, '/state')
+      const second = await openStore(namespace + '-second', '/state')
       return [
         await first.save('acme.toml', 'server.port=1'),
         await second.save('acme.toml', 'server.port=2'),
@@ -13,10 +13,10 @@ test('Persistence remounts exact files and isolates namespaces', async ({ page }
         await first.save('a/config.toml', 'x=1'),
         await first.save('A/config.toml', 'x=2'),
         await first.remove('a'),
-        (await openStore('FIRST', '/other')).error,
+        (await openStore(namespace.toUpperCase(), '/other')).error,
         (await openStore('../bad', '/state')).error,
       ]
-    }),
+    }, storageId),
   ).toEqual([
     'saved',
     'saved',
@@ -29,26 +29,27 @@ test('Persistence remounts exact files and isolates namespaces', async ({ page }
   ])
   await page.reload()
   expect(
-    await page.evaluate(async () => {
-      const a = await openStore('first', '/restored')
-      const b = await openStore('second', '/state')
+    await page.evaluate(async (namespace) => {
+      const a = await openStore(namespace, '/restored')
+      const b = await openStore(namespace + '-second', '/state')
       return [
         await a.read(),
         await a.remove('acme.toml'),
         await a.remove('acme.toml'),
         await b.read(),
       ]
-    }),
+    }, storageId),
   ).toEqual(['Whole(1) /restored/acme.toml', 'true', 'false', 'Whole(2) /state/acme.toml'])
 })
 
 test('Serialization protects another save across handles and keeps quota failures', async ({
   page,
+  storageId,
 }) => {
   await page.goto('/')
-  const result = await page.evaluate(async () => {
-    const a = await openStore('shared', '/state')
-    const b = await openStore('shared', '/restored')
+  const result = await page.evaluate(async (namespace) => {
+    const a = await openStore(namespace, '/state')
+    const b = await openStore(namespace, '/restored')
     const files = FileSystemFileHandle.prototype
     const dirs = FileSystemDirectoryHandle.prototype
     const original = files.createWritable
@@ -98,7 +99,7 @@ test('Serialization protects another save across handles and keeps quota failure
     files.createWritable = original
     dirs.removeEntry = remove
     return { order, results, replace, leftover, retained: await b.read() }
-  })
+  }, storageId)
   expect(result.order).toEqual(['first', 'remove', 'second'])
   expect(result.results).toEqual([
     'Quota(/state/acme.toml,false,WriteFile)',
@@ -112,10 +113,11 @@ test('Serialization protects another save across handles and keeps quota failure
 
 test('Ownership uncertainty leaves data in place and unavailable storage fails safely', async ({
   page,
+  storageId,
 }) => {
   await page.goto('/')
-  const errors = await page.evaluate(async () => {
-    const store = await openStore('shared', '/state')
+  const errors = await page.evaluate(async (namespace) => {
+    const store = await openStore(namespace, '/state')
     let removed = false
     const files = FileSystemFileHandle.prototype
     const dirs = FileSystemDirectoryHandle.prototype
@@ -141,7 +143,7 @@ test('Ownership uncertainty leaves data in place and unavailable storage fails s
     })
     const denied = await openStore('other', '/state')
     return [removed, uncertain, unsupported.error, denied.error]
-  })
+  }, storageId)
   expect(errors).toEqual([
     false,
     'Quota(/state/acme.toml,true,WriteFile)',

@@ -6,7 +6,7 @@ const files = {
   'acme.user.toml': 'server.port=3',
   'Acme.toml': 'invalid unrelated',
 }
-test('Workspace compares selected files and real read-only handles', async ({ page }) => {
+test('Workspace compares selected files and real read-only handles', async ({ page, storageId }) => {
   await page.goto('/')
   const requests = []
   page.on('request', (r) => requests.push(r.url()))
@@ -23,14 +23,18 @@ test('Workspace compares selected files and real read-only handles', async ({ pa
       buffer: Buffer.from(text),
     })),
   )
-  const results = await page.evaluate(async () => {
+  const results = await page.evaluate(async (id) => {
     const selected = Object.fromEntries(
       Array.from(document.querySelector('input').files, (f) => [f.name, f]),
     )
     const root = await navigator.storage.getDirectory()
-    const dir = await root.getDirectoryHandle('project', { create: true })
+    const dir = await root.getDirectoryHandle(id, { create: true })
+    // Discovery starts in src. A wrong-case file there must be ignored even
+    // when the backing filesystem cannot store both spellings side by side.
+    const src = await dir.getDirectoryHandle('src', { create: true })
     for (const [name, file] of Object.entries(selected)) {
-      const out = await (await dir.getFileHandle(name, { create: true })).createWritable()
+      const parent = name === 'Acme.toml' ? src : dir
+      const out = await (await parent.getFileHandle(name, { create: true })).createWritable()
       await out.write(await file.text())
       await out.close()
     }
@@ -76,7 +80,7 @@ test('Workspace compares selected files and real read-only handles', async ({ pa
       null,
     )
     return { chosen, mounted, ambiguous, denied, reads, stale }
-  })
+  }, storageId)
   expect(results.chosen).toEqual({
     values: { name: 'primary', host: 'local', port: 3 },
     profiles: [],
