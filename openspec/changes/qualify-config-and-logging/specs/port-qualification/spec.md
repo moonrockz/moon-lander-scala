@@ -50,12 +50,18 @@ When comparing the ten configuration and logging capabilities, the report SHALL 
 
 ### Requirement: R66 Report reproducible application costs
 
-When a measurement run completes, it SHALL identify the build, toolchain, host, engine, workloads and sample counts. It SHALL report raw and compressed production bytes, discovery cost by depth, and separate filtered, direct and bounded logging costs with delivery counts.
+When a measurement run completes, it SHALL identify the build, toolchain, host, engine, workloads, timer resolution, repetitions and sample counts. It SHALL report raw and compressed production bytes, discovery cost by depth, and separate filtered, direct and bounded logging costs with delivery counts.
 
 #### Scenario: @j1.measure @R66 Compare like workloads
 
 - **WHEN** two measurements differ in engine, build mode or workload definition
 - **THEN** their raw results remain available and the comparison identifies the incompatibility without a speedup claim
+
+#### Scenario: @j1.measure @R66 Handle short operations
+
+- **WHEN** a single unit of work is shorter than the clock resolution
+- **THEN** calibration increases the work per interval before sampling and normalizes by the actual operation count
+- **AND** a zero recorded duration invalidates the run without replacing existing evidence
 
 #### Scenario: @j1.measure @R66 Detect invalid samples
 

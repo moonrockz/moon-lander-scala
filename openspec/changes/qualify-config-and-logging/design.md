@@ -132,21 +132,35 @@ including chunks, excluding maps. Measure only the APP-1 production output.
 A separate benchmark entry point may import the same packaged code. Its
 instrumentation and result collection never enter the application size.
 
-Measure a warmed Chromium page with deterministic local inputs. Run five
-warm-up batches and 30 recorded batches per workload. Report raw samples,
-median and nearest-rank p95 per operation. Use monotonic real time for
-measurements. Reserve Kyo virtual time for timeout and ordering tests.
+Measure a warmed Chromium page with deterministic local inputs. Use
+monotonic real time for measurements and Kyo virtual time for timeout and
+ordering tests. Run five warm-up units per workload. Estimate the timer
+quantum from the smallest positive observed clock increment. Fail with an
+explicit diagnostic if the clock does not advance within a bounded probe.
+
+Calibrate each workload separately. Double the units per timed interval
+until three consecutive trials each span at least 20 timer ticks and 5 ms.
+For the bounded path apply this to both admission and total completion.
+Cap calibration at 4,096 units and fail visibly on exhaustion. Keep the
+no-log loop observable by returning and verifying a checksum. Freeze the
+chosen multiplier for all 30 recorded samples. Reuse the recorded multiplier
+when repeating a baseline and fail if it no longer qualifies. Do not retry
+or discard zero samples. Report timing resolution, repetitions, raw durations,
+actual operation counts, median and nearest-rank p95 of the per-operation
+durations. Require identical workload parameters for comparisons.
 
 - Discover the same root project from depths 0, 4 and 16 with selected File
-  objects. Run 50 fresh loads per batch. Hold input bytes constant, check
+  objects. Run 50 fresh loads per unit. Hold input bytes constant, check
   origins and record list and file reads separately from elapsed time.
-- Use 1,000 attempts per batch with the same template and numeric property.
+- Use 1,000 attempts per unit with the same template and numeric property.
   Compare a no-log loop, filtered calls, direct calls and bounded calls.
   Intercept console delivery with a counting sink for timing and identify
   that cost boundary in the report. Keep real DevTools forwarding in APP-2.
   Verify zero filtered evaluations and exactly 1,000 deliveries on each
-  enabled path. Size the queue to avoid expected loss. Report admission and
-  drain completion separately and close each session.
+  enabled path per unit. For bounded delivery preflight capacity against
+  the full interval and reject unsafe sizes before allocation. Record the
+  time to finish admission and the time from start through drain separately.
+  Close each session outside the timed interval.
 
 Reject nonfinite or nonpositive durations, missing outputs, wrong counts and
 wrong origins. Record OS, CPU, engine build, tool versions, mode, workload
@@ -170,3 +184,19 @@ checks to validation. Run the independent consumer and source comparison for
 qualification, with timing outside ordinary PRs. Document reproducible commands
 and the measured revision in the guide. Roll back by removing the additional
 tooling and guide links without altering application data or existing tests.
+
+## Planning review
+
+The independent adversarial review by `qualification_challenge` at `fae74da`
+found that the plan **holds with conditions**. The reviewer verified the
+214 source identities at the pin, the five-package dependency closure in
+the JS POMs and the JVM-only scope of the Scala reference comparison.
+The requirements-written delivery checkpoint returned **continue**.
+
+**P1, COST-1.** In Chromium 160.0.8195.19 with Playwright 1.66.0, timing a
+1,000-iteration sum with performance.now after five warm-ups produced 26
+and 29 zero durations in two sets of 30. One million iterations produced
+none. COST-1 now calibrates interval length before recording. The packaged
+workload remains unverified. Task 3.4 requires two complete runs with 30
+positive samples per workload, verified counts and a rejected synthetic zero
+before accepting a baseline.

@@ -19,8 +19,8 @@
 
 - [ ] 3.1 Implement COST-1 bundle accounting. Test missing chunks and rejection of test exports, verify raw and compressed bytes independently and document the exact build settings.
 - [ ] 3.2 Measure discovery at depths 0, 4 and 16. Assert expected origins and request counts per fresh load. Verify that a wrong origin invalidates the sample and document the workload.
-- [ ] 3.3 Measure the no-log loop, filtered calls, direct delivery and bounded admission plus drain. Assert lazy evaluation and exact delivery counts. Use virtual time for deterministic Kyo timeout tests and document where the real clock starts and stops.
-- [ ] 3.4 Run `mise run qualify:measure` twice on the same host. Check raw observations, median and p95 against known sample vectors. Reject invalid and mismatched runs without replacing a good baseline. Record the host, toolchain, commit and limitations.
+- [ ] 3.3 Calibrate timed intervals per COST-1, verify the observable checksum and enforce capacity bounds. Measure the no-log loop, filtered calls, direct delivery and bounded admission plus drain. Assert lazy evaluation and exact delivery counts. Use virtual time for deterministic Kyo timeout tests and document where the real clock starts and stops.
+- [ ] 3.4 Run `mise run qualify:measure` twice on the same host. Require 30 positive samples with exact work counts per workload on both runs using the same multipliers. Check normalization, median and p95 against known vectors. Inject a zero duration and verify rejection with the previous baseline intact. Reject invalid and mismatched runs without replacing a good baseline. Record the host, toolchain, commit and limitations.
 
 ## 4. Give adopters a decision and verify integration
 
