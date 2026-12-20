@@ -161,7 +161,10 @@ capabilities:
       - moon-lander-mediator-tck
   - source: actors
     target: actors
-    status: not-started
+    status: partial
+    note: >-
+      Scoped anonymous state actors, admission, replies and shutdown tested on JVM, JS and Native.
+      Failure stays local. No directories, receive programs, services, topics or shared actor cases.
     wave: J2
     modules:
       - moon-lander-actors

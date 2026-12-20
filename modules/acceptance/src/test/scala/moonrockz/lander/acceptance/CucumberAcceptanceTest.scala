@@ -102,6 +102,11 @@ class CucumberAcceptanceTest extends Test[Any]:
         s"Missing mediator journey coverage, ran ${mediator.size} scenarios with $requirements"
       )
 
+      val actors = results.filter(_.tags.exists(_.startsWith("@j22.")))
+      val actorTags = actors.flatMap(_.tags).toSet
+      assert(actors.size >= 3 && (76 to 80).forall(n => actorTags(s"@R$n")))
+      assert(List("start", "send", "ask", "stop").forall(step => actorTags(s"@j22.$step")))
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>
