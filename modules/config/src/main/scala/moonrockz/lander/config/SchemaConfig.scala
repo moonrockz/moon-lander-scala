@@ -466,7 +466,8 @@ object SchemaConfig:
     private enum FrameKind:
       case Obj(
           fields: scala.collection.mutable.LinkedHashMap[String, ConfigValue],
-          var key: Option[String]
+          var key: Option[String],
+          omitNil: Boolean
       )
       case Arr(items: scala.collection.mutable.ArrayBuffer[ConfigValue])
 
@@ -480,26 +481,34 @@ object SchemaConfig:
     def result(): Span[Byte] = Span.from(Array.emptyByteArray)
 
     private def emit(value: Option[ConfigValue]): Unit = stack match
-      case Nil => root = value
-      case (obj @ FrameKind.Obj(fields, keyOpt)) :: _ =>
+      case Nil => root = Some(value.getOrElse(ConfigValue.Null))
+      case (obj @ FrameKind.Obj(fields, keyOpt, omitNil)) :: _ =>
         keyOpt.foreach { k =>
-          value.foreach(v => fields.update(k, v))
+          value match
+            case Some(v) => fields.update(k, v)
+            case None if !omitNil => fields.update(k, ConfigValue.Null)
+            case None => ()
           obj.key = None
         }
       case FrameKind.Arr(items) :: _ =>
-        value.foreach(items += _)
+        items += value.getOrElse(ConfigValue.Null)
 
     def objectStart(name: String, fieldCount: Int): Unit =
       val _ = (name, fieldCount)
-      stack = FrameKind.Obj(scala.collection.mutable.LinkedHashMap.empty, None) :: stack
+      stack =
+        FrameKind.Obj(scala.collection.mutable.LinkedHashMap.empty, None, omitNil = true) :: stack
 
     def objectEnd(): Unit = stack match
-      case FrameKind.Obj(fields, _) :: tail =>
+      case FrameKind.Obj(fields, _, _) :: tail =>
         stack = tail
         emit(Some(ConfigValue.Record(fields.toMap)))
       case _ => ()
 
-    def mapStart(size: Int): Unit = objectStart("", size)
+    def mapStart(size: Int): Unit =
+      val _ = size
+      stack =
+        FrameKind.Obj(scala.collection.mutable.LinkedHashMap.empty, None, omitNil = false) :: stack
+
     def mapEnd(): Unit = objectEnd()
 
     def arrayStart(size: Int): Unit =

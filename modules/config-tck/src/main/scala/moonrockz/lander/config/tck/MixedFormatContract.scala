@@ -10,7 +10,7 @@ abstract class MixedFormatContract extends Test[Any]:
 
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R69 Equivalent YAML, JSON, JSON5, and TOML layers parse identically and reject bad syntax safely" in {
+  "R79 Equivalent YAML, JSON, JSON5, and TOML layers parse identically and reject bad syntax safely" in {
     val layers = Vector(
       ("app.toml", "[server]\nhost = \"api\"\nport = 8080\nratio = 1.5\ntags = [\"a\", \"b\"]\n"),
       ("app.yaml", "server:\n  host: api\n  port: 8080\n  ratio: 1.5\n  tags: [a, b]\n"),
@@ -36,7 +36,7 @@ abstract class MixedFormatContract extends Test[Any]:
     assert(badRoot == Result.fail(ConfigError.InvalidRoot("JSON5", "root.json", "list")))
   }
 
-  "R70 Scalar replaces object, object replaces scalar, and null overlays preserve lower layers" in {
+  "R80 Scalar replaces object, object replaces scalar, and null overlays preserve lower layers" in {
     val scalarWins = MixedConfig
       .load(
         Vector(
@@ -66,7 +66,7 @@ abstract class MixedFormatContract extends Test[Any]:
     assert(objectWins.section(key("server.port")).get.sources == Vector(Origin.File("top.toml")))
   }
 
-  "R70–71 List merge policies retain merge-order origins; redaction and secret isolation hold" in {
+  "R80–81 List merge policies retain merge-order origins; redaction and secret isolation hold" in {
     val mk = MergeKeyName.parse("name").getOrElse(fail("mk"))
     val opts = MergeOptions(
       keyPolicies = Map(

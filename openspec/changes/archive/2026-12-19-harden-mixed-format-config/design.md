@@ -2,11 +2,11 @@
 
 ## Context
 
-In the [J1.10 hardening journey](proposal.md), an application combines conflicting **JSON/JSON5**, **YAML**, and **TOML** layers into a single immutable configuration tree, binds **nested product records**, **collections**, and **maps**, and safely redacts sensitive keys without ever resolving secret references during load or bind.
+In the [J1.11 hardening journey](proposal.md), an application combines conflicting **JSON/JSON5**, **YAML**, and **TOML** layers into a single immutable configuration tree, binds **nested product records**, **collections**, and **maps**, and safely redacts sensitive keys without ever resolving secret references during load or bind.
 
 Today, `moon-lander-config` only resolves pre-parsed `Map[String, Value]` snapshots (TOML parsing lives separately in JVM `lander` via `tomlj` and Scala.js `browser` via `smol-toml`, with no Native parser), `ConfigNode.overlay` only supports replacement for lists and does not guard secret references, and `Binding` / `ConfigDecoder` / `ConfigEncoder` only handle flat records (single-level field origins, no `Vector`/`List`/`Chunk`/`Map` decoders, no nested default merging, no indexed decode paths).
 
-See [configuration-core](specs/configuration-core/spec.md), [configuration-binding](specs/configuration-binding/spec.md), and [configuration-conventions](specs/configuration-conventions/spec.md) for the exact normative requirements (R69–R74).
+See [configuration-core](specs/configuration-core/spec.md), [configuration-binding](specs/configuration-binding/spec.md), and [configuration-conventions](specs/configuration-conventions/spec.md) for the exact normative requirements (R79–R84).
 
 ## Goals / Non-Goals
 
@@ -266,7 +266,7 @@ object FormatLayers:
   - `MixedFormatLaws`: empty-table value identity on tables, table-merge associativity, right-bias of scalar-over-object and object-over-scalar, null-overlay idempotence, provenance monotonicity under pure table/`Append`/`MergeByKey` merges and stale-origin elimination on scalar replacement, redaction idempotence & non-mutation, and cross-format equivalence.
   - `NestedBindingLaws`: generated nested products, `Vector`/`Chunk`, `Map`, and finite `Double` round-tripping through `ConfigCodec` and preserving deep defaults and leaf origins.
 - **`modules/acceptance` (`cucumber-scala`, JVM):**
-  - `mixed_config.feature` tagged with `@j1.parse`, `@j1.precedence`, `@j1.bind-nested`, `@j1.redact`, `@j1.discover-mixed`, `@j1.diagnose-deep` and `@R69`–`@R74` (NOT tagged `@tck`, leaving the 33 frozen cases untouched).
+  - `mixed_config.feature` tagged with `@j1.parse`, `@j1.precedence`, `@j1.bind-nested`, `@j1.redact`, `@j1.discover-mixed`, `@j1.diagnose-deep` and `@R79`–`@R84` (NOT tagged `@tck`, leaving the 33 frozen cases untouched).
 
 ## Risks / Trade-offs
 
@@ -304,7 +304,7 @@ An independent adversarial review (`Adversarial Plan Reviewer`, fresh read-only 
 
 ## Implementation review
 
-An independent code review (`Independent Code Reviewer`, fresh read-only context) evaluated the implementation against `CODING_STANDARDS.md`, `.agents/factory/profile.md`, `.agents/factory/local.md`, and OpenSpec R69–R74 and reported 3 P1, 6 P2, and 3 P3 findings. All 12 findings were resolved before syncing/archiving:
+An independent code review (`Independent Code Reviewer`, fresh read-only context) evaluated the implementation against `CODING_STANDARDS.md`, `.agents/factory/profile.md`, `.agents/factory/local.md`, and OpenSpec R79–R84 and reported 3 P1, 6 P2, and 3 P3 findings. All 12 findings were resolved before syncing/archiving:
 
 | Finding | Correction | Closure check |
 | --- | --- | --- |

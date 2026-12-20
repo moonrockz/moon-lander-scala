@@ -15,7 +15,7 @@ abstract class FormatLayersContract extends Test[Any]:
   private def ext(s: String) = FormatExtension.parse(s).getOrElse(sys.error("ext"))
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R74 Ordered format groups govern precedence independently of registration order" in {
+  "R84 Ordered format groups govern precedence independently of registration order" in {
     val gJson = FormatGroup.create(Vector(ext("json"), ext("json5"))).getOrElse(fail("json"))
     val gYaml = FormatGroup.create(Vector(ext("yaml"), ext("yml"))).getOrElse(fail("yaml"))
     val gToml = FormatGroup.create(Vector(ext("toml"))).getOrElse(fail("toml"))

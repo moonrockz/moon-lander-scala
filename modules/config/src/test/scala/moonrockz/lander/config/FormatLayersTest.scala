@@ -11,7 +11,7 @@ class FormatLayersTest extends Test[Any]:
   private def ext(s: String) = FormatExtension.parse(s).getOrElse(sys.error("ext"))
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R74 FormatExtension normalizes case and rejects invalid extensions" in {
+  "R84 FormatExtension normalizes case and rejects invalid extensions" in {
     assert(ext("YAML").value == "yaml")
     assert(ext("json5").value == "json5")
     assert(
@@ -27,7 +27,7 @@ class FormatLayersTest extends Test[Any]:
       )
   }
 
-  "R74 FormatGroup and FormatLayers reject empty, duplicate, and unregistered extensions" in {
+  "R84 FormatGroup and FormatLayers reject empty, duplicate, and unregistered extensions" in {
     assert(FormatGroup.create(Vector.empty).isFailure)
     assert(FormatGroup.create(Vector(ext("yaml"), ext("YAML"))).isFailure)
     assert(FormatLayers.create(Vector.empty).isFailure)
@@ -50,7 +50,7 @@ class FormatLayersTest extends Test[Any]:
     )
   }
 
-  "R74 Ordered groups merge JSON -> YAML -> TOML regardless of registration order and reject ambiguity" in {
+  "R84 Ordered groups merge JSON -> YAML -> TOML regardless of registration order and reject ambiguity" in {
     val gJson = FormatGroup.create(Vector(ext("json"), ext("json5"))).getOrElse(fail("json"))
     val gYaml = FormatGroup.create(Vector(ext("yaml"), ext("yml"))).getOrElse(fail("yaml"))
     val gToml = FormatGroup.create(Vector(ext("toml"))).getOrElse(fail("toml"))

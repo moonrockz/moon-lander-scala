@@ -17,7 +17,7 @@ class ConfigLoaderTest extends Test[Any]:
     import kyo.AllowUnsafe.embrace.danger
     Sync.Unsafe.evalOrThrow(Abort.run[ConfigError](effect))
 
-  "R69–70 R74 ConfigLoader discovers and merges JSON5, YAML, and TOML files on Windows/POSIX FS" in
+  "R79–80 R84 ConfigLoader discovers and merges JSON5, YAML, and TOML files on Windows/POSIX FS" in
     Using.resource(Jimfs.newFileSystem(Configuration.windows())) { fs =>
       val dir = Files.createDirectories(fs.getPath("C:/project"))
       val _ = Files.writeString(
@@ -58,7 +58,7 @@ class ConfigLoaderTest extends Test[Any]:
         )
       )
 
-      // Unregistered FormatLayers extension fails before issuing filesystem I/O (R74)
+      // Unregistered FormatLayers extension fails before issuing filesystem I/O (R84)
       val tomlOnly = FormatRegistry.create(Vector(Formats.toml))
       val yamlOnlyLayers = FormatLayers.create(Vector(gYaml)).getOrElse(fail("yaml layers"))
       val closedFs = Jimfs.newFileSystem(Configuration.unix())
@@ -71,7 +71,7 @@ class ConfigLoaderTest extends Test[Any]:
       )
     }
 
-  "R69 Portable TomlFormat agrees with JVM org.tomlj on representative typed documents" in {
+  "R79 Portable TomlFormat agrees with JVM org.tomlj on representative typed documents" in {
     val samples = Vector(
       "[server]\nhost = \"localhost\"\nport = 8080\nstrict = true\n",
       "\"a.b\" = 1\na.b = 2\nlarge = 9007199254740993\n",
@@ -84,7 +84,7 @@ class ConfigLoaderTest extends Test[Any]:
     }
   }
 
-  "R73 Reports.configuration renders root, indexed, quoted-key, and parse errors safely without throwing" in {
+  "R83 Reports.configuration renders root, indexed, quoted-key, and parse errors safely without throwing" in {
     final case class Target(level: Int) derives ConfigDecoder
     final case class Root(targets: Vector[Target], backends: Map[String, Target])
         derives ConfigDecoder

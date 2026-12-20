@@ -1,6 +1,6 @@
 package moonrockz.lander.config
 
-import kyo.{Chunk, Result, Schema}
+import kyo.{Chunk, Maybe, Result, Schema}
 import kyo.test.*
 
 object NestedFixtures:
@@ -31,17 +31,24 @@ object NestedFixtures:
       weights: Map[String, Double]
   )
   final case class TlsOnly(tls: SchemaTls)
+  final case class OptionalSlots(
+      options: Vector[Option[Int]],
+      maybes: Vector[Maybe[Int]],
+      byKey: Map[String, Option[Int]],
+      note: Option[String]
+  )
   given Schema[RetryMode] = Schema.derived
   given Schema[SchemaTls] = Schema.derived
   given Schema[SchemaApp] = Schema.derived
   given Schema[TlsOnly] = Schema.derived
+  given Schema[OptionalSlots] = Schema.derived
 end NestedFixtures
 
 class NestedBindingTest extends Test[Any]:
   import NestedFixtures.*
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R72 Root and nested product, collection, map, and Double binding with exact deep origins" in {
+  "R82 Root and nested product, collection, map, and Double binding with exact deep origins" in {
     val merged = MixedConfig
       .load(
         Vector(
@@ -88,7 +95,7 @@ class NestedBindingTest extends Test[Any]:
     assert(codec.decode(ConfigNode.fromValue(encoded)) == Result.succeed(bound.value))
   }
 
-  "R72 Deep nested defaults overlay across derives ConfigCodec and Option[Child]" in {
+  "R82 Deep nested defaults overlay across derives ConfigCodec and Option[Child]" in {
     val defaultService = Service(Tls(false, 443), Vector("default1", "default2"), 1.0)
     val merged = MixedConfig
       .load(
@@ -123,7 +130,7 @@ class NestedBindingTest extends Test[Any]:
     assert(optBound.origins(key("service.tls.port")) == Origin.BindingDefault)
   }
 
-  "R73 Deep 3-level paths, indexed list paths, quoted map keys, and Double exact-int boundary" in {
+  "R83 Deep 3-level paths, indexed list paths, quoted map keys, and Double exact-int boundary" in {
     // 3-level nested wrong type reports full path service.tls.port
     val badNested = MixedConfig
       .load(
@@ -231,7 +238,7 @@ class NestedBindingTest extends Test[Any]:
     assert(ConfigDecoder[Double].decode(nonFinite.section(key("b")).get).isFailure)
   }
 
-  "R73 SecretRef binds cleanly without resolution and rejects non-secret & custom R16 decoders" in {
+  "R83 SecretRef binds cleanly without resolution and rejects non-secret & custom R16 decoders" in {
     val loaded = MixedConfig
       .load(
         Vector(
@@ -274,7 +281,7 @@ class NestedBindingTest extends Test[Any]:
       case other => fail(s"unexpected: $other")
   }
 
-  "R72–73 Kyo SchemaConfig binds nested products, sealed enum ADTs, defaults, and gates secrets" in {
+  "R82–83 Kyo SchemaConfig binds nested products, sealed enum ADTs, defaults, and gates secrets" in {
     val merged = MixedConfig
       .load(
         Vector(
@@ -393,5 +400,58 @@ class NestedBindingTest extends Test[Any]:
       case Result.Failure(ConfigError.Decode(path, DecodeError.SecretReference, sources)) =>
         assert(path == key("tls.port") && sources == Vector(Origin.File("sec.toml")))
       case other => fail(s"unexpected: $other")
+  }
+
+  "R82 SchemaConfig preserves absent Option and Maybe elements in sequences, maps, and defaults" in {
+    val sample = OptionalSlots(
+      options = Vector(Some(1), None, Some(2)),
+      maybes = Vector(Maybe.Present(10), Maybe.Absent, Maybe.Present(20)),
+      byKey = Map("a" -> Some(3), "b" -> None),
+      note = None
+    )
+    val codec = SchemaConfig.codec[OptionalSlots]
+    val encoded = codec.encode(sample)
+    encoded match
+      case ConfigValue.Record(fields) =>
+        assert(!fields.contains("note"))
+        assert(
+          fields("options") == ConfigValue.Sequence(
+            Vector(ConfigValue.Whole(1), ConfigValue.Null, ConfigValue.Whole(2))
+          )
+        )
+        assert(
+          fields("maybes") == ConfigValue.Sequence(
+            Vector(ConfigValue.Whole(10), ConfigValue.Null, ConfigValue.Whole(20))
+          )
+        )
+        assert(
+          fields("byKey") == ConfigValue.Record(
+            Map("a" -> ConfigValue.Whole(3), "b" -> ConfigValue.Null)
+          )
+        )
+      case other => fail(s"expected record: $other")
+    end match
+
+    val roundTripped = codec.decode(ConfigNode.fromValue(encoded))
+    assert(roundTripped == Result.succeed(sample))
+
+    // Collection-valued binding default containing None / Maybe.Absent survives default overlay
+    val partial = MixedConfig
+      .load(Vector(RawLayer("note.yaml", "note: overridden\n")))
+      .getOrElse(fail("note"))
+    val bound = SchemaConfig
+      .bindRoot[OptionalSlots](partial.root, Some(sample))
+      .getOrElse(fail("bound optional slots"))
+    assert(bound.value == sample.copy(note = Some("overridden")))
+    assert(bound.origins(key("note")) == Origin.File("note.yaml"))
+    assert(bound.origins(key("options")) == Origin.BindingDefault)
+    assert(bound.origins(key("maybes")) == Origin.BindingDefault)
+
+    // Standalone Option[Int] round-trips None via ConfigValue.Null
+    val optCodec = SchemaConfig.codec[Option[Int]]
+    assert(optCodec.decode(ConfigNode.fromValue(optCodec.encode(None))) == Result.succeed(None))
+    assert(
+      optCodec.decode(ConfigNode.fromValue(optCodec.encode(Some(7)))) == Result.succeed(Some(7))
+    )
   }
 end NestedBindingTest

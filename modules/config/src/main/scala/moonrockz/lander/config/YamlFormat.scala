@@ -639,18 +639,7 @@ object YamlFormat:
       val body =
         if core.isEmpty then ""
         else if style == '|' then core.mkString("\n")
-        else
-          val sb = new StringBuilder
-          var j = 0
-          while j < core.size do
-            val cur = core(j)
-            if j > 0 then
-              val prev = core(j - 1)
-              if cur.isEmpty || prev.isEmpty then sb.append('\n')
-              else sb.append(' ')
-            sb.append(cur)
-            j += 1
-          sb.toString
+        else foldBlockLines(core)
       val result = chomp match
         case '-' => body
         case '+' =>
@@ -659,6 +648,47 @@ object YamlFormat:
         case _ => if core.isEmpty then "" else body + "\n"
       Result.succeed(ParsedValue.Text(result))
     end parseBlockScalar
+
+    private def foldBlockLines(core: Vector[String]): String =
+      def isMoreIndented(line: String): Boolean =
+        line.nonEmpty && (line.charAt(0) == ' ' || line.charAt(0) == '\t')
+
+      val sb = new StringBuilder
+      var j = 0
+      while j < core.size && core(j).isEmpty do
+        val _ = sb.append('\n')
+        j += 1
+      var hasPrev = false
+      var prevMore = false
+      while j < core.size do
+        var emptyCount = 0
+        while j < core.size && core(j).isEmpty do
+          emptyCount += 1
+          j += 1
+        if j < core.size then
+          val cur = core(j)
+          val curMore = isMoreIndented(cur)
+          if hasPrev then
+            if prevMore || curMore then
+              var k = 0
+              while k <= emptyCount do
+                val _ = sb.append('\n')
+                k += 1
+            else if emptyCount == 0 then
+              val _ = sb.append(' ')
+            else
+              var k = 0
+              while k < emptyCount do
+                val _ = sb.append('\n')
+                k += 1
+          val _ = sb.append(cur)
+          hasPrev = true
+          prevMore = curMore
+          j += 1
+        end if
+      end while
+      sb.toString
+    end foldBlockLines
 
     private def withActiveAnchor[A](
         anchorOpt: Option[String],

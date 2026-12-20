@@ -192,7 +192,7 @@ the selector, roots, active order, reasons and membership when enabled.
 `Check.settings(snapshot)` binds the server and keeps the snapshot beside
 it. None of these inspection operations reads the filesystem.
 
-## Combine YAML, JSON5, and TOML layers (J1.10)
+## Combine YAML, JSON5, and TOML layers (J1.11)
 
 Use `MixedConfig.load` (portable across JVM, Scala.js, and Scala Native)
 or `ConfigLoader.discover` (JVM filesystem) to merge conflicting JSON/JSON5,

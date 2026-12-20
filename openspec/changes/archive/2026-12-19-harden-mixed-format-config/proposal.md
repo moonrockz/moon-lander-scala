@@ -14,7 +14,7 @@ The J1.9 qualification audit identified mixed-format configuration correctness a
 - **BREAKING** Extend closed enums `Value` (`Decimal`, `Secret`), `ConfigValue` (`Decimal`, `Sequence`), `DecodeError` (`Nested`, `SecretReference`), and `ConfigError` (`DecodeAt`, `Parse`, `InvalidRoot`, `UnsupportedYaml`, `UnsupportedFormat`, `ConventionPolicy`, `MergeKey`, `InvalidSecret`) for typed mixed-format errors and nested structures. Existing exhaustive matches need corresponding cases.
 - Extend `moon-lander-config-tck`, `kyo-test-prop` law suites, `modules/lander` JVM mixed-format file loading (`ConfigLoader`, keeping `TomlConfig` untouched), and `modules/acceptance` (`cucumber-scala`) user-journey BDD scenarios; update `openspec/port.yaml`, `PORTING.md`, and Docusaurus journey docs.
 
-### J1.10 — Harden mixed-format configuration and nested binding
+### J1.11 — Harden mixed-format configuration and nested binding
 
 ```mermaid
 journey

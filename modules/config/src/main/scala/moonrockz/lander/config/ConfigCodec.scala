@@ -5,8 +5,11 @@ import moonrockz.lander.core.TimeLimit
 import scala.compiletime.{erasedValue, summonInline}
 import scala.deriving.Mirror
 
-/** Values are format independent. An omitted optional member has no entry in the map. */
+/** Values are format independent. An omitted optional record member has no entry in the map; `Null`
+  * preserves explicit absent optional elements inside sequences, maps, or standalone values.
+  */
 enum ConfigValue:
+  case Null
   case Text(value: String)
   case Flag(value: Boolean)
   case Whole(value: Long)

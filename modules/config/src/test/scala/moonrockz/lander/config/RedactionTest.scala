@@ -6,7 +6,7 @@ import kyo.test.*
 class RedactionTest extends Test[Any]:
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R71 Redact sensitive keys across ConfigNode, nested tables, and sequences without mutation" in {
+  "R81 Redact sensitive keys across ConfigNode, nested tables, and sequences without mutation" in {
     val loaded = MixedConfig
       .load(
         Vector(
@@ -87,7 +87,7 @@ class RedactionTest extends Test[Any]:
     )
   }
 
-  "R71 Secret references isolate atomically, validate payloads, and respect nested tables" in {
+  "R81 Secret references isolate atomically, validate payloads, and respect nested tables" in {
     // Atomic replacement: {file: ...} replaces {env: ...} without merging
     val replaced = MixedConfig
       .load(

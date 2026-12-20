@@ -32,7 +32,7 @@ abstract class NestedBindingContract extends Test[Any]:
   def registry: FormatRegistry
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R72 Root binding decodes nested products, collections, maps, and deep origins across formats" in {
+  "R82 Root binding decodes nested products, collections, maps, and deep origins across formats" in {
     val cfg = MixedConfig
       .load(
         Vector(
@@ -73,7 +73,7 @@ abstract class NestedBindingContract extends Test[Any]:
     )
   }
 
-  "R73 Indexed list decode paths, secret gating, and Kyo Schema ADT binding" in {
+  "R83 Indexed list decode paths, secret gating, and Kyo Schema ADT binding" in {
     val opts = MergeOptions(keyPolicies = Map(key("targets") -> MergePolicy.Append))
     val bad = MixedConfig
       .load(

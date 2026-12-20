@@ -130,6 +130,7 @@ object ConfigNode:
       case ConfigValue.Whole(n) => new ConfigNode(Value.Whole(n), Map.empty, Vector.empty)
       case ConfigValue.Decimal(d) => new ConfigNode(Value.Decimal(d), Map.empty, Vector.empty)
       case ConfigValue.Flag(b) => new ConfigNode(Value.Flag(b), Map.empty, Vector.empty)
+      case ConfigValue.Null => new ConfigNode(Value.Other, Map.empty, Vector.empty)
 
   private def toRawValue(value: ConfigValue): Value = value match
     case ConfigValue.Record(fields) => Value.Table(fields.view.mapValues(toRawValue).toMap)
@@ -138,6 +139,7 @@ object ConfigNode:
     case ConfigValue.Whole(n) => Value.Whole(n)
     case ConfigValue.Decimal(d) => Value.Decimal(d)
     case ConfigValue.Flag(b) => Value.Flag(b)
+    case ConfigValue.Null => Value.Other
 
   /** Materialize a raw `Value` (such as a list element) into a `ConfigNode` retaining ranked
     * origins.

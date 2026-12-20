@@ -6,7 +6,7 @@ import kyo.test.prop.*
 class MixedFormatLaws extends PropertyTest[Any]:
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R69–70 Cross-format equivalence, table-merge associativity, and empty-table value identity" -
+  "R79–80 Cross-format equivalence, table-merge associativity, and empty-table value identity" -
     forAll(Gen.int, Gen.int, Gen.boolean) { (a, b, flag) =>
       val port = (a & Int.MaxValue) % 60000 + 1
       val workers = (b & Int.MaxValue) % 64 + 1
@@ -48,7 +48,7 @@ class MixedFormatLaws extends PropertyTest[Any]:
       assert(leftAssoc.toValue == rightAssoc.toValue)
     }
 
-  "R70–71 Scalar-over-object clears stale origins; null overlay and redaction are idempotent" -
+  "R80–81 Scalar-over-object clears stale origins; null overlay and redaction are idempotent" -
     forAll(Gen.int) { n =>
       val value = s"scalar-$n"
       val scalarWins = MixedConfig
@@ -102,7 +102,7 @@ object NestedLawModels:
 class NestedBindingLaws extends PropertyTest[Any]:
   import NestedLawModels.*
 
-  "R72 Generated nested products, collections, maps, and Doubles round-trip through ConfigCodec and SchemaConfig" -
+  "R82 Generated nested products, collections, maps, and Doubles round-trip through ConfigCodec and SchemaConfig" -
     forAll(Gen.int, Gen.boolean) { (n, flag) =>
       val ratio = ((n % 1000).toDouble) / 10.0
       val model = Parent(

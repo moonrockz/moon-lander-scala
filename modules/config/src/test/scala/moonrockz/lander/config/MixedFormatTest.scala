@@ -6,7 +6,7 @@ import kyo.test.*
 class MixedFormatTest extends Test[Any]:
   private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
-  "R69 Equivalent TOML, YAML, JSON, and JSON5 documents yield identical value trees" in {
+  "R79 Equivalent TOML, YAML, JSON, and JSON5 documents yield identical value trees" in {
     val toml =
       """[ir]
         |layout = "single-file"
@@ -52,7 +52,7 @@ class MixedFormatTest extends Test[Any]:
     assert(parsedJson == parsedJson5)
   }
 
-  "R69 JSON5 lexeme number rules, duplicate rejection, InvalidRoot, and CRLF positions" in {
+  "R79 JSON5 lexeme number rules, duplicate rejection, InvalidRoot, and CRLF positions" in {
     val nums = Formats.json5
       .parse("""{a: 3, b: 1.0, c: 1e3, d: 0x2A, e: .5}""", "nums.json5")
       .getOrElse(fail("nums"))
@@ -79,7 +79,7 @@ class MixedFormatTest extends Test[Any]:
       case other => fail(s"unexpected: $other")
   }
 
-  "R69 YAML 1.2 core schema, aliases, strict profile, Billion Laughs, and cyclic alias guards" in {
+  "R79 YAML 1.2 core schema, aliases, strict profile, Billion Laughs, and cyclic alias guards" in {
     val core =
       """a: true
         |b: 42
@@ -178,7 +178,7 @@ class MixedFormatTest extends Test[Any]:
     assert(Formats.yaml().parse("a: &a [*a]\n", "cycle.yaml").isFailure)
   }
 
-  "R69 TOML arrays of tables, dotted/quoted keys, multiline strings, radix ints, and duplicates" in {
+  "R79 TOML arrays of tables, dotted/quoted keys, multiline strings, radix ints, and duplicates" in {
     val doc =
       """title = "demo"
         |"a.b" = 1
@@ -215,7 +215,7 @@ class MixedFormatTest extends Test[Any]:
     assert(Formats.toml.parse("big = 9223372036854775808\n", "big.toml").isFailure)
   }
 
-  "R70 Conflicting YAML, JSON5, and TOML layers with scalar/object replacement and provenance" in {
+  "R80 Conflicting YAML, JSON5, and TOML layers with scalar/object replacement and provenance" in {
     // Scalar replaces object and clears stale descendant origins
     val scalarOverObj = MixedConfig
       .load(
@@ -262,7 +262,7 @@ class MixedFormatTest extends Test[Any]:
     )
   }
 
-  "R70 List Append and MergeByKey preserve exact interleaved merge-order provenance" in {
+  "R80 List Append and MergeByKey preserve exact interleaved merge-order provenance" in {
     val mergeKey = MergeKeyName.parse("name").getOrElse(fail("merge key"))
     val opts = MergeOptions(
       keyPolicies = Map(
@@ -341,7 +341,7 @@ class MixedFormatTest extends Test[Any]:
     )
   }
 
-  "R69–70 Flow anchors, non-string flow keys, recursive null stripping, multi-doc, float suffixes, and boundaries" in {
+  "R79–80 Flow anchors, non-string flow keys, recursive null stripping, multi-doc, float suffixes, and boundaries" in {
     // Flow anchor inside mapping value with nested sequence
     val flowAnchor = Formats
       .yaml()
@@ -388,5 +388,47 @@ class MixedFormatTest extends Test[Any]:
     assert(MergeKeyName.parse("a\u0000").isFailure)
     assert(Formats.standard.formatFor("app.ini").isFailure)
     assert(Formats.standard.formatFor("C:\\dir\\APP.YAML").map(_.name) == Result.succeed("YAML"))
+  }
+
+  "R79 YAML folded block scalars preserve paragraph breaks, more-indented lines, and leading blanks" in {
+    val yaml =
+      """single_blank: >-
+        |  alpha
+        |
+        |  beta
+        |double_blank: >-
+        |  alpha
+        |
+        |
+        |  beta
+        |folded_pair: >-
+        |  alpha
+        |  beta
+        |more_indented: >-
+        |  alpha
+        |    indented
+        |  beta
+        |more_indented_blanks: >-
+        |  alpha
+        |
+        |    indented
+        |
+        |  beta
+        |leading_blank: >-
+        |
+        |  alpha
+        |clipped_paragraph: >
+        |  alpha
+        |
+        |  beta
+        |""".stripMargin
+    val parsed = Formats.yaml().parse(yaml, "folded.yaml").getOrElse(fail("folded"))
+    assert(parsed("single_blank") == Value.Text("alpha\nbeta"))
+    assert(parsed("double_blank") == Value.Text("alpha\n\nbeta"))
+    assert(parsed("folded_pair") == Value.Text("alpha beta"))
+    assert(parsed("more_indented") == Value.Text("alpha\n  indented\nbeta"))
+    assert(parsed("more_indented_blanks") == Value.Text("alpha\n\n  indented\n\nbeta"))
+    assert(parsed("leading_blank") == Value.Text("\nalpha"))
+    assert(parsed("clipped_paragraph") == Value.Text("alpha\nbeta\n"))
   }
 end MixedFormatTest
