@@ -58,10 +58,14 @@ released binaries while that work proceeds.
 | J1.8 | [Configure a browser app and log to its console](browser.md) |
 | J1.9 | [Evaluate configuration and logging](qualification.md) |
 | J1.10 | [Deliver logs safely under bounded sink overload](observe.md#delivery-and-failure) |
+| J1.11 | [Harden mixed-format configuration and nested binding](check.md#combine-yaml-json5-and-toml-layers-j111) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
-browser measurements. Its tools run only on explicit request. Mixed-format
-workspaces and cross-platform sink behavior remain open.
+browser measurements. Its tools run only on explicit request. J1.10 hardened
+bounded sink overload isolation and J1.11 closes mixed-format YAML/JSON5/TOML
+precedence, display redaction, secret-reference isolation, ordered format
+layers, nested binding, and Kyo `Schema` interop. Acme browser bundle adoption
+cost (Priority 3) remains open.
 
 ## J2 — Compose in-process messaging
 

@@ -1,15 +1,20 @@
 package moonrockz.lander.config
 
-import kyo.Result
+import kyo.{Chunk, Result}
 import moonrockz.lander.core.TimeLimit
 import scala.compiletime.{erasedValue, summonInline}
 import scala.deriving.Mirror
 
-/** Values are format independent. An omitted optional member has no entry in the map. */
+/** Values are format independent. An omitted optional record member has no entry in the map; `Null`
+  * preserves explicit absent optional elements inside sequences, maps, or standalone values.
+  */
 enum ConfigValue:
+  case Null
   case Text(value: String)
   case Flag(value: Boolean)
   case Whole(value: Long)
+  case Decimal(value: Double)
+  case Sequence(items: Vector[ConfigValue])
   case Record(fields: Map[String, ConfigValue])
 
 /** Pure conversion to an immutable configuration value, independent of rendering and I/O. */
@@ -23,7 +28,20 @@ object ConfigEncoder:
   given ConfigEncoder[Boolean] = v => ConfigValue.Flag(v)
   given ConfigEncoder[Int] = n => ConfigValue.Whole(n.toLong)
   given ConfigEncoder[Long] = v => ConfigValue.Whole(v)
+  given ConfigEncoder[Double] = d => ConfigValue.Decimal(d)
   given ConfigEncoder[TimeLimit] = limit => ConfigValue.Text(limit.canonical)
+
+  given [A](using elemEncoder: ConfigEncoder[A]): ConfigEncoder[Vector[A]] =
+    xs => ConfigValue.Sequence(xs.map(elemEncoder.encode))
+
+  given [A](using elemEncoder: ConfigEncoder[A]): ConfigEncoder[List[A]] =
+    xs => ConfigValue.Sequence(xs.iterator.map(elemEncoder.encode).toVector)
+
+  given [A](using elemEncoder: ConfigEncoder[A]): ConfigEncoder[Chunk[A]] =
+    xs => ConfigValue.Sequence(xs.toVector.map(elemEncoder.encode))
+
+  given [A](using valueEncoder: ConfigEncoder[A]): ConfigEncoder[Map[String, A]] =
+    m => ConfigValue.Record(m.view.mapValues(valueEncoder.encode).toMap)
 
   // Option is a field policy. A missing member has no scalar representation.
   private inline def field[A]: A => Option[ConfigValue] =
@@ -79,8 +97,18 @@ object ConfigCodec:
   def apply[A](using instance: ConfigCodec[A]): ConfigCodec[A] = instance
   def from[A](reader: ConfigDecoder[A], writer: ConfigEncoder[A]): ConfigCodec[A] =
     new ConfigCodec[A]:
+      override protected[config] def acceptsSecret: Boolean = reader.acceptsSecret
       def encode(value: A) = writer.encode(value)
       def decode(node: ConfigNode) = reader.decode(node)
+      override private[config] def decodeWithDefault(
+          node: ConfigNode,
+          default: Option[A]
+      ): Result[DecodeError, A] = reader.decodeWithDefault(node, default)
+      override private[config] def collectOrigins(
+          prefix: Vector[String],
+          node: Option[ConfigNode],
+          default: Option[A]
+      ): Map[KeyPath, Origin] = reader.collectOrigins(prefix, node, default)
 
   given [A](using reader: ConfigDecoder[A], writer: ConfigEncoder[A]): ConfigCodec[A] =
     from(reader, writer)
@@ -95,12 +123,25 @@ object ConfigCodec:
     new RecordCodec(decoder, encoder)
 end ConfigCodec
 
-/** Shared checked field mapping for both directions of a flat record. */
+/** Shared checked field mapping for both directions of a flat or nested product. */
 final class RecordCodec[A] private[config] (
     val decoder: RecordDecoder[A],
     encoder: RecordEncoder[A]
 ) extends ConfigCodec[A]:
-  def decode(node: ConfigNode) = decoder.decode(node)
-  def encode(value: A) = encoder.encode(value)
+  def decode(node: ConfigNode): Result[DecodeError, A] = decoder.decode(node)
+  def encode(value: A): ConfigValue = encoder.encode(value)
+
+  override private[config] def decodeWithDefault(
+      node: ConfigNode,
+      default: Option[A]
+  ): Result[DecodeError, A] = decoder.decodeWithDefault(node, default)
+
+  override private[config] def collectOrigins(
+      prefix: Vector[String],
+      node: Option[ConfigNode],
+      default: Option[A]
+  ): Map[KeyPath, Origin] = decoder.collectOrigins(prefix, node, default)
+
   def aliased(aliases: Map[String, String]): Result[DecodeError, RecordCodec[A]] =
     decoder.aliased(aliases).map(read => new RecordCodec(read, encoder.renamed(read.names)))
+end RecordCodec

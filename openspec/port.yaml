@@ -35,7 +35,10 @@ capabilities:
   - source: configuration-core
     target: configuration-core
     status: partial
-    note: Ordered TOML layers and ordinary variables retain field origins. Other formats remain open.
+    note: >-
+      Portable TOML, YAML 1.2 (Default/Strict), and JSON/JSON5 parsers, mixed-format merge
+      with scalar/object replacement, list policies, display redaction, and SecretRef leaf
+      isolation verified in configTck. Amazon Ion and external secret resolvers remain open.
     wave: J1
     modules:
       - moon-lander-config
@@ -43,14 +46,20 @@ capabilities:
   - source: configuration-binding
     target: configuration-binding
     status: partial
-    note: Flat records, codecs, defaults and validation. Nested products and collections remain open.
+    note: >-
+      Flat and nested products, collections (Vector, List, Chunk), maps, finite doubles, root
+      binding, Kyo Schema interop (SchemaConfig), deep defaults, indexed decode paths, and
+      non-resolving SecretRef binding verified. Arbitrary-precision Ion values and named options
+      remain open.
     wave: J1
     modules:
       - moon-lander-config
   - source: configuration-conventions
     target: configuration-conventions
     status: partial
-    note: Adjacent environment files for one project. Workspace search and hidden layouts remain open.
+    note: >-
+      Adjacent environment/profile files, multi-layout candidate checks, and ordered FormatLayers
+      with intra-group ambiguity rejection verified. Full workspace member walks remain open.
     wave: J1
     modules:
       - moon-lander-config
