@@ -71,5 +71,7 @@ cost (Priority 3) remains open.
 
 Start with [J2.1 — Route commands and events through a typed mediator](mediator.md).
 Continue with [J2.2 — Run a typed counter](actors.md) for bounded admission,
-request deadlines and scoped shutdown. Both journeys include public TCKs
+request deadlines and scoped shutdown. [J2.3 — Refresh a workspace board](actor-work.md)
+adds bounded coordination, runtime events, timers and fixed in-memory workers.
+All three journeys include public TCKs
 for JVM, Scala.js and Scala Native. The `eventing-scala` bridges remain planned.
