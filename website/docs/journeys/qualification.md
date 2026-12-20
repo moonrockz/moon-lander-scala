@@ -173,10 +173,13 @@ These numbers describe one machine and carry no latency threshold.
 1. **Configuration correctness.** Add conflicting YAML, JSON and TOML
    layers with a scalar replacing an object. Verify the winning field and
    origin on each parsing target before relying on mixed inputs.
-2. **Delivery under pressure.** Fill a bounded sink while a second sink
-   is healthy. Compare delivery order, drop counts and close outcomes
-   against the upstream implementation. Record missing reference cases
-   independently of the Scala virtual-time tests.
+2. **Delivery under pressure.** J1.10 hardened multi-sink bounded overload,
+   failed-sink byte relief, reentrancy/observer isolation, and immediate
+   post-timeout `drain` across JVM, Scala.js, and Scala Native (`logging-tck`
+   and `logging_overload.feature`), compared independently against the pinned
+   upstream `logging-hosting-async/session` suite (20/20 JS tests; see
+   `PORTING.md`). Adding shared-kit reference cases to `conformance/` and
+   non-JVM OS rolling file sinks remain open.
 3. **Browser adoption cost.** Inspect the linked dependency contributions
    and repeat the same Acme measurements before recommending a smaller
    build. Measure startup separately on a representative device.

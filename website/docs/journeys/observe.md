@@ -110,20 +110,27 @@ forwards Critical to Kyo error with the original level code.
 ## Delivery and failure
 
 Use `Session.open` under Kyo `Scope`. Give each output a distinct name with
-`SinkName.parse`. A custom `Destination` renders a
+`SinkName.parse`. Pass an optional `observer: SinkFailure => Unit < Sync` to observe
+new destination failures (`Render`, `Write`, `Close`, or `Retention`) outside the
+session lock without polling. A custom `Destination` renders a
 captured record synchronously and writes asynchronously. Keep renderers
 pure and fast. The session orders records, charges all selected UTF-8
 payloads and includes the in-flight record. The defaults allow 1,024 events,
 8 MiB total and 1 MiB per record. Configure these with `logging.queue.max_events`,
-`max_bytes` and `max_record_bytes`. A full queue drops the newest event.
-Oversize records and full-queue losses have separate counts. A failed
-destination stops receiving writes. Healthy destinations continue.
+`max_bytes` and `max_record_bytes`. A full queue drops the newest event (`full`).
+Oversize records (`oversized`), post-close direct receives (`rejected`), and
+same-thread recursive log attempts from renderers, error formatters, or observers
+(`reentrant`) have separate counts (`totalDropped` sums all four). A failed
+destination stops receiving writes and stops consuming queue byte budget so healthy
+siblings continue delivering in sequence order.
 
-`drain` waits for the accepted prefix. `close` also stops admission and closes
-destinations. The default `drain_limit` is `5s`. The result reports writes,
-drops, faults and timeout. An OS write can outlive the caller's deadline.
-The JVM launcher exits 1 for failed delivery after success and preserves
-an earlier error. Successful close does not guarantee crash durability.
+`drain` waits for the accepted prefix and returns immediately with `timedOut = true`
+if `close` or `closeSnapshot` already timed out. `close` and `closeSnapshot` stop
+admission, bound waiting at `drain_limit` (default `5s`), and report exact per-sink
+`SinkCounts(confirmed, lost, unsettled)` alongside writes, drops, faults and timeout.
+An OS write can outlive the caller's deadline. The JVM launcher exits 1 for failed
+delivery after success and preserves an earlier error. Successful close does not
+guarantee crash durability.
 
 The JVM file adapter opens lazily, locks the file set and appends on restart.
 A truncated JSONL tail starts a new file on restart. Use a trusted output directory. Default rotation combines UTC day and 10 MiB

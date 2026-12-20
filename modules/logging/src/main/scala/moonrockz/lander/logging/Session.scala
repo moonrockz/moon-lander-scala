@@ -1,6 +1,20 @@
 package moonrockz.lander.logging
 
-import kyo.{Abort, Async, Clock, Duration, Fiber, Instant, Kyo, Result, Scope, Sync, Timeout, <}
+import kyo.{
+  Abort,
+  Async,
+  Clock,
+  Duration,
+  Fiber,
+  Instant,
+  Kyo,
+  Local,
+  Result,
+  Scope,
+  Sync,
+  Timeout,
+  <
+}
 import kyo.Fiber.Promise
 import scala.collection.immutable.Queue
 import scala.util.control.NonFatal
@@ -55,8 +69,10 @@ final case class Delivery(
     failures: Vector[SinkFailure] = Vector.empty,
     rejected: Long = 0,
     undelivered: Map[SinkName, Long] = Map.empty,
-    timedOut: Boolean = false
+    timedOut: Boolean = false,
+    reentrant: Long = 0
 ):
+  def totalDropped: Long = full + oversized + rejected + reentrant
   def successful: Boolean = failures.isEmpty && !timedOut && full == 0 && oversized == 0
 
 final case class SinkCounts(confirmed: Long, lost: Long, unsettled: Long)
@@ -79,6 +95,7 @@ final class Session private (
     outputs: Vector[Destination],
     val filters: FilterSwitch,
     limits: Limits,
+    observer: SinkFailure => Unit < Sync,
     finished: Promise[Unit, Any],
     closed: Promise[LogClose, Any]
 ):
@@ -90,12 +107,15 @@ final class Session private (
       done: Ack
   )
   private var pending = Queue.empty[Work]
+  private var inFlight = Option.empty[Work]
   private var waiting = Option.empty[Ack]
   private var last = Option.empty[Ack]
   private var failed = Set.empty[Int]
+  private val activeThreads = scala.collection.mutable.HashSet.empty[Thread]
   private var usedBytes = 0L
   private var count = 0
   private var open = true
+  private var frozen = false
   private var report = Delivery()
   private val admitted = Array.fill(outputs.size)(0L)
   private val confirmed = Array.fill(outputs.size)(0L)
@@ -109,61 +129,153 @@ final class Session private (
     case None => ()
   private def eligible(i: Int, c: Option[String], l: Level, rules: FilterRules): Boolean =
     !failed(i) && outputs(i).rules.getOrElse(rules).allows(c, l)
-  private def failure(i: Int, op: Operation): Unit = synchronized {
+  private def recordFailure(i: Int, op: Operation): Option[SinkFailure] = synchronized {
     if op != Operation.Retention then failed += i
     val issue = SinkFailure(outputs(i).name, op)
     if !report.failures.contains(issue) then
       report = report.copy(failures = report.failures :+ issue)
+      Some(issue)
+    else None
   }
+  private def notifyObserver(issue: SinkFailure): Unit < Sync =
+    Session.activeSessions.get.map { active =>
+      if active.contains(this) then ()
+      else
+        Session.activeSessions.let(active + this) {
+          Abort.run[Throwable](Sync.defer(observer(issue))).unit
+        }
+    }
   private def lost(i: Int): Unit = synchronized {
     val key = outputs(i).name
     report = report.copy(undelivered =
       report.undelivered.updated(key, report.undelivered.getOrElse(key, 0L) + 1)
     )
   }
-  private def admit(event: LogEvent, time: Instant, rules: FilterRules, ack: Ack): Option[Ack] =
+  private def admit(
+      event: LogEvent,
+      time: Instant,
+      rules: FilterRules,
+      ack: Ack
+  ): (Option[Ack], Vector[SinkFailure]) =
+    val current = Thread.currentThread()
     synchronized {
-      if !open then
+      if activeThreads.contains(current) then
+        report = report.copy(reentrant = report.reentrant + 1)
+        (None, Vector.empty)
+      else if !open then
         report = report.copy(rejected = report.rejected + 1)
-        None
+        (None, Vector.empty)
       else
-        val record = LogRecord(report.accepted + 1, time, event)
-        val selected = outputs.indices.filter(i =>
-          outputs(i).rules.getOrElse(rules).allows(event.category, event.level)
-        )
-        val lines = selected.iterator
-          .filterNot(failed)
-          .flatMap { i =>
-            try Some(i -> outputs(i).render(record))
-            catch
-              case NonFatal(_) =>
-                failure(i, Operation.Render)
-                None
-          }
-          .toVector
-        val bytes = lines.iterator
-          .map(_._2.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong)
-          .sum
-        if lines.isEmpty then None
-        else if bytes > limits.record then
-          report = report.copy(oversized = report.oversized + 1)
-          None
-        else if count >= limits.events || bytes > limits.bytes - usedBytes then
-          report = report.copy(full = report.full + 1)
-          None
-        else
-          selected.foreach(i => admitted(i) += 1)
-          selected.filter(failed).foreach(lost)
-          report = report.copy(accepted = record.sequence)
-          pending = pending.enqueue(Work(record, lines, bytes, ack))
-          last = Some(ack)
-          count += 1
-          usedBytes += bytes
-          wake()
-        end if
+        val _ = activeThreads.add(current)
+        try
+          val record = LogRecord(report.accepted + 1, time, event)
+          val selected = outputs.indices.filter(i =>
+            outputs(i).rules.getOrElse(rules).allows(event.category, event.level)
+          )
+          val newFailures = Vector.newBuilder[SinkFailure]
+          val newlyRenderFailed = Vector.newBuilder[Int]
+          val lines = selected.iterator
+            .filterNot(failed)
+            .flatMap { i =>
+              try Some(i -> outputs(i).render(record))
+              catch
+                case NonFatal(_) =>
+                  newlyRenderFailed += i
+                  recordFailure(i, Operation.Render).foreach(newFailures += _)
+                  None
+            }
+            .toVector
+          val renderFailures = newFailures.result()
+          val failedRenders = newlyRenderFailed.result()
+          if lines.isEmpty then
+            if failedRenders.isEmpty then (None, renderFailures)
+            else if count >= limits.events then
+              report = report.copy(full = report.full + 1)
+              (None, renderFailures)
+            else
+              selected.foreach(i => admitted(i) += 1)
+              selected.filter(failed).foreach(lost)
+              report = report.copy(accepted = record.sequence)
+              (None, renderFailures)
+          else
+            val bytes = lines.iterator
+              .map(_._2.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong)
+              .sum
+            if bytes > limits.record then
+              report = report.copy(oversized = report.oversized + 1)
+              (None, renderFailures)
+            else if count >= limits.events || bytes > limits.bytes - usedBytes then
+              report = report.copy(full = report.full + 1)
+              (None, renderFailures)
+            else
+              selected.foreach(i => admitted(i) += 1)
+              selected.filter(failed).foreach(lost)
+              report = report.copy(accepted = record.sequence)
+              pending = pending.enqueue(Work(record, lines, bytes, ack))
+              last = Some(ack)
+              count += 1
+              usedBytes += bytes
+              (wake(), renderFailures)
+            end if
+          end if
+        finally
+          val _ = activeThreads.remove(current)
+        end try
     }
+  end admit
 
   val logger: Logger = new Logger:
+    override private[logging] def isCurrentlyReentrant: Boolean < Sync =
+      Session.activeSessions.get.map { active =>
+        Sync.defer {
+          val current = Thread.currentThread()
+          Session.this.synchronized {
+            active.contains(Session.this) || activeThreads.contains(current)
+          }
+        }
+      }
+    override private[logging] def isReentrant: Boolean < Sync =
+      Session.activeSessions.get.map { active =>
+        Sync.defer {
+          val current = Thread.currentThread()
+          Session.this.synchronized {
+            if active.contains(Session.this) || activeThreads.contains(current) then
+              report = report.copy(reentrant = report.reentrant + 1)
+              true
+            else false
+          }
+        }
+      }
+    override private[logging] def withSyncBindGuard[A](body: => A): A =
+      val current = Thread.currentThread()
+      val entered = Session.this.synchronized {
+        if activeThreads.contains(current) then false
+        else
+          val _ = activeThreads.add(current)
+          true
+      }
+      if !entered then body
+      else
+        try body
+        finally Session.this.synchronized { val _ = activeThreads.remove(current) }
+    override private[logging] def bindGuarded[A](body: => A): Option[A] < Sync =
+      Session.activeSessions.get.map { active =>
+        Sync.defer {
+          val current = Thread.currentThread()
+          val entered = Session.this.synchronized {
+            if active.contains(Session.this) || activeThreads.contains(current) then
+              report = report.copy(reentrant = report.reentrant + 1)
+              false
+            else
+              val _ = activeThreads.add(current)
+              true
+          }
+          if !entered then None
+          else
+            try Some(body)
+            finally Session.this.synchronized { val _ = activeThreads.remove(current) }
+        }
+      }
     override def enabled(level: Level) = enabledFor(None, level)
     override def enabledFor(category: Option[String], level: Level) = filters.get.map { rules =>
       Session.this.synchronized(
@@ -171,41 +283,63 @@ final class Session private (
       )
     }
     def receive(event: LogEvent): Unit < Sync =
-      for
-        rules <- filters.get
-        now <- Clock.now
-        ack <- Promise.init[Unit, Any]
-        _ <- signal(admit(event, now, rules, ack))
-      yield ()
+      Session.activeSessions.get.map { active =>
+        if active.contains(Session.this) then
+          Sync.defer(Session.this.synchronized {
+            report = report.copy(reentrant = report.reentrant + 1)
+          })
+        else
+          for
+            rules <- filters.get
+            now <- Clock.now
+            ack <- Promise.init[Unit, Any]
+            outcome <- Sync.defer(admit(event, now, rules, ack))
+            _ <- signal(outcome._1)
+            _ <- Kyo.foreachDiscard(outcome._2)(notifyObserver)
+          yield ()
+      }
 
   def status: Delivery < Sync = Sync.defer(synchronized(report))
-  private def attempt(i: Int, op: Operation)(body: => Unit < Async): Unit < Async =
+  private def attempt(i: Int, op: Operation)(body: => Unit < Async): Boolean < Async =
     Abort.run[Throwable](Async.defer(body)).map {
       case Result.Success(_) =>
-        synchronized {
-          if op == Operation.Write then
-            confirmed(i) += 1
-            report = report.copy(written = report.written + 1)
+        Sync.defer {
+          synchronized {
+            if op == Operation.Write then
+              confirmed(i) += 1
+              report = report.copy(written = report.written + 1)
+          }
+          true
         }
-      case _ => failure(i, op)
+      case _ =>
+        Sync.defer(recordFailure(i, op)).map {
+          case Some(issue) => notifyObserver(issue).map(_ => false)
+          case None => false
+        }
     }
 
   private def deliver(work: Work): Unit < Async =
     Kyo
       .foreachDiscard(work.lines) { (i, line) =>
-        if synchronized(failed(i)) then lost(i)
-        else
-          attempt(i, Operation.Write)(outputs(i).write(work.record, line)).map { _ =>
-            if synchronized(failed(i)) then lost(i)
-            else attempt(i, Operation.Retention)(outputs(i).maintain())
-          }
+        Sync.defer(synchronized(failed(i))).map { alreadyFailed =>
+          if alreadyFailed then Sync.defer(lost(i))
+          else
+            attempt(i, Operation.Write)(outputs(i).write(work.record, line)).map { wrote =>
+              if wrote then attempt(i, Operation.Retention)(outputs(i).maintain()).unit
+              else Sync.defer(lost(i))
+            }
+        }
       }
       .map { _ =>
-        synchronized {
-          count -= 1
-          usedBytes -= work.bytes
-        }
-        work.done.completeUnitDiscard
+        Sync
+          .defer {
+            synchronized {
+              inFlight = None
+              count -= 1
+              usedBytes -= work.bytes
+            }
+          }
+          .andThen(work.done.completeUnitDiscard)
       }
 
   private def loop: Unit < Async = Promise.init[Unit, Any].map { gate =>
@@ -213,6 +347,7 @@ final class Session private (
       pending.dequeueOption match
         case Some((w, q)) =>
           pending = q
+          inFlight = Some(w)
           Some(deliverLater(w))
         case None if open =>
           waiting = Some(gate)
@@ -230,7 +365,9 @@ final class Session private (
         Scope
           .ensure(
             Kyo
-              .foreachDiscard(outputs.indices)(i => attempt(i, Operation.Close)(outputs(i).close()))
+              .foreachDiscard(outputs.indices)(i =>
+                attempt(i, Operation.Close)(outputs(i).close()).unit
+              )
               .map(_ => finished.completeUnitDiscard)
           )
           .map(_ => loop)
@@ -242,13 +379,14 @@ final class Session private (
       .run[Timeout](Async.timeout(limits.deadline)(ack.uninterruptible.map(_.get)))
       .map(_.isSuccess)
 
-  def drain: Delivery < Async = Sync.defer(synchronized(last)).map {
+  def drain: Delivery < Async = Sync.defer(synchronized(if frozen then None else last)).map {
     case Some(ack) =>
       await(ack).map(ok => status.map(d => if ok then d else d.copy(timedOut = true)))
     case None => status
   }
 
-  private def freeze(acknowledged: Boolean): LogClose = synchronized {
+  private def freeze(acknowledged: Boolean): (LogClose, Vector[Ack]) = synchronized {
+    frozen = true
     if !acknowledged then report = report.copy(timedOut = true)
     val counts = outputs.indices
       .groupMapReduce(i => outputs(i).name)(i => (admitted(i), confirmed(i))) {
@@ -258,8 +396,19 @@ final class Session private (
         val lost = report.undelivered.getOrElse(name, 0L)
         name -> SinkCounts(written, lost, total - written - lost)
       }
-    if acknowledged then LogClose.Acknowledged(report, counts)
-    else LogClose.TimedOut(report, counts)
+    val abandoned =
+      if acknowledged then Vector.empty
+      else
+        val collected =
+          (inFlight.map(_.done).toVector ++ pending.map(_.done) ++ last.toVector).distinct
+        inFlight = None
+        pending = Queue.empty
+        last = None
+        collected
+    val snapshot =
+      if acknowledged then LogClose.Acknowledged(report, counts)
+      else LogClose.TimedOut(report, counts)
+    (snapshot, abandoned)
   }
 
   /** The first closer owns the only deadline. Interrupted waiters cannot strand the rest. */
@@ -275,14 +424,22 @@ final class Session private (
         case None => closed.get
         case Some(p) =>
           signal(p).andThen(await(finished)).map { ok =>
-            val snapshot = freeze(ok)
-            val stop: Unit < Sync = if ok then ()
-            else
-              synchronized(worker) match
-                case Some(f) => f.interrupt.unit
-                case None => ()
-            stop.andThen(closed.completeDiscard(Result.succeed(snapshot))).map(_ => snapshot)
+            Sync.defer(freeze(ok)).map { case (snapshot, abandoned) =>
+              val stop: Unit < Sync =
+                if ok then ()
+                else
+                  Sync.defer(synchronized(worker)).map {
+                    case Some(f) => f.interrupt.unit
+                    case None => ()
+                  }
+              Kyo
+                .foreachDiscard(abandoned)(_.completeUnitDiscard)
+                .andThen(stop)
+                .andThen(closed.completeDiscard(Result.succeed(snapshot)))
+                .map(_ => snapshot)
+            }
           }
+      end match
     }
   }
 
@@ -294,15 +451,19 @@ final class Session private (
 end Session
 
 object Session:
+  private val activeSessions: Local[Set[Session]] = Local.init(Set.empty)
+
   def open(
       outputs: Vector[Destination],
       rules: FilterRules = FilterRules(),
-      limits: Limits = Limits.standard
+      limits: Limits = Limits.standard,
+      observer: SinkFailure => Unit < Sync = _ => ()
   ): Session < (Scope & Sync) =
     for
       filters <- FilterSwitch.init(rules)
       done <- Promise.init[Unit, Any]
       closed <- Promise.init[LogClose, Any]
-      session = new Session(outputs, filters, limits, done, closed)
+      session = new Session(outputs, filters, limits, observer, done, closed)
       managed <- Scope.acquireRelease(session.start.map(_ => session))(_.close.unit)
     yield managed
+end Session

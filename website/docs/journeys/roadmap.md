@@ -57,6 +57,7 @@ released binaries while that work proceeds.
 | J1.7 | [Embed and control a host](parent.md) |
 | J1.8 | [Configure a browser app and log to its console](browser.md) |
 | J1.9 | [Evaluate configuration and logging](qualification.md) |
+| J1.10 | [Deliver logs safely under bounded sink overload](observe.md#delivery-and-failure) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. Mixed-format
