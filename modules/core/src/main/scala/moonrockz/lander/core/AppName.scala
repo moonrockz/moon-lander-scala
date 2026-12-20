@@ -67,5 +67,5 @@ object AppName:
     def value: String = name
 
     /** Uppercase environment-variable prefix with `-` normalized to `_`. */
-    def envPrefix: String = name.replace('-', '_').toUpperCase(java.util.Locale.ROOT)
+    def envPrefix: String = Ascii.upper(name.replace('-', '_'))
 end AppName

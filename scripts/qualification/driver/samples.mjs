@@ -41,12 +41,70 @@ export function check(name, units, sample, recorded = true) {
     }
   }
 }
-export function summary(samples, field = 'ms') {
-  const per = samples.map((s) => s[field] / s.operations).sort((a, b) => a - b)
-  const mid = Math.floor(per.length / 2)
+export function percentiles(values) {
+  assert.ok(values.length > 0, 'empty sample series')
+  const sorted = values.slice().sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
   return {
-    median: per.length % 2 ? per[mid] : (per[mid - 1] + per[mid]) / 2,
-    p95: per[Math.ceil(0.95 * per.length) - 1],
+    median: sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2,
+    p95: sorted[Math.ceil(0.95 * sorted.length) - 1],
+  }
+}
+export function summary(samples, field = 'ms') {
+  return percentiles(samples.map((s) => s[field] / s.operations))
+}
+export function startupSummary(samples, field) {
+  return percentiles(samples.map((s) => s[field]))
+}
+export function checkStartup(sample) {
+  assert.ok(sample && typeof sample === 'object', 'expected startup sample')
+  assert.equal(sample.port, 8080, 'startup port')
+  assert.equal(sample.origin, '/defaults/acme.toml', 'startup origin')
+  for (const field of ['loadMs', 'firstRunMs', 'totalMs']) {
+    const v = sample[field]
+    assert.ok(Number.isFinite(v) && v > 0, 'startup invalid duration: ' + field)
+  }
+  assert.ok(
+    Math.abs(sample.totalMs - (sample.loadMs + sample.firstRunMs)) <= 1e-9,
+    'startup totalMs mismatch',
+  )
+}
+export function validateAttribution(attr) {
+  assert.ok(attr && typeof attr === 'object', 'expected size attribution')
+  for (const n of [attr.totalRaw, attr.totalGzip, attr.moduleCount]) {
+    assert.ok(Number.isSafeInteger(n) && n > 0, 'invalid attribution totals')
+  }
+  assert.ok(Array.isArray(attr.packages) && attr.packages.length > 0, 'empty attribution packages')
+  let sum = 0
+  for (let i = 0; i < attr.packages.length; i++) {
+    const pkg = attr.packages[i]
+    assert.ok(typeof pkg.name === 'string' && pkg.name.trim().length > 0, 'attribution package name')
+    assert.ok(Number.isSafeInteger(pkg.bytes) && pkg.bytes > 0, 'attribution package bytes')
+    assert.ok(
+      Number.isFinite(pkg.share) &&
+        pkg.share > 0 &&
+        pkg.share <= 1 &&
+        Math.abs(pkg.share - pkg.bytes / attr.totalRaw) <= 1e-12,
+      'attribution package share',
+    )
+    if (i > 0) {
+      const prev = attr.packages[i - 1]
+      assert.ok(
+        prev.bytes > pkg.bytes || (prev.bytes === pkg.bytes && prev.name.localeCompare(pkg.name) < 0),
+        'attribution packages not deterministically sorted',
+      )
+    }
+    sum += pkg.bytes
+  }
+  assert.ok(sum <= attr.totalRaw, 'attribution package bytes exceed totalRaw')
+}
+export function validateStartup(startup) {
+  assert.ok(startup && typeof startup === 'object', 'expected startup section')
+  assert.equal(startup.trials, 10, 'startup trials count')
+  assert.ok(Array.isArray(startup.samples) && startup.samples.length === 10, 'startup samples')
+  for (const sample of startup.samples) checkStartup(sample)
+  for (const field of ['loadMs', 'firstRunMs', 'totalMs']) {
+    assert.deepEqual(startup[field], startupSummary(startup.samples, field), 'startup ' + field)
   }
 }
 export async function calibrate(name, quantum, run, frozen) {
@@ -68,14 +126,8 @@ export async function calibrate(name, quantum, run, frozen) {
   }
   throw new Error(name + ' exhausted calibration')
 }
-export function parseBaseline(text) {
-  const baseline = JSON.parse(text)
-  validate(baseline)
-  return baseline
-}
-export function validate(report) {
+function validateCore(report) {
   assert.ok(report && typeof report === 'object', 'expected a measurement report')
-  assert.equal(report.format, 1)
   assert.match(report.revision, /^[a-f0-9]{40}$/)
   assert.ok(Number.isFinite(report.quantum) && report.quantum > 0)
   for (const field of [
@@ -93,10 +145,12 @@ export function validate(report) {
     'mode',
     'workload',
   ]) {
-    assert.ok(report.conditions[field]?.trim(), field)
+    assert.ok(report.conditions?.[field]?.trim(), field)
   }
   assert.match(report.conditions.workloadSha256, /^[a-f0-9]{64}$/)
-  for (const n of [report.size.raw, report.size.gzip]) assert.ok(Number.isSafeInteger(n) && n > 0)
+  for (const n of [report.size?.raw, report.size?.gzip]) {
+    assert.ok(Number.isSafeInteger(n) && n > 0)
+  }
   assert.deepEqual(Object.keys(report.runs).sort(), [...workloads].sort())
   for (const name of workloads) {
     const { units, samples, msPerOperation, admissionPerOperation } = report.runs[name]
@@ -106,14 +160,41 @@ export function validate(report) {
     if (name === 'bounded') assert.deepEqual(admissionPerOperation, summary(samples, 'admission'))
   }
 }
+export function validate(report) {
+  assert.ok(report && typeof report === 'object', 'expected a measurement report')
+  if (report.format !== 2) {
+    throw new Error(`incompatible report format: expected 2, got ${report.format}`)
+  }
+  validateCore(report)
+  assert.ok(
+    Number.isSafeInteger(report.size.warnings) && report.size.warnings >= 0,
+    'size warnings count',
+  )
+  validateAttribution(report.size.attribution)
+  validateStartup(report.startup)
+}
+export function parseBaseline(text) {
+  const baseline = JSON.parse(text)
+  assert.ok(baseline && typeof baseline === 'object', 'expected a measurement report')
+  if (baseline.format === 1) {
+    validateCore(baseline)
+    return baseline
+  }
+  validate(baseline)
+  return baseline
+}
 export function differences(first, second) {
-  validate(first)
+  if (first?.format === 1) validateCore(first)
+  else validate(first)
   validate(second)
+  const diffs = []
+  if (first.format !== second.format) diffs.push('format')
   const fields = new Set([...Object.keys(first.conditions), ...Object.keys(second.conditions)])
-  return [
-    ...Array.from(fields).filter(
-      (k) => !isDeepStrictEqual(first.conditions[k], second.conditions[k]),
-    ),
-    ...workloads.filter((k) => first.runs[k].units !== second.runs[k].units),
-  ]
+  for (const k of fields) {
+    if (!isDeepStrictEqual(first.conditions[k], second.conditions[k])) diffs.push(k)
+  }
+  for (const k of workloads) {
+    if (first.runs[k].units !== second.runs[k].units) diffs.push(k)
+  }
+  return diffs
 }

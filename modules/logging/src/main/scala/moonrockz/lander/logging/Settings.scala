@@ -2,7 +2,7 @@ package moonrockz.lander.logging
 
 import kyo.Result
 import moonrockz.lander.config.{ConfigDecoder, ConfigError, ConfigNode, Value}
-import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.core.{Ascii, TimeLimit}
 import scala.util.boundary
 import scala.util.boundary.break
 
@@ -12,7 +12,7 @@ object Stem:
     case Syntax, Reserved, NumericSuffix
   def parse(s: String): Result[Invalid, Stem] =
     if s.length > 64 || !s.matches("[A-Za-z][A-Za-z0-9_-]*") then Result.fail(Invalid.Syntax)
-    else if s.toUpperCase(java.util.Locale.ROOT).matches("CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]") then
+    else if Ascii.upper(s).matches("CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]") then
       Result.fail(Invalid.Reserved)
     else if s.matches(".*[-_][0-9]+") then Result.fail(Invalid.NumericSuffix)
     else Result.succeed(s)

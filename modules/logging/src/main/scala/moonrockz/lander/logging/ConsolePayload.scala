@@ -1,7 +1,5 @@
 package moonrockz.lander.logging
 
-import kyo.Json
-
 /** One admission unit. Neither escaped text nor JSON can contain a literal NUL. */
 object ConsolePayload:
   private def escape(text: String): String = text.flatMap {
@@ -21,12 +19,13 @@ object ConsolePayload:
     else
       val groups = entries.groupMap(_.name)(_.value.json)
       val keys = entries.map(_.name).distinct
-      val values = keys.map(k => Json.encode(k) + ":" + groups(k).last).mkString("{", ",", "}")
+      val values =
+        keys.map(k => JsonString.quote(k) + ":" + groups(k).last).mkString("{", ",", "}")
       val repeated = keys.filter(k => groups(k).size > 1)
       val data = if repeated.isEmpty then values
       else
         val history = repeated
-          .map(k => Json.encode(k) + ":" + groups(k).mkString("[", ",", "]"))
+          .map(k => JsonString.quote(k) + ":" + groups(k).mkString("[", ",", "]"))
           .mkString("{", ",", "}")
         s"""{"properties":$values,"duplicateProperties":$history}"""
       line + "\u0000" + data

@@ -16,6 +16,14 @@ object Measurements:
       if compare.isEmpty then baseline else output.resolve(s"repeat-${UUID.randomUUID()}.json")
     temporary { dir =>
       Packages.build(dir)
+      // Run SmallestModules attribution before adding Bench.scala so only production Acme is linked.
+      exec(
+        dir,
+        "sbt",
+        "--server",
+        "--batch",
+        """set Compile / scalaJSLinkerConfig ~= (_.withModuleSplitStyle(org.scalajs.linker.interface.ModuleSplitStyle.SmallestModules));set Compile / fullLinkJS / scalaJSLinkerOutputDirectory := baseDirectory.value / "attribution";fullLinkJS"""
+      )
       val _ =
         Files.copy(base.resolve("benchmark/Bench.scala"), dir.resolve("src/main/scala/Bench.scala"))
       exec(
@@ -23,7 +31,7 @@ object Measurements:
         "sbt",
         "--server",
         "--batch",
-        """set Compile / fullLinkJS / scalaJSLinkerOutputDirectory := baseDirectory.value / "benchmark";fullLinkJS"""
+        """reload;set Compile / fullLinkJS / scalaJSLinkerOutputDirectory := baseDirectory.value / "benchmark";fullLinkJS"""
       )
       val args =
         List(node, "measure.mjs", head, System.getProperty("java.runtime.version")) ++ compare.map(

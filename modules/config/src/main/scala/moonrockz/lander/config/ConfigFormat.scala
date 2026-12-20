@@ -1,7 +1,7 @@
 package moonrockz.lander.config
 
-import java.util.Locale
 import kyo.Result
+import moonrockz.lander.core.Ascii
 
 /** Controls YAML 1.2 feature restrictions. */
 enum YamlProfile:
@@ -51,7 +51,7 @@ final class FormatRegistry private (val formats: Vector[ConfigFormat]):
     val fileName = if slash >= 0 then path.drop(slash + 1) else path
     val dot = fileName.lastIndexOf('.')
     if dot > 0 && dot < fileName.length - 1 then
-      val rawExt = fileName.drop(dot + 1).toLowerCase(Locale.ROOT)
+      val rawExt = Ascii.lower(fileName.drop(dot + 1))
       byExt.get(rawExt) match
         case Some(fmt) => Result.succeed(fmt)
         case None => Result.fail(ConfigError.UnsupportedFormat(path, extensions))

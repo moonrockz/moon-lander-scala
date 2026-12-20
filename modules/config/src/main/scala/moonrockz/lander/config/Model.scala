@@ -1,7 +1,7 @@
 package moonrockz.lander.config
 
-import java.util.Locale
 import kyo.Result
+import moonrockz.lander.core.{Ascii, UnicodeCase}
 
 /** A dotted path checked once when declaring a field. */
 opaque type KeyPath = Vector[String]
@@ -106,7 +106,7 @@ object FormatExtension:
         (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
       )
     then Result.fail(ConfigError.ConventionPolicy(text, ConventionRule.ExtensionCharacters))
-    else Result.succeed(text.toLowerCase(Locale.ROOT))
+    else Result.succeed(Ascii.lower(text))
 
   extension (ext: FormatExtension) def value: String = ext
 
@@ -175,7 +175,7 @@ final case class MergeOptions(
 /** Checked policy of lowercase underscore-normalized fragments for display redaction. */
 final case class RedactionPolicy private (fragments: Vector[String]):
   def isSensitive(keyName: String): Boolean =
-    val normalized = keyName.toLowerCase(Locale.ROOT).replace('-', '_')
+    val normalized = UnicodeCase.lower(keyName).replace('-', '_')
     fragments.exists(normalized.contains)
 
 object RedactionPolicy:
@@ -199,7 +199,7 @@ object RedactionPolicy:
         ConfigError.ConventionPolicy("redaction", ConventionRule.EmptyRedactionFragment)
       )
     else
-      val normalized = fragments.map(_.toLowerCase(Locale.ROOT).replace('-', '_')).distinct
+      val normalized = fragments.map(f => UnicodeCase.lower(f).replace('-', '_')).distinct
       Result.succeed(new RedactionPolicy(normalized))
 end RedactionPolicy
 
