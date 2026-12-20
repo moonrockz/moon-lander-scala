@@ -25,6 +25,7 @@ const sidebars: SidebarsConfig = {
         'journeys/qualification',
         'journeys/mediator',
         'journeys/actors',
+        'journeys/signalr',
       ],
     },
   ],

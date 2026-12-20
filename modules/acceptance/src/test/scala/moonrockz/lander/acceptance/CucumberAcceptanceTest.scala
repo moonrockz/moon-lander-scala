@@ -108,6 +108,19 @@ class CucumberAcceptanceTest extends Test[Any]:
       assert(actors.size >= 3 && (76 to 80).forall(n => actorTags(s"@R$n")))
       assert(List("start", "send", "ask", "stop").forall(step => actorTags(s"@j22.$step")))
 
+      val signalr = results.filter(_.tags.exists(_.startsWith("@j31.")))
+      val signalrTags = signalr.flatMap(_.tags).toSet
+      assert(
+        signalr.size >= 4 && (110 to 119).forall(n => signalrTags(s"@R$n")),
+        s"Missing signalr J3.1 coverage, ran ${signalr.size} scenarios with $signalrTags"
+      )
+      assert(
+        List("handshake", "frame", "codec", "hub", "stream").forall(step =>
+          signalrTags(s"@j31.$step")
+        )
+      )
+      assert(signalr.forall(s => !s.tags.contains("@tck")))
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>

@@ -148,15 +148,15 @@ run = 'sbt "Test/compile"'
 
 [tasks."test:jvm"]
 description = "Run all kyo-test and cucumber-scala suites on the JVM"
-run = 'sbt "coreJVM/testFull; configJVM/testFull; hostingJVM/testFull; configTckJVM/testFull; diagnosticsJVM/testFull; loggingJVM/testFull; loggingTckJVM/testFull; hostingTckJVM/testFull; mediatorJVM/testFull; mediatorTckJVM/testFull; actorsJVM/testFull; actorsTckJVM/testFull; lander/testFull; acceptance/testFull"'
+run = 'sbt "coreJVM/testFull; configJVM/testFull; hostingJVM/testFull; configTckJVM/testFull; diagnosticsJVM/testFull; loggingJVM/testFull; loggingTckJVM/testFull; hostingTckJVM/testFull; mediatorJVM/testFull; mediatorTckJVM/testFull; actorsJVM/testFull; actorsTckJVM/testFull; signalrJVM/testFull; hubsJVM/testFull; signalrTckJVM/testFull; lander/testFull; acceptance/testFull"'
 
 [tasks."test:js"]
 description = "Run all kyo-test suites on Scala.js (needs Node.js)"
-run = 'sbt "coreJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; diagnosticsJS/testFull; loggingJS/testFull; loggingTckJS/testFull; hostingTckJS/testFull; mediatorJS/testFull; mediatorTckJS/testFull; actorsJS/testFull; actorsTckJS/testFull; browser/testFull"'
+run = 'sbt "coreJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; diagnosticsJS/testFull; loggingJS/testFull; loggingTckJS/testFull; hostingTckJS/testFull; mediatorJS/testFull; mediatorTckJS/testFull; actorsJS/testFull; actorsTckJS/testFull; signalrJS/testFull; hubsJS/testFull; signalrTckJS/testFull; browser/testFull"'
 
 [tasks."test:native"]
 description = "Run all kyo-test suites on Scala Native (needs clang)"
-run = 'sbt "coreNative/testFull; configNative/testFull; hostingNative/testFull; configTckNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingTckNative/testFull; hostingTckNative/testFull; mediatorNative/testFull; mediatorTckNative/testFull; actorsNative/testFull; actorsTckNative/testFull"'
+run = 'sbt "coreNative/testFull; configNative/testFull; hostingNative/testFull; configTckNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingTckNative/testFull; hostingTckNative/testFull; mediatorNative/testFull; mediatorTckNative/testFull; actorsNative/testFull; actorsTckNative/testFull; signalrNative/testFull; hubsNative/testFull; signalrTckNative/testFull"'
 
 [tasks."test:browser"]
 description = "Test the linked browser consumer in Chromium and Firefox"

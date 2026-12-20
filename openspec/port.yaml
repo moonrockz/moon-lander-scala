@@ -230,23 +230,44 @@ capabilities:
   # Journey 3: Real-time hubs and SignalR compatibility
   - source: signalr-hubs
     target: signalr-hubs
-    status: not-started
+    status: partial
+    note: >-
+      Typed HubContract, complete HubBuilder binding, per-method policies, HubError vs
+      redacted failures, all 9 Target variants, pure Membership, Recorder, and in-memory
+      Kyo HubRuntime (lifecycle guards, sequential calls, streaming backpressure, upload
+      cleanup, slow-client eviction) verified in signalrTck. Hosted HTTP/WebSocket server
+      integration remains open for J3.2.
     wave: J3
     modules:
       - moon-lander-hubs
+      - moon-lander-signalr
+      - moon-lander-signalr-tck
   - source: signalr-protocol
     target: signalr-protocol
-    status: not-started
+    status: partial
+    note: >-
+      Pure 0x1E framing with surrogate-safe UTF-8 SizeLimit, iterative DepthLimit (64) and
+      deep serialization, handshake/negotiate with redacted tokens and syntax errors,
+      strict messages 1-7, immutable ProtocolState with same-direction streamId guards,
+      and KeepAlive + Kyo virtual-time boundaries verified in signalrTck. Live network
+      transports and cross-runtime peer matrices remain open for J3.2/J3.3.
     wave: J3
     modules:
       - moon-lander-signalr
       - moon-lander-signalr-tck
   - source: signalr-payload-codecs
     target: signalr-payload-codecs
-    status: not-started
+    status: partial
+    note: >-
+      HubValue, insertion-ordered HubMap, 100-ns .NET UTC Timestamp, RFC 4648 Base64,
+      System.Text.Json Web defaults (camelCase, numeric/string enums, JS safe Int64/UInt64
+      plus text opt-in, strict non-rounding integers), smart-constructor Codec.parse,
+      Arguments, and record1-record6 verified in CodecLaws and signalrTck. Live .NET/JS
+      peer payload interop remains open for J3.3.
     wave: J3
     modules:
       - moon-lander-signalr
+      - moon-lander-signalr-tck
   - source: signalr-server
     target: signalr-server
     status: not-started

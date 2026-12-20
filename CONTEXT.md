@@ -25,6 +25,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Actor reference** | Send-only access to a single actor lifetime. Its owner keeps a handle that can shut the actor down. |
 | **Mailbox admission** | Acceptance of a message into the actor's FIFO queue. A bounded mailbox counts queued messages and excludes the active handler. |
 | **Reply port** | Typed destination for the first answer to one request. The port expires on reply, abandonment or actor termination. |
+| **Hub completion (`HubMessage.Completion`)** | SignalR Hub Protocol type 3 wire message terminating an invocation, server stream, or upload stream with exclusively `NoResult`, `Result`, or `Error` (distinct from host **Completion**). |
+| **Hub contract (`HubContract`)** | Immutable declaration of a hub name and its unique case-sensitive hub methods and client methods with typed argument and result codecs. |
+| **Target (`Target`)** | Plain inspectable value identifying which open hub connections receive a client invocation (all, caller, others, connections, groups, or users). |
 | **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
 | **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |
 | **Functional Core / Kyo Shell** | Pure, immutable, total domain models paired with explicit Kyo effect boundaries (`Abort`, `Env`, `Emit`, `Clock`, `Resource`, `Async`). |

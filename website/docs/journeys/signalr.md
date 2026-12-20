@@ -1,0 +1,146 @@
+---
+sidebar_position: 11
+---
+
+# Speak SignalR JSON protocol and run a typed hub (J3.1)
+
+A real-time chat hub accepts typed invocations from clients, validates arguments
+at the wire boundary, routes messages to rooms and users, streams items with
+backpressure, and enforces keep-alive and timeout boundaries. Use
+`moon-lander-signalr` (pure, zero-I/O) and `moon-lander-hubs` (Kyo effect shell)
+across JVM, Scala.js, and Scala Native.
+
+Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
+
+## Define a typed hub contract
+
+Declare methods once with parsed identifiers and `.NET` Web-default payload
+codecs. Method names are unique per direction and case-sensitive.
+
+```scala
+import moonrockz.lander.signalr.*
+
+val chatName = HubName.parse("chat").getOrElse(sys.error("hub"))
+val joinRoom = HubMethod.call(
+  MethodName.parse("joinRoom").getOrElse(sys.error("m")),
+  Arguments.args1(Codec.string),
+  Codec.unit
+)
+val post = HubMethod.call(
+  MethodName.parse("post").getOrElse(sys.error("m")),
+  Arguments.args2(Codec.string, Codec.string),
+  Codec.unit
+)
+val receiveMessage = ClientMethod(
+  MethodName.parse("receiveMessage").getOrElse(sys.error("m")),
+  Arguments.args1(Codec.string)
+)
+
+val contract = (for
+  c1 <- HubContract.create(chatName).server(joinRoom)
+  c2 <- c1.server(post)
+  c3 <- c2.client(receiveMessage)
+yield c3).getOrElse(sys.error("contract"))
+```
+
+## Encode payloads with smart constructors
+
+Default codecs match ASP.NET Core `System.Text.Json` Web defaults: camelCase
+property names with case-insensitive reads, numeric enum ordinals (with explicit
+`Codec.enumNames` opt-in), RFC 4648 Base64 bytes, 100-nanosecond UTC ISO-8601
+`Timestamp` values (at most 7 fractional digits, years `0001..9999`), and
+JavaScript-safe 64-bit integers (`±(2^53 - 1)`, with explicit `Codec.int64AsText`
+and `Codec.uint64AsText` opt-in for full 64-bit range).
+
+```scala
+val userCodec = Codec.string.parse(UserId.parse, _.value)(using _.message)
+val args = Arguments.args1(userCodec)
+// Decoding [""] fails with CodecError.Rejected at path `arguments[0]`.
+```
+
+## Bind handlers and run a scoped hub
+
+`Hub.bind(contract)` requires a handler for every declared hub method; missing
+handlers fail with `BindError.MissingHandlers`. Raise `HubFailure.HubError` for
+client-safe refusals; unexpected failures return generic text unless
+`HubOptions(detailedErrors = true)` is enabled.
+
+```scala
+import kyo.{Hub as _, *}
+import moonrockz.lander.hubs.*
+import moonrockz.lander.signalr.*
+
+def startChat(contract: HubContract): HubRuntime < (Scope & Sync) =
+  val hub = (for
+    b1 <- Hub.bind(contract).on(joinRoom) { (ctx, room) =>
+      val group = GroupName.parse(room).getOrElse(sys.error("group"))
+      ctx.groups.add(ctx.connectionId, group)
+    }
+    b2 <- b1.on(post) { (ctx, args) =>
+      val group = GroupName.parse(args._1).getOrElse(sys.error("group"))
+      ctx.clients.othersInGroup(group).send(receiveMessage, args._2)
+    }
+    built <- b2.build
+  yield built).getOrElse(sys.error("hub"))
+
+  HubRuntime.start(hub)
+```
+
+Use `Recorder.init()` to unit-test hub handlers with zero open connections and
+inspect exact `Target` values (`All`, `Caller`, `Others`, `Connections`,
+`AllExcept`, `Groups`, `GroupExcept`, `OthersInGroup`, `Users`), sent calls, and
+group changes.
+
+## Protocol bounds, streaming, and virtual-time keep-alive
+
+- **Framing and depth/size bounds:** `FrameBuffer` splits `0x1E`-terminated
+  messages across arbitrary chunks (including split UTF-16 surrogate pairs).
+  `SizeLimit` (default 32,768 UTF-8 bytes) bounds each unframed message and any
+  incomplete trailing fragment. `DepthLimit` (default 64 levels) rejects hostile
+  nesting iteratively without call-stack recursion, and `HubValue.toJsonText`
+  serializes deeply nested structures iteratively.
+- **Secret redaction:** `ConnectionToken` and `AccessToken` always render as
+  `[REDACTED]` in `toString` and parse errors; `ProtocolError.InvalidJson`
+  reports structural reason and offset without echoing raw input slices.
+- **Lifecycle, ordering, and slow peers:** `onConnected` runs after handshake
+  and before any hub call; `onDisconnected` runs once if and only if
+  `onConnected` succeeded, before `Membership.disconnect`. Per-connection
+  invocations run sequentially by default (`CountLimit.DefaultParallelCalls = 1`).
+  Broadcast sends use a bounded queue (`CountLimit.DefaultOutgoingMessages = 128`)
+  that closes stalled peers with `DisconnectCause.SlowClient` without delaying
+  healthy peers, while `onStream` applies bounded backpressure.
+- **Keep-alive:** `KeepAlive` + `KeepAliveLoop` enforce handshake timeout (15s),
+  keep-alive ping interval (15s), and peer timeout (30s) against Kyo `Clock`,
+  verified deterministically via `Clock.withTimeControl`.
+
+## Verify an implementation
+
+Depend on `moon-lander-signalr-tck` in test scope and extend
+`SignalRProtocolContract` and `SignalRHubContract`:
+
+```scala
+import moonrockz.lander.signalr.tck.*
+
+class MyProtocolTck extends SignalRProtocolContract:
+  override val driver: SignalRProtocolDriver = new SignalRProtocolDriver {}
+
+class MyHubTck extends SignalRHubContract:
+  override val driver: SignalRHubDriver = new SignalRHubDriver {}
+```
+
+Run the cross-platform suites with:
+
+```bash
+sbt "signalrJVM/testFull; hubsJVM/testFull; signalrTckJVM/testFull"
+sbt "signalrJS/testFull; hubsJS/testFull; signalrTckJS/testFull"
+sbt "signalrNative/testFull; hubsNative/testFull; signalrTckNative/testFull"
+```
+
+## Scope and parity boundaries
+
+Slice J3.1 covers `signalr-protocol`, `signalr-payload-codecs`, and core
+`signalr-hubs` (in-memory `HubRuntime` over `FramePipe`). HTTP negotiate and
+WebSocket transport server (`signalr-server`), network client (`signalr-client`),
+HTTP bearer/query credential extraction (`signalr-authentication`), and live
+ASP.NET Core `.NET 10` / `.NET 11` and `@microsoft/signalr` peer matrices
+(`signalr-compatibility`) remain planned for J3.2 and J3.3.
