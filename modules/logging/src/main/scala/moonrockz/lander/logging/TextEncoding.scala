@@ -4,8 +4,6 @@ import kyo.Instant
 
 /** Pure integer UTC ISO-8601 millisecond formatter avoiding `DateTimeFormatter` and `Locale`. */
 private[logging] object UtcFormat:
-  private val Hex = "0123456789abcdef"
-
   def format(instant: Instant): String =
     val ji = instant.toJava
     formatEpochSecond(ji.getEpochSecond, ji.getNano / 1_000_000)
@@ -74,18 +72,20 @@ private[logging] object UtcFormat:
       .append(('0' + (value / 100) % 10).toChar)
       .append(('0' + (value / 10) % 10).toChar)
       .append(('0' + value % 10).toChar)
+end UtcFormat
 
-  private[logging] def appendHex4(sb: java.lang.StringBuilder, codeUnit: Int): Unit =
+/** Pure RFC 8259 JSON string escaping and finite number formatting for primitive log values. */
+private[logging] object JsonString:
+  private val Hex = "0123456789abcdef"
+
+  private def appendHex4(sb: java.lang.StringBuilder, codeUnit: Int): Unit =
     val _ = sb
       .append("\\u")
       .append(Hex.charAt((codeUnit >>> 12) & 0xf))
       .append(Hex.charAt((codeUnit >>> 8) & 0xf))
       .append(Hex.charAt((codeUnit >>> 4) & 0xf))
       .append(Hex.charAt(codeUnit & 0xf))
-end UtcFormat
 
-/** Pure RFC 8259 JSON string escaping and finite number formatting for primitive log values. */
-private[logging] object JsonString:
   def quote(text: String): String =
     val len = text.length
     val sb = new java.lang.StringBuilder(len + 2)
@@ -101,13 +101,13 @@ private[logging] object JsonString:
         case '\n' => val _ = sb.append("\\n")
         case '\r' => val _ = sb.append("\\r")
         case '\t' => val _ = sb.append("\\t")
-        case ch if ch < 0x20 => UtcFormat.appendHex4(sb, ch.toInt)
+        case ch if ch < 0x20 => appendHex4(sb, ch.toInt)
         case ch if Character.isHighSurrogate(ch) =>
           if i + 1 < len && Character.isLowSurrogate(text.charAt(i + 1)) then
             val _ = sb.append(ch).append(text.charAt(i + 1))
             i += 1
-          else UtcFormat.appendHex4(sb, ch.toInt)
-        case ch if Character.isLowSurrogate(ch) => UtcFormat.appendHex4(sb, ch.toInt)
+          else appendHex4(sb, ch.toInt)
+        case ch if Character.isLowSurrogate(ch) => appendHex4(sb, ch.toInt)
         case ch => val _ = sb.append(ch)
       end match
       i += 1

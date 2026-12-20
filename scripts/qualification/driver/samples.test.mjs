@@ -49,6 +49,10 @@ test('bucketFor and attributeResult deterministically aggregate non-zero package
   assert.equal(bucketFor('attribution/main.js', 'attribution'), 'acme')
   assert.equal(bucketFor('attribution/-Acme$.js', 'attribution'), 'acme')
   assert.equal(bucketFor('attribution/kyo.-Schema.js', 'attribution'), 'kyo')
+  assert.equal(bucketFor('attribution/kyo.bug$.js', 'attribution'), 'kyo')
+  assert.equal(bucketFor('attribution/kyo.bug$-Kyo-Bug-Exception.js', 'attribution'), 'kyo')
+  assert.equal(bucketFor('attribution/kyo.async$concurrency$default$.js', 'attribution'), 'kyo')
+  assert.equal(bucketFor('attribution/pprint.package$.js', 'attribution'), 'pprint')
   assert.equal(bucketFor('attribution/moonrockz.lander.logging.-Session.js', 'attribution'), 'moonrockz.lander')
 
   const result = await build({
@@ -198,8 +202,25 @@ test('validate cold startup samples and attribution invariants', () => {
   const badAttr = report().size.attribution
   badAttr.packages.reverse()
   assert.throws(() => validateAttribution(badAttr))
+  assert.throws(() => validateAttribution(null))
   assert.throws(() =>
     validateAttribution({ totalRaw: 50, totalGzip: 38, moduleCount: 1, packages: [] }),
+  )
+  assert.throws(() =>
+    validateAttribution({
+      totalRaw: -50,
+      totalGzip: 38,
+      moduleCount: 1,
+      packages: [{ name: 'kyo', bytes: 10, share: 0.2 }],
+    }),
+  )
+  assert.throws(() =>
+    validateAttribution({
+      totalRaw: 50,
+      totalGzip: 38,
+      moduleCount: 1,
+      packages: [{ name: 'kyo', bytes: -1, share: -1 / 50 }],
+    }),
   )
 })
 

@@ -43,7 +43,7 @@ export function bucketFor(inputPath, entryDir) {
   const base = rel.replace(/\.js$/, '')
   if (base === 'main' || !base.includes('.')) return 'acme'
   const parts = base.split('.')
-  if (parts.length === 1 || /^[-$_]/.test(parts[1])) return parts[0]
+  if (parts.length <= 2 || /^[-$_]/.test(parts[1])) return parts[0]
   return parts[0] + '.' + parts[1]
 }
 
@@ -64,7 +64,7 @@ export function attributeResult(result, entry, exports) {
   }
   const packages = Array.from(totals.entries())
     .map(([name, bytes]) => ({ name, bytes, share: bytes / size.raw }))
-    .sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name))
+    .sort((a, b) => b.bytes - a.bytes || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   return { totalRaw: size.raw, totalGzip: size.gzip, moduleCount, packages }
 }
 

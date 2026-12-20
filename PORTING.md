@@ -226,12 +226,34 @@ frozen shared `@tck` cases or existing `TomlConfig`/`BrowserToml` contracts:
   when ordered, and declared group precedence independent of parser
   registration order.
 
-Remaining J1 hardening priority for follow-up PRs:
+## J1.12 — Browser adoption cost evidence
 
-1. **Priority 3 — Acme browser bundle adoption cost:**
-   Inspect linked dependency contributions in the Acme Scala.js production
-   bundle (12.9 MB raw / 2.09 MB gzip at J1.9) and measure startup separately
-   before recommending a leaner browser dependency profile.
+J1.12 closed Priority 3 from [qualification.md](website/docs/journeys/qualification.md)
+while keeping `scripts/qualification/` strictly manual-only (`R68`) and leaving
+`conformance/lock.json` and `conformance/reference.json` untouched:
+
+- **POM database exclusions (`build.sbt`, `Packages.Staged.verify`):**
+  Scoped exclusions for Kyo `1.0.0-RC7`'s leaked Scala.js compile-scope databases
+  (`locales-full-currencies-db_sjs1_3` and `scala-java-time-tzdb_sjs1_3`) to
+  Scala.js projects only, enforced by `checkKyoDependencies` and verified on
+  resolved consumer classpaths without polluting JVM or Scala Native POMs.
+- **Locale-, formatter-, and schema-free hot paths (`core`, `config`, `diagnostics`, `logging`):**
+  Added `Ascii` and `UnicodeCase` (`Character.toLowerCase`) to remove `Locale.ROOT`,
+  replaced `LogRecord.utc`'s `timestamp.toJava.toString` with pure integer UTC
+  formatting (`UtcFormat`, verified via `kyo-test-prop` against `java.time.Instant`),
+  added RFC 8259 `JsonString.quote` (escaping controls and unpaired surrogates),
+  and implemented direct primitive `LogEncoder` givens while preserving
+  `LogValue.encode[A: Schema]` and `LogEncoder.derived[A: Schema]`.
+- **Measured before/after results (`mise run qualify:measure`, format 2):**
+  - **Production Acme bundle:** cut from `12,956,267` B raw / `2,101,567` B gzip (`7438021`) to
+    **`1,286,551` B raw (-90.1%) / `330,157` B gzip (-84.3%)** (`b3d2342`), with `0` esbuild
+    warnings (down from `1`) and `989` split modules (down from `2,927`).
+  - **Cold Chromium startup (10 fresh contexts, loopback `/private/acme.toml`):**
+    Run 1 median `86.85 ms` load + `23.45 ms` first `runAcme` (`110.50 ms` total; p95 `115.90 ms`);
+    Run 2 median `116.65 ms` load + `31.90 ms` first `runAcme` (`149.95 ms` total; p95 `673.10 ms` on shared host).
+  - **Steady-state direct logging (format 2, `2` units):**
+    Run 1 median `7.70 µs/op` (`8.30 µs/op` p95); Run 2 median `12.80 µs/op`
+    (`68.65 µs/op` p95 on shared host; not directly compared against format-1 `1`-unit runs).
 
 ## J2.1 — Typed mediator evidence
 

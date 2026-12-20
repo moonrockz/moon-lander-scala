@@ -26,8 +26,8 @@ A scratch exclusion of just `locales-full-currencies-db_sjs1_3` and `scala-java-
 - Define JS-only exclusions in `build.sbt`:
   - `jsLocalesDbExclusion = ExclusionRule("io.github.cquiroz", "locales-full-currencies-db_sjs1_3")`
   - `jsTzdbExclusion = ExclusionRule("io.github.cquiroz", "scala-java-time-tzdb_sjs1_3")`
-- Apply them ONLY on Scala.js projects (via `kyoJsSettings` / `browser`) by mapping `libraryDependencies` so every `io.getkyo` JS dependency carries both exclusions in published Scala.js POMs (plus `excludeDependencies ++= Seq(jsLocalesDbExclusion, jsTzdbExclusion)` on JS projects), keeping JVM and Scala Native POMs free of `_sjs1_3` `<exclusion>` tags.
-- Extend `checkKyoDependencies` to assert JMH exclusion on all targets and both JS DB exclusions on Scala.js projects (`crossVersion` / `ScalaJSPlugin` projects).
+- Apply them ONLY on Scala.js projects (via `kyoTestJsSettings` / `browser` / `browserExample`) by mapping `libraryDependencies` so every `io.getkyo` JS dependency carries both exclusions in published Scala.js POMs (plus `excludeDependencies ++= Seq(jsLocalesDbExclusion, jsTzdbExclusion)` on JS projects), keeping JVM and Scala Native POMs free of `_sjs1_3` `<exclusion>` tags.
+- Extend `checkKyoDependencies` (`kyoJsDependencyCheckSettings`) to assert JMH exclusion on all targets and both JS DB exclusions on Scala.js projects.
 - Extend `Packages.Staged.verify` (`scripts/qualification/src/main/scala/Qualification.scala`) with `Problem.ForbiddenDependency(file)` to reject any consumer `resolved.txt` containing `locales-full-currencies-db` or `scala-java-time-tzdb`, proving staged POMs actually prevent leakage in a standalone consumer.
 - **Opt-in path:** Downstream Scala.js apps that want non-UTC IANA zones or CLDR locale tables simply add `scala-java-time-tzdb` or `locales-minimal-en_us-db` / `locales-full-db` to their own `build.sbt`.
 
@@ -38,7 +38,7 @@ A scratch exclusion of just `locales-full-currencies-db_sjs1_3` and `scala-java-
   - `AppName.scala:70` (`envPrefix`)
   - `ConfigFormat.scala:54` (extension normalization)
   - `Model.scala:109` (`FormatExtension`)
-  - `Canonical.scala:12` (enum names)
+  - `Canonical.scala:13` (enum names)
   - `Settings.scala:15` (Windows device stem check `CON|PRN|...`)
   - `Environment.scala:15` (ASCII env prefix match — avoids `"ß"` length-expansion corruption in `raw.drop(start.length)`)
 - Use `UnicodeCase.lower` on sites that accept Unicode characters:
@@ -90,7 +90,7 @@ A scratch exclusion of just `locales-full-currencies-db_sjs1_3` and `scala-java-
 - **Unit & property tests:**
   - `modules/core`: `Ascii` & `UnicodeCase` tests (including Turkish `I`/`i` immunity and non-ASCII `Schlüssel` / `Clé` / `café`).
   - `modules/config`: non-ASCII `RedactionPolicy` (`Schlüssel` vs `API_SCHLÜSSEL`) and `Environment` (`ACME_CAFÉ`) regression tests.
-  - `modules/logging`: JVM `kyo-test-prop` law proving `UtcFormat.formatEpochSecond` and `UtcFormat.format(kyo.Instant)` match `java.time.Instant.toString` truncation across negative/sub-ms/leap-year/extreme-year boundaries; cross-target `kyo-test-prop` laws for `JsonString.quote` (including control chars, quotes, surrogates, NUL-free, newline-free) and primitive `LogEncoder`s (`null: String`, `Double` edge cases).
+  - `modules/logging`: cross-target (JVM, Scala.js, Scala Native) `kyo-test-prop` law in `TextEncodingTest.scala` proving `UtcFormat.formatEpochSecond` and `UtcFormat.format(kyo.Instant)` match `java.time.Instant.toString` truncation across negative/sub-ms/leap-year/extreme-year boundaries, plus `JsonString.quote` (including control chars, quotes, surrogates, NUL-free, newline-free) and primitive `LogEncoder`s (`null: String`, `Double` edge cases).
   - `scripts/qualification`: `samples.test.mjs` (attribution, cold startup, invalid samples, format-1 vs format-2 baseline compatibility) and `PackageTest.scala` (`ForbiddenDependency` rejection).
 - **Manual qualification verification:** `mise run qualify:test`, `mise run qualify:consumer`, `mise run qualify:measure` + repeat with `--baseline`.
 - **Full `Strict` gate:** `mise run format`, `PLAYWRIGHT_BROWSERS_PATH=... mise run check`, `mise run tck:compare`, `mise run factory:converge`.

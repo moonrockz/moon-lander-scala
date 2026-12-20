@@ -90,7 +90,7 @@ export function validateAttribution(attr) {
     if (i > 0) {
       const prev = attr.packages[i - 1]
       assert.ok(
-        prev.bytes > pkg.bytes || (prev.bytes === pkg.bytes && prev.name.localeCompare(pkg.name) < 0),
+        prev.bytes > pkg.bytes || (prev.bytes === pkg.bytes && prev.name < pkg.name),
         'attribution packages not deterministically sorted',
       )
     }
