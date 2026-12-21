@@ -180,28 +180,44 @@ capabilities:
       - moon-lander-actors-tck
   - source: actor-coordination
     target: actor-coordination
-    status: not-started
+    status: partial
+    note: >-
+      Bounded gather, four policies, ordered reduction and deadlines on JVM, JS and Native.
+      External cancellation can finish before scope cleanup. No shared upstream execution.
     wave: J2
     modules:
       - moon-lander-actors
+      - moon-lander-actors-tck
   - source: actor-runtime-events
     target: actor-runtime-events
-    status: not-started
+    status: partial
+    note: >-
+      Opt-in lifecycle, missed delivery, observer isolation and drops on JVM, JS and Native.
+      Scoped read-only queues. No child-scope inheritance or Ion payloads.
     wave: J2
     modules:
       - moon-lander-actors
+      - moon-lander-actors-tck
   - source: actor-scheduling
     target: actor-scheduling
-    status: not-started
+    status: partial
+    note: >-
+      Virtual-clock sends, capped schedules and keyed invalidation on JVM, JS and Native.
+      No global tie ordering, receive runner or general destinations.
     wave: J2
     modules:
       - moon-lander-actors
+      - moon-lander-actors-tck
   - source: actor-workers
     target: actor-workers
-    status: not-started
+    status: partial
+    note: >-
+      Fixed routing, bounded priority queues and isolated local sessions on JVM, JS and Native.
+      No elastic pools, remote supervision, advanced admission or worker extensions.
     wave: J2
     modules:
       - moon-lander-actors
+      - moon-lander-actors-tck
   - source: eventing-bridges
     target: eventing-bridges
     status: not-started

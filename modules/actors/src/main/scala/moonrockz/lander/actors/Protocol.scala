@@ -64,6 +64,12 @@ trait ActorRef[M]:
   def waitingSenders: Int < Sync
   def trySend(message: M): Admission < Sync
   def send(message: M): Unit < (Async & Abort[ActorError])
+  // Record a final timer admission independently of the sender fiber's completion.
+  private[actors] def sendFinal(
+      message: M,
+      marker: AdmissionMarker
+  ): Unit < (Async & Abort[ActorError]) =
+    send(message).ensureMap(_ => marker.record())
   def ask[A](
       build: Reply[A] => M,
       wait: WaitPolicy = WaitPolicy.default

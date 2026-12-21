@@ -3,12 +3,45 @@ package moonrockz.lander.actors
 import kyo.*
 
 /** One scoped consumer per anonymous actor. */
-object Actors extends ActorRuntime:
+object Actors extends ActorPlatform with LocalCoordinator:
+  def events: RuntimeEvents < (Scope & Sync) =
+    Scope.acquireRelease(Sync.defer(new EventHub))(_.close)
+
+  def sendRepeated[M](ref: ActorRef[M], schedule: ActorSchedule, message: M) =
+    Scheduled.scoped(ref, schedule, message)
+
+  def startTimed[S, M, K](initial: S, mailbox: MailboxPolicy)(
+      handle: (ActorTimers[K, M], S, M) => Next[S] < (Async & Abort[Throwable])
+  ): Actor[M] < (Sync & Scope) =
+    spawn[S, M](initial, mailbox, () => (), None) { inbox =>
+      val timers = inbox.timers[K]
+      (s, m) => handle(timers, s, m)
+    }
+
+  def router[M](members: Vector[ActorRef[M]], routing: Routing[M]) =
+    LocalWorkers.router(members, routing)
+
+  def pool[Q, A](size: PoolSize, pending: MailboxCapacity, routing: Routing[Q])(
+      create: Int => WorkerSession[Q, A]
+  ) =
+    LocalWorkers.pool(size, pending, routing)(create)
+
   def start[S, M](initial: S, mailbox: MailboxPolicy, onStop: () => Unit < Sync)(
       handle: (S, M) => Next[S] < (Async & Abort[Throwable])
   ): Actor[M] < (Scope & Sync) =
+    spawn[S, M](initial, mailbox, onStop, None)(_ => handle)
+
+  private[actors] def spawn[S, M](
+      initial: S,
+      mailbox: MailboxPolicy,
+      onStop: () => Unit < Sync,
+      hub: Option[EventHub]
+  )(
+      make: Mailbox[M] => ((S, M) => Next[S] < (Async & Abort[Throwable]))
+  ): Actor[M] < (Scope & Sync) =
     Fiber.Promise.init[ActorEnd, Any].map { ended =>
-      val inbox = new Mailbox[M](mailbox, ended)
+      val inbox = new Mailbox[M](mailbox, ended, hub)
+      val handle = make(inbox)
       def loop(state: S, remaining: Int): Unit < (Async & Abort[Throwable]) =
         inbox.take.map {
           case Absent => ()
@@ -38,7 +71,7 @@ object Actors extends ActorRuntime:
           inbox.cancel(worker).andThen(worker.getResult).map(finish).andThen(inbox.join)
         }
         .map { worker =>
-          worker.onComplete(result => finish(result.unit)).andThen {
+          worker.onComplete(result => finish(result.unit)).andThen(inbox.started).andThen {
             new Actor[M]:
               def ref: ActorRef[M] = inbox
               def status = inbox.status

@@ -82,7 +82,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | [J2.1 typed mediator](website/docs/journeys/mediator.md) and [J2.2 typed actors](website/docs/journeys/actors.md) available. Bridges remain planned. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md) and [J2.3 actor work](website/docs/journeys/actor-work.md) available. Bridges remain planned. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | Planned |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
 
@@ -275,3 +275,21 @@ cleanup, supervision, names, directories, receive programs, services, responders
 general destinations and topics remain open. Coordination, runtime events, scheduling,
 workers and eventing bridges have separate entries. No Wasm, GraalVM Native Image,
 paired upstream execution or performance evidence is claimed.
+
+## J2.3 — Refresh a workspace board
+
+The [board journey](website/docs/journeys/actor-work.md) combines four partial
+bindings from the pinned actor packages. Scala owns these local contracts.
+The shared MoonSpec score is unchanged. No upstream execution or Wasm, WasmGC,
+process transport or GraalVM Native Image qualification is claimed.
+
+| Source capability and pinned examples | Local evidence and limits |
+| --- | --- |
+| `actor-coordination`, `tests/actors-acceptance/coordination.mbt` | R90–93 cover checked IDs, bounded fan-out, all four policies, shared monotonic deadlines, cancellation and ordered map-reduce. External cancellation can return before the Kyo scope finishes draining. Tests await individual releases. |
+| `actor-runtime-events`, `tests/actors-acceptance/events.mbt` | R94–96 cover opt-in observation, lifecycle order, rejected and discarded work, subscriber loss and scope exit. Read-only queues replace arbitrary destinations. No implicit child inheritance or Ion/JSON payloads. |
+| `actor-scheduling`, `pkgs/actors/runtime/timer_test.mbt` and `keyed_timer_test.mbt` | R97–99 cover fixed and capped doubling delays, counts, backpressure, cancellation and stale keyed ticks with virtual time. No receive runner, global timer tie ordering or general destinations. |
+| `actor-workers`, `tests/actors-acceptance/workers.mbt` | R100–103 cover fixed routes, bounded rejection, priority, cancellation, local session isolation, expiry and shutdown. No elastic or first-available dispatch, remote supervision, kill/exit protocol, backoff budgets, idle retirement, blocked admission, coalescing, named pools, progress, retries or heartbeat. |
+
+Run `ActorPlatformContract` alongside `ActorContract` on each target. The new
+`actor_work.feature` exercises the combined board on JVM. `WorkPolicyTest`
+and `WorkLaws` check construction, Unicode, schedule and routing rules.
