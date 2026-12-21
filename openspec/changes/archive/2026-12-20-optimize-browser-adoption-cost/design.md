@@ -33,7 +33,7 @@ A scratch exclusion of just `locales-full-currencies-db_sjs1_3` and `scala-java-
 
 ### D2. Locale-free case folding (`Ascii` + `UnicodeCase` in `modules/core`)
 
-- Add `object Ascii` (`lower`, `upper`, zero-allocation fast path when already folded) and `object UnicodeCase` (`lower(s)` via `Character.toLowerCase(Char)`, which lives in Scala.js core `javalib` with zero `java.util.Locale` / `scala-java-locales` dependency) in `modules/core`.
+- Add `object Ascii` (`lower`, `upper`, zero-allocation fast path when already folded) and `object UnicodeCase` (`lower(s)` with a zero-allocation ASCII fast path and `String.toLowerCase(Locale.ROOT)` fallback for non-ASCII inputs so full Unicode `SpecialCasing.txt` rules like Greek final sigma remain intact) in `modules/core`.
 - Use `Ascii.lower` / `Ascii.upper` on provably ASCII sites:
   - `AppName.scala:70` (`envPrefix`)
   - `ConfigFormat.scala:54` (extension normalization)

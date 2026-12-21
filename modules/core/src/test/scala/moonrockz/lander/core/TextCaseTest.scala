@@ -17,12 +17,15 @@ class TextCaseTest extends Test[Any]:
     assert(Ascii.lower("API_SCHLÜSSEL") == "api_schlÜssel")
   }
 
-  "UnicodeCase lowers BMP Unicode characters without java.util.Locale" in {
-    val already = "café_schlüssel"
-    assert(UnicodeCase.lower(already) eq already)
+  "UnicodeCase preserves full-string Unicode lowercasing including contextual Greek final sigma" in {
+    val alreadyAscii = "acme_key_123"
+    assert(UnicodeCase.lower(alreadyAscii) eq alreadyAscii)
     assert(UnicodeCase.lower("API_SCHLÜSSEL") == "api_schlüssel")
     assert(UnicodeCase.lower("ACME_CAFÉ") == "acme_café")
     assert(UnicodeCase.lower("Clé") == "clé")
+    // Contextual Unicode SpecialCasing: Greek final sigma (U+03A3 -> U+03C2 at word end)
+    assert(UnicodeCase.lower("ΚΩΔΙΚΌΣ") == "κωδικός")
+    assert(UnicodeCase.lower("ΣΊΓΜΑ") == "σίγμα")
   }
 end TextCaseTest
 

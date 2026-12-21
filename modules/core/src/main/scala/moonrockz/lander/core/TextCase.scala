@@ -41,26 +41,14 @@ object Ascii:
   end upper
 end Ascii
 
-/** Locale-independent per-code-unit Unicode lowercasing using core `Character.toLowerCase` without
-  * loading `java.util.Locale` CLDR data on Scala.js.
+/** Locale-independent full-string Unicode lowercasing (`Locale.ROOT` semantics) with a
+  * zero-allocation ASCII fast path.
   */
 object UnicodeCase:
   def lower(text: String): String =
     val len = text.length
     var i = 0
     while i < len do
-      val c = text.charAt(i)
-      val lc = Character.toLowerCase(c)
-      if lc != c then
-        val buf = new Array[Char](len)
-        text.getChars(0, i, buf, 0)
-        buf(i) = lc
-        var j = i + 1
-        while j < len do
-          buf(j) = Character.toLowerCase(text.charAt(j))
-          j += 1
-        return new String(buf)
+      if text.charAt(i) >= 0x80 then return text.toLowerCase(java.util.Locale.ROOT)
       i += 1
-    text
-  end lower
-end UnicodeCase
+    Ascii.lower(text)

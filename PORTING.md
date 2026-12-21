@@ -238,7 +238,8 @@ while keeping `scripts/qualification/` strictly manual-only (`R68`) and leaving
   Scala.js projects only, enforced by `checkKyoDependencies` and verified on
   resolved consumer classpaths without polluting JVM or Scala Native POMs.
 - **Locale-, formatter-, and schema-free hot paths (`core`, `config`, `diagnostics`, `logging`):**
-  Added `Ascii` and `UnicodeCase` (`Character.toLowerCase`) to remove `Locale.ROOT`,
+  Added `Ascii` and `UnicodeCase` (fast ASCII path + `Locale.ROOT` fallback for non-ASCII)
+  to remove `Locale.ROOT` from ASCII hot paths while preserving full Unicode contextual casing,
   replaced `LogRecord.utc`'s `timestamp.toJava.toString` with pure integer UTC
   formatting (`UtcFormat`, verified via `kyo-test-prop` against `java.time.Instant`),
   added RFC 8259 `JsonString.quote` (escaping controls and unpaired surrogates),
