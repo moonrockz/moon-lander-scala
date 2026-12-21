@@ -1,6 +1,6 @@
 package moonrockz.lander.logging
 
-import kyo.{Instant, Json}
+import kyo.Instant
 
 enum JsonProperties:
   case OrderedArray, NamedObject
@@ -12,10 +12,7 @@ enum Color:
   case Auto, Always, Never
 
 final case class LogRecord(sequence: Long, timestamp: Instant, event: LogEvent):
-  def utc: String =
-    val raw = timestamp.toJava.toString.stripSuffix("Z")
-    val dot = raw.indexOf('.')
-    if dot < 0 then raw + ".000Z" else raw.take(dot + 4) + "Z"
+  def utc: String = UtcFormat.format(timestamp)
 
 object Format:
   private def safe(s: String) = s.flatMap {
@@ -47,7 +44,7 @@ object Format:
       e.error.fold("")(e => "\n  " + paint("31", "error: " + safe(e))) + "\n"
   end text
 
-  private def quote(s: String): String = Json.encode(s)
+  private def quote(s: String): String = JsonString.quote(s)
   private def obj(fields: Seq[(String, String)]): String =
     fields.iterator.map((key, v) => quote(key) + ":" + v).mkString("{", ",", "}")
   def json(record: LogRecord, mode: JsonProperties = JsonProperties.OrderedArray): String =

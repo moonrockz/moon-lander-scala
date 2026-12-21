@@ -72,21 +72,32 @@ object Packages:
   enum Problem:
     case Missing(file: String)
     case Substituted(file: String)
+    case ForbiddenDependency(file: String)
     case WrongClasspath
+
+  private val forbiddenPrefixes = Vector("locales-full-currencies-db", "scala-java-time-tzdb")
 
   final case class Staged(files: Map[Path, String]):
     def verify(resolved: Vector[Path]): Result[Problem, Unit] =
       val jars = files.keySet.filter(_.toString.endsWith(".jar"))
       val actual = resolved.filter(_.getFileName.toString.startsWith("moon-lander-"))
-      files.keysIterator.collectFirst {
-        case p if !Files.isRegularFile(p) => Problem.Missing(p.getFileName.toString)
-        case p if digest(Files.readAllBytes(p)) != files(p) =>
-          Problem.Substituted(p.getFileName.toString)
-      } match
+      val forbidden = resolved.collectFirst {
+        case p if forbiddenPrefixes.exists(p.getFileName.toString.startsWith) =>
+          Problem.ForbiddenDependency(p.getFileName.toString)
+      }
+      files.keysIterator
+        .collectFirst {
+          case p if !Files.isRegularFile(p) => Problem.Missing(p.getFileName.toString)
+          case p if digest(Files.readAllBytes(p)) != files(p) =>
+            Problem.Substituted(p.getFileName.toString)
+        }
+        .orElse(forbidden) match
         case Some(error) => Result.fail(error)
         case None if jars.isEmpty || actual.size != jars.size || actual.toSet != jars =>
           Result.fail(Problem.WrongClasspath)
         case None => Result.succeed(())
+    end verify
+  end Staged
 
   def stage(dir: Path): Staged =
     val version = "0.0.0-q" + UUID.randomUUID().toString

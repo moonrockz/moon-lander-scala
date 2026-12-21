@@ -40,16 +40,25 @@ Global / useGpgPinentry := false
 val kyoVersion = "1.0.0-RC7"
 val cucumberScalaVersion = "9.3.0"
 
-// Kyo 1.0.0-RC7 publishes kyo-kernel_3 (JVM) with JMH at compile scope. Exclude it from both
-// classpaths and published POMs so consumers never inherit JMH transitively.
+// Kyo 1.0.0-RC7 publishes kyo-kernel_3 (JVM) with JMH at compile scope and kyo-*_sjs1_3 (JS)
+// with full CLDR currency locales (~10.8 MB) and full TZDB (~606 KB) at compile scope.
+// Exclude them from classpaths and published POMs; downstream Scala.js apps that need full
+// locales or non-UTC timezones can opt in explicitly.
 lazy val jmhExclusion = ExclusionRule(organization = "org.openjdk.jmh")
+lazy val jsLocalesDbExclusion =
+  ExclusionRule(organization = "io.github.cquiroz", name = "locales-full-currencies-db_sjs1_3")
+lazy val jsTzdbExclusion =
+  ExclusionRule(organization = "io.github.cquiroz", name = "scala-java-time-tzdb_sjs1_3")
+lazy val jsKyoExclusions = Seq(jsLocalesDbExclusion, jsTzdbExclusion)
 
 def kyo(name: String): ModuleID = ("io.getkyo" %% name % kyoVersion).excludeAll(jmhExclusion)
 
 ThisBuild / excludeDependencies += jmhExclusion
 
 lazy val checkKyoDependencies =
-  taskKey[Unit]("Fail when a Kyo dependency does not exclude JMH (use kyo(...) in build.sbt)")
+  taskKey[Unit](
+    "Fail when a Kyo dependency does not carry required POM exclusions (JMH on all targets, CLDR/TZDB on JS)"
+  )
 
 lazy val kyoDependencyCheckSettings = Seq(
   checkKyoDependencies := {
@@ -60,6 +69,31 @@ lazy val kyoDependencyCheckSettings = Seq(
     if missing.nonEmpty then
       sys.error(
         s"Add each Kyo dependency with kyo(...), so the POM excludes JMH: ${missing.mkString(", ")}"
+      )
+  }
+)
+
+lazy val kyoJsDependencyCheckSettings = Seq(
+  checkKyoDependencies := {
+    val missingJmh = libraryDependencies.value.filter { dependency =>
+      dependency.organization == "io.getkyo" &&
+      !dependency.exclusions.exists(_.organization == "org.openjdk.jmh")
+    }
+    if missingJmh.nonEmpty then
+      sys.error(
+        s"Add each Kyo dependency with kyo(...), so the POM excludes JMH: ${missingJmh.mkString(", ")}"
+      )
+    val missingJsDb = libraryDependencies.value.filter { dependency =>
+      dependency.organization == "io.getkyo" &&
+      !jsKyoExclusions.forall(req =>
+        dependency.exclusions.exists(ex =>
+          ex.organization == req.organization && ex.name == req.name
+        )
+      )
+    }
+    if missingJsDb.nonEmpty then
+      sys.error(
+        s"Scala.js Kyo dependencies must exclude locales-full-currencies-db and scala-java-time-tzdb: ${missingJsDb.mkString(", ")}"
       )
   }
 )
@@ -89,9 +123,14 @@ lazy val kyoTestJsSettings = Seq(
     kyo("kyo-test-runner") % Test,
     kyo("kyo-test-prop") % Test
   ),
+  libraryDependencies ~= (_.map { dependency =>
+    if dependency.organization == "io.getkyo" then dependency.excludeAll(jsKyoExclusions*)
+    else dependency
+  }),
+  excludeDependencies ++= jsKyoExclusions,
   Test / testFrameworks += new TestFramework("kyo.test.runner.JsFramework"),
   Test / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.CommonJSModule).withBatchMode(true))
-)
+) ++ kyoJsDependencyCheckSettings
 
 lazy val kyoTestNativeSettings = Seq(
   libraryDependencies ++= Seq(
@@ -482,6 +521,8 @@ lazy val browserExample = (project in file("modules/browser-example"))
   .dependsOn(browser)
   .settings(
     sharedSettings,
+    kyoJsDependencyCheckSettings,
+    excludeDependencies ++= jsKyoExclusions,
     publish / skip := true,
     Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.ESModule)),
     Compile / fastLinkJS / scalaJSLinkerOutputDirectory := (LocalRootProject / baseDirectory).value / "browser-tests" / "dist" / "linked"

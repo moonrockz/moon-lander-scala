@@ -106,40 +106,84 @@ and keeps successful independent observations in `local.json`.
 
 ## What Acme costs
 
-The production module on `58d1300` measured **12,903,075 bytes**
-and **2,091,815 bytes with gzip** on both runs. esbuild warns
-about a comparison with negative zero in the generated Scala.js runtime.
-The port fixtures use integers and do not establish signed-zero behavior.
+J1.12 profiled the production bundle with Scala.js `SmallestModules` attribution,
+removed transitive Kyo `1.0.0-RC7` Scala.js CLDR currency (`locales-full-currencies-db_sjs1_3`,
+10.78 MB) and TZDB (`scala-java-time-tzdb_sjs1_3`, 606 KB) leaks from published
+Scala.js POMs, replaced `DateTimeFormatter` and `java.util.Locale.ROOT` calls on
+hot paths, and added direct primitive `LogEncoder`s and RFC 8259 string quoting.
+
+| Revision | Raw production bytes | Gzip level 9 bytes | Linked modules (split) | esbuild warnings |
+| --- | ---: | ---: | ---: | ---: |
+| `58d1300` (J1.9 baseline) | 12,903,075 | 2,091,815 | — | 1 (`equals-negative-zero`) |
+| `7438021` (pre-J1.12) | 12,956,267 | 2,101,567 | 2,927 | 1 (`equals-negative-zero`) |
+| `b3d2342` (J1.12) | **1,286,551** (-90.1%) | **330,157** (-84.3%) | **989** (-66.2%) | **0** |
+
+### Linked dependency attribution (`b3d2342`, `SmallestModules` pass)
+
+The isolated `SmallestModules` attribution pass bundled `1,307,579` raw bytes
+(`349,636` gzip) across `989` non-zero modules: `zonedb.java` dropped to `0` bytes
+(down from `606,280` bytes) and `locales.cldr` dropped `-99.91%` from `10,780,232`
+to `10,025` bytes (`0.77%`, core `scala-java-locales` metadata rather than the
+excluded `locales-full-currencies-db_sjs1_3` database):
+
+| Package bucket | Minified bytes | Share of split output |
+| --- | ---: | ---: |
+| `java.lang` | 396,596 | 30.33% |
+| `moonrockz.lander` | 236,518 | 18.09% |
+| `kyo` | 201,454 | 15.41% |
+| `java.time` | 106,223 | 8.12% |
+| `kyo.kernel` | 51,066 | 3.91% |
+| `scala` | 43,065 | 3.29% |
+| `java.util` | 40,736 | 3.12% |
+| `upickle.core` | 37,556 | 2.87% |
+| `ujson` | 29,812 | 2.28% |
+| `scala.collection` | 26,426 | 2.02% |
+
+### Cold browser startup (`b3d2342`, 10 fresh Chromium contexts)
+
+Cold startup is measured separately from steady-state operation loops against the
+production bundle (`linked/main.js`) with `Cache-Control: no-store` and a fresh
+`browser.newContext()` per trial (2 warm-up + 10 recorded trials, verifying port
+`8080`, origin `/defaults/acme.toml`, and zero `pageerror`s). Values are
+**median / p95 in milliseconds**:
+
+| Phase | Run 1 (ms) | Run 2 (ms) |
+| --- | ---: | ---: |
+| Module load + parse + eval (`loadMs`) | 86.85 / 92.40 | 116.65 / 566.00 |
+| First `runAcme(false, false)` (`firstRunMs`) | 23.45 / 25.00 | 31.90 / 107.10 |
+| Cold total (`totalMs`) | 110.50 / 115.90 | 149.95 / 673.10 |
+
+### Steady-state workloads (`b3d2342`)
 
 The table gives **median / p95 in microseconds per operation**. Multiply
 the units by 50 for loads or 1,000 for logging attempts to get the number
 of operations in each interval.
 
-| Workload | Units | Run 1 | Run 2 |
+| Workload | Units | Run 1 (µs/op) | Run 2 (µs/op) |
 | --- | ---: | ---: | ---: |
-| Discovery at root | 1 | 369.000 / 488.000 | 354.000 / 538.000 |
-| Discovery at depth 4 | 1 | 393.000 / 436.000 | 2826.000 / 3246.000 |
-| Discovery at depth 16 | 1 | 648.000 / 4810.000 | 850.000 / 1288.000 |
-| Kyo checksum loop | 16 | 1.000 / 1.094 | 1.038 / 1.275 |
-| Filtered | 32 | 0.516 / 0.531 | 3.795 / 4.353 |
-| Direct | 1 | 12.700 / 19.000 | 13.800 / 20.600 |
-| Bounded admission | 1 | 29.450 / 32.400 | 59.950 / 276.600 |
-| Bounded through drain | 1 | 30.300 / 34.200 | 62.950 / 280.100 |
+| Discovery at root | 1 | 315.000 / 388.000 | 377.000 / 496.000 |
+| Discovery at depth 4 | 1 | 351.000 / 386.000 | 479.000 / 664.000 |
+| Discovery at depth 16 | 1 | 539.000 / 586.000 | 665.000 / 3238.000 |
+| Kyo checksum loop | 16 | 0.825 / 0.850 | 0.962 / 1.163 |
+| Filtered | 32 | 0.550 / 0.650 | 0.805 / 1.125 |
+| Direct | 2 | 7.700 / 8.300 | 12.800 / 68.650 |
+| Bounded admission | 1 | 32.050 / 50.700 | 49.800 / 221.200 |
+| Bounded through drain | 1 | 33.850 / 54.100 | 53.900 / 225.200 |
 
 Measured on Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz, linux 7.2.15-arch1-1-t2 x64, headless
-Chromium 160.0.8195.19 with Playwright 1.66.0.
-Observed timer increments were 0.100 and 0.100 ms.
+Chromium 160.0.8195.19 with Playwright 1.66.0 (observed timer increment: 0.100 ms).
 The builds used Scala 3.9.0, Scala.js 1.22.0,
 sbt 2.1.2, Java 25.0.5.1+2-LTS, Node v24.14.1,
 esbuild 0.28.2 and smol-toml 1.9.1.
-The host was shared with other builds. The median for depth 4 rose from
-393 to 2,826 microseconds while depth 16 stayed below 900 microseconds.
-Repeat on an idle host before drawing conclusions about depth or latency. The checksum loop performs different work
+Run 2 ran on a shared host with elevated tail variance (p95 spikes in `loadMs` and
+`depth16`). Repeat on an idle host or target mobile device before setting latency budgets.
+The checksum loop performs different work
 from filtering and cannot be subtracted to isolate logging overhead.
 
 The production size includes the minified esbuild browser ESM bundle after
-`fullLinkJS` with smol-toml. It excludes maps, HTML, TOML and the separate
-instrumented link. Gzip uses level 9. A missing import, extra chunk or
+`fullLinkJS` with smol-toml. It excludes maps, HTML, TOML, the separate
+`SmallestModules` attribution link, and the separate instrumented benchmark link.
+Gzip uses level 9. A missing import, extra chunk or
 unexpected export invalidates this single-file build.
 
 Each discovery unit creates 50 fresh load snapshots against a selected
@@ -165,7 +209,7 @@ records 30 positive intervals per workload. The original multipliers are
 frozen on repeat. Medians and nearest-rank p95 use the measured operation
 counts. Keep the raw samples in `target/qualification/measure.json`
 and `repeat-*.json`. Invalid samples fail without replacing a baseline.
-Different host, engine, mode or workload settings prevent comparison.
+Different host, engine, mode, format, or workload settings prevent comparison.
 These numbers describe one machine and carry no latency threshold.
 
 ## Priorities for the next comparison
@@ -186,7 +230,14 @@ These numbers describe one machine and carry no latency threshold.
    against the pinned upstream `logging-hosting-async/session` suite (20/20
    JS tests; see `PORTING.md`). Adding shared-kit reference cases to
    `conformance/` and non-JVM OS rolling file sinks remain open.
-3. **Browser adoption cost (next — Priority 3).** Inspect the linked
-   dependency contributions and repeat the same Acme measurements before
-   recommending a smaller build. Measure startup separately on a
-   representative device.
+3. **Browser adoption cost (hardened in J1.12).** J1.12 eliminated transitive
+   Kyo `1.0.0-RC7` Scala.js CLDR (`locales-full-currencies-db_sjs1_3`) and
+   TZDB (`scala-java-time-tzdb_sjs1_3`) leaks from published Scala.js POMs,
+   removed `DateTimeFormatter`, `Locale.ROOT`, and primitive `kyo.Schema`
+   reachability on hot paths, added reproducible `SmallestModules` attribution
+   and separate cold startup measurement to `mise run qualify:measure`, and cut
+   Acme from **12.96 MB / 2.10 MB gzip** down to **1.29 MB / 330 KB gzip**
+   with zero esbuild warnings. Downstream Scala.js apps that need full CLDR
+   locales or non-UTC IANA zones can add `locales-minimal-en_us-db` /
+   `locales-full-db` or `scala-java-time-tzdb` directly. Measuring cold startup
+   on constrained mobile hardware remains an optional consumer check.
