@@ -108,6 +108,15 @@ class CucumberAcceptanceTest extends Test[Any]:
       assert(actors.size >= 3 && (76 to 80).forall(n => actorTags(s"@R$n")))
       assert(List("start", "send", "ask", "stop").forall(step => actorTags(s"@j22.$step")))
 
+      val board = results.filter(_.tags.exists(_.startsWith("@j23.")))
+      val boardTags = board.flatMap(_.tags).toSet
+      assert(
+        board.size >= 3 && List("observe", "schedule", "route", "gather", "stop").forall(step =>
+          boardTags(s"@j23.$step")
+        )
+      )
+      assert(List(90, 91, 92, 93, 94, 95, 96, 98, 100, 102, 103).forall(n => boardTags(s"@R$n")))
+
       val signalr = results.filter(_.tags.exists(_.startsWith("@j31.")))
       val signalrTags = signalr.flatMap(_.tags).toSet
       assert(

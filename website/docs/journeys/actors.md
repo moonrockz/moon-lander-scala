@@ -98,3 +98,6 @@ This slice covers anonymous state actors. Named discovery, selective receive,
 service actors, topics, supervision and eventing bridges remain outside it.
 The protocol uses direct typed calls with no runtime classpath scanning, reflection
 or dynamic proxies. Scala Native tests do not qualify GraalVM Native Image packaging.
+
+Continue with [J2.3 — Refresh a workspace board](actor-work.md) to schedule work,
+observe lifecycle events and coordinate independent reads across worker sessions.

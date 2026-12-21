@@ -25,6 +25,10 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Actor reference** | Send-only access to a single actor lifetime. Its owner keeps a handle that can shut the actor down. |
 | **Mailbox admission** | Acceptance of a message into the actor's FIFO queue. A bounded mailbox counts queued messages and excludes the active handler. |
 | **Reply port** | Typed destination for the first answer to one request. The port expires on reply, abandonment or actor termination. |
+| **Branch** | A typed input with a stable identity in a single scatter-gather operation. |
+| **Fan-out limit** | Maximum concurrent branches for one coordination run. |
+| **Worker slot** | One fixed position with two FIFO priority tiers and at most one active session call. |
+| **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
 | **Hub completion (`HubMessage.Completion`)** | SignalR Hub Protocol type 3 wire message terminating an invocation, server stream, or upload stream with exclusively `NoResult`, `Result`, or `Error` (distinct from host **Completion**). |
 | **Hub contract (`HubContract`)** | Immutable declaration of a hub name and its unique case-sensitive hub methods and client methods with typed argument and result codecs. |
 | **Target (`Target`)** | Plain inspectable value identifying which open hub connections receive a client invocation (all, caller, others, connections, groups, or users). |
