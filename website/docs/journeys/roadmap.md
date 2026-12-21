@@ -28,7 +28,7 @@ journey
 | **J0** | Walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `core`, `acceptance`, `website/` |
 | **J0.1** | Prioritize Scala CLI automation and pinned upstream conformance evidence | Repository scripts, CI and acceptance |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` |
-| **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` |
+| **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) |
 | **J3** | Real-time hubs & SignalR wire compatibility | `hubs`, `signalr` (+ TCK) |
 | **J4+** | Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | Dedicated modules per capability |
 
@@ -75,5 +75,6 @@ Start with [J2.1 — Route commands and events through a typed mediator](mediato
 Continue with [J2.2 — Run a typed counter](actors.md) for bounded admission,
 request deadlines and scoped shutdown. [J2.3 — Refresh a workspace board](actor-work.md)
 adds bounded coordination, runtime events, timers and fixed in-memory workers.
-All three journeys include public TCKs
-for JVM, Scala.js and Scala Native. The `eventing-scala` bridges remain planned.
+[J2.4 — Schedule a shipment from an order](eventing.md) connects a typed sender,
+a decider actor and a hosted reactor through `eventing-scala`. All four journeys
+include public TCKs for JVM, Scala.js and Scala Native.

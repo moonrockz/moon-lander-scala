@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
         'journeys/mediator',
         'journeys/actors',
         'journeys/actor-work',
+        'journeys/eventing',
       ],
     },
   ],

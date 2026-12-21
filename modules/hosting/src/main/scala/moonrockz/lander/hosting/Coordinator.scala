@@ -15,6 +15,8 @@ final private class Coordinator[S](
   private var handlers = Map.empty[Lifetime, Vector[() => Operation]]
 
   def reason = control.reason
+  def awaitStop = wake.uninterruptible.map(_.get)
+  def failWorker(name: ServiceName) = finish(StopReason.Failed(Fault.Worker(name)))
   def exit(code: ExitCode) = control.exit(code)
   def requestStop = control.requestStop()
   private def finish(cause: StopReason) = control.finish(cause)
@@ -86,13 +88,13 @@ final private class Coordinator[S](
   ): Outcome < Async =
     import Phase.*
     val eligible = scala.collection.mutable.BitSet.empty
-    def step(index: Int, phase: Phase, startup: Boolean): Boolean < Async =
+    def step(index: Int, phase: Phase, startup: Boolean): Boolean < (Async & Scope) =
       val service = services(index)
       service.hooks.get(phase) match
         case None => true
-        case Some(hook) => attempt[Any](Fault.Hook(service.name, phase), startup)(hook(this))
+        case Some(hook) => attempt[Scope](Fault.Hook(service.name, phase), startup)(hook(this))
 
-    def start: Unit < Async =
+    def start: Unit < (Async & Scope) =
       Kyo.foreachDiscard(Vector(Starting, Start, Started)) { phase =>
         Kyo.foreachDiscard(services.indices) { i =>
           cancelled.map { stop =>
@@ -109,7 +111,7 @@ final private class Coordinator[S](
         }
       }
 
-    def teardown: Unit < Async =
+    def teardown: Unit < (Async & Scope) =
       publish(Lifetime.Stopping, observe(HostEvent.Stopping(app))).map { _ =>
         val reverse = eligible.toVector.reverse
         Kyo.foreachDiscard(Vector(Stopping, Stop, Stopped)) { phase =>
@@ -117,7 +119,7 @@ final private class Coordinator[S](
         }
       }
 
-    def lifecycle: Unit < Async =
+    def lifecycle: Unit < (Async & Scope) =
       for
         _ <- Kyo.foreachDiscard(origins.toVector.sortBy(_._1.dotted)) { (key, origin) =>
           attempt[Any](Fault.Source, true)(observe(HostEvent.Source(app, key, origin))).unit
@@ -132,9 +134,11 @@ final private class Coordinator[S](
           case Result.Success(_) => ()
           case _ => finish(StopReason.Failed(Fault.Timeout))
         }
-        _ <- publish(Lifetime.Stopped, observe(HostEvent.Stopped(app)))
       yield ()
 
-    lifecycle.andThen(control.outcome)
+    Scope
+      .run(lifecycle)
+      .andThen(publish(Lifetime.Stopped, observe(HostEvent.Stopped(app))))
+      .andThen(control.outcome)
   end run
 end Coordinator

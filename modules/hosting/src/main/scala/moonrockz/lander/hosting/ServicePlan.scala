@@ -51,12 +51,18 @@ end Outcome
 
 type Operation = Unit < (Async & Abort[HostedCommandError])
 type Work = Unit < (Scope & Async & Abort[HostedCommandError])
-type Hook[S] = RunContext[S] => Operation
+type Hook[S] = RunContext[S] => Work
 final case class Service[S](name: ServiceName, hooks: Map[Phase, Hook[S]])
 
 /** Each invocation owns its token, event handlers and supervised fibers. */
 trait RunContext[S] extends StopToken:
   def control: RunControl
+
+  /** Await the first stop decision without taking ownership of the shutdown signal. */
+  def awaitStop: Unit < Async
+
+  /** Report a terminal worker failure before releasing its resources, including during teardown. */
+  def failWorker(name: ServiceName): Unit < Sync
   def stopRequested: Boolean < Sync = control.stopRequested
   def state: S
   def requestStop: Unit < Sync
@@ -67,6 +73,7 @@ trait RunContext[S] extends StopToken:
   def exit(code: ExitCode): Unit < Sync
   def on(event: Lifetime)(handler: => Operation): Unit < Async
   def fork(name: ServiceName)(body: => Work): Unit < (Scope & Async & Abort[HostedCommandError])
+end RunContext
 
 /** Installed for the enclosing run only. Installation failure prevents service startup. */
 trait Signals:
