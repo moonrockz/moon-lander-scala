@@ -125,6 +125,8 @@ final class HubRuntime private (
           handshakeTimeout = options.handshakeTimeout
         )
       )
+      keepAliveSignal <- KeepAliveSignal.init
+      timerFiberRef <- AtomicRef.init(Option.empty[Fiber[Unit, Any]])
       sendQueueRef <- AtomicRef.init(QueueState.Empty)
       sendSignal <- Fiber.Promise.init[Unit, Any]
       sendSignalRef <- AtomicRef.init(sendSignal)
@@ -151,6 +153,8 @@ final class HubRuntime private (
         closedPromise = closedPromise,
         protoRef = protoRef,
         keepAliveRef = keepAliveRef,
+        keepAliveSignal = keepAliveSignal,
+        timerFiberRef = timerFiberRef,
         sendQueueRef = sendQueueRef,
         sendSignalRef = sendSignalRef,
         streamSpaceRef = streamSpaceRef,
@@ -213,10 +217,12 @@ object HubRuntime:
       protocolFrames: Vector[String],
       streamFrames: Vector[String],
       hubSends: Vector[String],
-      closed: Boolean
+      closed: Boolean,
+      evicting: Boolean = false
   )
   private[hubs] object QueueState:
-    val Empty: QueueState = QueueState(Vector.empty, Vector.empty, Vector.empty, closed = false)
+    val Empty: QueueState =
+      QueueState(Vector.empty, Vector.empty, Vector.empty, closed = false, evicting = false)
     val StreamBackpressureLimit: Int = 16
 
   final private[hubs] class UploadBuffer(
@@ -244,6 +250,8 @@ object HubRuntime:
       val closedPromise: Fiber.Promise[DisconnectCause, Any],
       val protoRef: AtomicRef[ProtocolState],
       val keepAliveRef: AtomicRef[KeepAlive],
+      val keepAliveSignal: KeepAliveSignal,
+      val timerFiberRef: AtomicRef[Option[Fiber[Unit, Any]]],
       val sendQueueRef: AtomicRef[QueueState],
       val sendSignalRef: AtomicRef[Fiber.Promise[Unit, Any]],
       val streamSpaceRef: AtomicRef[Fiber.Promise[Unit, Any]],
@@ -394,8 +402,9 @@ object HubRuntime:
       val frame = HubMessage.Invocation(None, method, arguments).toFrame
       val limit = options.outgoingQueueLimit.toInt
       modifyRef(sendQueueRef) { q =>
-        if q.closed then (q, 0)
-        else if q.hubSends.length >= limit then (q, -1)
+        if q.closed || q.evicting then (q, 0)
+        else if q.hubSends.length >= limit then
+          (q.copy(hubSends = Vector.empty, evicting = true), -1)
         else (q.copy(hubSends = q.hubSends :+ frame), 1)
       }.map {
         case 1 =>
@@ -403,11 +412,17 @@ object HubRuntime:
             .map(now => updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli)))
             .andThen(wakeReceiver)
         case -1 =>
-          closeSession(
-            DisconnectCause.SlowClient,
-            Some("Outgoing message queue limit exceeded for slow client."),
-            allowReconnect = false
-          )
+          // Schedule slow-client teardown asynchronously so a suspended onDisconnected handler
+          // never blocks broadcast delivery to subsequently visited healthy peers.
+          Fiber
+            .initUnscoped(
+              closeSession(
+                DisconnectCause.SlowClient,
+                Some("Outgoing message queue limit exceeded for slow client."),
+                allowReconnect = false
+              )
+            )
+            .unit
         case _ => ()
       }
     end enqueueHubSend
@@ -436,7 +451,7 @@ object HubRuntime:
                 for
                   _ <- updateRef(pendingClientCallsRef)(_.updated(invId, promise))
                   enqueued <- modifyRef(sendQueueRef) { q =>
-                    if q.closed then (q, 0)
+                    if q.closed || q.evicting then (q, 0)
                     else if q.hubSends.length + sendFrames.length > limit then (q, -1)
                     else (q.copy(hubSends = q.hubSends ++ sendFrames), 1)
                   }
@@ -471,9 +486,30 @@ object HubRuntime:
       for
         callQueue <- Channel.initUnscoped[Call](256)
         timerFiber <- Fiber.initUnscoped(timerLoop)
+        _ <- timerFiberRef.set(Some(timerFiber))
         dispatchFiber <- Fiber.initUnscoped(dispatchLoop(callQueue))
         readerFiber <- Fiber.initUnscoped(readerLoop(callQueue))
-        _ <- bgFibersRef.set(Vector(readerFiber, dispatchFiber, timerFiber))
+        _ <- bgFibersRef.set(Vector(readerFiber, dispatchFiber))
+      yield ()
+
+    private def restartTimer: Unit < Async =
+      for
+        oldOpt <- timerFiberRef.getAndSet(None)
+        _ <- (oldOpt match
+          case Some(old) => old.interruptAwait.unit
+          case None => ()
+        ): Unit < Async
+        closed <- closingFlag.get
+        _ <- (if closed then ()
+              else
+                for
+                  fresh <- Fiber.initUnscoped(timerLoop)
+                  _ <- timerFiberRef.set(Some(fresh))
+                  closedNow <- closingFlag.get
+                  _ <- (if closedNow then timerFiberRef.set(None).andThen(fresh.interrupt.unit)
+                        else ()): Unit < Async
+                yield ()
+        ): Unit < Async
       yield ()
 
     private def timerLoop: Unit < Async =
@@ -481,7 +517,7 @@ object HubRuntime:
         closingFlag.get.map {
           case true => ()
           case false =>
-            KeepAliveLoop.awaitNext(keepAliveRef.get).map {
+            KeepAliveLoop.awaitNext(keepAliveRef.get, keepAliveSignal).map {
               case KeepAliveEvent.SendPing =>
                 modifyRef(protoRef) { st =>
                   st.ping match
@@ -548,7 +584,7 @@ object HubRuntime:
                     sessions = rs.sessions.updated(connectionId, this)
                   )
                 }
-                connResult <- Abort.run[HubFailure](hub.connected(context()))
+                connResult <- Abort.run[HubFailure](Sync.defer(hub.connected(context())))
                 cont <- connResult match
                   case Result.Success(_) =>
                     connectedFlag.set(true).andThen(step(idx + 1))
@@ -648,11 +684,17 @@ object HubRuntime:
               ).andThen(false)
 
             case Output.Violation(err) =>
-              closeSession(
-                DisconnectCause.ProtocolViolation(err.message),
-                None,
-                allowReconnect = false
-              ).andThen(false)
+              val trailingSends = outs.drop(idx + 1).collect { case Output.Send(f) => f }
+              Kyo
+                .foreachDiscard(trailingSends)(enqueueProtocolFrame)
+                .andThen(
+                  closeSession(
+                    DisconnectCause.ProtocolViolation(err.message),
+                    None,
+                    allowReconnect = false
+                  )
+                )
+                .andThen(false)
 
             case Output.Closed =>
               closeSession(DisconnectCause.ClosedByServer, None, allowReconnect = false)
@@ -660,7 +702,13 @@ object HubRuntime:
 
             case Output.ItemReceived(_, _) =>
               step(idx + 1)
-      step(0)
+      val prepareTimer: Unit < Async =
+        if outs.contains(Output.HandshakeCompleted) then
+          updateRef(keepAliveRef)(_.handshakeCompleted(nowMillis))
+            .andThen(keepAliveSignal.notifyChanged)
+            .andThen(restartTimer)
+        else ()
+      prepareTimer.andThen(step(0))
     end handleOutputs
 
     private def registerUploads(ids: Vector[StreamId]): Boolean < Sync =
@@ -874,8 +922,11 @@ object HubRuntime:
             upMap <- uploadsRef.getAndSet(Map.empty)
             _ <- Kyo.foreachDiscard(upMap.values.toVector)(_.channel.close.unit)
             // Run onDisconnected once iff onConnected succeeded, BEFORE Membership.disconnect.
+            // Contain any callback failure/panic so remaining teardown is guaranteed to run.
             wasConnected <- connectedFlag.get
-            _ <- (if wasConnected then hub.disconnected(context(), cause) else ()): Unit < Async
+            _ <- (if wasConnected then
+                    Abort.run[Nothing](Sync.defer(hub.disconnected(context(), cause))).unit
+                  else ()): Unit < Async
             _ <- updateRef(runtimeStateRef) { rs =>
               val ownsConnection = rs.sessions.get(connectionId).contains(this)
               rs.copy(
@@ -897,7 +948,10 @@ object HubRuntime:
             _ <- c2s.close.unit
             _ <- closedPromise.completeDiscard(Result.succeed(cause))
             fibers <- bgFibersRef.getAndSet(Vector.empty)
-            _ <- Fiber.initUnscoped(Kyo.foreachDiscard(fibers)(_.interruptDiscard))
+            timerOpt <- timerFiberRef.getAndSet(None)
+            _ <- Fiber.initUnscoped(
+              Kyo.foreachDiscard(fibers ++ timerOpt.toVector)(_.interruptDiscard)
+            )
           yield ()
       }
     end closeSession
