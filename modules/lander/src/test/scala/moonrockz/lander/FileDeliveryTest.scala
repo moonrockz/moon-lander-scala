@@ -37,8 +37,8 @@ class FileDeliveryTest extends Test[Async]:
         )
       )
     )
-    LoggingSettings
-      .bind(Some(node))(s => Some(dir.resolve(s).normalize()))
+    JvmLogging
+      .bind(Some(node), dir)
       .getOrElse(sys.error("file"))
       .files
       .head
@@ -105,9 +105,13 @@ class FileDeliveryTest extends Test[Async]:
         session <- Session.open(
           Vector(JvmLogging.file(file(dir, rolling = "daily_and_size", max = 5000)))
         )
+        // The file of a record comes from the writer clock at the write, so each record is
+        // written before the clock moves.
         _ <- session.logger.info("start")
+        _ <- session.drain
         _ <- time.set(Instant.parse("2026-12-16T00:00:00Z").getOrElse(fail("date")))
         _ <- session.logger.info("next")
+        _ <- session.drain
         _ <- time.set(Instant.Epoch)
         _ <- session.logger.info("back")
         end <- session.close
@@ -152,25 +156,55 @@ class FileDeliveryTest extends Test[Async]:
       assert(result.written == 3 && result.failures.map(_.operation) == Vector(Operation.Retention))
       assert(ujson.read(Files.readString(dir.resolve("audit_002.jsonl")))("message").str == "c")
   }
-  "R34 keep files outside the supported period and avoid pruning on failed restart" in Scope.run {
+  "R34 keep files outside the supported period and count a directory with an owned name at restart" in Scope
+    .run {
+      for
+        dir <- temp
+        keep = dir.resolve("audit-19691231.jsonl")
+        _ <- Sync.defer(Files.writeString(keep, "keep"))
+        daily <- Session.open(Vector(JvmLogging.file(file(dir, rolling = "daily", retain = 1))))
+        _ <- daily.logger.info("new")
+        first <- daily.close
+        _ <- Sync.defer {
+          Files.writeString(dir.resolve("audit.jsonl"), "old")
+          Files.writeString(dir.resolve("audit_001.jsonl"), "full")
+          Files.createDirectory(dir.resolve("audit_002.jsonl"))
+        }
+        restart <- Session.open(Vector(JvmLogging.file(file(dir, retain = 1))))
+        _ <- restart.logger.info("blocked")
+        end <- restart.close
+      yield
+        assert(first.successful && Files.readString(keep) == "keep")
+        // The plan counts the directory `audit_002.jsonl`, so the writer opens the next name. That
+        // open succeeds, so the retention keeps the open file and deletes the two older files.
+        assert(end.successful && Files.isDirectory(dir.resolve("audit_002.jsonl")))
+        assert(
+          ujson.read(Files.readString(dir.resolve("audit_003.jsonl")))("message").str == "blocked"
+        )
+        assert(
+          !Files.exists(dir.resolve("audit.jsonl")) && !Files.exists(dir.resolve("audit_001.jsonl"))
+        )
+    }
+  "R34 a restart that cannot open a file prunes nothing" in Scope.run {
     for
       dir <- temp
-      keep = dir.resolve("audit-19691231.jsonl")
-      _ <- Sync.defer(Files.writeString(keep, "keep"))
-      daily <- Session.open(Vector(JvmLogging.file(file(dir, rolling = "daily", retain = 1))))
-      _ <- daily.logger.info("new")
-      first <- daily.close
       _ <- Sync.defer {
-        Files.writeString(dir.resolve("audit.jsonl"), "old")
-        Files.writeString(dir.resolve("audit_001.jsonl"), "full")
-        Files.createDirectory(dir.resolve("audit_002.jsonl"))
+        Files.writeString(dir.resolve("audit.jsonl"), "old\n")
+        Files.writeString(dir.resolve("audit_2147483647.jsonl"), "full\n")
       }
       restart <- Session.open(Vector(JvmLogging.file(file(dir, retain = 1))))
       _ <- restart.logger.info("blocked")
       end <- restart.close
     yield
-      assert(first.successful && Files.readString(keep) == "keep")
-      assert(!end.successful && Files.readString(dir.resolve("audit.jsonl")) == "old")
+      // The period has no name after the largest sequence number, so no file opens.
+      assert(end.failures.map(_.operation) == Vector(Operation.Write))
+      assert(Files.readString(dir.resolve("audit.jsonl")) == "old\n")
+      assert(Files.readString(dir.resolve("audit_2147483647.jsonl")) == "full\n")
+      // The writer took the ownership before the plan failed, so the marker is the third entry.
+      assert(
+        Using.resource(Files.list(dir))(_.iterator.asScala.map(_.getFileName.toString).toSet) ==
+          Set("audit.jsonl", "audit_2147483647.jsonl", "audit.jsonl.lock")
+      )
   }
   "R34 replacing a log directory cannot redirect rotation" in Scope.run {
     for
