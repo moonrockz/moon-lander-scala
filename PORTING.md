@@ -765,7 +765,11 @@ development machine, 249 tests in `logging` on each. `loggingTckJVM` reports 23 
 `mise run build` compiles the Native main and test sources of `logging` there.
 A Linux run under WSL, at the commit before this record, reports 249 tests in
 `loggingNative`, 23 in `loggingTckNative`, 67 in `coreNative` and 55 in `configNative`, all
-passed. The `Scala Native` CI slice of the pull request runs the same suites.
+passed. CI run
+[51080910230](https://github.com/moonrockz/moon-lander-scala/actions/runs/51080910230) at
+commit `d45ae3d` passed the `Linux JVM and acceptance`, `Scala.js` and `Scala Native`
+slices. The log of the `Scala Native` slice prints no count for each project, so the Native
+counts above come from the WSL run.
 
 Code changes:
 

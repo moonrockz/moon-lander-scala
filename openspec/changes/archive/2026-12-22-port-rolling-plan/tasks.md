@@ -19,7 +19,7 @@
 
 - [x] 4.1 Run `mise run format` and the local gate (`mise run lint`, `mise run validate`, `mise run build`, `mise run test:jvm`, `mise run test:js`, `mise run check:docs`). Verify that each command exits 0 and that `loggingJVM` and `loggingJS` report the same leaf count.
 - [x] 4.2 Run an independent code review of the diff and fix each confirmed finding.
-- [ ] 4.3 Push the branch, open the pull request with the `ci:js` and `ci:native` labels, and wait for the slices. Verify that `loggingNative` reports the same leaf count as the JVM with 0 failed in the CI log.
+- [x] 4.3 Push the branch, open the pull request with the `ci:js` and `ci:native` labels, and wait for the slices. Verify that `loggingNative` reports the same leaf count as the JVM with 0 failed in the CI log.
 
 ## Workflow follow-up
 
