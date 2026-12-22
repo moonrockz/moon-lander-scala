@@ -38,7 +38,7 @@ from a document, and then reads the error.
 ### PAR-1. What `ported` means (Owner)
 
 No capability is `ported` yet, so the manifest has no rule for the word. This change proposes
-the rule and applies it to `time-limits` first. A capability is `ported` when all four hold:
+the rule and applies it to `time-limits` first. A capability is `ported` when all five hold:
 
 1. **Coverage.** The local specification has a requirement for each requirement of the pinned
    source specification and a scenario for each source scenario, with the source scenario name
@@ -148,10 +148,11 @@ for every current caller.
 `TimeLimitParityTest` in `modules/core/src/test` has one group per requirement (`R300` to
 `R304`) and one leaf per scenario with the upstream name, so a reader can match the spec, the
 test report and the upstream spec by heading. Fixture rows from the upstream tests that are not
-scenarios go in extra leaves of the same group. `CoreTypesLaws` gains four laws: the order
-agrees with the millisecond count; `parse` is total and its error holds the input; any text with
-a non-space `White_Space` character fails with `UnexpectedSpace`; a message never holds a
-character below U+0020. `time-limits` has no pluggable contract, so it gets no TCK module. A new
+scenarios go in extra leaves of the same group. `CoreTypesLaws` gains five laws: the order
+agrees with the millisecond count; a descending compound text parses to the sum of its parts;
+`parse` is total and its error holds the input; any text with a non-space `White_Space`
+character fails with `UnexpectedSpace`; a message never holds a character below U+0020 and its
+quoted part decodes back to the input. `time-limits` has no pluggable contract, so it gets no TCK module. A new
 JVM feature, `time_limit_text.feature`, tagged `@j1`, holds the developer scenarios. The frozen
 `features/tck/` files do not change.
 

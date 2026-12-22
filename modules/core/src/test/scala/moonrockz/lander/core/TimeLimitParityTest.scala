@@ -260,6 +260,17 @@ class TimeLimitParityTest extends Test[Any]:
       assert(notRejected(UnexpectedSpace)(texts*) == Vector.empty)
     }
 
+    "no other character is treated as whitespace" in {
+      val whiteSpace: Set[Char] =
+        (('\u0009' to '\u000D') ++ Seq(' ', '\u0085', '\u00A0', '\u1680') ++
+          ('\u2000' to '\u200A') ++ Seq('\u2028', '\u2029', '\u202F', '\u205F', '\u3000')).toSet
+      val unexpected = (Char.MinValue to Char.MaxValue).filter { c =>
+        val text = s"10${c}0s"
+        TimeLimit.parse(text) == Result.fail(TimeLimitError(text, UnexpectedSpace))
+      }
+      assert(unexpected.map(_.toInt).toSet == (whiteSpace - ' ').map(_.toInt))
+    }
+
     "a control character that is not White_Space is part of the unit" in {
       assert(
         notUnknown(

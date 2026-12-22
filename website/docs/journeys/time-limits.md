@@ -85,8 +85,9 @@ units, then the value. So `30s 1x` reports the unknown unit `x`, and
 Any whitespace other than one plain space is `UnexpectedSpace`. That
 includes a tab, a newline and a non-breaking space (U+00A0), which often
 arrives when text is copied from a document. The message puts the input in
-double quotes and escapes each character below U+0020, so a pasted control
-character cannot change a terminal or split a log line.
+double quotes and escapes `"`, `\` and each character below U+0020, as
+Moon-Lander does. Other characters, such as U+0085 or U+2028, appear as they
+are.
 
 Configuration binding reports a shorter text that names the rule and the
 source but never the value, for example
@@ -98,9 +99,11 @@ See [Check typed server settings](check.md).
 `time-limits` is the first capability with every requirement of the
 [pinned specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/time-limits/spec.md)
 covered: 5 requirements and 25 scenarios, plus each row of the 28 upstream
-tests. `TimeLimitParityTest` names each test after the upstream scenario and
-runs on the JVM, Scala.js and Scala Native. `CoreTypesLaws` adds generated
-checks for ordering, compound texts, whitespace and message escaping.
+tests. `TimeLimitParityTest` names each test after the upstream scenario.
+`CoreTypesLaws` adds generated checks for round trips, ordering, compound
+texts, whitespace and message escaping. Both suites are portable sources for
+the JVM, Scala.js and Scala Native. `PORTING.md` records where each target
+ran.
 
 The API differs in shape only. Constructors return `Result` and take a
 `Long`, so a wide count is checked before it is narrowed. The text form is

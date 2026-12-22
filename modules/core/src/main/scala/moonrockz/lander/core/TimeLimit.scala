@@ -97,7 +97,11 @@ object TimeLimit:
   given CanEqual[TimeLimit, TimeLimit] = CanEqual.derived
   given Ordering[TimeLimit] = Ordering.Int
 
-  /** Renders the canonical text, for example `2m30s`. */
+  /** Renders the canonical text, for example `2m30s`.
+    *
+    * Inside this object a `TimeLimit` is an `Int`, so this instance is also a `Render[Int]` here.
+    * Do not render a plain `Int` in this object.
+    */
   given Render[TimeLimit] = Render.from(_.canonical)
 
   private enum UnitKind(val millis: Long, val rank: Int, val shortName: String):
@@ -299,8 +303,14 @@ object TimeLimit:
       * comparisons is the `Int` comparison and costs nothing at run time.
       */
     inline def <(other: TimeLimit): Boolean = (limit: Int) < (other: Int)
+
+    /** True when this limit is shorter than `other` or equal to it. */
     inline def <=(other: TimeLimit): Boolean = (limit: Int) <= (other: Int)
+
+    /** True when this limit is longer than `other`. */
     inline def >(other: TimeLimit): Boolean = (limit: Int) > (other: Int)
+
+    /** True when this limit is longer than `other` or equal to it. */
     inline def >=(other: TimeLimit): Boolean = (limit: Int) >= (other: Int)
 
     /** Canonical shortest text (for example `2m30s` or `1s500ms`) that round-trips via `parse`. */

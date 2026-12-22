@@ -101,7 +101,8 @@ spelling. Both bindings run them, so they are the only time limit behavior
 with paired evidence. The other pinned requirements, including overflow,
 whitespace, error precedence and message text, have local evidence:
 `TimeLimitParityTest` asserts every scenario of the upstream specification
-and every row of the upstream tests under requirements R300 to R304. See
+and the example rows of the upstream tests under requirements R300 to R304,
+and `CoreTypesLaws` holds the generated round-trip law. See
 [Write a time limit](../journeys/time-limits.md). The Kyo Duration bridge is
 local to Scala. Unit tests and generated laws run with `kyo-test` and
 `kyo-test-prop` on the JVM, Scala.js and Scala Native. Only the JVM runs

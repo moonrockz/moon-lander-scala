@@ -44,6 +44,7 @@ The system SHALL make a time limit from a count of milliseconds and from a count
 
 - **WHEN** code makes one time limit of 1 500 milliseconds and parses another from `1.5s`
 - **THEN** the two limits are equal, and each compares less than a limit of 2 seconds
+
 #### Scenario: @j1.limit-value @R301 Kyo duration (Scala only)
 
 - **WHEN** code converts a time limit of 45 seconds to a Kyo `Duration` and makes a time limit from that duration

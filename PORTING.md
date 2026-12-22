@@ -70,7 +70,7 @@ Until then it stays `partial`.
    (MoonBit toolchain or runtime only) and each difference in API shape, with the reason. A
    difference in observable behavior keeps the capability `partial` unless the owner accepts
    it in writing here.
-5. **Shared kit apart.** The 33 shared cases are upstream evidence with their own score.
+5. **Shared kit apart.** The shared cases (33 for J1) are upstream evidence with their own score.
    Moon-Lander owns them. A capability can be `ported` with no shared case, and a shared
    case does not make it `ported`.
 
@@ -295,8 +295,13 @@ missing evidence.
 
 Each test leaf has the name of the upstream scenario. Leaves marked "pinned test" assert
 the rows of the 28 tests in `pkgs/core/time_limit_test.mbt` that no scenario names, such as
-the 200 000-digit inputs and the digit limits. R3 to R5 and the five shared cases are
-unchanged.
+the 200 000-digit inputs and the digit limits. The upstream generated law is the round-trip
+law in `CoreTypesLaws`. R3 to R5 and the five shared cases are unchanged.
+
+Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
+development machine, 55 tests in `core` on each. Scala Native compiles there but does not
+link, so it runs in the `Scala Native` CI slice. `openspec/port.yaml` keeps `time-limits` at
+`partial` until that slice has passed.
 
 Differences removed:
 
@@ -336,7 +341,7 @@ one in its own slice.
 
 | Capability | Pinned scenarios | Asserted by a test today | Main work left |
 | --- | --- | --- | --- |
-| `time-limits` | 25 | 25 after J1.13 | None. |
+| `time-limits` | 25 | 25 after J1.13 | The status change, after Scala.js and Scala Native run in CI. |
 | `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
 | `logging-configuration` | 9 | 2 | Unknown-key policy, caller defaults, a rules-only binding and portable path resolution. |
 | `logging` | 51 | 21 | A parity suite for implemented behavior, level ordering, typed prefix errors and error values. |

@@ -17,7 +17,7 @@
 
 ## 4. Strict verification, review and the status change
 
-- [ ] 4.1 Run `mise run format` and the local gate (`mise run lint`, `mise run validate`, `mise run build`, `mise run test:jvm`, `mise run test:js`, `mise run check:docs`). Run an independent code review of the diff and fix each confirmed finding. Verify that each command exits 0 and that `coreJVM` and `coreJS` report the same leaf count.
+- [x] 4.1 Run `mise run format` and the local gate (`mise run lint`, `mise run validate`, `mise run build`, `mise run test:jvm`, `mise run test:js`, `mise run check:docs`). Run an independent code review of the diff and fix each confirmed finding. Verify that each command exits 0 and that `coreJVM` and `coreJS` report the same leaf count.
 - [ ] 4.2 Push the branch, open the pull request with the `ci:js` and `ci:native` labels, and wait for the Scala.js and Scala Native slices. Verify that `coreNative` reports the same leaf count as `coreJVM` with 0 failed in the CI log.
 - [ ] 4.3 After 4.2 is green, set `time-limits` to `ported` in `openspec/port.yaml` and name the CI run in `PORTING.md`. Verify with `mise run validate` and a second green run of the three slices.
 

@@ -62,7 +62,7 @@ An operator who edits a configuration file reads the shorter binding text
 - The text of configuration binding errors for a time limit. R13 of `configuration-binding`
   owns it. Upstream passes the full message into the binding error. The Scala binder names the
   rule without the value, and that difference stays open under `configuration-binding`.
-- New shared conformance cases. Moon-Lander owns the shared kit, and the 33 cached cases stay
+- New shared conformance cases. Moon-Lander owns the shared kit, and the cached cases stay
   byte-identical.
 - `scripts/qualification/`, which stays manual-only.
 
@@ -88,7 +88,7 @@ uses R250 to R253).
 
 - **`moon-lander-core`** (JVM, Scala.js, Scala Native; pure, `kyo-data` and `kyo-prelude` only):
   `TimeLimit.scala` and its tests. No new dependency.
-- **`acceptance`** (JVM only, `cucumber-scala`): one new feature file and one step.
+- **`acceptance`** (JVM only, `cucumber-scala`): one new feature file, four steps and a coverage check in the runner.
 - **Behavior change:** a time limit text holding U+0085, U+00A0, U+2007 or U+202F now fails
   with `UnexpectedSpace` (was `UnknownUnit` or `NotANumber`). A text holding U+001C to U+001F
   now fails with `UnknownUnit` or `NotANumber` (was `UnexpectedSpace`). Every such text was

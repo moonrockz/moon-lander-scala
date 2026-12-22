@@ -30,6 +30,46 @@ class CoreTypesLaws extends PropertyTest[Any]:
     (('\u0009' to '\u000D') ++ Seq('\u0085', '\u00A0', '\u1680') ++ ('\u2000' to '\u200A') ++
       Seq('\u2028', '\u2029', '\u202F', '\u205F', '\u3000')).toVector
 
+  /** Texts made of the characters that the message must escape, and a few that it must not. */
+  private val escapedTextGen: Gen[String] =
+    Gen
+      .list(
+        Gen.oneOf('"', '\\', '\n', '\r', '\b', '\t', '\u0000', '\u001F', '\u007F', ':', 'u', '{')
+      )
+      .map(_.mkString)
+
+  /** Reads a quoted text back by the escape rules, written apart from the code under test. Gives
+    * the text and the rest after the closing quote, or `None` when the quoting is malformed.
+    */
+  private def unquote(quoted: String): Option[(String, String)] =
+    def hexValue(c: Char): Int = "0123456789abcdef".indexOf(c.toInt)
+    @scala.annotation.tailrec
+    def loop(index: Int, out: List[Char]): Option[(String, String)] =
+      if index >= quoted.length then None
+      else
+        quoted.charAt(index) match
+          case '"' => Some((out.reverse.mkString, quoted.substring(index + 1)))
+          case '\\' if index + 1 < quoted.length =>
+            quoted.charAt(index + 1) match
+              case '"' => loop(index + 2, '"' :: out)
+              case '\\' => loop(index + 2, '\\' :: out)
+              case 'n' => loop(index + 2, '\n' :: out)
+              case 'r' => loop(index + 2, '\r' :: out)
+              case 'b' => loop(index + 2, '\b' :: out)
+              case 't' => loop(index + 2, '\t' :: out)
+              case 'u'
+                  if index + 6 < quoted.length && quoted.charAt(index + 2) == '{' &&
+                    quoted.charAt(index + 5) == '}' && hexValue(quoted.charAt(index + 3)) >= 0 &&
+                    hexValue(quoted.charAt(index + 4)) >= 0 =>
+                val code =
+                  hexValue(quoted.charAt(index + 3)) * 16 + hexValue(quoted.charAt(index + 4))
+                loop(index + 6, code.toChar :: out)
+              case _ => None
+          case '\\' => None
+          case c => loop(index + 1, c :: out)
+    if quoted.startsWith("\"") then loop(1, Nil) else None
+  end unquote
+
   private val ruleGen: Gen[TimeLimitRule] =
     Gen.oneOf(
       TimeLimitRule.Empty,
@@ -49,10 +89,14 @@ class CoreTypesLaws extends PropertyTest[Any]:
   final private case class Part(count: Int, space: Boolean, word: String, millis: Long):
     def text: String = s"$count${if space then " " else ""}$word"
 
+  /** A count from 0 to `max` that often is 0 or `max`, so zero totals and overflow occur. */
+  private def countGen(max: Int): Gen[Int] =
+    Gen.frequency(1 -> Gen.const(0), 1 -> Gen.const(max), 6 -> below(max + 1))
+
   private def partGen(max: Int, millis: Long, words: String*): Gen[Option[Part]] =
     for
       present <- Gen.boolean
-      count <- below(max + 1)
+      count <- countGen(max)
       space <- Gen.boolean
       word <- Gen.oneOf(words*)
     yield if present then Some(Part(count, space, word, millis)) else None
@@ -134,13 +178,14 @@ class CoreTypesLaws extends PropertyTest[Any]:
       }
 
     "writes a message with the quoted input and no character below U+0020" -
-      forAll(Gen.zip(Gen.frequency(1 -> limitTextGen, 1 -> Gen.string), ruleGen)) { (text, rule) =>
+      forAll(
+        Gen.zip(Gen.frequency(1 -> limitTextGen, 1 -> escapedTextGen, 1 -> Gen.string), ruleGen)
+      ) { (text, rule) =>
         val message = TimeLimitError(text, rule).message
-        assert(message.startsWith("Invalid time limit \""))
+        val prefix = "Invalid time limit "
+        assert(message.startsWith(prefix))
         assert(!message.exists(_ < ' '))
-        assert(
-          text.exists(c => c < ' ' || c == '"' || c == '\\') || message.contains(s"\"$text\": ")
-        )
+        assert(unquote(message.drop(prefix.length)).map(_._1) == Some(text))
       }
   }
 end CoreTypesLaws
