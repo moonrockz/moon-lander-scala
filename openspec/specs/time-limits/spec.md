@@ -2,10 +2,18 @@
 
 ## Purpose
 
-Preserve the meaning of time limits in application configuration across the
-MoonBit and Scala implementations. This partial specification covers the
-`j0.time-limit` examples. The full contract is the upstream time-limits
-specification at the revision pinned in `openspec/port.yaml`.
+Time limits give the framework one checked type for a positive, bounded amount
+of time, such as a request timeout or a shutdown timeout, with constructors for
+code and a text form for configuration. The type has the same meaning in the
+MoonBit and Scala implementations.
+
+R3 to R5 are the `j0.time-limit` examples that both implementations run from
+the shared conformance kit. R300 to R304 port the five requirements of the
+upstream time-limits specification at the revision pinned in
+`openspec/port.yaml`. Each of their scenarios keeps the upstream scenario name
+after its tags. A scenario marked "pinned test" or "pinned source" comes from
+the upstream tests or source, and one marked "Scala only" has no upstream
+counterpart.
 
 ## Requirements
 

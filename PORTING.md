@@ -53,6 +53,27 @@ import ABI and transactions across tabs are outside this Scala.js scope.
 4. **User journeys first:** Deliver thin, end-to-end vertical slices that produce real value and
    runnable examples early rather than porting bottom-up layers in isolation.
 
+## What `ported` means
+
+`openspec/port.yaml` marks a capability `ported` only when all five rules hold.
+Until then it stays `partial`.
+
+1. **Coverage.** The local specification has a requirement for each requirement of the
+   pinned source specification and a scenario for each source scenario, with the source
+   scenario name kept.
+2. **Proof.** A named Scala test asserts each scenario through the public API, with the
+   source fixture values where the source gives them. The rows of the pinned source tests
+   for the capability are asserted too.
+3. **Every target has run.** The tests have passed on every target the module supports, and
+   this file says where each target ran. A target that only compiled does not count.
+4. **No silent difference.** This file lists each source scenario with no Scala equivalent
+   (MoonBit toolchain or runtime only) and each difference in API shape, with the reason. A
+   difference in observable behavior keeps the capability `partial` unless the owner accepts
+   it in writing here.
+5. **Shared kit apart.** The 33 shared cases are upstream evidence with their own score.
+   Moon-Lander owns them. A capability can be `ported` with no shared case, and a shared
+   case does not make it `ported`.
+
 ## J0.1 — Run repository automation with Scala CLI
 
 Prioritize this work independently of the planned Mission Control port.
@@ -255,6 +276,89 @@ while keeping `scripts/qualification/` strictly manual-only (`R68`) and leaving
   - **Steady-state direct logging (format 2, `2` units):**
     Run 1 median `7.70 µs/op` (`8.30 µs/op` p95); Run 2 median `12.80 µs/op`
     (`68.65 µs/op` p95 on shared host; not directly compared against format-1 `1`-unit runs).
+
+## J1.13 — Time limit parity evidence
+
+The [time limit guide](website/docs/journeys/time-limits.md) covers the pinned
+[`time-limits` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/time-limits/spec.md)
+in full: 5 requirements and 25 scenarios. The Scala parser already followed
+`pkgs/core/time_limit.mbt` step for step. J1.13 removed three differences and added the
+missing evidence.
+
+| Pinned requirement | Scenarios | Local requirement | Scala evidence |
+| --- | --- | --- | --- |
+| Time limit range | 5 | R300 | `TimeLimitParityTest` "R300 Time limit range" |
+| Time limit constructors | 2 | R301 | `TimeLimitParityTest` "R301 Time limit constructors", `CoreTypesLaws` ordering law |
+| Time limit text form | 4 | R302 | `TimeLimitParityTest` "R302 Time limit text form", `CoreTypesLaws` compound text law, `time_limit_text.feature` |
+| Time limit text errors | 12 | R303 | `TimeLimitParityTest` "R303 Time limit text errors", `CoreTypesLaws` totality, whitespace and message laws, `time_limit_text.feature` |
+| Time limit text round trip | 2 | R304 | `TimeLimitParityTest` "R304 Time limit text round trip", `CoreTypesLaws` round-trip law |
+
+Each test leaf has the name of the upstream scenario. Leaves marked "pinned test" assert
+the rows of the 28 tests in `pkgs/core/time_limit_test.mbt` that no scenario names, such as
+the 200 000-digit inputs and the digit limits. R3 to R5 and the five shared cases are
+unchanged.
+
+Differences removed:
+
+- **Whitespace.** The parser used the Java whitespace set. It now uses the Unicode
+  `White_Space` set, as MoonBit `Char::is_whitespace` does. A text holding U+0085, U+00A0,
+  U+2007 or U+202F now fails with `UnexpectedSpace`. A text holding U+001C to U+001F no
+  longer does. No accepted text changed.
+- **Messages.** `TimeLimitError.message` gives the ten upstream reasons word for word and
+  escapes the input and the unit as MoonBit `String::escape` does. The upstream tests pin
+  three messages. The other seven and the escape rule come from the pinned source.
+- **Comparison.** `TimeLimit` has `<`, `<=`, `>` and `>=`.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| `millis(Int32)`, `seconds(Int32)` | `ofMillis(Long)`, `ofSeconds(Long)` | A wider count is checked with the same rules before it is narrowed. |
+| `to_millis()` for `moonbitlang/core/async` | `millis`, `toKyoDuration`, `fromKyo` | Kyo `Duration` is the timeout type of the Scala runtime. `fromKyo` reports its input in `ns`, which is not a parse unit. |
+| `Show` gives the canonical text | `canonical` and `Render[TimeLimit]` | An opaque type cannot override `toString`, which prints the count. |
+| `raise TimeLimitError` | `Result[TimeLimitError, TimeLimit]` | Errors are values. |
+| `TimeLimitError` made by the constructors | public `final case class` | A plain record. Making one cannot make an invalid `TimeLimit`. |
+
+No source scenario lacks a Scala equivalent. "Long digit runs" names the MoonBit targets
+wasm, wasm-gc, js and native. The Scala targets are JVM, Scala.js and Scala Native.
+
+Binding a time limit from configuration belongs to `configuration-binding` (R13). Upstream
+puts the full message in the binding error. Scala names the rule without the value. That
+difference stays open there and does not affect this capability.
+
+### Hosting, core and logging parity campaign
+
+J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`. The
+table records a reading of the pinned specifications against `main` at `9057624`. The
+counts are scenarios. They come from reading tests, not from a run, and some count a test
+that runs on one target or asserts part of a scenario. Treat them as a plan and check each
+one in its own slice.
+
+| Capability | Pinned scenarios | Asserted by a test today | Main work left |
+| --- | --- | --- | --- |
+| `time-limits` | 25 | 25 after J1.13 | None. |
+| `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
+| `logging-configuration` | 9 | 2 | Unknown-key policy, caller defaults, a rules-only binding and portable path resolution. |
+| `logging` | 51 | 21 | A parity suite for implemented behavior, level ordering, typed prefix errors and error values. |
+| `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
+| `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
+| `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
+
+Decisions the owner must make before the slice that needs them:
+
+- **Nested log categories.** `memory.category("a").category("a.b")` gives `a` in Scala and
+  `a.b` upstream. The Scala rule is deliberate.
+- **First or last write.** `ServicePlan.run` keeps the first application exit code and the
+  first signal. Upstream keeps the last of each.
+- **Command line.** Upstream requires subcommands, application options, `--version`,
+  `--isolated`, `--project` and argument overrides. Port the argument model, or define a
+  smaller one and record the rest as a difference.
+- **Console and file text.** The Scala console line, escapes and context block differ from
+  the upstream text formats.
+
+Shared-kit cases for hosting and for sink overload cannot be added here. Moon-Lander owns
+the kit, and its runner does not export the hosting or managed-delivery packages. Rule 5
+above keeps that work apart from `ported`.
 
 ## J2.1 — Typed mediator evidence
 

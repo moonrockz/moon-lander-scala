@@ -131,6 +131,13 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(signalr.forall(s => !s.tags.contains("@tck")))
 
+      val limits = results.filter(_.tags.contains("@j1.limit-text"))
+      val limitTags = limits.flatMap(_.tags).toSet
+      assert(
+        limits.size >= 4 && limitTags("@R302") && limitTags("@R303"),
+        s"Missing time limit journey coverage, ran ${limits.size} scenarios with $limitTags"
+      )
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>
