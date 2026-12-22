@@ -82,3 +82,13 @@ include public TCKs for JVM, Scala.js and Scala Native.
 [J2.5 — Compare messaging behavior across languages](messaging-parity.md)
 checks 11 examples on MoonBit JS and Scala JVM. All eleven capabilities
 remain partial. The guide lists the shared results and the open gaps.
+
+## J3 — Host and connect real-time SignalR hubs
+
+Start with [J3.1 — Speak SignalR JSON protocol and run a typed hub](signalr.md)
+for `0x1E` framing, depth/size bounds, .NET Web-default payload codecs, typed hub
+contracts, inspectable target addressing, in-memory Kyo `HubRuntime` sessions,
+virtual-time keep-alive boundaries, and public cross-platform TCKs. HTTP/WebSocket
+server & client transports (`signalr-server`, `signalr-client`), HTTP credential
+middleware (`signalr-authentication`), and cross-runtime peer compatibility
+(`signalr-compatibility`) remain planned for J3.2 and J3.3.

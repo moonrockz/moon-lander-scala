@@ -83,7 +83,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md) and [J2.5 shared cases](website/docs/journeys/messaging-parity.md) available. |
-| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | Planned |
+| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) available (in-memory Kyo `HubRuntime` + public TCK). HTTP/WebSocket server, client, auth middleware, and peer matrix remain planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
 
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
@@ -343,3 +343,30 @@ retry delays and one correlated shipment across three bridges. R253 checks
 inventory integrity. The guide maps these observations to the 11 capabilities
 and lists gaps. All remain partial pending evidence for each applicable
 requirement and target. No paired difference surfaced in these examples.
+
+## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
+
+The [SignalR hub journey](website/docs/journeys/signalr.md) covers Slice J3.1
+(`signalr-protocol`, `signalr-payload-codecs`, and core `signalr-hubs`) from the
+pinned upstream revision `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. The J3.1
+tests run locally and are outside the 44 shared MoonSpec cases in the J1 and J2 inventories.
+
+| Pinned upstream fixture | Scala evidence |
+| --- | --- |
+| `pkgs/signalr/framing.mbt`, `depth_test.mbt`, `limits.mbt` | `SignalRProtocolContract` R110, `SignalRLaws`, `SignalRProtocolTest`, `signalr.feature` cover `0x1E` framing across split surrogate pairs, per-message UTF-8 `SizeLimit`, iterative `DepthLimit` (64/65), and 3,000-level deep serialization. |
+| `pkgs/signalr/handshake_test.mbt`, `negotiate_test.mbt`, `identifiers_test.mbt` | `SignalRProtocolContract` R111–R112, `SignalRLaws`, `SignalRProtocolTest` cover JSON v1 handshake, negotiate v0/v1/redirect/refused, Unicode scalar identifier bounds, and `[REDACTED]` token privacy across `toString`, parse errors, and truncated JSON errors. |
+| `pkgs/signalr/messages_test.mbt`, `protocol_state_test.mbt`, `keep_alive_test.mbt` | `SignalRProtocolContract` R112–R114, `SignalRLaws`, `HubRuntimeTest` cover strict message types 1–7, exclusive `Outcome`, opposite-side ID independence, same-direction `streamId` collision rejection, streaming/uploads/cancel, and Kyo virtual-time (`Clock.withTimeControl`) keep-alive/timeout boundaries. |
+| `pkgs/signalr/hub_value_test.mbt`, `codec_test.mbt`, `timestamp_test.mbt` | `SignalRProtocolContract` R115–R116, `CodecLaws`, `SignalRProtocolTest`, `signalr.feature` cover `HubValue`, insertion-ordered `HubMap`, 100-ns .NET UTC `Timestamp`, RFC 4648 Base64, camelCase, numeric/string enums, JS safe 64-bit integers + text opt-in, strict non-rounding integers, smart-constructor paths, and positional `Arguments`. |
+| `pkgs/hubs/handler_test.mbt`, `membership_test.mbt`, `runtime/runtime_test.mbt` | `SignalRHubContract` R117–R119, `HubLaws`, `HubRuntimeTest`, `signalr.feature` cover `HubContract` uniqueness, `HubBuilder` completeness, error redaction, all 9 `Target` variants, `Membership` cleanup, `Recorder`, `SingleClient.invoke`, `onConnected`/`onDisconnected` guards, sequential invocation order, streaming backpressure, upload cleanup, and `SlowClient` broadcast eviction. |
+
+Documented idiomatic Scala divergences from the pinned MoonBit packages:
+
+1. **Core `TimeLimit` reuse:** `moon-lander-signalr` reuses `moonrockz.lander.core.TimeLimit` directly instead of defining a second `TimeLimit` type.
+2. **Same-direction `streamId` disjointness:** `ProtocolState` additionally rejects incoming `streamIds` colliding with open incoming `received` invocations or open outgoing `started` invocations so `StreamItem`/`Completion` frames in one direction cannot hijack `SingleClient.invoke`.
+3. **Pure zero-I/O protocol classpath:** `moon-lander-signalr` depends only on `moon-lander-core` (no `kyo-core`); Kyo `Clock`/`Async` execution (`KeepAliveLoop` and in-memory `HubRuntime`) lives in `moon-lander-hubs`.
+
+Parity is partial. HTTP/WebSocket transport server (`signalr-server`), network client
+(`signalr-client`), HTTP credential extraction (`signalr-authentication`), and live
+ASP.NET Core `.NET 10`/`.NET 11` and `@microsoft/signalr` compatibility runs
+(`signalr-compatibility`) remain `not-started` for J3.2 and J3.3. No live peer execution
+or performance comparison is claimed.
