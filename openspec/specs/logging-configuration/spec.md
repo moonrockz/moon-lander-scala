@@ -2,7 +2,17 @@
 
 ## Purpose
 
-Bind logging settings in a configured headless application.
+Logging configuration turns layered settings into typed logging settings before a host
+opens an output. An operator sets levels, category rules, a console, named rolling files and
+queue limits. A failure names the key and the source of the value and does not hold the
+value.
+
+R31 is the host rule. The change `port-logging-configuration` adds R327 to R332. R327 to
+R330 port the 4 requirements of the upstream `logging-configuration` specification at the
+revision pinned in `openspec/port.yaml`, and each of their 9 scenarios keeps the upstream
+scenario name after its tags, except one that names the number of targets. R331 ports the
+base directory type of the upstream core package. R332 holds the rules that the Scala port
+adds, which `PORTING.md` lists.
 
 ## Requirements
 

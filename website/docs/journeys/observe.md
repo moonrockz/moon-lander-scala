@@ -80,6 +80,9 @@ to false to disable it. Use `include_context = true` for readable context.
 Prefer a file if another process consumes stdout. Text output escapes control
 characters. Color can be Auto, Always or Never.
 
+[Configure logging settings](log-settings.md) lists each key, the directory
+rules, the unknown key policy and the path of each failure.
+
 JSON Lines defaults to schema 1 with ordered name/value objects. The example
 opts into schema 2. Each name's last value wins in `properties`, and
 `duplicateProperties` retains every value for repeated names in order.

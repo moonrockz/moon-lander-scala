@@ -156,6 +156,16 @@ class CucumberAcceptanceTest extends Test[Any]:
         s"Missing log event journey coverage, ran ${logEvents.size} scenarios with $logTags"
       )
 
+      val logSettings = results.filter(_.tags.exists(_.startsWith("@j1.settings-")))
+      val settingsTags = logSettings.flatMap(_.tags).toSet
+      assert(
+        logSettings.size >= 7 && Set("@j1.settings-bind", "@j1.settings-blame").subsetOf(
+          settingsTags
+        ) && List(327, 328, 329, 330, 332).forall(n => settingsTags(s"@R$n")),
+        s"Missing logging settings journey coverage, ran ${logSettings.size} scenarios with $settingsTags"
+      )
+      assert(logSettings.forall(_.tags.contains("@logging-configuration")))
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>

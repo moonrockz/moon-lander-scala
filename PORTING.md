@@ -458,10 +458,134 @@ it. `Logger.kyoBackend` and `Logger.diagnostic` have no counterpart in the pinne
 `pkgs/logging` package. `kyoBackend` has no test of its own. Neither is part
 of this evidence.
 
-## Hosting, core and logging parity campaign
+## J1.15 — Logging configuration parity evidence
 
-J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, and J1.14
-is the second. The
+The [logging settings guide](website/docs/journeys/log-settings.md) covers the pinned
+[`logging-configuration` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/logging-configuration/spec.md):
+4 requirements and 9 scenarios. Local requirements R327 to R332 hold the 9 scenarios and 47
+more: 15 from the pinned tests, 24 from rules read in the pinned source, and 8 for the Scala
+rules below.
+
+| Pinned requirement | Scenarios | Local requirement | Scala evidence beyond the `SettingsParityTest` group of the same name |
+| --- | --- | --- | --- |
+| Portable declarative logging binding | 2 | R327 | `logging_settings.feature`, `ConfigNodeSectionTest` in `config` |
+| Declarative level, category and console schema | 2 | R328 | `logging_settings.feature`, `SettingsParityLaws` option text law |
+| Named rolling file sinks with explicit base directory | 2 | R329 | `logging_settings.feature`, `SettingsParityLaws` directory law |
+| Queue limits and strict validation with blame | 3 | R330 | `logging_settings.feature`, `SettingsParityLaws` unknown key and queue limit laws |
+| `AbsolutePath` of `pkgs/core` (3 pinned tests, no scenario) | 0 | R331 | `AbsolutePathTest` and `AbsolutePathLaws` in `core` |
+| None | 0 | R332 | `SettingsParityTest`, `JvmLoggingBindTest` in `lander`, `logging_settings.feature` |
+
+`SettingsParityTest` has one group for each of R327 to R330 and R332 and one leaf for each
+scenario. The fixtures are the TOML texts of the 13 tests in
+`pkgs/hosting/logging/config/bind_test.mbt`, loaded with `MixedConfig.load`. Leaves marked
+"pinned test" assert rows of those tests and of the 3 tests in
+`pkgs/core/absolute_path_test.mbt` that no scenario names. Leaves marked "pinned source"
+assert a rule read from `bind.mbt`, `pkgs/config/file_tree_path.mbt`,
+`pkgs/config/unknown_keys.mbt` and `pkgs/logging-hosting-async/settings.mbt` that no upstream
+test asserts. R31 is unchanged.
+
+One upstream scenario name changes (rule 1). "Binding runs on all four targets without I/O"
+is "Binding runs on all targets without I/O" here, because Scala has three targets. Its
+evidence is the type of the binder, which has no effect, and the count of tests that each
+target reports.
+
+Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
+development machine, 154 tests in `logging` and 67 in `core` on each. Scala Native compiles
+there but does not link, so it runs in the `Scala Native` CI slice. `JvmLoggingBindTest` has
+a POSIX half and a Windows half: the first runs in the Linux CI slice and the second ran on
+the development machine and runs in the Windows CI slice. `openspec/port.yaml` keeps
+`logging-configuration` at `partial` until the Scala.js, Scala Native and Windows slices have
+passed.
+
+Differences removed:
+
+- **Section path.** `LoggingSettings.bind` takes the path of the section, which starts each
+  failure path. Before, each path started with `logging`.
+- **Caller defaults.** The binder takes defaults. A present section keeps the default level,
+  the category rules, the console, the files and each queue limit of the defaults for the
+  keys that it does not set. Before, the binder had fixed defaults.
+- **Unknown keys.** `UnknownKeys.Allow`, `Reject` and `RejectExcept(paths)`. Before, every
+  unknown key failed.
+- **Rules-only binding.** `LoggingSettings.bindRules` reads `level` and `categories` and
+  checks no other key.
+- **Option text.** An option text ignores ASCII case and tab, line feed, carriage return and
+  space at its ends. Before, the Scala binder used the case rules of the JVM and did not
+  trim. A text that matched only by a Unicode case rule, such as U+017F for `s`, now fails.
+- **Base directory and directories.** The binder takes an `AbsolutePath` and resolves each
+  `directory` to a `LogDirectory` with the upstream rules on each target. Before, the JVM
+  adapter asked `java.nio.file`, and Scala.js and Scala Native had no rule. These texts
+  change on the JVM: a relative directory with `\` fails; `/var/log/acme` on Windows and
+  `C:/logs` on a POSIX platform fail, where before the first took the drive of the base and
+  the second was a relative name; `x/../logs` keeps its `..`, so it is not a duplicate of
+  `logs` at bind time; and two directories that differ only in case are two file sets on
+  Windows at bind time. The marker lock of the JVM writer still stops a second writer of one
+  file set when it opens.
+- **File order.** Files are read shorter names first and then by UTF-16 unit, the order of
+  `String::compare` in the MoonBit core library, so the later name in that order holds a
+  duplicate failure.
+- **Failures.** A failure is `ConfigError.Decode` or `DecodeAt` at the key with the sources
+  of the value. A record limit above the queue limit names both keys in one
+  `ConfigError.Validation` when both are set, and the one key that is set otherwise. Before,
+  a failure was a `ConfigError.Control` with one path text. The diagnostic code changes from
+  `config.control` to `config.decode` or `config.validation`.
+- **Queries.** `LoggingSettings.allows` and `consoleAllows`, and `minimum` of a console and a
+  file.
+
+Scala rules (rule 4). Each covers inputs that no pinned scenario or test row holds, and R332
+asserts each one:
+
+| Rule | Reason | Local evidence |
+| --- | --- | --- |
+| A failure does not hold the configured value. Upstream writes the escaped text into the message of an invalid option text and the directory into the message of a duplicate file set. | R31 and the rule of `DecodeError`: a secret in the wrong key does not reach a log or a terminal. The pinned tests assert paths and no message text. | R332 "Failure text holds no configured value" |
+| A file table name must be a `SinkName`. | Reports name the destination `file.<name>`. | R332 "File name must be a sink name" |
+| Unknown keys and category entries of one table are checked shorter names first and then by UTF-16 unit. Upstream checks them in the order of the source text. | A `ConfigNode` holds its fields in a map with no order. With two invalid entries in one table, the two implementations can name different keys. | R332 "Sibling keys are checked shorter names first" |
+| A file with no `directory` fails at the file table with `DecodeError.MissingField("directory")`. Upstream fails at `logging.files.<name>.directory` with the detail `no value`. | The shape of a missing field in the Scala configuration module. | R332 "Missing directory names the file table and the field" |
+| An exception path with no step accepts every key. | Upstream cannot write such a path. A `DecodePath` can. | R332 "Empty exception path accepts every key" |
+| A value with no source has the source `none` in a queue conflict. | A node made from values in code has no origin, and a `Violation` needs one. | R332 "Queue conflict of values with no source" |
+| The JVM adapter rejects a directory that is not absolute on its platform, or that the platform cannot read as a path, at the `directory` key. Upstream accepts the text and fails when the file opens. | The operator reads the key and the source at startup. | R332 "JVM adapter rejects a directory that is not absolute on its platform" |
+
+A table in the shape of a secret reference is not a difference. `MixedConfig.load` gives a
+table with the one key `env`, `file`, `command` or `keyring` to the binder as a secret
+reference, where upstream keeps the table. A `categories` table with the one prefix `file`
+is such a table. The binder reads the reference as the table that it was written as and
+never resolves it, so the result is the upstream result. A layer replaces such a table as a
+whole in both implementations. R328 "Category named as a secret key" asserts these cases.
+Limits of this evidence:
+
+- **Two keys of a queue conflict.** A `Violation` holds only `KeyPath` values. For a section
+  path with a name that a `KeyPath` cannot hold, such as `services."worker.a".logging`, the
+  failure names the record key alone.
+- **Rule texts.** The Scala rule texts name the rule and the accepted texts. They are not
+  the upstream messages, which hold the value.
+- **MoonBit core rules.** The trim set and the ASCII case rule of an option text and the
+  order of file names were read from the core library that the local MoonBit toolchain
+  `1.0.0-rc1+3c0520448` installs. They are not verified against the toolchain that the pinned
+  commit names.
+
+Seeded faults: 41 faults were put one at a time into `Settings.scala`, `AbsolutePath.scala`
+and `JvmLogging.scala`, and each one fails at least one test on the JVM. One fault passed the
+first run: any Unicode letter before `:` was a drive letter. Two rows of `AbsolutePathTest`
+now fail it.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| `bind_session_settings(config, base_dir~, key~, defaults?, unknown~)` raises | `LoggingSettings.bind(section, base, path, defaults, unknown)(locate)` returns `Result` | The caller gives the node. Errors are values. |
+| `bind_filter_rules(config, key~, default_level~)` | `LoggingSettings.bindRules(section, path, defaultLevel)` | The same. |
+| `SessionSettings` with typed limits | `LoggingSettings[P]` with `Limits` | Existing Scala types. |
+| `RollingPolicy`, `Retention` | `rolling`, `maxBytes`, `retained: Option[Int]` | `logging-sinks` owns the rolling types. |
+| `SinkFilter::Inherit`, `Rules` | `Option[FilterRules]` | A destination with no rules uses the session rules. |
+| `FileSink::directory(): LogDirectory` | `FileSettings.directory: P` | `P` is the handle of the adapter: `LogDirectory` for the portable binder and `Path` on the JVM. |
+| `UnknownKeys` in the configuration package | `UnknownKeys` in the logging module | No other Scala binder runs the check. |
+| `Decode(failure={at: [...]})` | `Decode`, `DecodeAt`, `Validation` | The error types of the Scala configuration module. |
+| `Decode` with the detail `no value` at a missing `directory` | `Decode` at the file table with `MissingField("directory")` | The shape of a missing field in the Scala configuration module. |
+| `SessionSettings.filter_switch()` | No switch in the settings. `Session.filters` starts from the rules. | Settings are values. The pinned test row "the settings hold no switch" cannot be written. The other three rows are asserted on rules. |
+| `FileTreePath` | A private tree in `LogDirectory` | Only directory resolution is ported. |
+
+## Hosting, core and logging parity campaign
+J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
+the second and J1.15 is the third. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -471,7 +595,7 @@ one in its own slice.
 | --- | --- | --- | --- |
 | `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
 | `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
-| `logging-configuration` | 9 | 2 | Unknown-key policy, caller defaults, a rules-only binding and portable path resolution. |
+| `logging-configuration` | 9 | 9 after J1.15 | The status change, after Scala.js, Scala Native and Windows run in CI. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | The status change, after Scala.js and Scala Native run in CI. |
 | `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
 | `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
@@ -487,6 +611,14 @@ Decisions the owner must make before the slice that needs them:
   `Option[LogError]`. A caller that reads the text now reads `error.map(_.text)`.
 - **Scala additions.** J1.14 adds the reading of rule 4 that a rule for inputs outside the
   pinned scenarios and test rows is a listed Scala addition and not a difference.
+- **Values in logging failures.** J1.15 keeps the configured value out of each binding
+  failure. Upstream writes the escaped value into some messages. The owner confirms the
+  rule or asks for the upstream messages.
+- **Filter switch in settings.** Upstream settings can hold a live `FilterSwitch`. Scala
+  settings hold rules, and the session owns the switch. `logging-sinks` owns the session, so
+  the owner decides there whether settings should hold a switch.
+- **Diagnostic code of a logging failure.** J1.15 changes it from `config.control` to
+  `config.decode` or `config.validation`.
 - **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
   prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
   with no fraction, which also needs a JSON writer for nested values.

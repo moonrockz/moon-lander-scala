@@ -25,6 +25,7 @@ const sidebars: SidebarsConfig = {
         'journeys/qualification',
         'journeys/time-limits',
         'journeys/log-events',
+        'journeys/log-settings',
         'journeys/mediator',
         'journeys/actors',
         'journeys/actor-work',

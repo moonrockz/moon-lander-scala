@@ -62,6 +62,7 @@ released binaries while that work proceeds.
 | J1.12 | [Optimize browser adoption cost and measure cold startup](qualification.md#what-acme-costs) |
 | J1.13 | [Write a time limit](time-limits.md) |
 | J1.14 | [Write and route a log event](log-events.md) |
+| J1.15 | [Configure logging settings](log-settings.md) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -77,8 +78,12 @@ specification, and `time-limits` is the first capability marked `ported` in
 `openspec/port.yaml`. `PORTING.md` states when a capability can change from
 `partial` to `ported`. J1.14 does the same for `logging`: every pinned
 scenario with a Scala equivalent has a test, and the status changes when
-the Scala.js and Scala Native runs are recorded. Five capabilities follow:
-`object-json-properties`, `logging-configuration`, `logging-sinks`,
+the Scala.js and Scala Native runs are recorded. J1.15 covers
+`logging-configuration` in the same way: the binder takes caller defaults, a
+section path and a policy for unknown keys, and it resolves log directories
+with one rule on each target. A logging failure now has the diagnostic code
+`config.decode` or `config.validation`, where it had `config.control`. Four
+capabilities follow: `object-json-properties`, `logging-sinks`,
 `enclosing-host-controls` and `host-lifecycle`.
 
 ## J2 — Compose in-process messaging

@@ -68,8 +68,13 @@ enum FilterError:
     * and the character are quoted and escaped.
     */
   def message: String = this match
-    case InvalidCategoryPrefix(input, rule) =>
-      val reason = rule match
+    case InvalidCategoryPrefix(input, _) =>
+      s"Invalid category prefix ${Quoted.text(input)}: $reason"
+
+  /** The broken rule in words, without the input. A character that breaks the rule is quoted. */
+  def reason: String = this match
+    case InvalidCategoryPrefix(_, rule) =>
+      rule match
         case CategoryPrefixRule.Empty => "prefix must not be empty"
         case CategoryPrefixRule.TooLong =>
           s"prefix must be at most ${CategoryPrefix.MaxLength} characters"
@@ -78,7 +83,6 @@ enum FilterError:
         case CategoryPrefixRule.EmptySegment => "prefix must not contain an empty segment ('..')"
         case CategoryPrefixRule.InvalidCharacter(codePoint) =>
           s"character ${Quoted.character(codePoint)} is not allowed in a category prefix"
-      s"Invalid category prefix ${Quoted.text(input)}: $reason"
 end FilterError
 
 /** A validated category prefix with dot-separated segments, for example `morphir.build`. */
