@@ -27,8 +27,8 @@
 ## 6. Strict verification, review and the status change
 
 - [x] 6.1 Run an independent code review of the diff and fix each confirmed finding. Run `mise run format` and the local gate (`mise run lint`, `mise run validate`, `mise run build`, `mise run test:jvm`, `mise run test:js`, `mise run check:docs`). Verify that each command exits 0 and that `loggingJVM` and `loggingJS` report the same leaf count.
-- [ ] 6.2 Push the branch, open the pull request with the `ci:js`, `ci:native` and `ci:windows` labels, and wait for the slices. Verify that `loggingNative` and `coreNative` report the same leaf counts as the JVM with 0 failed in the CI log, and that the Windows slice passes `lander`.
-- [ ] 6.3 After 6.2 is green, set `logging-configuration` to `ported` in `openspec/port.yaml` and name the CI run in `PORTING.md`. Verify with `mise run validate` and a second green run of the slices.
+- [x] 6.2 Push the branch, open the pull request with the `ci:js`, `ci:native` and `ci:windows` labels, and wait for the slices. Verify that `loggingNative` and `coreNative` report the same leaf counts as the JVM with 0 failed in the CI log, and that the Windows slice passes `lander`.
+- [x] 6.3 After 6.2 is green, set `logging-configuration` to `ported` in `openspec/port.yaml` and name the CI run in `PORTING.md`. Verify with `mise run validate` and a second green run of the slices.
 
 ## Workflow follow-up
 

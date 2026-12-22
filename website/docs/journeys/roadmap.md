@@ -82,7 +82,8 @@ Native, and `logging` is `ported`. J1.15 covers
 `logging-configuration` in the same way: the binder takes caller defaults, a
 section path and a policy for unknown keys, and it resolves log directories
 with one rule on each target. A logging failure now has the diagnostic code
-`config.decode` or `config.validation`, where it had `config.control`. Four
+`config.decode` or `config.validation`, where it had `config.control`.
+`logging-configuration` is `ported`. Four
 capabilities follow: `object-json-properties`, `logging-sinks`,
 `enclosing-host-controls` and `host-lifecycle`.
 

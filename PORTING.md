@@ -501,13 +501,17 @@ is "Binding runs on all targets without I/O" here, because Scala has three targe
 evidence is the type of the binder, which has no effect, and the count of tests that each
 target reports.
 
-Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
-development machine, 154 tests in `logging` and 67 in `core` on each. Scala Native compiles
-there but does not link, so it runs in the `Scala Native` CI slice. `JvmLoggingBindTest` has
-a POSIX half and a Windows half: the first runs in the Linux CI slice and the second ran on
-the development machine and runs in the Windows CI slice. `openspec/port.yaml` keeps
-`logging-configuration` at `partial` until the Scala.js, Scala Native and Windows slices have
-passed.
+Where each target ran (rule 3): CI run
+[51054877812](https://github.com/moonrockz/moon-lander-scala/actions/runs/51054877812) at
+commit `1a88b75` passed the `Linux JVM and acceptance`, `Windows JVM and acceptance`,
+`Scala.js` and `Scala Native` slices. Its Linux and Windows JVM slices each report 24 tests
+in `lander`, 24 passed. `JvmLoggingBindTest` has a POSIX half and a Windows half: the first
+runs in the Linux slice and the second in the Windows slice. The JVM and Scala.js suites
+report 154 tests in `logging`, 67 in `core` and 55 in `config` on the Windows ARM64
+development machine. Scala Native does not link on that machine. A Linux run under WSL at
+commit `b5b0d53`, which has the same Scala sources, reports 154 tests in `loggingNative`,
+67 in `coreNative`, 55 in `configNative` and 23 in `loggingTckNative`, all passed. With that
+run `openspec/port.yaml` marks `logging-configuration` as `ported`.
 
 Differences removed:
 
@@ -607,7 +611,7 @@ one in its own slice.
 | --- | --- | --- | --- |
 | `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
 | `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
-| `logging-configuration` | 9 | 9 after J1.15 | The status change, after Scala.js, Scala Native and Windows run in CI. |
+| `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
 | `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |

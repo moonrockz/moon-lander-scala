@@ -94,11 +94,15 @@ capabilities:
       - moon-lander-logging
   - source: logging-configuration
     target: logging-configuration
-    status: partial
-    note: Layered logging section for check. Other providers and full settings parity remain open.
+    status: ported
+    note: >-
+      Each pinned scenario has a test with the upstream values (R327 to R332). The binder
+      suite runs on JVM, JS and Native. Directory resolution of the JVM file settings runs on
+      Linux and Windows.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander
   - source: logging-sinks
     target: logging-sinks
     status: partial

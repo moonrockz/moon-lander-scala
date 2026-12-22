@@ -237,6 +237,5 @@ Settings hold rules and no live filter switch. A session makes its switch
 from the rules when it opens. See
 [PORTING.md](https://github.com/moonrockz/moon-lander-scala/blob/main/PORTING.md)
 for the reasons, the differences in API shape and what `ported` means in
-this repository. `logging-configuration` stays `partial` in
-`openspec/port.yaml` until the Scala.js, Scala Native and Windows runs are
-recorded there.
+this repository. `logging-configuration` is `ported` in
+`openspec/port.yaml`.
