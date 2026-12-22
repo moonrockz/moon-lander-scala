@@ -228,6 +228,12 @@ lazy val root = (project in file("."))
     authTck.jvm,
     authTck.js,
     authTck.native,
+    openrpc.jvm,
+    openrpc.js,
+    openrpc.native,
+    openrpcTck.jvm,
+    openrpcTck.js,
+    openrpcTck.native,
     browser,
     browserExample,
     lander,
@@ -305,6 +311,12 @@ lazy val root = (project in file("."))
         "authTckJVM" -> (authTck.jvm / Test / testFull / testResultLogger).value,
         "authTckJS" -> (authTck.js / Test / testFull / testResultLogger).value,
         "authTckNative" -> (authTck.native / Test / testFull / testResultLogger).value,
+        "openrpcJVM" -> (openrpc.jvm / Test / testFull / testResultLogger).value,
+        "openrpcJS" -> (openrpc.js / Test / testFull / testResultLogger).value,
+        "openrpcNative" -> (openrpc.native / Test / testFull / testResultLogger).value,
+        "openrpcTckJVM" -> (openrpcTck.jvm / Test / testFull / testResultLogger).value,
+        "openrpcTckJS" -> (openrpcTck.js / Test / testFull / testResultLogger).value,
+        "openrpcTckNative" -> (openrpcTck.native / Test / testFull / testResultLogger).value,
         "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
@@ -549,6 +561,28 @@ lazy val authTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val openrpc = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/openrpc"))
+  .dependsOn(core)
+  .settings(sharedSettings, name := "moon-lander-openrpc")
+  .settings(libraryDependencies += kyo("kyo-schema-json"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val openrpcTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/openrpc-tck"))
+  .dependsOn(openrpc)
+  .settings(sharedSettings, name := "moon-lander-openrpc-tck")
+  .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
 // Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
@@ -606,7 +640,16 @@ lazy val lander = (project in file("modules/lander"))
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(lander, mediator.jvm, actors.jvm, eventing.jvm, signalr.jvm, hubs.jvm, auth.jvm)
+  .dependsOn(
+    lander,
+    mediator.jvm,
+    actors.jvm,
+    eventing.jvm,
+    signalr.jvm,
+    hubs.jvm,
+    auth.jvm,
+    openrpc.jvm
+  )
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
   )

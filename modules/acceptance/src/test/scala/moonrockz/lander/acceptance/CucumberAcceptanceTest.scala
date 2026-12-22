@@ -141,6 +141,20 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert((130 to 138).forall(n => authTags(s"@R$n")), s"Missing R130-R138 tags in $authTags")
 
+      val openrpc = results.filter(_.tags.exists(_.startsWith("@J4.2.")))
+      val openrpcTags = openrpc.flatMap(_.tags).toSet
+      assert(
+        openrpc.size >= 3 && List("read", "edit", "schema", "validate", "write").forall(step =>
+          openrpcTags(s"@J4.2.$step")
+        ),
+        s"Missing J4.2 OpenRPC coverage, ran ${openrpc.size} scenarios with $openrpcTags"
+      )
+      assert(
+        (160 to 168).forall(n => openrpcTags(s"@R$n")),
+        s"Missing R160-R168 tags in $openrpcTags"
+      )
+      assert(openrpc.forall(s => !s.tags.contains("@tck")))
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>
