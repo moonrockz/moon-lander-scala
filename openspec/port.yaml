@@ -328,10 +328,18 @@ capabilities:
   # Journey 4+: Independent ecosystem capabilities
   - source: authorization
     target: authorization
-    status: not-started
+    status: partial
+    note: >-
+      R130-138 verify opaque identifiers, distinct SignInProvider/AccessProvider contracts,
+      atomic Profile.fromVerified JSON claim mapping, acyclic implication/resource Policy
+      snapshots, deterministic single-witness Authority.decide, safe audit Decisions, Kyo
+      AuthGuard, and cross-platform TCKs on JVM, JS, and Native plus JVM Cucumber boundary
+      proofs (hosting, mediator, actors, streams). Concrete OIDC PKCE/JWT/introspection
+      host adapters and SignalR admission integration (J3.3) remain open.
     wave: J4-auth
     modules:
       - moon-lander-auth
+      - moon-lander-auth-tck
   - source: service-plugins
     target: service-plugins
     status: not-started

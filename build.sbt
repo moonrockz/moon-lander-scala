@@ -222,6 +222,12 @@ lazy val root = (project in file("."))
     signalrTck.jvm,
     signalrTck.js,
     signalrTck.native,
+    auth.jvm,
+    auth.js,
+    auth.native,
+    authTck.jvm,
+    authTck.js,
+    authTck.native,
     browser,
     browserExample,
     lander,
@@ -293,6 +299,12 @@ lazy val root = (project in file("."))
         "signalrTckJVM" -> (signalrTck.jvm / Test / testFull / testResultLogger).value,
         "signalrTckJS" -> (signalrTck.js / Test / testFull / testResultLogger).value,
         "signalrTckNative" -> (signalrTck.native / Test / testFull / testResultLogger).value,
+        "authJVM" -> (auth.jvm / Test / testFull / testResultLogger).value,
+        "authJS" -> (auth.js / Test / testFull / testResultLogger).value,
+        "authNative" -> (auth.native / Test / testFull / testResultLogger).value,
+        "authTckJVM" -> (authTck.jvm / Test / testFull / testResultLogger).value,
+        "authTckJS" -> (authTck.js / Test / testFull / testResultLogger).value,
+        "authTckNative" -> (authTck.native / Test / testFull / testResultLogger).value,
         "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
@@ -515,6 +527,28 @@ lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val auth = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/auth"))
+  .dependsOn(core)
+  .settings(sharedSettings, name := "moon-lander-auth")
+  .settings(libraryDependencies ++= Seq(kyo("kyo-core"), "com.lihaoyi" %% "ujson" % "4.3.2"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val authTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/auth-tck"))
+  .dependsOn(auth)
+  .settings(sharedSettings, name := "moon-lander-auth-tck")
+  .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
 // Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
@@ -572,7 +606,7 @@ lazy val lander = (project in file("modules/lander"))
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(lander, mediator.jvm, actors.jvm, eventing.jvm, signalr.jvm, hubs.jvm)
+  .dependsOn(lander, mediator.jvm, actors.jvm, eventing.jvm, signalr.jvm, hubs.jvm, auth.jvm)
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
   )

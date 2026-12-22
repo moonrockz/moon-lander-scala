@@ -28,6 +28,7 @@ const sidebars: SidebarsConfig = {
         'journeys/actor-work',
         'journeys/eventing',
         'journeys/signalr',
+        'journeys/authorization',
       ],
     },
   ],

@@ -88,3 +88,12 @@ virtual-time keep-alive boundaries, and public cross-platform TCKs. HTTP/WebSock
 server & client transports (`signalr-server`, `signalr-client`), HTTP credential
 middleware (`signalr-authentication`), and cross-runtime peer compatibility
 (`signalr-compatibility`) remain planned for J3.2 and J3.3.
+
+## J4-auth — Enforce authorization across boundaries
+
+[J4.1 — Authorize report access across boundaries](authorization.md) adds
+`moon-lander-auth` and `moon-lander-auth-tck` across JVM, Scala.js, and Scala Native
+for distinct sign-in and API access providers, validated entitlement-implication and
+resource-hierarchy policies, unattended delegated work, safe audit decisions, and
+reusable Kyo boundary guards across hosted commands, mediator senders, actors, and
+streams.
