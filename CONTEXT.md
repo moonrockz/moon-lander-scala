@@ -29,6 +29,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Fan-out limit** | Maximum concurrent branches for one coordination run. |
 | **Worker slot** | One fixed position with two FIFO priority tiers and at most one active session call. |
 | **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
+| **Decider actor** | A mailbox that serializes commands for one event stream and owns its hydrated state and version. |
+| **Reactor** | A pure mapping from an event to zero or more commands, in emission order. |
+| **Projection checkpoint** | The last global position saved after successful processing of a batch. |
 | **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
 | **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |
 | **Functional Core / Kyo Shell** | Pure, immutable, total domain models paired with explicit Kyo effect boundaries (`Abort`, `Env`, `Emit`, `Clock`, `Resource`, `Async`). |

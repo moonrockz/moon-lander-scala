@@ -38,6 +38,7 @@ Global / pgpPassphrase := None
 Global / useGpgPinentry := false
 
 val kyoVersion = "1.0.0-RC7"
+val eventingVersion = "0.7.0"
 val cucumberScalaVersion = "9.3.0"
 
 // Kyo 1.0.0-RC7 publishes kyo-kernel_3 (JVM) with JMH at compile scope and kyo-*_sjs1_3 (JS)
@@ -73,6 +74,12 @@ lazy val kyoDependencyCheckSettings = Seq(
   }
 )
 
+// eventing-scala 0.7.0 brings Kyo through its own POM. Exclude the databases on that
+// dependency edge too, so downstream JS consumers inherit the same lightweight defaults.
+def bringsKyoToJs(dependency: ModuleID): Boolean =
+  dependency.organization == "io.getkyo" ||
+    (dependency.organization == "io.github.moonrockz" && dependency.name.startsWith("eventing-"))
+
 lazy val kyoJsDependencyCheckSettings = Seq(
   checkKyoDependencies := {
     val missingJmh = libraryDependencies.value.filter { dependency =>
@@ -84,7 +91,7 @@ lazy val kyoJsDependencyCheckSettings = Seq(
         s"Add each Kyo dependency with kyo(...), so the POM excludes JMH: ${missingJmh.mkString(", ")}"
       )
     val missingJsDb = libraryDependencies.value.filter { dependency =>
-      dependency.organization == "io.getkyo" &&
+      bringsKyoToJs(dependency) &&
       !jsKyoExclusions.forall(req =>
         dependency.exclusions.exists(ex =>
           ex.organization == req.organization && ex.name == req.name
@@ -124,7 +131,7 @@ lazy val kyoTestJsSettings = Seq(
     kyo("kyo-test-prop") % Test
   ),
   libraryDependencies ~= (_.map { dependency =>
-    if dependency.organization == "io.getkyo" then dependency.excludeAll(jsKyoExclusions*)
+    if bringsKyoToJs(dependency) then dependency.excludeAll(jsKyoExclusions*)
     else dependency
   }),
   excludeDependencies ++= jsKyoExclusions,
@@ -200,6 +207,12 @@ lazy val root = (project in file("."))
     actorsTck.jvm,
     actorsTck.js,
     actorsTck.native,
+    eventing.jvm,
+    eventing.js,
+    eventing.native,
+    eventingTck.jvm,
+    eventingTck.js,
+    eventingTck.native,
     browser,
     browserExample,
     lander,
@@ -256,6 +269,12 @@ lazy val root = (project in file("."))
         "actorsTckJVM" -> (actorsTck.jvm / Test / testFull / testResultLogger).value,
         "actorsTckJS" -> (actorsTck.js / Test / testFull / testResultLogger).value,
         "actorsTckNative" -> (actorsTck.native / Test / testFull / testResultLogger).value,
+        "eventingJVM" -> (eventing.jvm / Test / testFull / testResultLogger).value,
+        "eventingJS" -> (eventing.js / Test / testFull / testResultLogger).value,
+        "eventingNative" -> (eventing.native / Test / testFull / testResultLogger).value,
+        "eventingTckJVM" -> (eventingTck.jvm / Test / testFull / testResultLogger).value,
+        "eventingTckJS" -> (eventingTck.js / Test / testFull / testResultLogger).value,
+        "eventingTckNative" -> (eventingTck.native / Test / testFull / testResultLogger).value,
         "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
@@ -414,6 +433,38 @@ lazy val actorsTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val eventing = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/eventing"))
+  .dependsOn(actors, hosting, logging, mediator)
+  .settings(sharedSettings, name := "moon-lander-eventing")
+  .settings(
+    libraryDependencies ++= Seq(
+      kyo("kyo-core"),
+      "io.github.moonrockz" %% "eventing-core" % eventingVersion
+    )
+  )
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val eventingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/eventing-tck"))
+  .dependsOn(eventing)
+  .settings(sharedSettings, name := "moon-lander-eventing-tck")
+  .settings(
+    libraryDependencies ++= Seq(
+      kyo("kyo-test-api"),
+      "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
+    )
+  )
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
 // Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
@@ -471,7 +522,10 @@ lazy val lander = (project in file("modules/lander"))
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(lander, mediator.jvm, actors.jvm)
+  .dependsOn(lander, mediator.jvm, actors.jvm, eventing.jvm)
+  .settings(
+    libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
+  )
   .settings(
     Test / fork := true,
     Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,

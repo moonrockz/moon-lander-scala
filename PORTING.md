@@ -82,7 +82,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md) and [J2.3 actor work](website/docs/journeys/actor-work.md) available. Bridges remain planned. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md) [J2.3 actor work](website/docs/journeys/actor-work.md) and [J2.4 eventing](website/docs/journeys/eventing.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | Planned |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
 
@@ -316,3 +316,19 @@ process transport or GraalVM Native Image qualification is claimed.
 Run `ActorPlatformContract` alongside `ActorContract` on each target. The new
 `actor_work.feature` exercises the combined board on JVM. `WorkPolicyTest`
 and `WorkLaws` check construction, Unicode, schedule and routing rules.
+
+## J2.4 — Schedule a shipment from an order
+
+The [shipment journey](website/docs/journeys/eventing.md) follows the pinned
+`tests/eventing-acceptance` order example. Scala uses published eventing-core
+0.7.0. `EventingContract` binds eventing-memory via public APIs on JVM, Scala.js
+and Scala Native. JVM Cucumber exercises a failed notification and a hosted
+reactor with separate order and shipment stores. These are local tests.
+Shared qualification, Wasm, GraalVM Native Image and external stores remain open.
+
+| Pinned package | Local evidence and remaining differences |
+| --- | --- |
+| `pkgs/eventing` | R104 covers clocks, checked retry decisions, classification, allowlisted context and observer isolation. One Scala module includes all four bridges. No separate dependency-free artifact or upstream text formatting guarantee. |
+| `pkgs/eventing/mediator` | R105–106 cover preview, persisted outcomes, ordered and concurrent publication, failure coordinates, rejection middleware and causal dispatch. One Kyo pipeline serves immediate and suspended work. No separate synchronous topic API. |
+| `pkgs/eventing/actors` | R107–108 cover warm state, optimistic retries, post-commit fan-out, terminal replies and timed catch-up. The actor reads the full stream at hydration. Use a codec with an upcaster for older records. No actor snapshot policy or standalone Receive interpreter. |
+| `pkgs/eventing/hosting` | R109 covers scoped service plans, readiness, wake, backoff, failure modes and drain. Scala hooks now accept scoped work. Direct hook invocations require Scope and custom RunContext implementations must provide awaitStop and failWorker. Keep runner factories finite. No separate MoonBit driver or four-target claim. |
