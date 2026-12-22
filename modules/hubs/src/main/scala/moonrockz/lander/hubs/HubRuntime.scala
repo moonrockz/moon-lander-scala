@@ -134,10 +134,15 @@ final class HubRuntime private (
     * closes immediately with `DisconnectCause.ProtocolViolation` without disturbing the live
     * session. While the runtime drains, or after a drain, a new pipe closes immediately with
     * `DisconnectCause.ServerStopped`.
+    *
+    * `secrets` are the tokens of the connection. Each of them is replaced in a text of the client
+    * that reaches the hub program: the error of a Close message, of a client result, or of an
+    * upload stream, and the detail of a protocol violation.
     */
   def connect(
       connectionId: ConnectionId,
-      identity: Identity = Identity.Anonymous
+      identity: Identity = Identity.Anonymous,
+      secrets: Vector[String] = Vector.empty
   ): FramePipe < Async =
     for
       now <- Clock.now
@@ -175,6 +180,7 @@ final class HubRuntime private (
       session = new Session(
         connectionId = connectionId,
         identity = identity,
+        secrets = secrets,
         hub = hub,
         options = options,
         runtimeStateRef = stateRef,
@@ -203,7 +209,7 @@ final class HubRuntime private (
         if s.draining then (s, Some(DisconnectCause.ServerStopped))
         else if s.reservedIds.contains(connectionId) then
           val msg = s"Connection ID '${connectionId.value}' is already in use."
-          (s, Some(DisconnectCause.ProtocolViolation(msg)))
+          (s, Some(DisconnectCause.ProtocolViolation(Redaction.text(msg, secrets))))
         else
           (
             s.copy(
@@ -348,6 +354,7 @@ object HubRuntime:
   final private[hubs] class Session(
       val connectionId: ConnectionId,
       val identity: Identity,
+      val secrets: Vector[String],
       val hub: Hub,
       val options: HubOptions,
       val runtimeStateRef: AtomicRef[RuntimeState],
@@ -374,6 +381,24 @@ object HubRuntime:
       val connectedFlag: AtomicBoolean,
       val closingFlag: AtomicBoolean
   ):
+    /** Replace each token of the connection in a text that the client sent. */
+    private def redact(text: String): String =
+      if secrets.isEmpty then text else Redaction.text(text, secrets)
+
+    private def redactCause(cause: DisconnectCause): DisconnectCause =
+      cause match
+        case DisconnectCause.ClientClosed(error) => DisconnectCause.ClientClosed(error.map(redact))
+        case DisconnectCause.ProtocolViolation(detail) =>
+          DisconnectCause.ProtocolViolation(redact(detail))
+        case DisconnectCause.TransportError(detail) =>
+          DisconnectCause.TransportError(redact(detail))
+        case other => other
+
+    private def redactOutcome(outcome: Outcome): Outcome =
+      outcome match
+        case Outcome.Error(text) => Outcome.Error(redact(text))
+        case other => other
+
     private val sessionBackend: Backend = new Backend:
       def send(target: Target, method: MethodName, arguments: Vector[HubValue]): Unit < Async =
         hubBackend.send(target, method, arguments)
@@ -796,14 +821,14 @@ object HubRuntime:
                   // Enqueue the terminal sentinel without closing the channel early so the
                   // handler drains all buffered items before observing stream end/error.
                   Abort
-                    .run[Closed](buf.channel.put(Left(errOpt)))
+                    .run[Closed](buf.channel.put(Left(errOpt.map(redact))))
                     .andThen(step(idx + 1))
               }
 
             case Output.Completed(invId, outcome) =>
               modifyRef(pendingClientCallsRef)(m => (m - invId, m.get(invId)))
                 .map {
-                  case Some(p) => p.completeDiscard(Result.succeed(Right(outcome)))
+                  case Some(p) => p.completeDiscard(Result.succeed(Right(redactOutcome(outcome))))
                   case None => ()
                 }
                 .andThen(step(idx + 1))
@@ -1051,10 +1076,12 @@ object HubRuntime:
       }
 
     def closeSession(
-        cause: DisconnectCause,
+        reason: DisconnectCause,
         closeError: Option[String],
         allowReconnect: Boolean
     ): Unit < Async =
+      // The cause goes to the hub program. The Close message goes back to the client as it is.
+      val cause = redactCause(reason)
       closingFlag.compareAndSet(false, true).map {
         case false => ()
         case true =>

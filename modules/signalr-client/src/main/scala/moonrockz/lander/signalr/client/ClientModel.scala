@@ -23,13 +23,16 @@ enum CloseCause derives CanEqual:
 end CloseCause
 
 /** How a connection ended: the cause, the error text of the server when it sent one, and whether
-  * the server permits a reconnect.
+  * the server permits a reconnect. A text that the server sent has each token of the connection
+  * replaced.
   */
 final case class CloseInfo(cause: CloseCause, error: Option[String], allowReconnect: Boolean)
     derives CanEqual
 
-/** Typed failure of a connection start or of a call. No case holds an access token or a connection
-  * token: each detail has the secrets of its connection replaced.
+/** Typed failure of a connection start or of a call. No text of a case holds an access token or a
+  * connection token: each detail has the secrets of its connection replaced, also when the server
+  * sent the text after the handshake. The `cause` of a `CodecError.Rejected` comes from a codec of
+  * the program and is kept as it is.
   */
 enum ClientError derives CanEqual:
   /** The negotiate step failed. */

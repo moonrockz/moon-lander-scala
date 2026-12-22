@@ -201,7 +201,12 @@ The library itself reads the text only to write a token on the wire.
 - A reason that holds a token of its request reaches `onEvent` with the token
   replaced.
 - No response body holds a reason.
-- No `ClientError` holds an access token or a connection token.
+- A text that a client sends after the handshake reaches the hub with each
+  token of its request replaced: the error of a Close message, of a client
+  result, or of an upload stream, and the detail of a protocol violation.
+- No text of a `ClientError` or a `CloseInfo` holds an access token or a
+  connection token, also when the server sends a token back in an error
+  after the handshake.
 
 ## Watch what the server does
 

@@ -14,6 +14,7 @@ import moonrockz.lander.signalr.server.*
   */
 abstract class SignalRAuthContract extends Test[Async]:
   import RawPeer.{connect, negotiate, open, respond, status}
+  import Waits.eventually
 
   private def must[E, A](result: Result[E, A]): A =
     result.getOrElse(sys.error(s"The test value is not valid: $result"))
@@ -345,5 +346,57 @@ abstract class SignalRAuthContract extends Test[Async]:
         assert(byHeader == 401 && byQuery == 401)
         assert(reasons == Vector.fill(2)(s"The token ${Redaction.Mask} is unknown."))
         assert(!seen.exists(_.toString.contains(UnknownToken)))
+    }
+
+  "R135 a text that a client sends after the handshake reaches the hub with each token of its request replaced" in
+    Scope.run {
+      val mask = Redaction.Mask
+
+      /** Negotiate as ana and open the WebSocket with the connection token and the access token. */
+      def opened(served: Served): (RawPeer, String) < (Scope & Async) =
+        for
+          connection <- negotiate(served, Negotiate1, Requests.bearer(AnaToken))
+          id = connection.transportId
+          peer <- open(served, Requests.upgrade(s"/chat?id=$id&access_token=$AnaToken"))
+          _ <- peer.handshake
+        yield (peer, id)
+      for
+        probe <- ChatProbe.init
+        calls <- AtomicRef.init(Vector.empty[Option[String]])
+        served <- serve(probe, _.copy(authenticate = Some(authenticator(calls))))
+        first <- opened(served)
+        (closing, closingId) = first
+        // The error of a client result reaches the handler, which gives it back in its own error.
+        _ <- closing.invoke("1", "ask", HubValue.Str("sure?"))
+        asked <- closing.message
+        askedId = asked match
+          case HubMessage.Invocation(Some(id), _, _, _, _) => id
+          case other => fail(s"The hub did not ask the client: $other")
+        _ <- closing.send(
+          HubMessage.Completion(askedId, Outcome.Error(s"no: $closingId and $AnaToken"))
+        )
+        answer <- closing.message
+        _ <- closing.send(
+          HubMessage.Close(Some(s"I was $closingId with $AnaToken"), allowReconnect = false)
+        )
+        _ <- eventually(probe.disconnected)(_.length == 1)
+        second <- opened(served)
+        (breaking, breakingId) = second
+        _ <- breaking.sendText(Framing.frame(s"""{"type":6,"$breakingId/$AnaToken":1}"""))
+        gone <- eventually(probe.disconnected)(_.length == 2)
+      yield
+        assert(
+          answer == completion(
+            "1",
+            Outcome.Error(s"confirm failed: ClientFailed(no: $mask and $mask)")
+          )
+        )
+        assert(
+          gone.map(_._2) == Vector(
+            DisconnectCause.ClientClosed(Some(s"I was $mask with $mask")),
+            DisconnectCause.ProtocolViolation(s"Unknown field '$mask/$mask'")
+          )
+        )
+      end for
     }
 end SignalRAuthContract

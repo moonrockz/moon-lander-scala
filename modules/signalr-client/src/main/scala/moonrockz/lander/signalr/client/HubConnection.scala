@@ -58,6 +58,8 @@ private[client] object Mailbox:
 final class HubConnection private (
     /** Connection ID of the negotiate response; `None` when negotiation was skipped. */
     val connectionId: Option[ConnectionId],
+    /** The access token and the connection token of the connection. */
+    private val secrets: Vector[String],
     private val options: ClientOptions,
     private val handlers: ClientHandlers,
     private val socket: ClientSocket,
@@ -73,6 +75,56 @@ final class HubConnection private (
   import HubConnection.*
 
   private def nowMillis: Long < Sync = Clock.now.map(_.toJava.toEpochMilli)
+
+  // ---- redaction ------------------------------------------------------------------------------
+
+  /** Replace each token of the connection in a text that the server sent. A server can put a token
+    * of the connection into an error text, and that text goes on to the program.
+    */
+  private def redact(text: String): String = Redaction.text(text, secrets)
+
+  private def redactOutcome(outcome: Outcome): Outcome =
+    outcome match
+      case Outcome.Error(text) => Outcome.Error(redact(text))
+      case other => other
+
+  /** Replace each token in the part of a decode error that holds text of the received value. */
+  private def redactDecode(error: CodecError): CodecError =
+    error match
+      case CodecError.IntegerOutOfRange(path, value, min, max) =>
+        CodecError.IntegerOutOfRange(path, redact(value), min, max)
+      case CodecError.UnknownEnumValue(path, value) =>
+        CodecError.UnknownEnumValue(path, redact(value))
+      case CodecError.InvalidText(path, format, text) =>
+        CodecError.InvalidText(path, format, redact(text))
+      case CodecError.Rejected(path, detail, cause) =>
+        CodecError.Rejected(path, redact(detail), cause)
+      case other => other
+
+  /** How the connection ends once `output` is applied: the information of `output` when it ends the
+    * connection, and `ended` otherwise. Each text of the server has the tokens replaced.
+    */
+  private def closing(output: Output, ended: Maybe[CloseInfo]): Maybe[CloseInfo] =
+    output match
+      case Output.HandshakeFailed(error) =>
+        Present(CloseInfo(CloseCause.ServerClosed, Some(redact(error)), false))
+      case Output.CloseReceived(close) =>
+        Present(CloseInfo(CloseCause.ServerClosed, close.error.map(redact), close.allowReconnect))
+      case Output.Violation(error) =>
+        val detail = redact(error.message)
+        Present(CloseInfo(CloseCause.ProtocolViolation(detail), Some(detail), false))
+      case Output.Closed => ended.orElse(Present(CloseInfo(CloseCause.ServerClosed, None, false)))
+      case _ => ended
+
+  private def decodeValue[R](
+      codec: Codec[R],
+      value: HubValue,
+      name: String
+  ): R < Abort[ClientError] =
+    codec.decode(value, ValuePath.named(name)) match
+      case Result.Success(decoded) => decoded
+      case Result.Failure(error) => Abort.fail(ClientError.DecodeFailed(redactDecode(error)))
+      case Result.Panic(error) => Abort.panic(error)
 
   /** Write each frame of `outputs`. Gives `false` once the socket refused a frame. */
   private def transmit(outputs: Vector[Output]): Boolean < Async =
@@ -147,7 +199,7 @@ final class HubConnection private (
           }
         case Output.Completed(id, outcome) =>
           modify(pendingRef)(entries => (entries - id, entries.get(id))).map {
-            case Some(entry) => entry.complete(outcome).andThen(ended)
+            case Some(entry) => entry.complete(redactOutcome(outcome)).andThen(ended)
             case None => ended
           }
         case Output.HandshakeFailed(_) | Output.CloseReceived(_) | Output.Violation(_) |
@@ -414,20 +466,6 @@ final class HubConnection private (
 end HubConnection
 
 object HubConnection:
-  /** How the connection ends once `output` is applied: the information of `output` when it ends the
-    * connection, and `ended` otherwise.
-    */
-  private def closing(output: Output, ended: Maybe[CloseInfo]): Maybe[CloseInfo] =
-    output match
-      case Output.HandshakeFailed(error) =>
-        Present(CloseInfo(CloseCause.ServerClosed, Some(error), false))
-      case Output.CloseReceived(close) =>
-        Present(CloseInfo(CloseCause.ServerClosed, close.error, close.allowReconnect))
-      case Output.Violation(error) =>
-        Present(CloseInfo(CloseCause.ProtocolViolation(error.message), Some(error.message), false))
-      case Output.Closed => ended.orElse(Present(CloseInfo(CloseCause.ServerClosed, None, false)))
-      case _ => ended
-
   /** The most negotiate redirects a start follows. */
   val MaxRedirects: Int = 100
 
@@ -500,16 +538,6 @@ object HubConnection:
     arguments.encode(value) match
       case Result.Success(values) => values
       case Result.Failure(error) => Abort.fail(ClientError.EncodeFailed(error))
-      case Result.Panic(error) => Abort.panic(error)
-
-  private def decodeValue[R](
-      codec: Codec[R],
-      value: HubValue,
-      name: String
-  ): R < Abort[ClientError] =
-    codec.decode(value, ValuePath.named(name)) match
-      case Result.Success(decoded) => decoded
-      case Result.Failure(error) => Abort.fail(ClientError.DecodeFailed(error))
       case Result.Panic(error) => Abort.panic(error)
 
   private def offersWebSocketText(connection: NegotiatedConnection): Boolean =
@@ -641,6 +669,7 @@ object HubConnection:
         closedPromise <- Fiber.Promise.init[CloseInfo, Any]
         connection = new HubConnection(
           target.connection.map(_.connectionId),
+          secrets,
           options,
           handlers,
           socket,

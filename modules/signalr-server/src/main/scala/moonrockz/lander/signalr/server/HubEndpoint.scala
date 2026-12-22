@@ -251,8 +251,11 @@ final class HubEndpoint private (
       identity: Identity,
       negotiated: Boolean
   ): Decision < Sync =
+    // The tokens of the request stay with the session, so a text that the client sends later is
+    // shown to the hub with them replaced.
+    val secrets = Redaction.secretsOf(request)
     emit(ServerEvent.Upgraded(request.redactedTarget, connectionId)).andThen(
-      Decision.Upgrade(socket => session(socket, connectionId, identity, negotiated))
+      Decision.Upgrade(socket => session(socket, connectionId, identity, negotiated, secrets))
     )
 
   /** Run the hub session of one WebSocket until either side ends, then free the connection. */
@@ -260,7 +263,8 @@ final class HubEndpoint private (
       socket: TextSocket,
       connectionId: ConnectionId,
       identity: Identity,
-      negotiated: Boolean
+      negotiated: Boolean,
+      secrets: Vector[String]
   ): Unit < Async =
     for
       done <- Fiber.Promise.init[Unit, Any]
@@ -270,15 +274,16 @@ final class HubEndpoint private (
         if negotiated then negotiationsRef.updateAndGet(_.release(connectionId)).unit else ()
       _ <- Sync.ensure(
         bridgesRef.updateAndGet(_ - bridge).andThen(release).andThen(done.completeUnitDiscard)
-      )(runBridge(socket, connectionId, identity))
+      )(runBridge(socket, connectionId, identity, secrets))
     yield ()
 
   private def runBridge(
       socket: TextSocket,
       connectionId: ConnectionId,
-      identity: Identity
+      identity: Identity,
+      secrets: Vector[String]
   ): Unit < Async =
-    runtime.connect(connectionId, identity).map { pipe =>
+    runtime.connect(connectionId, identity, secrets).map { pipe =>
       // Socket to hub: text is hub protocol text; a binary message ends the session.
       def up: Unit < Async =
         socket.receive.map {

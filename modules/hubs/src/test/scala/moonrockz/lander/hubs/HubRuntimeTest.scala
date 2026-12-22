@@ -74,6 +74,40 @@ class HubRuntimeTest extends Test[Async]:
     }
   }
 
+  "R135 the error of an upload stream reaches the handler with each secret of the connection replaced" in {
+    val read = HubMethod.call(method("read"), Arguments.args0, Codec.string)
+    val contract =
+      HubContract.create(hubName("masked")).server(read).getOrElse(sys.error("contract"))
+    val hub = Hub
+      .bind(contract)
+      .on(read) { (ctx, _) =>
+        Abort.run[HubFailure](ctx.readUpload(ctx.uploads.head, Codec.int)).map(_.toString)
+      }
+      .getOrElse(sys.error("bind"))
+      .build
+      .getOrElse(sys.error("hub"))
+
+    Scope.run {
+      for
+        rt <- HubRuntime.start(hub)
+        pipe <- rt.connect(cid("u1"), secrets = Vector("s3cr3t-token"))
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.receiveFrame
+        _ <- pipe.sendChunk(
+          HubMessage
+            .Invocation(Some(inv("1")), method("read"), Vector.empty, Vector(sid("up1")))
+            .toFrame +
+            HubMessage.Completion(inv("up1"), Outcome.Error("bad s3cr3t-token")).toFrame
+        )
+        answer <- nextMsg(pipe)
+      yield answer match
+        case HubMessage.Completion(_, Outcome.Result(HubValue.Str(text)), _) =>
+          assert(text.contains("bad [REDACTED]"))
+          assert(!text.contains("s3cr3t-token"))
+        case other => fail(s"The handler gave no text: $other")
+    }
+  }
+
   "R118 SingleClient.invoke over FramePipe returns typed result and reports Disconnected on drop" in {
     val confirm = ClientCall(method("confirm"), Arguments.args1(Codec.string), Codec.bool)
     val askClient = HubMethod.call(method("askClient"), Arguments.args1(Codec.string), Codec.string)

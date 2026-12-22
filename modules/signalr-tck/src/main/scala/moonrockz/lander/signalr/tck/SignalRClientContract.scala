@@ -966,4 +966,80 @@ abstract class SignalRClientContract extends Test[Async]:
       assert(noHandshake._2.exists(_.toString.contains(SecretConnectionToken)))
     end for
   }
+
+  /** A client whose access token and connection token are the two secrets of this contract. */
+  private def secretClient(using AssertScope): Scripted < (Scope & Async) =
+    scripted(
+      options = ClientOptions(accessToken = fixed(SecretToken)),
+      negotiate = (_, _) => ScriptedTransport.connection("c1", SecretConnectionToken)
+    )
+
+  "R135 an error, a value that does not decode, and a Close message of the server after the handshake reach the program with each token replaced" in
+    Scope.run {
+      val secrets = Vector(SecretToken, SecretConnectionToken)
+      val leaking = s"The connection $SecretConnectionToken with $SecretToken is not known."
+      val hidden = "The connection [REDACTED] with [REDACTED] is not known."
+      val stamp: HubMethod[String, Timestamp] = HubMethod.call(
+        must(MethodName.parse("stamp")),
+        Arguments.args1(moonrockz.lander.signalr.Codec.string),
+        moonrockz.lander.signalr.Codec.timestamp
+      )
+
+      /** Start `work`, complete its invocation with `outcome`, and give the failure of `work`. */
+      def answer[A](
+          client: Scripted,
+          work: A < (Async & Abort[ClientError]),
+          outcome: Outcome
+      ): ClientError < (Scope & Async) =
+        for
+          pending <- Fiber.init(Abort.run[ClientError](work))
+          request <- client.server.message
+          _ <- client.server.send(HubMessage.Completion(idOf(request), outcome))
+          result <- pending.get
+        yield failure(result)
+      for
+        client <- secretClient
+        connection = client.connection
+        hubError <- answer(client, connection.invoke(ChatSample.echo, "a"), Outcome.Error(leaking))
+        streamError <- answer(
+          client,
+          connection.stream(ChatSample.countTo, 3).run,
+          Outcome.Error(leaking)
+        )
+        notDecoded <- answer(client, connection.invoke(stamp, "now"), Outcome.Result(str(leaking)))
+        pending <- Fiber.init(Abort.run[ClientError](connection.invoke(ChatSample.echo, "open")))
+        _ <- client.server.message
+        _ <- client.server.send(HubMessage.Close(Some(leaking), allowReconnect = true))
+        outcome <- pending.get
+        info <- connection.closed
+        sent <- client.transport.sent
+      yield
+        val failures = Vector(hubError, streamError, notDecoded, failure(outcome))
+        assert(hubError == ClientError.HubError(hidden))
+        assert(streamError == ClientError.HubError(hidden))
+        notDecoded match
+          case ClientError.DecodeFailed(_) => ()
+          case other => fail(s"The value decoded, or the call failed in another way: $other")
+        assert(info == CloseInfo(CloseCause.ServerClosed, Some(hidden), allowReconnect = true))
+        assert(failure(outcome) == ClientError.Disconnected(info))
+        assert(!failures.exists(error => secrets.exists(error.toString.contains)))
+        assert(!failures.exists(error => secrets.exists(error.message.contains)))
+        // The transport itself got the secrets, so the texts had something to hide.
+        assert(sent.exists(_.toString.contains(SecretToken)))
+        assert(sent.exists(_.toString.contains(SecretConnectionToken)))
+      end for
+    }
+
+  "R135 a protocol violation whose text holds what the server sent ends the connection with each token replaced" in
+    Scope.run {
+      for
+        client <- secretClient
+        _ <- client.server.sendText(
+          Framing.frame(s"""{"type":6,"$SecretConnectionToken/$SecretToken":1}""")
+        )
+        info <- client.connection.closed
+      yield
+        assert(violation(info) == "Unknown field '[REDACTED]/[REDACTED]'")
+        assert(info.error == Some("Unknown field '[REDACTED]/[REDACTED]'"))
+    }
 end SignalRClientContract
