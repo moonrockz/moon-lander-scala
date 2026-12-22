@@ -8,4 +8,4 @@
 
 ## 3. Review parity
 - [x] 3.1 Map each upstream requirement, update journeys and keep open gaps explicit (R257).
-- [ ] 3.2 Verify the pinned export and fresh comparison, review code and run Strict gates (R254–257).
+- [x] 3.2 Verify the pinned export and fresh comparison, review code and run Strict gates (R254–257).
