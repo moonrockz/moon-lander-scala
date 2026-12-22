@@ -154,7 +154,9 @@ capabilities:
     note: >-
       Typed send, middleware and ordered failure reports tested on JVM, JS and Native.
       Scala uses immutable vectors.
-      MoonBit JS and Scala JVM share @case.j2.reply and @case.j2.reject.
+      MoonBit JS and Scala JVM share @case.j2.reply, @case.j2.reject,
+      @case.j2.nested and @case.j2.immediate. Public enum construction differs.
+      See the J2.6 requirement map in website/docs/journeys/mediator-parity.md.
     wave: J2
     modules:
       - moon-lander-mediator
@@ -165,7 +167,9 @@ capabilities:
     note: >-
       Kyo overlap, cancellation, cleanup and virtual deadlines on JVM, JS and Native.
       Explicit topic grouping replaces implicit wrapping. No Wasm or embedded driver evidence.
-      MoonBit JS and Scala JVM share @case.j2.publish and @case.j2.concurrent.
+      MoonBit JS and Scala JVM share @case.j2.publish, @case.j2.concurrent,
+      @case.j2.local-limit, @case.j2.call-limit, @case.j2.cancel-send and
+      @case.j2.cancel-publish. Concurrent cancellation has local Scala evidence.
     wave: J2
     modules:
       - moon-lander-mediator
