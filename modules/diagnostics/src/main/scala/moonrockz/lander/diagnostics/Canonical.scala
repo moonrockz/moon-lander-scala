@@ -1,6 +1,7 @@
 package moonrockz.lander.diagnostics
 
 import kyo.Result
+import moonrockz.lander.core.Ascii
 import scala.util.boundary
 import scala.util.boundary.break
 import scala.util.control.NonFatal
@@ -9,7 +10,7 @@ import ujson.{Obj, Str, Arr, Value}
 /** The canonical v1 subset for application diagnostics. No mutable JSON escapes the codec. */
 object Canonical:
   final case class Invalid(field: String, rule: String)
-  private def name(value: scala.reflect.Enum) = value.toString.toLowerCase(java.util.Locale.ROOT)
+  private def name(value: scala.reflect.Enum) = Ascii.lower(value.toString)
   private def location(l: Location) =
     Obj("kind" -> "logical", "scheme" -> l.scheme, "path" -> Arr.from(l.path.map(Str(_))))
   def encode(d: Diagnostic): String =

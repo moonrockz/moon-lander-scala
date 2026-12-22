@@ -45,6 +45,11 @@ final case class FilterRules(
 /** A frozen JSON fragment and its template display value. */
 final case class LogValue private (json: String, text: String)
 object LogValue:
+  private[logging] def raw(json: String, text: String): LogValue = new LogValue(json, text)
+  private[logging] val trueVal: LogValue = new LogValue("true", "true")
+  private[logging] val falseVal: LogValue = new LogValue("false", "false")
+  private[logging] val redactedVal: LogValue = new LogValue("\"[redacted]\"", "[redacted]")
+
   def encode[A: Schema](a: A): LogValue =
     val json = summon[Schema[A]].encodeString[PropertyJson.type](a)(using PropertyJson)
     new LogValue(
@@ -60,13 +65,23 @@ trait LogEncoder[-A]:
 object LogEncoder:
   def apply[A](using enc: LogEncoder[A]): LogEncoder[A] = enc
   def derived[A: Schema]: LogEncoder[A] = a => LogValue.encode(a)
-  given LogEncoder[String] = derived[String]
-  given LogEncoder[Int] = derived[Int]
-  given LogEncoder[Long] = derived[Long]
-  given LogEncoder[Boolean] = derived[Boolean]
-  given LogEncoder[Double] = d => if d.isFinite then LogValue.encode(d) else LogValue.empty
+  given LogEncoder[String] = s =>
+    if s == null then LogValue.empty else LogValue.raw(JsonString.quote(s), s)
+  given LogEncoder[Int] = i =>
+    val s = i.toString
+    LogValue.raw(s, s)
+  given LogEncoder[Long] = l =>
+    val s = l.toString
+    LogValue.raw(s, s)
+  given LogEncoder[Boolean] = b => if b then LogValue.trueVal else LogValue.falseVal
+  given LogEncoder[Double] = d =>
+    if d.isFinite then
+      val s = JsonString.formatDouble(d)
+      LogValue.raw(s, s)
+    else LogValue.empty
   given LogEncoder[LogValue] = v => v
-  def redacted[A]: LogEncoder[A] = _ => LogValue.encode("[redacted]")
+  def redacted[A]: LogEncoder[A] = _ => LogValue.redactedVal
+end LogEncoder
 
 final class Arg private (private[logging] val evaluate: () => LogValue)
 object Arg:

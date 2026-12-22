@@ -21,7 +21,8 @@ For the setup in your own build see [build.sbt](consumer/build.sbt),
 Use `%%` with this sbt 2 plugin. The artifact has the `_sjs1_3` suffix.
 The temporary repo contains the same unique version of core, config,
 diagnostics, logging and browser. The resolved jars must match the staged
-paths and digests. A missing core jar fails even after warming the cache.
+paths and digests, and must not pull `locales-full-currencies-db` or
+`scala-java-time-tzdb`. A missing core jar fails even after warming the cache.
 Rebuild all five together if an artifact is missing. Use ES modules,
 `fullLinkJS`, then bundle the module with smol-toml 1.9.1. The app serves
 only its production module and TOML. No source sharing with the test project
@@ -88,11 +89,19 @@ a new baseline. Compare only reports with matching conditions and multipliers.
 Valid repetitions have unique names, including incompatible runs, which exit
 with a diagnostic. Invalid samples never replace a good run.
 
-Only the production link with the runAcme export contributes to size. It
-uses fullLinkJS, ES modules, esbuild browser bundling and minification with
-no splitting or source maps, then Node gzip level 9. The second link adds
-a benchmark-only mount observer and logging loops. No benchmark code or
-workspace test export enters the production bundle.
+Only the production link with the runAcme export contributes to `size.raw` and
+`size.gzip`. It uses `fullLinkJS`, ES modules, esbuild browser bundling and
+minification with no splitting or source maps, then Node gzip level 9. A separate
+`SmallestModules` link (`attribution/`) runs before copying `Bench.scala` to
+record `size.attribution` (per-package minified bytes and shares) without
+altering the production bundle. Cold startup (`startup`) runs 2 warm-up and 10
+recorded trials in fresh Chromium `BrowserContext`s against the production bundle
+with `Cache-Control: no-store`, measuring `loadMs` (module import/parse/eval),
+`firstRunMs` (first `runAcme(false, false)`), and `totalMs`. The benchmark link
+resets to default `FewestModules` and adds a benchmark-only mount observer and
+logging loops. No benchmark code or workspace test export enters the production
+or attribution bundles. Format 2 reports identify legacy format 1 baselines as
+incompatible (`format`) without overwriting the baseline.
 
 A unit is 50 fresh load snapshots at depth 0, 4 or 16 against one selected
 File, or 1,000 iterations of a no-log Kyo loop, filtered debug, direct info

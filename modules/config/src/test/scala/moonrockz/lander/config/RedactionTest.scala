@@ -207,4 +207,23 @@ class RedactionTest extends Test[Any]:
       .getOrElse(fail("disabled"))
     assert(disabled.section(key("app.env")).get.value == Value.Text("prod"))
   }
+
+  "UnicodeCase preserves non-ASCII and contextual Unicode secret redaction and environment key folding" in {
+    val policy = RedactionPolicy
+      .create(Vector("Schlüssel", "Clé", "clé", "κωδικός"))
+      .getOrElse(fail("non-ASCII policy"))
+    assert(policy.fragments == Vector("schlüssel", "clé", "κωδικός"))
+    assert(policy.isSensitive("API_SCHLÜSSEL"))
+    assert(policy.isSensitive("api-clé"))
+    assert(policy.isSensitive("ΚΩΔΙΚΌΣ"))
+    val envLayers = Environment
+      .layers(
+        "ACME",
+        Map("ACME_CAFÉ" -> "espresso", "ACME_ΚΩΔΙΚΌΣ" -> "top-secret", "ß_PORT" -> "9999")
+      )
+      .getOrElse(fail("env layers"))
+    assert(envLayers.size == 2)
+    val merged = envLayers.collect { case (_, Value.Table(m)) => m }.reduce(_ ++ _)
+    assert(merged == Map("café" -> Value.Text("espresso"), "κωδικός" -> Value.Text("top-secret")))
+  }
 end RedactionTest

@@ -29,6 +29,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Fan-out limit** | Maximum concurrent branches for one coordination run. |
 | **Worker slot** | One fixed position with two FIFO priority tiers and at most one active session call. |
 | **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
+| **Decider actor** | A mailbox that serializes commands for one event stream and owns its hydrated state and version. |
+| **Reactor** | A pure mapping from an event to zero or more commands, in emission order. |
+| **Projection checkpoint** | The last global position saved after successful processing of a batch. |
 | **Hub completion (`HubMessage.Completion`)** | SignalR Hub Protocol type 3 wire message terminating an invocation, server stream, or upload stream with exclusively `NoResult`, `Result`, or `Error` (distinct from host **Completion**). |
 | **Hub contract (`HubContract`)** | Immutable declaration of a hub name and its unique case-sensitive hub methods and client methods with typed argument and result codecs. |
 | **Target (`Target`)** | Plain inspectable value identifying which open hub connections receive a client invocation (all, caller, others, connections, groups, or users). |

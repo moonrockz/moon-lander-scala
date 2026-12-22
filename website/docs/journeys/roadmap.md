@@ -28,7 +28,7 @@ journey
 | **J0** | Walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `core`, `acceptance`, `website/` |
 | **J0.1** | Prioritize Scala CLI automation and pinned upstream conformance evidence | Repository scripts, CI and acceptance |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` |
-| **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` |
+| **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) |
 | **J3** | Real-time hubs & SignalR wire compatibility | `hubs`, `signalr` (+ TCK) |
 | **J4+** | Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | Dedicated modules per capability |
 
@@ -59,13 +59,15 @@ released binaries while that work proceeds.
 | J1.9 | [Evaluate configuration and logging](qualification.md) |
 | J1.10 | [Deliver logs safely under bounded sink overload](observe.md#delivery-and-failure) |
 | J1.11 | [Harden mixed-format configuration and nested binding](check.md#combine-yaml-json5-and-toml-layers-j111) |
+| J1.12 | [Optimize browser adoption cost and measure cold startup](qualification.md#what-acme-costs) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
-bounded sink overload isolation and J1.11 closes mixed-format YAML/JSON5/TOML
+bounded sink overload isolation, J1.11 closed mixed-format YAML/JSON5/TOML
 precedence, display redaction, secret-reference isolation, ordered format
-layers, nested binding, and Kyo `Schema` interop. Acme browser bundle adoption
-cost (Priority 3) remains open.
+layers, nested binding, and Kyo `Schema` interop, and J1.12 cut Acme's
+production Scala.js bundle by 90.1% raw / 84.3% gzip while adding reproducible
+package attribution and cold startup measurement.
 
 ## J2 — Compose in-process messaging
 
@@ -73,8 +75,9 @@ Start with [J2.1 — Route commands and events through a typed mediator](mediato
 Continue with [J2.2 — Run a typed counter](actors.md) for bounded admission,
 request deadlines and scoped shutdown. [J2.3 — Refresh a workspace board](actor-work.md)
 adds bounded coordination, runtime events, timers and fixed in-memory workers.
-All three journeys include public TCKs
-for JVM, Scala.js and Scala Native. The `eventing-scala` bridges remain planned.
+[J2.4 — Schedule a shipment from an order](eventing.md) connects a typed sender,
+a decider actor and a hosted reactor through `eventing-scala`. All four journeys
+include public TCKs for JVM, Scala.js and Scala Native.
 
 ## J3 — Host and connect real-time SignalR hubs
 

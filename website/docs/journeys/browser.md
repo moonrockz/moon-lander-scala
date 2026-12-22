@@ -33,6 +33,12 @@ Set the Scala.js linker module kind to `ModuleKind.ESModule`. Install
 linked module for a browser, as in the example. The parser uses BigInt for
 signed integers, including values outside JavaScript's safe number range.
 Existing JVM, Native and Scala.js core consumers need no browser dependencies.
+Published Scala.js POMs exclude `locales-full-currencies-db_sjs1_3` and
+`scala-java-time-tzdb_sjs1_3` so browser apps do not inherit ~11.4 MB of
+unused locale and timezone tables by default (see [qualification](qualification.md#what-acme-costs)).
+If your browser app formats localized dates or non-UTC IANA zones via `java.time`,
+declare `locales-minimal-en_us-db` (or `locales-full-db`) and/or `scala-java-time-tzdb`
+explicitly in your own `build.sbt`.
 
 ```scala
 val binding = Binding[Server](serverKey)

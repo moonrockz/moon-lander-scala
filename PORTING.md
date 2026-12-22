@@ -82,7 +82,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md) and [J2.3 actor work](website/docs/journeys/actor-work.md) available. Bridges remain planned. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), and [J2.4 eventing](website/docs/journeys/eventing.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) available (in-memory Kyo `HubRuntime` + public TCK). HTTP/WebSocket server, client, auth middleware, and peer matrix remain planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
 
@@ -226,12 +226,35 @@ frozen shared `@tck` cases or existing `TomlConfig`/`BrowserToml` contracts:
   when ordered, and declared group precedence independent of parser
   registration order.
 
-Remaining J1 hardening priority for follow-up PRs:
+## J1.12 — Browser adoption cost evidence
 
-1. **Priority 3 — Acme browser bundle adoption cost:**
-   Inspect linked dependency contributions in the Acme Scala.js production
-   bundle (12.9 MB raw / 2.09 MB gzip at J1.9) and measure startup separately
-   before recommending a leaner browser dependency profile.
+J1.12 closed Priority 3 from [qualification.md](website/docs/journeys/qualification.md)
+while keeping `scripts/qualification/` strictly manual-only (`R68`) and leaving
+`conformance/lock.json` and `conformance/reference.json` untouched:
+
+- **POM database exclusions (`build.sbt`, `Packages.Staged.verify`):**
+  Scoped exclusions for Kyo `1.0.0-RC7`'s leaked Scala.js compile-scope databases
+  (`locales-full-currencies-db_sjs1_3` and `scala-java-time-tzdb_sjs1_3`) to
+  Scala.js projects only, enforced by `checkKyoDependencies` and verified on
+  resolved consumer classpaths without polluting JVM or Scala Native POMs.
+- **Locale-, formatter-, and schema-free hot paths (`core`, `config`, `diagnostics`, `logging`):**
+  Added `Ascii` and `UnicodeCase` (fast ASCII path + `Locale.ROOT` fallback for non-ASCII)
+  to remove `Locale.ROOT` from ASCII hot paths while preserving full Unicode contextual casing,
+  replaced `LogRecord.utc`'s `timestamp.toJava.toString` with pure integer UTC
+  formatting (`UtcFormat`, verified via `kyo-test-prop` against `java.time.Instant`),
+  added RFC 8259 `JsonString.quote` (escaping controls and unpaired surrogates),
+  and implemented direct primitive `LogEncoder` givens while preserving
+  `LogValue.encode[A: Schema]` and `LogEncoder.derived[A: Schema]`.
+- **Measured before/after results (`mise run qualify:measure`, format 2):**
+  - **Production Acme bundle:** cut from `12,956,267` B raw / `2,101,567` B gzip (`7438021`) to
+    **`1,286,551` B raw (-90.1%) / `330,157` B gzip (-84.3%)** (`b3d2342`), with `0` esbuild
+    warnings (down from `1`) and `989` split modules (down from `2,927`).
+  - **Cold Chromium startup (10 fresh contexts, loopback `/private/acme.toml`):**
+    Run 1 median `86.85 ms` load + `23.45 ms` first `runAcme` (`110.50 ms` total; p95 `115.90 ms`);
+    Run 2 median `116.65 ms` load + `31.90 ms` first `runAcme` (`149.95 ms` total; p95 `673.10 ms` on shared host).
+  - **Steady-state direct logging (format 2, `2` units):**
+    Run 1 median `7.70 µs/op` (`8.30 µs/op` p95); Run 2 median `12.80 µs/op`
+    (`68.65 µs/op` p95 on shared host; not directly compared against format-1 `1`-unit runs).
 
 ## J2.1 — Typed mediator evidence
 
@@ -293,6 +316,22 @@ process transport or GraalVM Native Image qualification is claimed.
 Run `ActorPlatformContract` alongside `ActorContract` on each target. The new
 `actor_work.feature` exercises the combined board on JVM. `WorkPolicyTest`
 and `WorkLaws` check construction, Unicode, schedule and routing rules.
+
+## J2.4 — Schedule a shipment from an order
+
+The [shipment journey](website/docs/journeys/eventing.md) follows the pinned
+`tests/eventing-acceptance` order example. Scala uses published eventing-core
+0.7.0. `EventingContract` binds eventing-memory via public APIs on JVM, Scala.js
+and Scala Native. JVM Cucumber exercises a failed notification and a hosted
+reactor with separate order and shipment stores. These are local tests.
+Shared qualification, Wasm, GraalVM Native Image and external stores remain open.
+
+| Pinned package | Local evidence and remaining differences |
+| --- | --- |
+| `pkgs/eventing` | R104 covers clocks, checked retry decisions, classification, allowlisted context and observer isolation. One Scala module includes all four bridges. No separate dependency-free artifact or upstream text formatting guarantee. |
+| `pkgs/eventing/mediator` | R105–106 cover preview, persisted outcomes, ordered and concurrent publication, failure coordinates, rejection middleware and causal dispatch. One Kyo pipeline serves immediate and suspended work. No separate synchronous topic API. |
+| `pkgs/eventing/actors` | R107–108 cover warm state, optimistic retries, post-commit fan-out, terminal replies and timed catch-up. The actor reads the full stream at hydration. Use a codec with an upcaster for older records. No actor snapshot policy or standalone Receive interpreter. |
+| `pkgs/eventing/hosting` | R109 covers scoped service plans, readiness, wake, backoff, failure modes and drain. Scala hooks now accept scoped work. Direct hook invocations require Scope and custom RunContext implementations must provide awaitStop and failWorker. Keep runner factories finite. No separate MoonBit driver or four-target claim. |
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

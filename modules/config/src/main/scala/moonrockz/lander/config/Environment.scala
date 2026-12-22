@@ -1,7 +1,7 @@
 package moonrockz.lander.config
 
-import java.util.Locale
 import kyo.Result
+import moonrockz.lander.core.{Ascii, UnicodeCase}
 import scala.util.Try
 
 private object Environment:
@@ -12,8 +12,8 @@ private object Environment:
     val start = prefix + "_"
     val variables = env.iterator
       .collect {
-        case (raw, text) if raw.toUpperCase(Locale.ROOT).startsWith(start) =>
-          val key = raw.drop(start.length).dropWhile(_ == '_').toLowerCase(Locale.ROOT)
+        case (raw, text) if Ascii.upper(raw).startsWith(start) =>
+          val key = UnicodeCase.lower(raw.drop(start.length).dropWhile(_ == '_'))
           (key.split("__", -1).toVector, raw, text)
       }
       .toVector

@@ -220,28 +220,44 @@ capabilities:
       - moon-lander-actors-tck
   - source: eventing-bridges
     target: eventing-bridges
-    status: not-started
+    status: partial
+    note: >-
+      R104 checks typed failures, safe clocks, observer isolation and retry laws on JVM, JS and Native.
+      Combined artifact. No independent dependency surface or upstream formatting guarantee.
     wave: J2
     modules:
       - moon-lander-eventing
+      - moon-lander-eventing-tck
   - source: eventing-mediator
     target: eventing-mediator
-    status: not-started
+    status: partial
+    note: >-
+      R105-106 exercise commit, notification errors, middleware and lineage with eventing-core 0.7.0.
+      One Kyo pipeline on JVM, JS and Native. No separate synchronous topic.
     wave: J2
     modules:
       - moon-lander-eventing
+      - moon-lander-eventing-tck
   - source: eventing-actors
     target: eventing-actors
-    status: not-started
+    status: partial
+    note: >-
+      R107-108 exercise warm decisions, conflicts and timed catch-up with eventing-memory.
+      JVM, JS and Native. No actor snapshot policy or standalone Receive interpreter.
     wave: J2
     modules:
       - moon-lander-eventing
+      - moon-lander-eventing-tck
   - source: eventing-hosting
     target: eventing-hosting
-    status: not-started
+    status: partial
+    note: >-
+      R109 covers service readiness, stop policy, drain and timeout on JVM, JS and Native.
+      JVM order journey. No external backend, Wasm or Native Image qualification.
     wave: J2
     modules:
       - moon-lander-eventing
+      - moon-lander-eventing-tck
 
   # Journey 3: Real-time hubs and SignalR compatibility
   - source: signalr-hubs
