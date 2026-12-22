@@ -394,10 +394,10 @@ loopback sockets.
 
 | Part | JVM | Scala.js (Node) | Scala Native |
 | --- | --- | --- | --- |
-| Request, route and redaction values (`moon-lander-signalr`) | Run locally | Run locally | Compiled locally; the run is left to CI |
-| `HubEndpoint`, the codec and `ConnectionLoop` over an in-memory link | Run locally | Run locally | Compiled locally; the run is left to CI |
-| `HubConnection` over a scripted transport | Run locally | Run locally | Compiled locally; the run is left to CI |
-| The four TCK contracts over `MemoryNetwork` | Run locally | Run locally | Compiled locally; the run is left to CI |
+| Request, route and redaction values (`moon-lander-signalr`) | Run locally | Run locally | Compiled locally; run in CI on Linux |
+| `HubEndpoint`, the codec and `ConnectionLoop` over an in-memory link | Run locally | Run locally | Compiled locally; run in CI on Linux |
+| `HubConnection` over a scripted transport | Run locally | Run locally | Compiled locally; run in CI on Linux |
+| The four TCK contracts over `MemoryNetwork` | Run locally | Run locally | Compiled locally; run in CI on Linux |
 | `HubServer`, `HubHosting`, `KyoHttpTransport`, `LiveNetwork`, the acceptance feature | Run locally over loopback sockets on the NIO backend | No listener and no transport in this slice | No listener and no transport in this slice |
 
 The timers of R124 and R141 have memory evidence only, on a virtual clock. R123
@@ -407,7 +407,9 @@ evidence only, because `moon-lander-hosting` is a JVM dependency of the listener
 module. The listener supports the NIO backend of `kyo-net` and refuses any other
 backend at bind unless the program forced one by name.
 
-The wire tests ran locally on Windows. The R130 check that a closed connection gives
+Scala Native tests do not link on the Windows host of this port, so their run is the
+Scala Native job of CI on Linux. The wire tests ran locally on Windows and in the Linux
+JVM job of CI. The R130 check that a closed connection gives
 its descriptor back reads the open-descriptor count of the process, which Windows does
 not give, so that check asserts nothing there and runs on Linux in CI. The raw socket
 client of the wire tests writes and reads frames with the codec of this port; the
