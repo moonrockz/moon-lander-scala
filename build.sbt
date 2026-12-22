@@ -213,6 +213,15 @@ lazy val root = (project in file("."))
     eventingTck.jvm,
     eventingTck.js,
     eventingTck.native,
+    signalr.jvm,
+    signalr.js,
+    signalr.native,
+    hubs.jvm,
+    hubs.js,
+    hubs.native,
+    signalrTck.jvm,
+    signalrTck.js,
+    signalrTck.native,
     browser,
     browserExample,
     lander,
@@ -275,6 +284,15 @@ lazy val root = (project in file("."))
         "eventingTckJVM" -> (eventingTck.jvm / Test / testFull / testResultLogger).value,
         "eventingTckJS" -> (eventingTck.js / Test / testFull / testResultLogger).value,
         "eventingTckNative" -> (eventingTck.native / Test / testFull / testResultLogger).value,
+        "signalrJVM" -> (signalr.jvm / Test / testFull / testResultLogger).value,
+        "signalrJS" -> (signalr.js / Test / testFull / testResultLogger).value,
+        "signalrNative" -> (signalr.native / Test / testFull / testResultLogger).value,
+        "hubsJVM" -> (hubs.jvm / Test / testFull / testResultLogger).value,
+        "hubsJS" -> (hubs.js / Test / testFull / testResultLogger).value,
+        "hubsNative" -> (hubs.native / Test / testFull / testResultLogger).value,
+        "signalrTckJVM" -> (signalrTck.jvm / Test / testFull / testResultLogger).value,
+        "signalrTckJS" -> (signalrTck.js / Test / testFull / testResultLogger).value,
+        "signalrTckNative" -> (signalrTck.native / Test / testFull / testResultLogger).value,
         "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
@@ -465,6 +483,38 @@ lazy val eventingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val signalr = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr"))
+  .dependsOn(core)
+  .settings(sharedSettings, name := "moon-lander-signalr")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val hubs = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/hubs"))
+  .dependsOn(signalr)
+  .settings(sharedSettings, name := "moon-lander-hubs")
+  .settings(libraryDependencies += kyo("kyo-core"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-tck"))
+  .dependsOn(signalr, hubs)
+  .settings(sharedSettings, name := "moon-lander-signalr-tck")
+  .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
 // Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
@@ -522,12 +572,15 @@ lazy val lander = (project in file("modules/lander"))
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(lander, mediator.jvm, actors.jvm, eventing.jvm)
+  .dependsOn(lander, mediator.jvm, actors.jvm, eventing.jvm, signalr.jvm, hubs.jvm)
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
   )
   .settings(
     Test / fork := true,
+    // Acceptance suites spawn child JVMs (WorkerProcessTest, HelloProcessTest, Cucumber);
+    // run suites sequentially so process-timing checks are not starved on 2-vCPU CI runners.
+    Test / parallelExecution := false,
     Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,
     Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
     Test / unmanagedSources += (LocalRootProject / baseDirectory).value / "scripts" / "tck" / "src" / "main" / "scala" / "Evidence.scala",

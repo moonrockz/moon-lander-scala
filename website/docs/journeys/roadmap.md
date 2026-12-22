@@ -78,3 +78,13 @@ adds bounded coordination, runtime events, timers and fixed in-memory workers.
 [J2.4 — Schedule a shipment from an order](eventing.md) connects a typed sender,
 a decider actor and a hosted reactor through `eventing-scala`. All four journeys
 include public TCKs for JVM, Scala.js and Scala Native.
+
+## J3 — Host and connect real-time SignalR hubs
+
+Start with [J3.1 — Speak SignalR JSON protocol and run a typed hub](signalr.md)
+for `0x1E` framing, depth/size bounds, .NET Web-default payload codecs, typed hub
+contracts, inspectable target addressing, in-memory Kyo `HubRuntime` sessions,
+virtual-time keep-alive boundaries, and public cross-platform TCKs. HTTP/WebSocket
+server & client transports (`signalr-server`, `signalr-client`), HTTP credential
+middleware (`signalr-authentication`), and cross-runtime peer compatibility
+(`signalr-compatibility`) remain planned for J3.2 and J3.3.
