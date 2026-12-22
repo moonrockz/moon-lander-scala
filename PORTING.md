@@ -105,7 +105,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md) and [J2.5 shared cases](website/docs/journeys/messaging-parity.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) available (in-memory Kyo `HubRuntime` + public TCK). HTTP/WebSocket server, client, auth middleware, and peer matrix remain planned. |
-| **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
+| **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc`, `notebooks`, `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md) available; Plugins, OpenRPC, Notebooks, Sigstore planned |
 
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
 `moonrun-host-driver`, `framework-modules`, `framework-publication`, Telescope `docs-site`) are
@@ -482,3 +482,22 @@ Parity is partial. HTTP/WebSocket transport server (`signalr-server`), network c
 ASP.NET Core `.NET 10`/`.NET 11` and `@microsoft/signalr` compatibility runs
 (`signalr-compatibility`) remain `not-started` for J3.2 and J3.3. No live peer execution
 or performance comparison is claimed.
+
+## J4.1 — Authorization evidence
+
+The [authorization journey](website/docs/journeys/authorization.md) ports the pinned
+`pkgs/core/authorization` engine and `tests/authorization-acceptance` boundary checks at
+`1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. These are local Scala proofs outside the locked
+33-case MoonSpec kit (`conformance/lock.json`).
+
+| Pinned source under `pkgs/core/authorization` & `tests/authorization-acceptance` | Scala evidence (JVM, JS, Native + JVM BDD) |
+| --- | --- |
+| `names.mbt`, `provider.mbt`, `provider_test.mbt` | R130–132 in `AuthUnitTest`, `AuthLaws`, `AccessProviderContract`, and `SignInProviderContract` cover all 12 opaque identifiers, RFC 6749 `Scope`, exact `Kind`, compile-time `Identity` vs `Access` separation, contravariant Kyo providers, atomic `Profile.fromVerified` JSON mapping, and zero-leakage diagnostics. |
+| `policy.mbt`, `decision.mbt`, `policy_wbtest.mbt`, `laws_wbtest.mbt` | R133–137 in `AuthUnitTest`, `AuthLaws`, and `AuthPolicyContract` cover acyclic implication diamonds, two-pass same-tenant resource hierarchies, iterative 5,000-node stack safety, deterministic UTF-16 `GrantId` single-witness selection, all 13 `Reason` precedences, delegated `Agent`/`Service` actor vs grantor isolation, and safe `Decision` audit evidence. |
+| `embedded_wbtest.mbt`, `worker_wbtest.mbt` | R138 in `AuthUnitTest` (`AuthGuard`) and `authorization.feature` (`AuthSteps`) verify lazy zero-effect enforcement across `moon-lander-hosting`, `moon-lander-mediator`, `moon-lander-actors`, request-supplied target checks, live policy revocation on queued work, and Kyo virtual-time mid-stream expiry. |
+
+Documented Scala divergences and remaining parity scope:
+
+1. **Timestamps & provider effects:** Scala models Unix seconds with zero-allocation `opaque type EpochSecond = Long` (with overflow-safe `EpochSecond.fromInstant` via `toJava.getEpochSecond`) and contravariant Kyo provider traits `SignInProvider[-S]` / `AccessProvider[-S]` plus `AuthGuard` boundary helpers.
+2. **Typed claim helper & `CanEqual`:** In addition to `Profile.fromVerified` over `kyo.Structure.Value` (decoded via `kyo-schema-json`), Scala provides `Profile.fromVerifiedTyped` over immutable `Set`s enforcing the same profile and interval checks, with redacted `Access`/`Policy` `toString` and `CanEqual` instances.
+3. **Open scope (`partial`):** Concrete HTTP OIDC PKCE sign-in clients, Ed25519/JWT cryptographic verifiers, OAuth 2.0 introspection transports, and SignalR hub admission/stream integration (`admission_wbtest.mbt`, `hub_wbtest.mbt`, deferred to J3.3 `signalr-authentication`) remain outside J4.1, so `authorization` stays `partial` in [openspec/port.yaml](openspec/port.yaml).
