@@ -77,8 +77,8 @@ capabilities. It covers every requirement of the pinned `time-limits`
 specification, and `time-limits` is the first capability marked `ported` in
 `openspec/port.yaml`. `PORTING.md` states when a capability can change from
 `partial` to `ported`. J1.14 does the same for `logging`: every pinned
-scenario with a Scala equivalent has a test, and the status changes when
-the Scala.js and Scala Native runs are recorded. J1.15 covers
+scenario with a Scala equivalent has a test on the JVM, Scala.js and Scala
+Native, and `logging` is `ported`. J1.15 covers
 `logging-configuration` in the same way: the binder takes caller defaults, a
 section path and a policy for unknown keys, and it resolves log directories
 with one rule on each target. A logging failure now has the diagnostic code

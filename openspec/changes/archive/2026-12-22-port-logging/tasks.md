@@ -24,8 +24,8 @@
 ## 5. Strict verification, review and the status change
 
 - [x] 5.1 Run an adversarial review of this change and an independent code review of the diff, and fix each confirmed finding. Run `mise run format` and the local gate (`mise run lint`, `mise run validate`, `mise run build`, `mise run test:jvm`, `mise run test:js`, `mise run check:docs`). Verify that each command exits 0 and that `loggingJVM` and `loggingJS` report the same leaf count.
-- [ ] 5.2 Push the branch, open the pull request on top of the `time-limits` pull request with the `ci:js` and `ci:native` labels, and wait for the Scala.js and Scala Native slices. Verify that `loggingNative` reports the same leaf count as `loggingJVM` with 0 failed in the CI log.
-- [ ] 5.3 After 5.2 is green, set `logging` to `ported` in `openspec/port.yaml` and name the CI run in `PORTING.md`. Verify with `mise run validate` and a second green run of the three slices.
+- [x] 5.2 Push the branch, open the pull request on top of the `time-limits` pull request with the `ci:js` and `ci:native` labels, and wait for the Scala.js and Scala Native slices. Verify that `loggingNative` reports the same leaf count as `loggingJVM` with 0 failed in the CI log.
+- [x] 5.3 After 5.2 is green, set `logging` to `ported` in `openspec/port.yaml` and name the CI run in `PORTING.md`. Verify with `mise run validate` and a second green run of the three slices.
 
 ## Workflow follow-up
 

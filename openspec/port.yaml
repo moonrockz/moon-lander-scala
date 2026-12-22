@@ -84,8 +84,11 @@ capabilities:
       - moon-lander-config
   - source: logging
     target: logging
-    status: partial
-    note: Typed templates, scoped properties, live rules, Kyo and memory loggers. Two shared logging cases.
+    status: ported
+    note: >-
+      Each pinned scenario with a Scala equivalent has a test with the upstream values (R305
+      to R326) on JVM, JS and Native. Two shared logging cases. Logger.kyoBackend is a Scala
+      addition with no test and is not part of the claim.
     wave: J1
     modules:
       - moon-lander-logging
