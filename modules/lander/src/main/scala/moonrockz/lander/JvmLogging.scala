@@ -11,16 +11,38 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kyo.{Result, Sync}
-import moonrockz.lander.config.{ConfigError, ConfigNode}
+import moonrockz.lander.config.{ConfigError, ConfigNode, DecodeError, DecodePath}
+import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.logging.*
 import scala.jdk.CollectionConverters.*
 import scala.util.{Try, Using}
 
 object JvmLogging:
-  def bind(section: Option[ConfigNode], base: Path): Result[ConfigError, LoggingSettings[Path]] =
-    LoggingSettings.bind(section)(s =>
-      Try(base.resolve(s).normalize()).toOption.filter(_.isAbsolute)
-    )
+  /** Bind the logging section for the JVM. A relative directory resolves below `base` with the
+    * portable rules of `LogDirectory`, and each directory becomes a `Path`. A directory that is not
+    * absolute on this platform fails at its `directory` key: a drive form on a POSIX platform, or a
+    * POSIX form with no drive on Windows.
+    */
+  def bind(
+      section: Option[ConfigNode],
+      base: Path,
+      path: DecodePath = LoggingSettings.defaultPath,
+      defaults: LoggingSettings[Path] = LoggingSettings.standard[Path],
+      unknown: UnknownKeys = UnknownKeys.Reject
+  ): Result[ConfigError, LoggingSettings[Path]] =
+    AbsolutePath.parse(base.toAbsolutePath.toString) match
+      case Result.Success(root) =>
+        LoggingSettings.bind(section, root, path, defaults, unknown)(directory =>
+          Try(Path.of(directory.value)).toOption.filter(_.isAbsolute)
+        )
+      case _ =>
+        Result.fail(
+          ConfigError.DecodeAt(
+            path,
+            DecodeError("the base directory is not an absolute path"),
+            Vector.empty
+          )
+        )
 
   def outputs(settings: LoggingSettings[Path], machine: Boolean): Vector[Destination] =
     val console = settings.console.filterNot(c => machine && c.stream == Stream.Stderr).map { c =>
@@ -58,17 +80,12 @@ object JvmLogging:
     val writer = new RollingWriter(settings, delete)
     Destination(
       settings.name,
-      r =>
-        settings.format match
-          case FileFormat.Text => Format.text(r, settings.context)
-          case FileFormat.JsonLines => Format.json(r, settings.properties)
-      ,
+      settings.render,
       (record, text) => Sync.defer(writer.write(record, text.getBytes(UTF_8))),
       () => Sync.defer(writer.close()),
       settings.filter,
       () => Sync.defer(writer.retain())
     )
-  end fileWithRetention
 end JvmLogging
 
 /** Only the session writer calls these methods. The marker persists across restarts. */
@@ -117,7 +134,8 @@ final private class RollingWriter(settings: FileSettings[Path], delete: Option[P
     then throw new IOException("logging directory changed")
   private val stem = settings.stem.value
   private val ext = settings.format.extension
-  private val dated = settings.rolling != Rolling.Size
+  private val dated = settings.files.policy.dated
+  private val limit = settings.files.policy.byteLimit.map(_.value)
   private val pattern =
     (stem + (if dated then "-([0-9]{8})" else "()") + "(?:_([0-9]{3,10}))?\\." + ext).r
   private case class Part(day: String, index: Int):
@@ -184,7 +202,10 @@ final private class RollingWriter(settings: FileSettings[Path], delete: Option[P
   def retain(): Unit = if needsRetention then
     needsRetention = false
     verify()
-    settings.retained.foreach { keep =>
+    val kept = settings.retention match
+      case Retention.KeepNewest(count) => Some(count.value)
+      case Retention.KeepAll => None
+    kept.foreach { keep =>
       existing().dropRight(keep).filterNot(p => active.exists(_._1 == p)).foreach { old =>
         verify()
         if Files.isRegularFile(old.path, NOFOLLOW_LINKS) then
@@ -220,7 +241,7 @@ final private class RollingWriter(settings: FileSettings[Path], delete: Option[P
     val size =
       current.fold(if Files.isRegularFile(part.path, NOFOLLOW_LINKS) then Files.size(part.path)
       else 0L)(_.size())
-    val tooLarge = settings.rolling != Rolling.Daily && size > settings.maxBytes - bytes.length
+    val tooLarge = limit.exists(max => size > max - bytes.length)
     val output =
       if size > 0 && (tooLarge || (current.isEmpty && settings.format == FileFormat.JsonLines && incomplete(
           part.path,

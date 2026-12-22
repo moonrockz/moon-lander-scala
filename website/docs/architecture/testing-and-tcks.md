@@ -96,11 +96,17 @@ both bindings have demonstrated.
 
 ## What the result covers
 
-The five time limit examples cover composition, unit order and spelling. They
-leave other requirements open, including overflow and error precedence.
-The Kyo Duration bridge is local to Scala. Unit tests and generated
-round-trip laws run with `kyo-test` and `kyo-test-prop` on the JVM, Scala.js
-and Scala Native. Only the JVM runs Cucumber-Scala.
+The five shared time limit examples cover composition, unit order and
+spelling. Both bindings run them, so they are the only time limit behavior
+with paired evidence. The other pinned requirements, including overflow,
+whitespace, error precedence and message text, have local evidence:
+`TimeLimitParityTest` asserts every scenario of the upstream specification
+and the example rows of the upstream tests under requirements R300 to R304,
+and `CoreTypesLaws` holds the generated round-trip law. See
+[Write a time limit](../journeys/time-limits.md). The Kyo Duration bridge is
+local to Scala. Unit tests and generated laws run with `kyo-test` and
+`kyo-test-prop` on the JVM, Scala.js and Scala Native. Only the JVM runs
+Cucumber-Scala.
 
 The nine scenarios in `configuration.feature` exercise defaults, a partial
 file, an environment override, a missing file, and nested variables. Both
@@ -149,3 +155,42 @@ process and rolling file tests are Scala-specific. The cross-platform
 `logging-tck` module exposes `DeliveryContract` for a destination adapter.
 It exercises the public session under backpressure, failure and virtual
 time. These tests do not establish MoonBit delivery or filesystem parity.
+
+Two of the four observability cases are the paired evidence for `logging`.
+The other pinned requirements of the upstream logging specification have
+local evidence under requirements R305 to R326: `LoggingParityTest` asserts
+50 of its 51 scenarios under their upstream names and rows of the upstream
+tests, and `LoggingParityLaws` and `LoggingCombinatorLaws` hold seven
+generated laws. Five scenarios in `log_events.feature` run on the JVM. See
+[Write and route a log event](../journeys/log-events.md).
+
+The upstream `logging-configuration` specification has local evidence under
+requirements R327 to R332. `SettingsParityTest` asserts its 9 scenarios
+under their upstream names, rows of the 13 upstream binder tests and rules
+read from the upstream source. `AbsolutePathTest` holds the 3 upstream tests
+of the base directory type. `SettingsParityLaws` and `AbsolutePathLaws` hold
+five generated laws. `JvmLoggingBindTest` and seven scenarios in
+`logging_settings.feature` run on the JVM. See
+[Configure logging settings](../journeys/log-settings.md).
+
+The upstream `object-json-properties` specification has local evidence under
+requirements R333 to R337. `ObjectJsonParityTest` asserts the 9 scenarios
+that need no file under their upstream names, and rows of the upstream
+formatter tests. `ObjectJsonLaws` holds two generated laws that compare the
+formatter with a model. `ObjectJsonFilesTest` asserts the tenth scenario and
+the upstream acceptance program on the rolling file destination of the JVM,
+and six scenarios in `named_properties.feature` run on the JVM. No file
+destination exists for Scala.js or Scala Native, so the capability stays
+`partial`. See [Read named log properties](../journeys/named-properties.md).
+
+The upstream `rolling` package of `logging-sinks` has local evidence under
+requirements R338 to R343. `RollingParityTest` asserts its 37 tests and the
+4 examples of its README under their upstream names, with the upstream
+fixture values and expected texts, and rules read from the upstream source.
+`RollingLaws` holds five generated laws that compare the stem, the byte
+count, the file names, the plans of a run and the retention selection with
+models written apart from the code. Six scenarios in `rolling_plan.feature`
+run on the JVM. These tests give no file to the plan and assert no written
+file. The JVM rolling file tests still run the writer of `JvmLogging`, which
+does not call the plan, so `logging-sinks` stays `partial`. See
+[Plan the next log file](../journeys/rolling-plan.md).
