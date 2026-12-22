@@ -19,7 +19,7 @@
 ## 4. Strict verification and review
 
 - [x] 4.1 Run an independent code review of the diff and fix each confirmed finding. Run `mise run format` and the local gate (`mise run lint`, `mise run validate`, `mise run build`, `mise run test:jvm`, `mise run test:js`, `mise run check:docs`). Verify that each command exits 0 and that `loggingJVM` and `loggingJS` report the same leaf count.
-- [ ] 4.2 Push the branch, open the pull request with the `ci:js` and `ci:native` labels, and wait for the slices. Verify that `loggingNative` reports the same leaf count as the JVM with 0 failed in the CI log.
+- [x] 4.2 Push the branch, open the pull request with the `ci:js` and `ci:native` labels, and wait for the slices. Verify that `loggingNative` reports the same leaf count as the JVM with 0 failed in the CI log.
 
 ## Workflow follow-up
 

@@ -664,8 +664,10 @@ development machine, 184 tests in `logging` on each. `ObjectJsonFilesTest` and t
 ran on the JVM there: 32 tests in `lander` and 29 in `acceptance`. Scala Native does not
 link on that machine. A Linux run under WSL, at the commit before this record, reports 184
 tests in `loggingNative`, 23 in `loggingTckNative`, 67 in `coreNative` and 55 in
-`configNative`, all passed. The `Scala Native` CI slice of the pull request runs the same
-suites.
+`configNative`, all passed. CI run
+[51064650014](https://github.com/moonrockz/moon-lander-scala/actions/runs/51064650014) at
+commit `47846ac` passed the `Linux JVM and acceptance`, `Scala.js` and `Scala Native`
+slices.
 
 Code changes. Neither changes a byte that the formatter writes:
 
