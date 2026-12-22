@@ -27,6 +27,7 @@ const sidebars: SidebarsConfig = {
         'journeys/actors',
         'journeys/actor-work',
         'journeys/eventing',
+        'journeys/messaging-parity',
       ],
     },
   ],

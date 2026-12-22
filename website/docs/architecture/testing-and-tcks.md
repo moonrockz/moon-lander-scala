@@ -44,10 +44,10 @@ needs a MoonBit installation or a GitHub token.
 
 ## Reference comparison
 
-Moon-Lander owns the five portable features and sorted inventory under
+Moon-Lander owns the six portable features and sorted inventory under
 `tests/scala-reference`. The upstream task executes the committed MoonSpec
-bindings on JS against the exact core, configuration, logging and diagnostics revision named by
-`openspec/port.yaml`. A snapshot of the 33 outcomes lives in
+bindings on JS against the exact implementation revision named by
+`openspec/port.yaml`. A snapshot of the 44 outcomes lives in
 `conformance/reference.json`. The reviewed `conformance/lock.json` pins
 the kit commit and the SHA-256 digests of the kit and report.
 
@@ -67,7 +67,9 @@ JVM only. Follow the [shared case guidance](https://github.com/moonrockz/moonbas
    in a full Moon-Lander checkout. Re-export if the upstream SHA changes.
 2. Compare the entire `kit/` directory with
    `modules/acceptance/src/test/resources/features/tck/`. Preserve all
-   required cases and add Scala steps for any additions. Replace the
+   required cases and add Scala steps for any additions. Review the independent
+   ID lists in `conformance/j1.txt` and `conformance/j2.txt` separately. A
+   replacement export must match their sorted union. Replace the
    cached directory and `conformance/reference.json` with the exact export.
 3. Check the report's implementation against the port pin. Set the lock's
    `kitRevision` to the reviewed commit and `kitSha256` to the report's kit
@@ -106,9 +108,10 @@ bindings compare values and origins. For example, `HELLO_GREETING={"name":"Grace
 overrides `HELLO_GREETING__NAME=Ada` in either insertion order and preserves
 a sibling title.
 
-The eight scenarios in `binding.feature` compare typed records, defaults,
+The nine scenarios in `binding.feature` compare typed records, defaults,
 null overlays, a deadline and failures with multiple contributing sources.
-Together the runners require 33 distinct IDs. Scala additionally checks
+The 33 original IDs and [11 messaging cases](../journeys/messaging-parity.md)
+bring the total to 44 distinct IDs. Scala additionally checks
 exact large JSON integers, redacted diagnostics, binding-default attribution
 and in-memory codec laws. These Scala checks make no claims about MoonBit
 encoding or JSON precision.

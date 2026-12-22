@@ -74,4 +74,4 @@ After `Session.close` or `Session.closeSnapshot` finishes with `TimedOut`, any c
 #### Scenario: @j1.overload @R78 Record upstream comparison independently of virtual-time suites
 
 - **WHEN** Scala overload delivery order, drop counts, and close outcomes are compared against the pinned upstream `logging-hosting-async/session` suite
-- **THEN** `PORTING.md`, `openspec/port.yaml`, and the documentation site record the verified parity observations and missing shared-kit reference cases separately from the 33-case `conformance/lock.json`
+- **THEN** `PORTING.md`, `openspec/port.yaml`, and the documentation site record the verified parity observations and missing shared-kit reference cases separately from the shared kit pinned by `conformance/lock.json`

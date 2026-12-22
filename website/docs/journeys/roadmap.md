@@ -78,3 +78,7 @@ adds bounded coordination, runtime events, timers and fixed in-memory workers.
 [J2.4 — Schedule a shipment from an order](eventing.md) connects a typed sender,
 a decider actor and a hosted reactor through `eventing-scala`. All four journeys
 include public TCKs for JVM, Scala.js and Scala Native.
+
+[J2.5 — Compare messaging behavior across languages](messaging-parity.md)
+checks 11 examples on MoonBit JS and Scala JVM. All eleven capabilities
+remain partial. The guide lists the shared results and the open gaps.

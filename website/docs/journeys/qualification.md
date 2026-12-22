@@ -100,7 +100,9 @@ entry supplies a next test. Exclusions explain a target boundary, including
 the MoonBit wasm-gc import ABI. None of these count as full parity.
 
 The [shared comparison](../architecture/testing-and-tcks.md#reference-comparison)
-covers 33 JVM cases against pinned MoonSpec evidence. It does not certify
+checks all 44 JVM cases against pinned MoonSpec evidence. The Acme report
+retains the 33 J1 IDs. [J2.5](messaging-parity.md) covers the remaining 11.
+The comparison does not certify
 the other five targets. A failed comparison removes the combined report
 and keeps successful independent observations in `local.json`.
 

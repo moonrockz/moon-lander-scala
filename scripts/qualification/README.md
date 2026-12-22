@@ -73,7 +73,8 @@ Partial rows carry remaining work. Unverified rows need a specific test.
 Excluded rows give a reason. A verified row requires a separate review
 of every obligation. This first mapping makes no whole-requirement claims.
 Only a successful `mise run tck:compare` produces `report.json` with the
-shared JVM case IDs and kit revision. For individual outcomes see
+33 J1 case IDs and kit revision. The comparison verifies the entire kit,
+including the 11 J2 cases, before selecting that subset. For individual outcomes see
 `target/tck/{scala,reference}.json`. A missing or failed comparison leaves
 `local.json` with no shared claim. Rerun after restoring the pinned inputs.
 All outputs are local and disposable.
