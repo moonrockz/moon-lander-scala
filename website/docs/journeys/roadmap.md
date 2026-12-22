@@ -80,8 +80,10 @@ a decider actor and a hosted reactor through `eventing-scala`. All four journeys
 include public TCKs for JVM, Scala.js and Scala Native.
 
 [J2.5 — Compare messaging behavior across languages](messaging-parity.md)
-checks 11 examples on MoonBit JS and Scala JVM. All eleven capabilities
-remain partial. The guide lists the shared results and the open gaps.
+introduced 11 examples on MoonBit JS and Scala JVM.
+[J2.6 — Distinguish mediator exits](mediator-parity.md) adds six more,
+including cancellation after a subscriber failure. All eleven capabilities
+remain partial. The suite owns portable rules and the implementations own their bindings.
 
 ## J3 — Host and connect real-time SignalR hubs
 

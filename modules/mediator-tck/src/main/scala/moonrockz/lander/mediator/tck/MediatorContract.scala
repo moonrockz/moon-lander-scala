@@ -396,4 +396,33 @@ abstract class MediatorContract extends Test[Async]:
           assert(seen == Vector("released"))
       }
   }
+
+  "j26.exit R256 a real subscriber deadline stays local to its slot" in Clock.withTimeControl {
+    time =>
+      Scope.run {
+        for
+          t <- trace
+          started <- Fiber.Promise.init[Unit, Any]
+          slow = mediator
+            .sender[Trace, String, Unit, Nothing]((ctx, name) => blocked(ctx, started, name))
+            .use(Middleware.timeout(limit))
+          topic = mediator
+            .topic[Trace, String, Nothing](slow.send)
+            .add((ctx, _) => note(ctx, "next"))
+          call <- Fiber.init(topic.publish(t, "first"))
+          _ <- started.get
+          _ <- time.advance(49.millis, Duration.Zero)
+          before <- t.get
+          pending <- call.poll
+          _ <- time.advance(1.millis, Duration.Zero)
+          result <- call.getResult
+          seen <- t.get
+        yield
+          assert(before.isEmpty && pending.isEmpty)
+          assert(seen == Vector("first", "next"))
+          val r = report(result)
+          assert(r.handlers == 2 && r.failures.map(_.position) == Vector(1))
+          assert(r.failures.head.cause == Result.fail(MediatorError.TimedOut(limit)))
+      }
+  }
 end MediatorContract

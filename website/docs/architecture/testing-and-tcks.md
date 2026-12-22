@@ -44,12 +44,14 @@ needs a MoonBit installation or a GitHub token.
 
 ## Reference comparison
 
-Moon-Lander owns the six portable features and sorted inventory under
-`tests/scala-reference`. The upstream task executes the committed MoonSpec
+[Moon-Lander Suite](https://github.com/moonrockz/moon-lander-suite) owns the
+portable contracts, dictionary, six features and sorted inventory.
+`conformance/suite.lock` names the reviewed suite commit and kit digest.
+Moon-Lander vendors the same inputs under `tests/scala-reference`. Its task executes the committed MoonSpec
 bindings on JS against the exact implementation revision named by
-`openspec/port.yaml`. A snapshot of the 44 outcomes lives in
+`openspec/port.yaml`. A snapshot of the 50 outcomes lives in
 `conformance/reference.json`. The reviewed `conformance/lock.json` pins
-the kit commit and the SHA-256 digests of the kit and report.
+the MoonBit runner commit and the SHA-256 digests of the kit and report.
 
 The Scala CLI audit reads the same feature files that Cucumber executes.
 It checks the inputs before and after the run, requires a fresh execution
@@ -61,7 +63,8 @@ JVM only. Follow the [shared case guidance](https://github.com/moonrockz/moonbas
 
 ### Refresh the snapshot
 
-1. Review the upstream kit, bindings and implementation pin. Use the
+1. Review the [suite handoff](https://github.com/moonrockz/moon-lander-suite/blob/main/SOFTWARE_FACTORY.md),
+   MoonBit bindings and implementation pin. Use the
    `scala-reference-<commit>` artifact for that reviewed upstream revision,
    or reproduce it with `mise run test:scala-reference` at the same commit
    in a full Moon-Lander checkout. Re-export if the upstream SHA changes.
@@ -70,9 +73,13 @@ JVM only. Follow the [shared case guidance](https://github.com/moonrockz/moonbas
    required cases and add Scala steps for any additions. Review the independent
    ID lists in `conformance/j1.txt` and `conformance/j2.txt` separately. A
    replacement export must match their sorted union. Replace the
-   cached directory and `conformance/reference.json` with the exact export.
+   cached directory, `conformance/suite.lock` and `conformance/reference.json` with the exact export.
+   From the reviewed suite checkout run
+   `python3 conformance/check.py --moonbit ../moon-lander --scala ../moon-lander-scala`.
+   This checks both locks against the suite commit and compares the fixture bytes.
+   Local verification alone cannot authenticate the claimed source revision.
 3. Check the report's implementation against the port pin. Set the lock's
-   `kitRevision` to the reviewed commit and `kitSha256` to the report's kit
+   `kitRevision` to the reviewed MoonBit runner commit and `kitSha256` to the report's kit
    digest. Set `reportSha256` using `sha256sum conformance/reference.json`.
    The verifier recomputes the kit digest over filenames in sorted order,
    each followed by a zero byte and the raw SHA-256 of that file.
@@ -110,8 +117,8 @@ a sibling title.
 
 The nine scenarios in `binding.feature` compare typed records, defaults,
 null overlays, a deadline and failures with multiple contributing sources.
-The 33 original IDs and [11 messaging cases](../journeys/messaging-parity.md)
-bring the total to 44 distinct IDs. Scala additionally checks
+The 33 original IDs and [17 messaging cases](../journeys/messaging-parity.md)
+bring the total to 50 distinct IDs. Scala additionally checks
 exact large JSON integers, redacted diagnostics, binding-default attribution
 and in-memory codec laws. These Scala checks make no claims about MoonBit
 encoding or JSON precision.

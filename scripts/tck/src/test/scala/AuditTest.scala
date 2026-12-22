@@ -19,6 +19,15 @@ class AuditTest extends Test[Any]:
     val bytes = Json.encode(candidate).getBytes(UTF_8)
     Audit.verify(Lock(revision, kit.sha256, Kit.sha256(bytes)), files, pin, bytes, ids)
 
+  "j26.pin R254 rejects drift, malformed revisions and extra lock data" in {
+    val lock = s"$revision\n${kit.sha256}\n"
+    assert(Audit.suiteRevision(lock, kit) == Result.succeed(revision))
+    assert(Audit.suiteRevision(lock, kit.copy(sha256 = "a" * 64)).isFailure)
+    List(lock.tail, lock.trim, lock + "extra\n", lock.replace("b", "G")).foreach { broken =>
+      assert(Audit.suiteRevision(broken, kit).isFailure)
+    }
+  }
+
   "j2.compare R253 rejects a consistent replacement export that loses a reviewed ID" in {
     val replacements = List(cases.tail, cases.tail :+ Observation("@case.c", "Other", "passed"))
     replacements.foreach { rows =>

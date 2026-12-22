@@ -56,3 +56,33 @@ Feature: Compare in-process messaging across bindings
     When a buyer places a correlated order for seven items and wakes fulfillment
     Then the shipment contains seven items and the order event identifies its cause
     And the host drains the projection with its checkpoint saved
+
+  @case.j2.nested @j26.wrap @R255
+  Scenario: Two middleware layers surround one reply
+    When two middleware layers wrap a request in context "blue"
+    Then the contextual trace is "blue:outer,blue:inner,blue:handler,blue:inner-end,blue:outer-end" and the reply is "okIO"
+
+  @case.j2.immediate @j26.wrap @R255
+  Scenario: Immediate topic middleware handles one safe report
+    When immediate subscribers one and three reject a private event
+    Then middleware recovers once after deliveries "1,2,3" with redacted failure positions "1,3"
+
+  @case.j2.local-limit @j26.exit @R256
+  Scenario: A subscriber deadline leaves the next subscriber eligible
+    When only the first subscriber has a 50 millisecond deadline
+    Then deliveries are "1,2" with a single timeout at position 1 after 50 milliseconds
+
+  @case.j2.call-limit @j26.exit @R256
+  Scenario: A send deadline stops the handler before cleanup
+    When a blocked send has a 50 millisecond deadline
+    Then the call times out at 50 milliseconds with trace "entered,stopped,finally"
+
+  @case.j2.cancel-send @j26.exit @R256
+  Scenario: Caller cancellation stops a blocked request
+    When the caller cancels a send after handler entry
+    Then cancellation escapes with trace "entered,stopped,finally"
+
+  @case.j2.cancel-publish @j26.exit @R256
+  Scenario: Cancellation takes precedence over a prior failure
+    When the first subscriber fails and the caller cancels while the second waits
+    Then cancellation escapes with trace "failed,entered,stopped,finally"
