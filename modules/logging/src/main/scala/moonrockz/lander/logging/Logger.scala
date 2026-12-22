@@ -200,7 +200,9 @@ object Logger:
     * to the given sequence does not change the logger.
     */
   def fanOut(targets: Logger*): Logger = new Logger:
-    private val loggers = targets.toVector
+    // `toVector` on a wrapped array of at most 32 references may keep the caller's array on a
+    // target whose arrays do not record their element class (Scala Native), so copy the elements.
+    private val loggers = Vector.from(targets.iterator)
     override private[logging] def isCurrentlyReentrant: Boolean < Sync =
       if loggers.isEmpty then false
       else Kyo.foreach(loggers)(_.isCurrentlyReentrant).map(_.forall(identity))
