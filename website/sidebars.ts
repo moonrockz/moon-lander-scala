@@ -29,6 +29,7 @@ const sidebars: SidebarsConfig = {
         'journeys/eventing',
         'journeys/messaging-parity',
         'journeys/signalr',
+        'journeys/authorization',
       ],
     },
   ],
