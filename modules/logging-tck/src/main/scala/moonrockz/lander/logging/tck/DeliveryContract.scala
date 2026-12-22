@@ -39,6 +39,11 @@ abstract class DeliveryContract extends Test[Async]:
         _ <- session.logger.error("late")
         again <- session.close
         _ <- session.logger.receive(LogEvent.bind(Level.Error, None, "late", Vector.empty))
+        // A category wrapper asks the closed session before it forwards, so this one is dropped
+        // like a write and is not counted.
+        _ <- session.logger
+          .category("late")
+          .receive(LogEvent.bind(Level.Error, None, "late", Vector.empty))
         late <- session.status
         lines <- writes.get
         tries <- attempts.get

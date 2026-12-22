@@ -6,8 +6,8 @@ capabilities:
   # Journey 1: Build & run a configured, observable headless Kyo app
   - source: time-limits
     target: time-limits
-    status: partial
-    note: Five portable cases cover compound text, ordering and unit spelling. Remaining cases need verification.
+    status: ported
+    note: R300 to R304 assert all 25 pinned scenarios on the JVM, Scala.js and Scala Native. Five shared cases also run.
     wave: J1
     modules:
       - moon-lander-core
@@ -84,18 +84,25 @@ capabilities:
       - moon-lander-config
   - source: logging
     target: logging
-    status: partial
-    note: Typed templates, scoped properties, live rules, Kyo and memory loggers. Two shared logging cases.
+    status: ported
+    note: >-
+      Each pinned scenario with a Scala equivalent has a test with the upstream values (R305
+      to R326) on JVM, JS and Native. Two shared logging cases. Logger.kyoBackend is a Scala
+      addition with no test and is not part of the claim.
     wave: J1
     modules:
       - moon-lander-logging
   - source: logging-configuration
     target: logging-configuration
-    status: partial
-    note: Layered logging section for check. Other providers and full settings parity remain open.
+    status: ported
+    note: >-
+      Each pinned scenario has a test with the upstream values (R327 to R332). The binder
+      suite runs on JVM, JS and Native. Directory resolution of the JVM file settings runs on
+      Linux and Windows.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander
   - source: logging-sinks
     target: logging-sinks
     status: partial
@@ -119,10 +126,15 @@ capabilities:
   - source: object-json-properties
     target: object-json-properties
     status: partial
-    note: Both schemas on JVM, JS and Native with rolled JVM file tests. Other platform file checks remain open.
+    note: >-
+      Each pinned scenario has a test with the upstream values (R333 to R337). The formatter
+      suite runs on JVM, JS and Native. The rolling file scenario and the pinned acceptance
+      program run on the JVM. No file destination exists for JS or Native, so the file tests
+      that upstream requires on each target remain open until logging-sinks adds one.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander
   - source: host-lifecycle
     target: host-lifecycle
     status: partial
