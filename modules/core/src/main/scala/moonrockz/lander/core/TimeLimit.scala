@@ -1,6 +1,7 @@
 package moonrockz.lander.core
 
 import kyo.Duration
+import kyo.Render
 import kyo.Result
 import scala.annotation.tailrec
 
@@ -17,8 +18,16 @@ enum TimeLimitRule derives CanEqual:
   case NotPositive
   case AboveLargest
 
-/** Typed error returned when parsing or constructing an invalid time limit. */
+/** Typed error returned when parsing or constructing an invalid time limit.
+  *
+  * For a constructor that takes a count, `input` is the count with its unit, for example `-1ms`.
+  */
 final case class TimeLimitError(input: String, rule: TimeLimitRule) derives CanEqual:
+  /** Text for people that describes the fault.
+    *
+    * The wording is the wording of `moonrockz/moon-lander`. The input and an unknown unit are
+    * quoted and escaped, so no character below U+0020 appears in the message.
+    */
   def message: String =
     val reason = rule match
       case TimeLimitRule.Empty => "the text is empty"
@@ -29,18 +38,20 @@ final case class TimeLimitError(input: String, rule: TimeLimitRule) derives CanE
       case TimeLimitRule.MissingUnit =>
         "each number needs a unit, such as ms, s, m or h"
       case TimeLimitRule.UnknownUnit(unit) =>
-        s"unknown unit \"$unit\"; use ms, s, m or h"
+        s"the unit ${Quoted.text(unit)} is not known; " +
+          "use ms, s, m or h, or millisecond(s), second(s), minute(s) or hour(s)"
       case TimeLimitRule.UnitsOutOfOrder =>
-        "write larger units before smaller units, for example 1m30s"
+        "the parts must go from the largest unit to the smallest"
       case TimeLimitRule.RepeatedUnit =>
-        "each unit may appear at most once"
+        "each unit can occur only one time"
       case TimeLimitRule.NotWholeMilliseconds =>
         "each part must be a whole number of milliseconds"
       case TimeLimitRule.NotPositive =>
-        "the time limit must be greater than zero"
+        "the value must be greater than zero"
       case TimeLimitRule.AboveLargest =>
-        s"the time limit must not exceed ${TimeLimit.MaxMillis}ms"
-    s"Invalid time limit \"$input\": $reason"
+        s"the value must not be more than ${TimeLimit.MaxMillis} milliseconds " +
+          s"(${TimeLimit.LargestText})"
+    s"Invalid time limit ${Quoted.text(input)}: $reason"
   end message
 end TimeLimitError
 
@@ -54,8 +65,18 @@ object TimeLimit:
   /** Largest representable time limit in milliseconds (`Int.MaxValue`). */
   val MaxMillis: Int = Int.MaxValue
 
+  /** The text form of the largest time limit. */
+  private[core] val LargestText = "596h31m23s647ms"
+
   given CanEqual[TimeLimit, TimeLimit] = CanEqual.derived
   given Ordering[TimeLimit] = Ordering.Int
+
+  /** Renders the canonical text, for example `2m30s`.
+    *
+    * Inside this object a `TimeLimit` is an `Int`, so this instance is also a `Render[Int]` here.
+    * Do not render a plain `Int` in this object.
+    */
+  given Render[TimeLimit] = Render.from(_.canonical)
 
   private enum UnitKind(val millis: Long, val rank: Int, val shortName: String):
     case Hour extends UnitKind(3_600_000L, 3, "h")
@@ -93,21 +114,31 @@ object TimeLimit:
       Result.fail(TimeLimitError(text, rule))
 
     if text.isEmpty then fail(TimeLimitRule.Empty)
-    else if hasDisallowedWhitespace(text) then fail(TimeLimitRule.UnexpectedSpace)
-    else if text.charAt(0) == ' ' || text.charAt(text.length - 1) == ' ' then
-      fail(TimeLimitRule.UnexpectedSpace)
+    else if text.charAt(0) == ' ' || text.charAt(text.length - 1) == ' ' ||
+      hasDisallowedWhitespace(text)
+    then fail(TimeLimitRule.UnexpectedSpace)
     else
       parseParts(text, 0, Vector.empty) match
         case Left(rule) => fail(rule)
         case Right(parts) => evaluateParts(parts).fold(fail, Result.succeed)
 
-  private def hasDisallowedWhitespace(text: String): Boolean =
-    var i = 0
-    while i < text.length do
-      val c = text.charAt(i)
-      if c != ' ' && c.isWhitespace then return true
-      i += 1
-    false
+  /** True for a character with the Unicode `White_Space` property.
+    *
+    * The set is fixed here, not read from a platform table: `Char.isWhitespace` leaves out U+0085,
+    * U+00A0, U+2007 and U+202F and adds U+001C to U+001F. Every member is in the Basic Multilingual
+    * Plane, so a scan by UTF-16 unit finds the same characters as a scan by code point.
+    */
+  private def isWhiteSpace(c: Char): Boolean =
+    (c >= '\u0009' && c <= '\u000D') || c == ' ' || c == '\u0085' || c == '\u00A0' ||
+      c == '\u1680' || (c >= '\u2000' && c <= '\u200A') || c == '\u2028' || c == '\u2029' ||
+      c == '\u202F' || c == '\u205F' || c == '\u3000'
+
+  @tailrec
+  private def hasDisallowedWhitespace(text: String, index: Int = 0): Boolean =
+    if index >= text.length then false
+    else
+      val c = text.charAt(index)
+      (c != ' ' && isWhiteSpace(c)) || hasDisallowedWhitespace(text, index + 1)
 
   private def unitOf(raw: String): Option[UnitKind] =
     raw match
@@ -241,6 +272,20 @@ object TimeLimit:
 
     /** Convert directly to a `kyo.Duration`. */
     def toKyoDuration: Duration = Duration.fromNanos(limit.toLong * 1_000_000L)
+
+    /** True when this limit is shorter than `other`. A limit is an `Int` here, so each of the four
+      * comparisons is the `Int` comparison and costs nothing at run time.
+      */
+    inline def <(other: TimeLimit): Boolean = (limit: Int) < (other: Int)
+
+    /** True when this limit is shorter than `other` or equal to it. */
+    inline def <=(other: TimeLimit): Boolean = (limit: Int) <= (other: Int)
+
+    /** True when this limit is longer than `other`. */
+    inline def >(other: TimeLimit): Boolean = (limit: Int) > (other: Int)
+
+    /** True when this limit is longer than `other` or equal to it. */
+    inline def >=(other: TimeLimit): Boolean = (limit: Int) >= (other: Int)
 
     /** Canonical shortest text (for example `2m30s` or `1s500ms`) that round-trips via `parse`. */
     def canonical: String =

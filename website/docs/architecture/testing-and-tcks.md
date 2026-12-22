@@ -96,11 +96,17 @@ both bindings have demonstrated.
 
 ## What the result covers
 
-The five time limit examples cover composition, unit order and spelling. They
-leave other requirements open, including overflow and error precedence.
-The Kyo Duration bridge is local to Scala. Unit tests and generated
-round-trip laws run with `kyo-test` and `kyo-test-prop` on the JVM, Scala.js
-and Scala Native. Only the JVM runs Cucumber-Scala.
+The five shared time limit examples cover composition, unit order and
+spelling. Both bindings run them, so they are the only time limit behavior
+with paired evidence. The other pinned requirements, including overflow,
+whitespace, error precedence and message text, have local evidence:
+`TimeLimitParityTest` asserts every scenario of the upstream specification
+and the example rows of the upstream tests under requirements R300 to R304,
+and `CoreTypesLaws` holds the generated round-trip law. See
+[Write a time limit](../journeys/time-limits.md). The Kyo Duration bridge is
+local to Scala. Unit tests and generated laws run with `kyo-test` and
+`kyo-test-prop` on the JVM, Scala.js and Scala Native. Only the JVM runs
+Cucumber-Scala.
 
 The nine scenarios in `configuration.feature` exercise defaults, a partial
 file, an environment override, a missing file, and nested variables. Both
@@ -149,3 +155,11 @@ process and rolling file tests are Scala-specific. The cross-platform
 `logging-tck` module exposes `DeliveryContract` for a destination adapter.
 It exercises the public session under backpressure, failure and virtual
 time. These tests do not establish MoonBit delivery or filesystem parity.
+
+Two of the four observability cases are the paired evidence for `logging`.
+The other pinned requirements of the upstream logging specification have
+local evidence under requirements R305 to R326: `LoggingParityTest` asserts
+50 of its 51 scenarios under their upstream names and rows of the upstream
+tests, and `LoggingParityLaws` and `LoggingCombinatorLaws` hold seven
+generated laws. Five scenarios in `log_events.feature` run on the JVM. See
+[Write and route a log event](../journeys/log-events.md).

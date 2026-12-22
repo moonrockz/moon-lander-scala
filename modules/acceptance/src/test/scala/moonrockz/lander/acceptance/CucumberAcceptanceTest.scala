@@ -131,6 +131,13 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(signalr.forall(s => !s.tags.contains("@tck")))
 
+      val limits = results.filter(_.tags.contains("@j1.limit-text"))
+      val limitTags = limits.flatMap(_.tags).toSet
+      assert(
+        limits.size >= 4 && limitTags("@R302") && limitTags("@R303"),
+        s"Missing time limit journey coverage, ran ${limits.size} scenarios with $limitTags"
+      )
+
       val auth = results.filter(_.tags.exists(_.startsWith("@J4.1.")))
       val authTags = auth.flatMap(_.tags).toSet
       assert(
@@ -140,6 +147,14 @@ class CucumberAcceptanceTest extends Test[Any]:
         s"Missing J4.1 authorization coverage, ran ${auth.size} scenarios with $authTags"
       )
       assert((130 to 138).forall(n => authTags(s"@R$n")), s"Missing R130-R138 tags in $authTags")
+
+      val logEvents = results.filter(_.tags.exists(_.startsWith("@j1.log-")))
+      val logTags = logEvents.flatMap(_.tags).toSet
+      assert(
+        logEvents.size >= 5 && Set("@j1.log-write", "@j1.log-route").subsetOf(logTags) &&
+          List(307, 311, 313, 318, 323, 324).forall(n => logTags(s"@R$n")),
+        s"Missing log event journey coverage, ran ${logEvents.size} scenarios with $logTags"
+      )
 
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))

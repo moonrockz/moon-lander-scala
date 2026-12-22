@@ -116,8 +116,46 @@ private[logging] object JsonString:
     sb.toString
   end quote
 
+  /** The text of a number in one layout on JVM, Scala.js and Scala Native.
+    *
+    * The digits are those of `Double.toString` on the target. The layout is the JVM layout: a
+    * decimal point with a digit on each side, and an exponent after `E` for a magnitude below 0.001
+    * or from 10 000 000 up. Scala.js alone prints `3` for 3.0 and `1e+21` for 1.0E21.
+    *
+    * The text reads back as the same number on each target. The targets can pick different digits
+    * for a number below the smallest normal `Double` (about 2.2E-308): the smallest positive number
+    * is `4.9E-324` on the JVM and `5.0E-324` on Scala.js. A number that is not finite keeps the
+    * text of `Double.toString`.
+    */
   def formatDouble(value: Double): String =
+    if !value.isFinite then value.toString
     // Avoid `value == -0.0` so JS bundlers never emit `equals-negative-zero` warnings.
-    if value == 0.0 then if (1.0 / value) < 0.0 then "-0.0" else "0.0"
-    else value.toString
+    else if value == 0.0 then if (1.0 / value) < 0.0 then "-0.0" else "0.0"
+    else
+      val raw = value.toString
+      val negative = raw.charAt(0) == '-'
+      val body = if negative then raw.substring(1) else raw
+      val mark = body.indexWhere(c => c == 'e' || c == 'E')
+      val mantissa = if mark < 0 then body else body.substring(0, mark)
+      val exponent = if mark < 0 then 0 else body.substring(mark + 1).toInt
+      val point = mantissa.indexOf('.')
+      val whole = if point < 0 then mantissa else mantissa.substring(0, point)
+      val all = if point < 0 then mantissa else whole + mantissa.substring(point + 1)
+      // A finite number that is not zero has a digit that is not zero.
+      val lead = all.indexWhere(_ != '0')
+      val last = all.lastIndexWhere(_ != '0')
+      val digits = all.substring(lead, last + 1)
+      // The power of ten of the first digit.
+      val power = exponent + whole.length - 1 - lead
+      val text =
+        if power >= 7 || power < -3 then
+          val rest = if digits.length > 1 then digits.substring(1) else "0"
+          s"${digits.charAt(0)}.${rest}E$power"
+        else if power < 0 then "0." + "0" * (-power - 1) + digits
+        else
+          val rest = if digits.length > power + 1 then digits.substring(power + 1) else "0"
+          digits.take(power + 1).padTo(power + 1, '0') + "." + rest
+      if negative then "-" + text else text
+    end if
+  end formatDouble
 end JsonString
