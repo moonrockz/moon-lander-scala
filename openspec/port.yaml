@@ -153,7 +153,8 @@ capabilities:
     status: partial
     note: >-
       Typed send, middleware and ordered failure reports tested on JVM, JS and Native.
-      Scala uses immutable vectors. No shared upstream mediator cases.
+      Scala uses immutable vectors.
+      MoonBit JS and Scala JVM share @case.j2.reply and @case.j2.reject.
     wave: J2
     modules:
       - moon-lander-mediator
@@ -164,6 +165,7 @@ capabilities:
     note: >-
       Kyo overlap, cancellation, cleanup and virtual deadlines on JVM, JS and Native.
       Explicit topic grouping replaces implicit wrapping. No Wasm or embedded driver evidence.
+      MoonBit JS and Scala JVM share @case.j2.publish and @case.j2.concurrent.
     wave: J2
     modules:
       - moon-lander-mediator
@@ -173,7 +175,8 @@ capabilities:
     status: partial
     note: >-
       Scoped anonymous state actors, admission, replies and shutdown tested on JVM, JS and Native.
-      Failure stays local. No directories, receive programs, services, topics or shared actor cases.
+      Failure stays local. No directories, receive programs, services or topics.
+      MoonBit JS and Scala JVM share @case.j2.counter.
     wave: J2
     modules:
       - moon-lander-actors
@@ -183,7 +186,8 @@ capabilities:
     status: partial
     note: >-
       Bounded gather, four policies, ordered reduction and deadlines on JVM, JS and Native.
-      External cancellation can finish before scope cleanup. No shared upstream execution.
+      External cancellation can finish before scope cleanup.
+      MoonBit JS and Scala JVM share @case.j2.gather.
     wave: J2
     modules:
       - moon-lander-actors
@@ -194,6 +198,7 @@ capabilities:
     note: >-
       Opt-in lifecycle, missed delivery, observer isolation and drops on JVM, JS and Native.
       Scoped read-only queues. No child-scope inheritance or Ion payloads.
+      MoonBit JS and Scala JVM share @case.j2.events.
     wave: J2
     modules:
       - moon-lander-actors
@@ -204,6 +209,7 @@ capabilities:
     note: >-
       Virtual-clock sends, capped schedules and keyed invalidation on JVM, JS and Native.
       No global tie ordering, receive runner or general destinations.
+      MoonBit JS and Scala JVM share @case.j2.schedule.
     wave: J2
     modules:
       - moon-lander-actors
@@ -214,6 +220,7 @@ capabilities:
     note: >-
       Fixed routing, bounded priority queues and isolated local sessions on JVM, JS and Native.
       No elastic pools, remote supervision, advanced admission or worker extensions.
+      MoonBit JS and Scala JVM share @case.j2.workers.
     wave: J2
     modules:
       - moon-lander-actors
@@ -224,6 +231,7 @@ capabilities:
     note: >-
       R104 checks typed failures, safe clocks, observer isolation and retry laws on JVM, JS and Native.
       Combined artifact. No independent dependency surface or upstream formatting guarantee.
+      MoonBit JS and Scala JVM share @case.j2.retry.
     wave: J2
     modules:
       - moon-lander-eventing
@@ -234,6 +242,7 @@ capabilities:
     note: >-
       R105-106 exercise commit, notification errors, middleware and lineage with eventing-core 0.7.0.
       One Kyo pipeline on JVM, JS and Native. No separate synchronous topic.
+      MoonBit JS and Scala JVM share @case.j2.shipment.
     wave: J2
     modules:
       - moon-lander-eventing
@@ -244,6 +253,7 @@ capabilities:
     note: >-
       R107-108 exercise warm decisions, conflicts and timed catch-up with eventing-memory.
       JVM, JS and Native. No actor snapshot policy or standalone Receive interpreter.
+      MoonBit JS and Scala JVM share @case.j2.shipment.
     wave: J2
     modules:
       - moon-lander-eventing
@@ -254,6 +264,7 @@ capabilities:
     note: >-
       R109 covers service readiness, stop policy, drain and timeout on JVM, JS and Native.
       JVM order journey. No external backend, Wasm or Native Image qualification.
+      MoonBit JS and Scala JVM share @case.j2.shipment.
     wave: J2
     modules:
       - moon-lander-eventing

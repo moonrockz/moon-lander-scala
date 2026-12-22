@@ -32,7 +32,7 @@ profile for origin-private storage because a private session rejected it.
 Coverage is partial. Native replay does not prove native TOML parsing.
 Mixed YAML, JSON, JSON5, Ion, arbitrary precision, append/exclusion policies
 and skipped-source assertions in the upstream parity fixture remain outside
-this projection. The 33 shared cases have separate evidence.
+this projection. The 33 J1 shared cases have separate evidence.
 
 Direct and bounded console delivery ran on Chromium, Firefox and WebKit.
 The checks compare methods, escaped messages, argument counts, metadata,
@@ -64,7 +64,7 @@ Scala CLI is the default for repository-owned automation.
    the policy with `mise run lint:ci` and maintainer journeys with
    `mise run test:acceptance`.
 2. **Shared evidence.** Moon-Lander owns the versioned features and
-   runs MoonSpec against the pinned modules. [Compare all 33 cases](website/docs/architecture/testing-and-tcks.md#reference-comparison)
+   runs MoonSpec against the pinned modules. [Compare all 44 cases](website/docs/architecture/testing-and-tcks.md#reference-comparison)
    with `mise run tck:compare`. Keep the cached files byte-identical.
 3. **Checkout verification.** Install the hooks and run `mise run check`,
    `mise run tck:compare` and `mise run release:prepare` without MoonBit
@@ -82,7 +82,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), and [J2.4 eventing](website/docs/journeys/eventing.md) available. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md) and [J2.5 shared cases](website/docs/journeys/messaging-parity.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) available (in-memory Kyo `HubRuntime` + public TCK). HTTP/WebSocket server, client, auth middleware, and peer matrix remain planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth`, `plugins`, `openrpc`, `notebooks`, `sigstore` | Planned |
 
@@ -95,7 +95,7 @@ explicitly recorded as `out-of-scope` in [openspec/port.yaml](openspec/port.yaml
 The [worker guide](website/docs/journeys/worker.md) exercises the JVM launcher.
 For the pinned [MoonBit hosting package](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/hosting),
 `moon test pkgs/hosting --target js` passed 220 tests. The following manual
-comparison uses independently executed fixtures. The 33 automated shared cases
+comparison uses independently executed fixtures. The 33 J1 automated shared cases
 are unchanged. None of these additional observations extends the shared kit.
 
 | Observable result | Pinned upstream fixture | Scala evidence |
@@ -126,7 +126,7 @@ The [parent guide](website/docs/journeys/parent.md) covers an in-process
 owner. At the same [pinned revision](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/hosting),
 independent JS runs passed 220 hosting tests and 17 console tests.
 The table compares public observations manually. These fixtures do not
-increase the 33 automated shared cases.
+increase the 33 J1 automated shared cases.
 
 | Observable result | Pinned fixture under `pkgs/hosting` | Scala evidence |
 | --- | --- | --- |
@@ -191,7 +191,7 @@ Documented Scala divergences from the pinned MoonBit session:
 Missing shared-kit reference cases (recorded independently of the Scala virtual-time tests):
 multi-sink bounded overload recovery, second-destination stall timeout, failed-sink byte relief,
 reentrant observer/error-formatter rejection, and post-timeout `drain` are not yet part of the
-pinned 33-case `modules/acceptance/src/test/resources/features/tck/` snapshot. Non-JVM OS rolling
+pinned `modules/acceptance/src/test/resources/features/tck/` snapshot. Non-JVM OS rolling
 file sinks also remain open, so `logging-sinks` stays `partial` in `openspec/port.yaml`.
 
 ## J1.11 — Mixed-format configuration and nested binding evidence
@@ -260,8 +260,7 @@ while keeping `scripts/qualification/` strictly manual-only (`R68`) and leaving
 
 The [greeting journey](website/docs/journeys/mediator.md) covers the first
 part of J2. The comparison below is by inspection of the pinned MoonBit
-specs, package and acceptance fixtures. Scala executes its own cases. No
-mediator case is in the 33-case shared MoonSpec report.
+specs, package and acceptance fixtures. J2.5 adds four paired cases alongside these local tests.
 
 | Pinned fixture | Scala evidence |
 | --- | --- |
@@ -274,8 +273,7 @@ a shared Kyo dispatch type. Immediate and suspended subscriptions have flat
 positions by default. Explicitly registering an existing publish reproduces
 grouping without a separate MoonBit wrapped-topic alternative. JVM, Scala.js
 under Node and Scala Native do not qualify Wasm, WasmGC, embedded host
-suspension or the MoonBit runtime drivers. No paired upstream execution
-or performance comparison is claimed.
+suspension or the MoonBit runtime drivers. J2.5 covers selected outcomes only. Performance remains unmeasured.
 
 ## J2.2 — Typed actor evidence
 
@@ -296,14 +294,13 @@ with a send-only reference and a separate owner handle. Join returns an explicit
 outcome. A failed actor leaves siblings running. Async initialization, bounded async
 cleanup, supervision, names, directories, receive programs, services, responders,
 general destinations and topics remain open. Coordination, runtime events, scheduling,
-workers and eventing bridges have separate entries. No Wasm, GraalVM Native Image,
-paired upstream execution or performance evidence is claimed.
+workers and eventing bridges have separate entries. J2.5 pairs a counter example. Wasm, GraalVM Native Image and performance remain unqualified.
 
 ## J2.3 — Refresh a workspace board
 
 The [board journey](website/docs/journeys/actor-work.md) combines four partial
 bindings from the pinned actor packages. Scala owns these local contracts.
-The shared MoonSpec score is unchanged. No upstream execution or Wasm, WasmGC,
+J2.5 pairs four examples. No Wasm, WasmGC,
 process transport or GraalVM Native Image qualification is claimed.
 
 | Source capability and pinned examples | Local evidence and limits |
@@ -324,7 +321,7 @@ The [shipment journey](website/docs/journeys/eventing.md) follows the pinned
 0.7.0. `EventingContract` binds eventing-memory via public APIs on JVM, Scala.js
 and Scala Native. JVM Cucumber exercises a failed notification and a hosted
 reactor with separate order and shipment stores. These are local tests.
-Shared qualification, Wasm, GraalVM Native Image and external stores remain open.
+J2.5 pairs retry delays and fulfillment. Wasm, GraalVM Native Image and external stores remain open.
 
 | Pinned package | Local evidence and remaining differences |
 | --- | --- |
@@ -333,13 +330,26 @@ Shared qualification, Wasm, GraalVM Native Image and external stores remain open
 | `pkgs/eventing/actors` | R107–108 cover warm state, optimistic retries, post-commit fan-out, terminal replies and timed catch-up. The actor reads the full stream at hydration. Use a codec with an upcaster for older records. No actor snapshot policy or standalone Receive interpreter. |
 | `pkgs/eventing/hosting` | R109 covers scoped service plans, readiness, wake, backoff, failure modes and drain. Scala hooks now accept scoped work. Direct hook invocations require Scope and custom RunContext implementations must provide awaitStop and failWorker. Keep runner factories finite. No separate MoonBit driver or four-target claim. |
 
+## J2.5 — Shared messaging qualification
+
+[Compare the 11 examples](website/docs/journeys/messaging-parity.md) with
+`mise run tck:compare`. Moon-Lander owns the Gherkin and MoonSpec JS execution.
+Scala runs Cucumber on JVM against the same bytes. The reviewed inventories
+in `conformance/j1.txt` and `conformance/j2.txt` require 33 plus 11 distinct
+observations. A refreshed export cannot silently replace either set.
+
+R250 covers four dispatch cases. R251 adds five actor cases. R252 checks
+retry delays and one correlated shipment across three bridges. R253 checks
+inventory integrity. The guide maps these observations to the 11 capabilities
+and lists gaps. All remain partial pending evidence for each applicable
+requirement and target. No paired difference surfaced in these examples.
+
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 
 The [SignalR hub journey](website/docs/journeys/signalr.md) covers Slice J3.1
 (`signalr-protocol`, `signalr-payload-codecs`, and core `signalr-hubs`) from the
-pinned upstream revision `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. All Scala
-tests execute locally outside the frozen 33-case MoonSpec snapshot
-(`conformance/lock.json` is untouched).
+pinned upstream revision `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. The J3.1
+tests run locally and are outside the 44 shared MoonSpec cases in the J1 and J2 inventories.
 
 | Pinned upstream fixture | Scala evidence |
 | --- | --- |

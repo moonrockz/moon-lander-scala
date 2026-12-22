@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "kitRevision": "8aa722631473be5f657f02d7ba8c2670e91dfe71",
-  "kitSha256": "7fc7731fce5f05c61dbcc4d422d1014a576a6e8c1d75c9bf4c72dd44c549ff8c",
+  "kitRevision": "c5f8b766196c50944674ac9553f0fa6671572e8c",
+  "kitSha256": "a2eec9e90953bcd9f17bbf04551d7abefd52664b8cc2217ba495e586c78e9d7a",
   "implementation": "1b9e87dd62a36c3e6bf9245c921b497106ef0ee7",
   "target": "moonbit-js",
   "runner": "MoonSpec",
@@ -26,6 +26,17 @@
     "@case.config.space",
     "@case.diagnostics.invalid",
     "@case.diagnostics.namespace",
+    "@case.j2.concurrent",
+    "@case.j2.counter",
+    "@case.j2.events",
+    "@case.j2.gather",
+    "@case.j2.publish",
+    "@case.j2.reject",
+    "@case.j2.reply",
+    "@case.j2.retry",
+    "@case.j2.schedule",
+    "@case.j2.shipment",
+    "@case.j2.workers",
     "@case.logging.context",
     "@case.logging.template",
     "@case.profiles.disable",
@@ -139,6 +150,61 @@
     {
       "id": "@case.diagnostics.namespace",
       "scenario": "Match a diagnostic namespace at a separator",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.concurrent",
+      "scenario": "Concurrent failures retain registration order",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.counter",
+      "scenario": "An ask observes the preceding update",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.events",
+      "scenario": "A normal stop retains actor identity",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.gather",
+      "scenario": "A later branch releases the first branch",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.publish",
+      "scenario": "Ordered delivery continues past the first failure",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.reject",
+      "scenario": "Rejection bypasses the handler",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.reply",
+      "scenario": "Middleware transforms a contextual reply once",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.retry",
+      "scenario": "Eventing retry attempts start at one and saturate",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.schedule",
+      "scenario": "A finite exponential schedule respects the cap",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.shipment",
+      "scenario": "A hosted reactor fulfills a correlated order",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.workers",
+      "scenario": "Round robin wraps to the first member",
       "outcome": "passed"
     },
     {

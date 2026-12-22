@@ -58,6 +58,9 @@ object ProbeWorker:
 end ProbeWorker
 
 class WorkerProcessTest extends Test[Any]:
+  // Concurrent child JVM startups can exhaust the signal handshake deadline on small CI runners.
+  override def config: RunConfig = super.config.sequential
+
   private val machine = Map("MOON_LANDER_DIAGNOSTICS" -> "jsonl", "MOON_LANDER_TRACE" -> "1")
   private val main = "moonrockz.lander.Worker"
   private val probe = "moonrockz.lander.acceptance.ProbeWorker"

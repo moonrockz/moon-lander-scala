@@ -56,6 +56,17 @@ class CoverageLaws extends PropertyTest[Any]:
     }
 
 class EvidenceTest extends Test[Any]:
+  "j2.compare R253 preserves the exact J1 subset after a full comparison" in {
+    def ids(name: String) =
+      java.nio.file.Files.readString(IO.root.resolve(name)).linesIterator.toList
+    val required = ids("modules/acceptance/src/test/resources/features/tck/required.txt")
+    val shared = Shared(Examples.revision, "scala-jvm", "b" * 40, required)
+    val baseline = ids("conformance/j1.txt")
+    assert(baseline.size == 33 && Evidence.j1Evidence(shared).required == baseline)
+    for bad <- List(baseline, required.tail, required.tail :+ "@case.other", required ++ required)
+    do assert(scala.util.Try(Evidence.j1Evidence(shared.copy(required = bad))).isFailure)
+  }
+
   "R65 overlay passes require one observation per engine" in
     IO.temporary { dir =>
       val file = dir.resolve("overlay.json")

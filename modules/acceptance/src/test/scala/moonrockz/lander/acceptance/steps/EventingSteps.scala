@@ -102,12 +102,14 @@ final class EventingSteps extends ScalaDsl with EN:
             }
         }
         count <- actor.state
+        placed <- orders.readStream(order)
         rows <- shipments.readStream(shipment)
         cp <- checkpoints.load(projection)
         status <- ready.get.map(_.status)
       yield (
         count == 7 && rows.size == 1 && rows.head.metadata.correlationId == Present(correlation) &&
-          rows.head.metadata.causationId.exists(_.value == "placed"),
+          placed.size == 1 && rows.head.metadata.causationId
+            .exists(_.value == placed.head.eventId.value),
         outcome.status == 0 && status.phase == ProjectionPhase.Stopped(
           ProjectionEnd.Graceful
         ) && cp == Present(GlobalPosition.first)

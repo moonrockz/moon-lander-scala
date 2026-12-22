@@ -79,6 +79,10 @@ adds bounded coordination, runtime events, timers and fixed in-memory workers.
 a decider actor and a hosted reactor through `eventing-scala`. All four journeys
 include public TCKs for JVM, Scala.js and Scala Native.
 
+[J2.5 — Compare messaging behavior across languages](messaging-parity.md)
+checks 11 examples on MoonBit JS and Scala JVM. All eleven capabilities
+remain partial. The guide lists the shared results and the open gaps.
+
 ## J3 — Host and connect real-time SignalR hubs
 
 Start with [J3.1 — Speak SignalR JSON protocol and run a typed hub](signalr.md)

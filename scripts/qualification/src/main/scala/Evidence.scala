@@ -108,17 +108,27 @@ object Evidence:
       consumer.copy(passed = consumer.passed ++ console ++ overlays)
     }
 
+  /** This report qualifies configuration and logging only. The paired run covers the full kit. */
+  private[qualification] def j1Evidence(shared: Shared): Shared =
+    val baseline = Files.readString(root.resolve("conformance/j1.txt")).linesIterator.toList
+    val messaging = Files.readString(root.resolve("conformance/j2.txt")).linesIterator.toList
+    require(
+      baseline.size == 33 && baseline.distinct == baseline && messaging.nonEmpty &&
+        shared.required == (baseline ++ messaging).sorted && shared.required == shared.required.distinct,
+      "Incomplete shared comparison"
+    )
+    shared.copy(required = baseline)
+
   def publish(dir: Path, local: Report)(compare: => Shared): Unit =
     val combined = dir.resolve("report.json")
     val _ = Files.deleteIfExists(combined)
     write(dir.resolve("local.json"), Json.encode(local) + "\n")
     val shared = compare
     require(
-      shared.implementation == local.revision && shared.target == "scala-jvm" &&
-        shared.required.size == 33 && shared.required.distinct.size == 33,
+      shared.implementation == local.revision && shared.target == "scala-jvm",
       "Invalid shared comparison"
     )
-    write(combined, Json.encode(local.copy(shared = Some(shared))) + "\n")
+    write(combined, Json.encode(local.copy(shared = Some(j1Evidence(shared)))) + "\n")
 
   def run(): Unit =
     List("local.json", "report.json").foreach { f =>

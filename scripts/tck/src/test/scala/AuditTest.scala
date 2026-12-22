@@ -17,7 +17,20 @@ class AuditTest extends Test[Any]:
 
   private def verify(candidate: Report, files: Kit = kit) =
     val bytes = Json.encode(candidate).getBytes(UTF_8)
-    Audit.verify(Lock(revision, kit.sha256, Kit.sha256(bytes)), files, pin, bytes)
+    Audit.verify(Lock(revision, kit.sha256, Kit.sha256(bytes)), files, pin, bytes, ids)
+
+  "j2.compare R253 rejects a consistent replacement export that loses a reviewed ID" in {
+    val replacements = List(cases.tail, cases.tail :+ Observation("@case.c", "Other", "passed"))
+    replacements.foreach { rows =>
+      val changedIds = rows.map(_.id)
+      val changedKit = Kit("e" * 64, changedIds, changedIds)
+      val changed = report.copy(kitSha256 = changedKit.sha256, required = changedIds, cases = rows)
+      val bytes = Json.encode(changed).getBytes(UTF_8)
+      val lock = Lock(revision, changedKit.sha256, Kit.sha256(bytes))
+      assert(Audit.verify(lock, changedKit, pin, bytes, changedIds).isSuccess)
+      assert(Audit.verify(lock, changedKit, pin, bytes, ids).isFailure)
+    }
+  }
 
   "accepts only the source repository and immutable implementation pin" in {
     val manifest = Files.readString(Path.of("openspec/port.yaml"))
@@ -40,7 +53,13 @@ class AuditTest extends Test[Any]:
     assert(Audit.decode[Report]("{}").isFailure)
     assert(
       Audit
-        .verify(Lock(revision, kit.sha256, "0" * 64), kit, pin, Json.encode(report).getBytes(UTF_8))
+        .verify(
+          Lock(revision, kit.sha256, "0" * 64),
+          kit,
+          pin,
+          Json.encode(report).getBytes(UTF_8),
+          ids
+        )
         .isFailure
     )
   }
@@ -99,8 +118,8 @@ class AuditTest extends Test[Any]:
         report.copy(kitSha256 = before.sha256, required = ids.take(1), cases = cases.take(1))
       val bytes = Json.encode(original).getBytes(UTF_8)
       val lock = Lock(revision, before.sha256, Kit.sha256(bytes))
-      assert(Audit.verify(lock, before, pin, bytes).isSuccess)
-      assert(Audit.verify(lock, changed, pin, bytes).isFailure)
+      assert(Audit.verify(lock, before, pin, bytes, before.required).isSuccess)
+      assert(Audit.verify(lock, changed, pin, bytes, before.required).isFailure)
     finally
       val _ = Files.deleteIfExists(feature)
       val _ = Files.deleteIfExists(inventory)
@@ -116,7 +135,7 @@ class AuditTest extends Test[Any]:
       assert(changed != valid)
       val bytes = changed.getBytes(UTF_8)
       val lock = Lock(revision, kit.sha256, Kit.sha256(bytes))
-      assert(Audit.verify(lock, kit, pin, bytes).isFailure)
+      assert(Audit.verify(lock, kit, pin, bytes, ids).isFailure)
     }
     val escaped =
       Execution(kit.sha256, List(Observation("@case.a", """A colon: a "quote": and \""", "passed")))

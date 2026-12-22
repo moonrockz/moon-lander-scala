@@ -18,9 +18,15 @@ final class ActorSteps extends ScalaDsl with EN:
     KyoApp.Unsafe.runAndBlock(10.seconds)(body).getOrThrow
 
   When("I increment a scoped counter by {int} and ask for its total") { (amount: Int) =>
+    add(0, amount)
+  }
+  When("a counter starts at {int} and receives an addition of {int}") { (initial: Int, amount: Int) =>
+    add(initial, amount)
+  }
+  private def add(initial: Int, amount: Int): Unit =
     total = Some(run {
       for
-        actor <- Actors.start[Int, Counter](0) { (n, message) =>
+        actor <- Actors.start[Int, Counter](initial) { (n, message) =>
           message match
             case Counter.Add(value) => Next.Continue(n + value)
             case Counter.Read(reply) => reply.send(n).andThen(Next.Continue(n))
@@ -29,7 +35,6 @@ final class ActorSteps extends ScalaDsl with EN:
         value <- actor.ref.ask(Counter.Read.apply)
       yield value
     })
-  }
   Then("the counter replies with {int}")((expected: Int) => assert(total.contains(expected)))
 
   When("I hold a counter busy and fill its one remaining mailbox slot") { () =>

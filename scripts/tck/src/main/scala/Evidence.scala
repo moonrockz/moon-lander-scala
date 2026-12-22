@@ -92,10 +92,20 @@ object Audit:
         Result.succeed(sha)
       case _ => Result.fail(Invalid("Expected one pinned Moon-Lander source in openspec/port.yaml"))
 
-  def verify(lock: Lock, kit: Kit, pin: String, bytes: Array[Byte]): Result[Invalid, Report] =
+  def verify(
+      lock: Lock,
+      kit: Kit,
+      pin: String,
+      bytes: Array[Byte],
+      reviewed: List[String]
+  ): Result[Invalid, Report] =
     if Kit.sha256(bytes) != lock.reportSha256 then
       Result.fail(Invalid("Reference report digest mismatch"))
     else if kit.sha256 != lock.kitSha256 then Result.fail(Invalid("Kit digest mismatch"))
+    else if kit.required != reviewed then
+      val missing = reviewed.diff(kit.required)
+      val extra = kit.required.diff(reviewed)
+      Result.fail(Invalid(s"Reviewed inventory mismatch. Missing $missing, unexpected $extra"))
     else if kit.required.isEmpty || kit.required != kit.required.distinct.sorted ||
       kit.declared != kit.required || !kit.required.forall(_.matches("@case[.][a-z0-9.-]+"))
     then Result.fail(Invalid("Expected exactly one feature tag per required case"))
