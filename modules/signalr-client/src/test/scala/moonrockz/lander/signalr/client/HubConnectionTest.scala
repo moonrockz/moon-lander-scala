@@ -1,0 +1,187 @@
+package moonrockz.lander.signalr.client
+
+import kyo.*
+import kyo.test.*
+import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.Codec
+
+/** Unit tests for what a connection does at its edges, over a socket that the test holds both ends
+  * of (`R138`, `R139`, `R141`). The black-box client contract in `signalr-tck` covers the rest.
+  */
+class HubConnectionTest extends Test[Async]:
+  private def must[E, A](result: Result[E, A]): A =
+    result.getOrElse(sys.error(s"The test value is not valid: $result"))
+
+  private def method(text: String): MethodName = must(MethodName.parse(text))
+  private def invocation(text: String): InvocationId = must(InvocationId.parse(text))
+
+  private val url: HubUrl = must(HubUrl.parse("http://hub.test/chat"))
+  private val echo: HubMethod[String, String] =
+    HubMethod.call(method("echo"), Arguments.args1(Codec.string), Codec.string)
+  private val measure: HubMethod[Double, Double] =
+    HubMethod.call(method("measure"), Arguments.args1(Codec.double), Codec.double)
+  private val note: ClientMethod[String] =
+    ClientMethod(method("note"), Arguments.args1(Codec.string))
+  private val confirm: ClientCall[String, Boolean] =
+    ClientCall(method("confirm"), Arguments.args1(Codec.string), Codec.bool)
+
+  private def connect(
+      socket: FakeSocket,
+      handlers: ClientHandlers = ClientHandlers.empty,
+      options: ClientOptions = ClientOptions()
+  )(using AssertScope): HubConnection < (Scope & Async) =
+    Abort
+      .run[ClientError](
+        HubConnection.connect(url, handlers, options)(using FakeSocket.transport(socket))
+      )
+      .map {
+        case Result.Success(connection) => connection
+        case other => fail(s"The connection did not start: $other")
+      }
+
+  /** Ask for the client result of `confirm` and give the Completion that the client wrote. */
+  private def asked(handlers: ClientHandlers, arguments: HubValue*)(using
+      AssertScope
+  ): HubMessage < Async =
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        _ <- connect(socket, handlers)
+        _ <- socket.push(
+          HubMessage.Invocation(Some(invocation("s1")), method("confirm"), arguments.toVector)
+        )
+        written <- socket.awaitMessages(1)
+      yield written.headOption.getOrElse(fail("The client wrote no answer."))
+    }
+
+  private def errorOf(text: String): HubMessage =
+    HubMessage.Completion(invocation("s1"), Outcome.Error(text))
+
+  "R139 a client call handler that fails sends its text as the error of the result" in
+    asked(ClientHandlers.empty.onCall(confirm)(_ => Abort.fail("not now")), HubValue.Str("sure?"))
+      .map { answer =>
+        assert(answer == errorOf("not now"))
+      }
+
+  "R139 a client call handler that throws sends an error with no exception text" in {
+    val handlers =
+      ClientHandlers.empty.onCall(confirm)(_ => throw new IllegalStateException("secret detail"))
+    asked(handlers, HubValue.Str("sure?")).map { answer =>
+      assert(answer == errorOf("The client handler of 'confirm' failed."))
+    }
+  }
+
+  "R139 a handler with no result sends an error when the server waits for a result" in {
+    val handlers =
+      ClientHandlers.empty.on(ClientMethod(method("confirm"), Arguments.args1(Codec.string)))(_ =>
+        ()
+      )
+    asked(handlers, HubValue.Str("sure?")).map { answer =>
+      assert(answer == errorOf("The client handler gave no result."))
+    }
+  }
+
+  "R139 arguments that do not decode send an error that names the method" in
+    asked(ClientHandlers.empty.onCall(confirm)(_ => true), HubValue.Int64(1)).map {
+      case HubMessage.Completion(_, Outcome.Error(text), _) =>
+        assert(text.startsWith("Failed to invoke 'confirm': "))
+      case other => fail(s"The client wrote another message: $other")
+    }
+
+  "R139 a handler that fails for a message with no invocation ID writes nothing, and the next handler runs" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        seen <- AtomicRef.init(Vector.empty[String])
+        handlers = ClientHandlers.empty.on(note) { text =>
+          if text == "bad" then throw new IllegalStateException("bad note")
+          else seen.updateAndGet(_ :+ text).unit
+        }
+        _ <- connect(socket, handlers)
+        _ <- socket.push(HubMessage.Invocation(None, method("note"), Vector(HubValue.Str("bad"))))
+        _ <- socket.push(HubMessage.Invocation(None, method("note"), Vector(HubValue.Str("good"))))
+        _ <- socket.push(
+          HubMessage.Invocation(
+            Some(invocation("s1")),
+            method("confirm"),
+            Vector(HubValue.Str("x"))
+          )
+        )
+        written <- socket.awaitMessages(1)
+        got <- seen.get
+      yield
+        assert(got == Vector("good"))
+        assert(written == Vector(errorOf("The client has no handler for 'confirm'.")))
+    }
+
+  "R138 arguments that do not encode fail the call and write no message" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        outcome <- Abort.run[ClientError](connection.invoke(measure, Double.NaN))
+        written <- socket.messages
+      yield outcome match
+        case Result.Failure(ClientError.EncodeFailed(_)) => assert(written.isEmpty)
+        case other => fail(s"The call did not fail with an encode failure: $other")
+    }
+
+  "R141 leaving the scope of a connection sends a Close message and ends the WebSocket" in {
+    for
+      socket <- FakeSocket.accepted
+      connection <- Scope.run(connect(socket))
+      info <- connection.closed
+      written <- socket.messages
+      ended <- socket.isEnded
+      later <- Abort.run[ClientError](connection.invoke(echo, "late"))
+    yield
+      assert(info == CloseInfo(CloseCause.Stopped, None, allowReconnect = false))
+      assert(written == Vector(HubMessage.Close(None, allowReconnect = false)))
+      assert(ended)
+      assert(later == Result.fail(ClientError.Disconnected(info)))
+  }
+
+  "R141 an interrupted wait for the end of a connection leaves the close information for the next one" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        waiter <- Fiber.init(connection.closed)
+        // The waiter is parked on the end of the connection when the interrupt comes.
+        _ <- Async.sleep(50.millis)
+        _ <- waiter.interruptAwait
+        _ <- connection.stop
+        info <- Abort.run[Throwable](connection.closed)
+        later <- Abort.run[ClientError](connection.invoke(echo, "late"))
+      yield
+        val stopped = CloseInfo(CloseCause.Stopped, None, allowReconnect = false)
+        assert(info == Result.succeed(stopped))
+        assert(later == Result.fail(ClientError.Disconnected(stopped)))
+    }
+
+  "R141 a stop whose Close message is not read ends the WebSocket at the handshake timeout, not before" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          socket <- FakeSocket.accepted
+          connection <- connect(socket)
+          _ <- socket.stall
+          // The keep-alive wait is the first sleeper; the bound on the Close write is the second.
+          _ <- control.awaitPendingSleepers(1)
+          stop <- Fiber.init(connection.stop)
+          _ <- control.awaitPendingSleepers(2)
+          _ <- control.advance(14999.millis, Duration.Zero)
+          _ <- Kyo.foreachDiscard(1 to 50)(_ => Fiber.initUnscoped(()).map(_.get))
+          early <- stop.poll
+          endedEarly <- socket.isEnded
+          _ <- control.advance(1.millis, Duration.Zero)
+          _ <- stop.get
+          info <- connection.closed
+          ended <- socket.isEnded
+        yield
+          assert(early.isEmpty && !endedEarly)
+          assert(info.cause == CloseCause.Stopped)
+          assert(ended)
+      }
+    }
+end HubConnectionTest

@@ -131,6 +131,19 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(signalr.forall(s => !s.tags.contains("@tck")))
 
+      val network = results.filter(_.tags.exists(_.startsWith("@j32.")))
+      val networkTags = network.flatMap(_.tags).toSet
+      assert(
+        network.size >= 6 && (120 to 144).forall(n => networkTags(s"@R$n")),
+        s"Missing signalr J3.2 coverage, ran ${network.size} scenarios with $networkTags"
+      )
+      assert(
+        List("endpoint", "attach", "guard", "connect", "call", "drain").forall(step =>
+          networkTags(s"@j32.$step")
+        )
+      )
+      assert(network.forall(s => !s.tags.contains("@tck")))
+
       val auth = results.filter(_.tags.exists(_.startsWith("@J4.1.")))
       val authTags = auth.flatMap(_.tags).toSet
       assert(

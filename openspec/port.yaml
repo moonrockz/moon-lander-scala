@@ -278,12 +278,15 @@ capabilities:
       Typed HubContract, complete HubBuilder binding, per-method policies, HubError vs
       redacted failures, all 9 Target variants, pure Membership, Recorder, and in-memory
       Kyo HubRuntime (lifecycle guards, sequential calls, streaming backpressure, upload
-      cleanup, slow-client eviction) verified in signalrTck. Hosted HTTP/WebSocket server
-      integration remains open for J3.2.
+      cleanup, slow-client eviction) verified in signalrTck. R125 adds HubRuntime.drain.
+      R144 adds the hosted hub service (HubHosting) with JVM-only evidence in
+      HubHostingTest: a stop request drains connected clients and a bind failure fails
+      the start hook.
     wave: J3
     modules:
       - moon-lander-hubs
       - moon-lander-signalr
+      - moon-lander-signalr-server
       - moon-lander-signalr-tck
   - source: signalr-protocol
     target: signalr-protocol
@@ -292,8 +295,8 @@ capabilities:
       Pure 0x1E framing with surrogate-safe UTF-8 SizeLimit, iterative DepthLimit (64) and
       deep serialization, handshake/negotiate with redacted tokens and syntax errors,
       strict messages 1-7, immutable ProtocolState with same-direction streamId guards,
-      and KeepAlive + Kyo virtual-time boundaries verified in signalrTck. Live network
-      transports and cross-runtime peer matrices remain open for J3.2/J3.3.
+      and KeepAlive + Kyo virtual-time boundaries verified in signalrTck. Cross-runtime
+      peer matrices remain open for J3.3.
     wave: J3
     modules:
       - moon-lander-signalr
@@ -313,22 +316,47 @@ capabilities:
       - moon-lander-signalr-tck
   - source: signalr-server
     target: signalr-server
-    status: not-started
+    status: partial
+    note: >-
+      R120-R130 cover routing, negotiate versions, attach once by token, expiry, session
+      limits, drain, request admission, the fallback, response values, the listener and
+      slow clients. HubEndpoint and the HTTP/1.1 and RFC 6455 codec run on JVM, JS and
+      Native in memory. The HubServer listener is JVM-only on the kyo-net NIO backend
+      with loopback evidence. R123 and the timers of R124 have memory evidence only.
+      No TLS, CORS, JS or Native listener.
     wave: J3
     modules:
       - moon-lander-signalr
+      - moon-lander-signalr-server
+      - moon-lander-signalr-tck
   - source: signalr-client
     target: signalr-client
-    status: not-started
+    status: partial
+    note: >-
+      R136-R143 cover start with and without negotiation, redirects, invoke, send,
+      streams, client methods, cancellation, keep-alive, close, the access token and
+      limits. HubConnection runs on JVM, JS and Native over a supplied ClientTransport.
+      KyoHttpTransport is JVM-only with loopback evidence. R137, R140, R143 and the
+      timers of R141 have memory evidence only. No JS or Native transport and no
+      automatic reconnect.
     wave: J3
     modules:
       - moon-lander-signalr
+      - moon-lander-signalr-client
+      - moon-lander-signalr-tck
   - source: signalr-authentication
     target: signalr-authentication
-    status: not-started
+    status: partial
+    note: >-
+      R131-R135 cover the bearer header and access_token query, the authenticator
+      result, user addressing, hub policies and token redaction in events, failures and
+      toString, in memory on JVM, JS and Native and over JVM loopback sockets. The
+      authenticator is program code; this port supplies no token validation.
     wave: J3
     modules:
       - moon-lander-signalr
+      - moon-lander-signalr-server
+      - moon-lander-signalr-tck
   - source: signalr-compatibility
     target: signalr-compatibility
     status: not-started

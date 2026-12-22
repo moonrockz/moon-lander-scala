@@ -1,5 +1,6 @@
 package moonrockz.lander.signalr
 
+import kyo.Chunk
 import kyo.Result
 import moonrockz.lander.core.TimeLimit
 
@@ -21,6 +22,15 @@ opaque type SizeLimit = Int
 object SizeLimit:
   /** Default ASP.NET Core SignalR maximum receive message size (32 KiB). */
   val DefaultMessageSize: SizeLimit = 32768
+
+  /** Default bound of an HTTP request head read by the hub listener (16 KiB). */
+  val DefaultRequestHead: SizeLimit = 16384
+
+  /** Default bound of an HTTP request body read by the hub listener (64 KiB). */
+  val DefaultRequestBody: SizeLimit = 65536
+
+  /** Default bound of one WebSocket message joined from its fragments (1 MiB). */
+  val DefaultWebSocketMessage: SizeLimit = 1048576
 
   given CanEqual[SizeLimit, SizeLimit] = CanEqual.derived
   given Ordering[SizeLimit] = Ordering.Int
@@ -71,6 +81,9 @@ object CountLimit:
   /** Default maximum buffered items per incoming upload stream. */
   val DefaultUploadItems: CountLimit = 64
 
+  /** Default maximum TCP connections that a hub listener serves at one time. */
+  val DefaultConnections: CountLimit = 1000
+
   given CanEqual[CountLimit, CountLimit] = CanEqual.derived
   given Ordering[CountLimit] = Ordering.Int
 
@@ -100,6 +113,13 @@ object SignalRTimeDefaults:
 
   /** Default graceful server drain timeout (5 seconds). */
   val Drain: TimeLimit = mustSeconds(5)
+
+  /** Default time a negotiated connection waits for its WebSocket (15 seconds). */
+  val NegotiateTimeout: TimeLimit = mustSeconds(15)
+
+  /** Default time a stopping server waits for each session to write its last messages (5 seconds).
+    */
+  val CloseGrace: TimeLimit = mustSeconds(5)
 end SignalRTimeDefaults
 
 /** Surrogate-pair-aware UTF-8 byte length calculation without allocating byte arrays.
@@ -134,4 +154,50 @@ object Utf8:
     end while
     bytes
   end byteLength
+
+  /** UTF-8 bytes of `text`. An unpaired surrogate is written as `U+FFFD`. */
+  def encode(text: String): Chunk[Byte] = Chunk.from(encodeArray(text))
+
+  /** Strictly decode UTF-8 bytes. Returns `None` for a truncated or overlong sequence, an encoded
+    * surrogate, or a code point above `U+10FFFF`.
+    */
+  def decode(bytes: Chunk[Byte]): Option[String] = decodeArray(bytes.toArray)
+
+  private[signalr] def encodeArray(text: String): Array[Byte] =
+    text.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+
+  private[signalr] def decodeArray(bytes: Array[Byte]): Option[String] =
+    if isValid(bytes) then Some(new String(bytes, java.nio.charset.StandardCharsets.UTF_8))
+    else None
+
+  private def isValid(bytes: Array[Byte]): Boolean =
+    val len = bytes.length
+    var i = 0
+    while i < len do
+      val b0 = bytes(i) & 0xff
+      if b0 < 0x80 then i += 1
+      else
+        val need =
+          if b0 >= 0xc2 && b0 <= 0xdf then 1
+          else if b0 >= 0xe0 && b0 <= 0xef then 2
+          else if b0 >= 0xf0 && b0 <= 0xf4 then 3
+          else return false
+        if i + need >= len then return false
+        val b1 = bytes(i + 1) & 0xff
+        // The second byte carries the overlong, surrogate, and range rules.
+        val low =
+          if b0 == 0xe0 then 0xa0 else if b0 == 0xf0 then 0x90 else 0x80
+        val high =
+          if b0 == 0xed then 0x9f else if b0 == 0xf4 then 0x8f else 0xbf
+        if b1 < low || b1 > high then return false
+        var k = 2
+        while k <= need do
+          val bk = bytes(i + k) & 0xff
+          if bk < 0x80 || bk > 0xbf then return false
+          k += 1
+        i += need + 1
+      end if
+    end while
+    true
+  end isValid
 end Utf8

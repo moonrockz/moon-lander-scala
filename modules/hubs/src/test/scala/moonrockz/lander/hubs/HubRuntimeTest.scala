@@ -329,6 +329,12 @@ class HubRuntimeTest extends Test[Async]:
         p2 <- rt.connect(cid("reuse-id"))
         _ <- p2.sendChunk(HandshakeRequest.JsonV1.toFrame)
         hs2 <- p2.receiveFrame
+        // The hub registers a connection after it queued the handshake response. An answered
+        // invocation proves the registration is done.
+        _ <- p2.sendChunk(
+          HubMessage.Invocation(Some(inv("j2")), method("join"), Vector.empty).toFrame
+        )
+        _ <- nextMsg(p2)
         connsReconnected <- rt.connectionCount
       yield
         assert(sawDuring)
@@ -524,4 +530,310 @@ class HubRuntimeTest extends Test[Async]:
       }
     }
   }
+
+  private val hold = HubMethod.call(method("hold"), Arguments.args0, Codec.string)
+  private val noop = HubMethod.call(method("noop"), Arguments.args0, Codec.unit)
+  private val log = HubMethod.call(method("log"), Arguments.args0, Codec.unit)
+  private val count = HubMethod.stream(method("count"), Arguments.args0, Codec.int)
+  private val fiveSeconds: TimeLimit = TimeLimit.ofSeconds(5).getOrElse(sys.error("5s"))
+
+  /** A hub whose `hold` waits for `gate`, whose `noop` and `log` count their runs, and whose
+    * `count` stream gives 1, waits for `gate`, and then gives 2 and 3.
+    */
+  private def drainHub(gate: Fiber.Promise[Unit, Any], runs: AtomicInt): Hub =
+    val contract = (for
+      c1 <- HubContract.create(hubName("drain")).server(hold)
+      c2 <- c1.server(noop)
+      c3 <- c2.server(log)
+      c4 <- c3.server(count)
+    yield c4).getOrElse(sys.error("contract"))
+    (for
+      b1 <- Hub.bind(contract).on(hold)((_, _) => gate.get.andThen("held"))
+      b2 <- b1.on(noop)((_, _) => runs.incrementAndGet.unit)
+      b3 <- b2.on(log)((_, _) => runs.incrementAndGet.unit)
+      b4 <- b3.onStream(count) { (_, _, emit) =>
+        emit(1).andThen(gate.get).andThen(emit(2)).andThen(emit(3))
+      }
+      built <- b4.build
+    yield built).getOrElse(sys.error("hub"))
+  end drainHub
+
+  /** Wait until the runtime accepted `count` invocations. Each turn joins an empty fiber, which
+    * lets the session fibers run on every target and needs no clock.
+    */
+  private def awaitOpen(rt: HubRuntime, count: Int): Unit < Async =
+    rt.openInvocations.map { open =>
+      if open >= count then () else Fiber.initUnscoped(()).map(_.get).andThen(awaitOpen(rt, count))
+    }
+
+  private def connected(rt: HubRuntime, id: String): FramePipe < Async =
+    for
+      pipe <- rt.connect(cid(id))
+      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+      _ <- pipe.receiveFrame
+    yield pipe
+
+  "R125 a drain waits for an invocation that completes one millisecond before the limit" in {
+    val sleepy = HubMethod.call(method("sleepy"), Arguments.args0, Codec.string)
+    val contract = HubContract.create(hubName("drain")).server(sleepy).getOrElse(sys.error("c"))
+    val hub = Hub
+      .bind(contract)
+      .on(sleepy)((_, _) => Async.sleep(4999.millis).andThen("done"))
+      .getOrElse(sys.error("b"))
+      .build
+      .getOrElse(sys.error("h"))
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          rt <- HubRuntime.start(hub)
+          pipe <- connected(rt, "d1")
+          _ <- pipe.sendChunk(
+            HubMessage.Invocation(Some(inv("1")), method("sleepy"), Vector.empty).toFrame
+          )
+          // The keep-alive timer and the handler sleep.
+          _ <- control.awaitPendingSleepers(2)
+          drain <- Fiber.init(rt.drain(fiveSeconds))
+          _ <- control.awaitPendingSleepers(3)
+          _ <- control.advance(4998.millis, Duration.Zero)
+          early <- drain.poll
+          _ <- control.advance(1.millis, Duration.Zero)
+          completion <- nextMsg(pipe)
+          close <- nextMsg(pipe)
+          report <- drain.get
+          cause <- pipe.awaitClosed
+          end <- pipe.receiveFrame
+        yield
+          assert(early.isEmpty)
+          assert(
+            completion == HubMessage.Completion(inv("1"), Outcome.Result(HubValue.Str("done")))
+          )
+          assert(close == HubMessage.Close(None, allowReconnect = true))
+          assert(report == DrainReport(connections = 1, cancelled = 0))
+          assert(cause == DisconnectCause.ServerStopped && end.isEmpty)
+      }
+    }
+  }
+
+  "R125 a drain cancels an invocation that still runs at the limit and counts it" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          gate <- Fiber.Promise.init[Unit, Any]
+          runs <- AtomicInt.init(0)
+          rt <- HubRuntime.start(drainHub(gate, runs))
+          pipe <- connected(rt, "d2")
+          idle <- connected(rt, "d3")
+          _ <- pipe.sendChunk(
+            HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+          )
+          // A queued call with no invocation ID is open too.
+          _ <- pipe.sendChunk(HubMessage.Invocation(None, method("log"), Vector.empty).toFrame)
+          _ <- awaitOpen(rt, 2)
+          _ <- control.awaitPendingSleepers(2)
+          drain <- Fiber.init(rt.drain(fiveSeconds))
+          _ <- control.awaitPendingSleepers(3)
+          _ <- control.advance(4999.millis, Duration.Zero)
+          before <- drain.poll
+          _ <- control.advance(1.millis, Duration.Zero)
+          report <- drain.get
+          close <- nextMsg(pipe)
+          idleClose <- nextMsg(idle)
+          cause <- pipe.awaitClosed
+          logRuns <- runs.get
+        yield
+          assert(before.isEmpty)
+          assert(report == DrainReport(connections = 2, cancelled = 2))
+          assert(close == HubMessage.Close(None, allowReconnect = true))
+          assert(idleClose == HubMessage.Close(None, allowReconnect = true))
+          assert(cause == DisconnectCause.ServerStopped && logRuns == 0)
+      }
+    }
+
+  "R125 a drain sends stream items, then the Completion, then the Close" in
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        runs <- AtomicInt.init(0)
+        rt <- HubRuntime.start(drainHub(gate, runs))
+        pipe <- connected(rt, "d4")
+        _ <- pipe.sendChunk(
+          HubMessage.StreamInvocation(inv("s"), method("count"), Vector.empty).toFrame
+        )
+        first <- nextMsg(pipe)
+        drain <- Fiber.init(rt.drain(fiveSeconds))
+        _ <- gate.completeUnitDiscard
+        second <- nextMsg(pipe)
+        third <- nextMsg(pipe)
+        completion <- nextMsg(pipe)
+        close <- nextMsg(pipe)
+        report <- drain.get
+        end <- pipe.receiveFrame
+      yield
+        assert(first == HubMessage.StreamItem(inv("s"), HubValue.Int64(1L)))
+        assert(second == HubMessage.StreamItem(inv("s"), HubValue.Int64(2L)))
+        assert(third == HubMessage.StreamItem(inv("s"), HubValue.Int64(3L)))
+        assert(completion == HubMessage.Completion(inv("s"), Outcome.NoResult))
+        assert(close == HubMessage.Close(None, allowReconnect = true))
+        assert(report == DrainReport(connections = 1, cancelled = 0) && end.isEmpty)
+    }
+
+  "R125 a draining runtime refuses new invocations and new pipes and still runs queued calls" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          gate <- Fiber.Promise.init[Unit, Any]
+          runs <- AtomicInt.init(0)
+          rt <- HubRuntime.start(drainHub(gate, runs))
+          pipe <- connected(rt, "d5")
+          _ <- pipe.sendChunk(
+            HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+          )
+          // Accepted before the drain and queued behind `hold`: it must still run.
+          _ <- pipe.sendChunk(HubMessage.Invocation(None, method("log"), Vector.empty).toFrame)
+          _ <- awaitOpen(rt, 2)
+          _ <- control.awaitPendingSleepers(1)
+          drain <- Fiber.init(rt.drain(fiveSeconds))
+          _ <- control.awaitPendingSleepers(2)
+          _ <- pipe.sendChunk(
+            HubMessage.Invocation(Some(inv("2")), method("noop"), Vector.empty).toFrame
+          )
+          refused <- nextMsg(pipe)
+          _ <- pipe.sendChunk(
+            HubMessage.StreamInvocation(inv("3"), method("count"), Vector.empty).toFrame
+          )
+          refusedStream <- nextMsg(pipe)
+          runsWhileDraining <- runs.get
+          late <- rt.connect(cid("late"))
+          lateCause <- late.awaitClosed
+          lateFrame <- late.receiveFrame
+          waiting <- drain.poll
+          _ <- gate.completeUnitDiscard
+          held <- nextMsg(pipe)
+          close <- nextMsg(pipe)
+          report <- drain.get
+          runsAfter <- runs.get
+          after <- rt.connect(cid("after"))
+          afterCause <- after.awaitClosed
+          again <- rt.drain(fiveSeconds)
+        yield
+          assert(
+            refused == HubMessage.Completion(inv("2"), Outcome.Error(HubRuntime.StoppingError))
+          )
+          assert(
+            refusedStream == HubMessage.Completion(
+              inv("3"),
+              Outcome.Error(HubRuntime.StoppingError)
+            )
+          )
+          assert(HubRuntime.StoppingError.contains("stopping"))
+          assert(runsWhileDraining == 0 && waiting.isEmpty)
+          assert(lateCause == DisconnectCause.ServerStopped && lateFrame.isEmpty)
+          assert(held == HubMessage.Completion(inv("1"), Outcome.Result(HubValue.Str("held"))))
+          assert(close == HubMessage.Close(None, allowReconnect = true))
+          assert(report == DrainReport(connections = 1, cancelled = 0))
+          assert(runsAfter == 1)
+          assert(afterCause == DisconnectCause.ServerStopped)
+          assert(again == DrainReport(connections = 0, cancelled = 0))
+      }
+    }
+
+  /** A hub whose `hold` handler waits for `gate`, counts its start, and counts an interrupt that
+    * comes before the gate opens.
+    */
+  private def interruptHub(
+      gate: Fiber.Promise[Unit, Any],
+      started: AtomicInt,
+      interrupts: AtomicInt
+  ): Hub =
+    val contract = (for
+      c1 <- HubContract.create(hubName("interrupt")).server(hold)
+      c2 <- c1.server(noop)
+    yield c2).getOrElse(sys.error("contract"))
+    (for
+      b1 <- Hub.bind(contract).on(hold) { (_, _) =>
+        started.incrementAndGet.andThen {
+          Sync.ensure(gate.done.map(open => if open then () else interrupts.incrementAndGet.unit)) {
+            gate.get.andThen("held")
+          }
+        }
+      }
+      b2 <- b1.on(noop)((_, _) => ())
+      built <- b2.build
+    yield built).getOrElse(sys.error("hub"))
+  end interruptHub
+
+  /** Read `counter` until it holds `count`, without a clock. */
+  private def awaitCount(counter: AtomicInt, count: Int, tries: Int = 100000): Int < Async =
+    counter.get.map { now =>
+      if now >= count || tries <= 0 then now
+      else Fiber.initUnscoped(()).map(_.get).andThen(awaitCount(counter, count, tries - 1))
+    }
+
+  "R113 a CancelInvocation interrupts the handler that runs, and the connection keeps working" in
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        started <- AtomicInt.init(0)
+        interrupts <- AtomicInt.init(0)
+        rt <- HubRuntime.start(interruptHub(gate, started, interrupts))
+        pipe <- connected(rt, "i1")
+        _ <- pipe.sendChunk(
+          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+        )
+        running <- awaitCount(started, 1)
+        _ <- pipe.sendChunk(HubMessage.CancelInvocation(inv("1")).toFrame)
+        seen <- awaitCount(interrupts, 1)
+        cancelled <- nextMsg(pipe)
+        _ <- pipe.sendChunk(
+          HubMessage.Invocation(Some(inv("2")), method("noop"), Vector.empty).toFrame
+        )
+        next <- nextMsg(pipe)
+      yield
+        assert(running == 1)
+        assert(seen == 1)
+        // The cancelled invocation still gets its final Completion.
+        assert(cancelled == HubMessage.Completion(inv("1"), Outcome.Error("Invocation canceled.")))
+        assert(next == HubMessage.Completion(inv("2"), Outcome.NoResult))
+    }
+
+  "R119 a disconnect interrupts the handler that runs" in
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        started <- AtomicInt.init(0)
+        interrupts <- AtomicInt.init(0)
+        rt <- HubRuntime.start(interruptHub(gate, started, interrupts))
+        pipe <- connected(rt, "i2")
+        _ <- pipe.sendChunk(
+          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+        )
+        running <- awaitCount(started, 1)
+        _ <- pipe.closeTransport
+        seen <- awaitCount(interrupts, 1)
+        cause <- pipe.awaitClosed
+      yield
+        assert(running == 1)
+        assert(seen == 1)
+        assert(
+          cause.isInstanceOf[DisconnectCause.TransportError] || cause
+            .isInstanceOf[DisconnectCause.ClientClosed]
+        )
+    }
+
+  "R119 an interrupted wait for the end of a session leaves the disconnect cause for the next one" in
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        started <- AtomicInt.init(0)
+        interrupts <- AtomicInt.init(0)
+        rt <- HubRuntime.start(interruptHub(gate, started, interrupts))
+        pipe <- connected(rt, "i3")
+        waiter <- Fiber.init(pipe.awaitClosed)
+        // The waiter is parked on the end of the session when the interrupt comes.
+        _ <- Async.sleep(50.millis)
+        _ <- waiter.interruptAwait
+        _ <- pipe.closeTransport
+        cause <- Abort.run[Throwable](pipe.awaitClosed)
+      yield assert(cause.isSuccess)
+    }
 end HubRuntimeTest
