@@ -53,7 +53,7 @@ Wave `J4-auth` (Journey `J4.1`), factory change `add-authorization`, requirement
 
 - **New sbt cross-projects (`JVM`, `Scala.js`, `Scala Native`, `CrossType.Pure`):**
   - `auth` (`modules/auth`, artifact `moon-lander-auth`): depends only on `core`, `kyo("kyo-core")`,
-    and cross-platform `ujson` (`4.3.2`). Pure domain evaluation (`Names`, `Provider`, `Policy`,
+    and `kyo("kyo-schema-json")`. Pure domain evaluation (`Names`, `Provider`, `Policy`,
     `Authority`, `Decision`) stays completely free of I/O, network, storage, and global clocks;
     Kyo effectful provider traits (`SignInProvider[S]`, `AccessProvider[S]`) and `AuthGuard` live
     at the explicit effect boundary.

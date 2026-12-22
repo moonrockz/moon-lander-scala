@@ -1,6 +1,6 @@
 package moonrockz.lander.auth
 
-import kyo.{<, Result}
+import kyo.{<, Result, Structure}
 
 /** A claim category named in a mapping refusal without retaining the malformed value. */
 enum Claim derives CanEqual:
@@ -78,21 +78,22 @@ object Access:
 /** Configured trust profile pairing the expected issuer and target API audience. */
 final case class Profile(issuer: Issuer, audience: Audience) derives CanEqual:
 
-  /** Map verified JSON claims into immutable `Access` evidence.
+  /** Map verified Kyo JSON/schema claims (`Structure.Value`) into immutable `Access` evidence.
     *
     * Enforces exact profile matching, strict `[start, expiry)` interval, strict RFC 6749
     * space-delimited `scope`, and atomic validation of `roles`, `groups`, and `entitlements` string
-    * arrays. Absent (`None`) optional claims contribute no facts; `Some(ujson.Null)` is rejected.
+    * arrays. Absent (`None`) optional claims contribute no facts; `Some(Structure.Value.Null)` is
+    * rejected.
     */
   def fromVerified(
       actor: Principal,
       audience: Audience,
       start: EpochSecond,
       expiry: EpochSecond,
-      roles: Option[ujson.Value] = None,
-      groups: Option[ujson.Value] = None,
-      entitlements: Option[ujson.Value] = None,
-      scope: Option[ujson.Value] = None
+      roles: Option[Structure.Value] = None,
+      groups: Option[Structure.Value] = None,
+      entitlements: Option[Structure.Value] = None,
+      scope: Option[Structure.Value] = None
   ): Result[MappingError, Access] =
     if this.issuer != actor.issuer || this.audience != audience then
       Result.fail(MappingError.WrongProfile)
@@ -164,19 +165,19 @@ final case class Profile(issuer: Issuer, audience: Audience) derives CanEqual:
       )
 
   private def collectFacts(
-      input: Option[ujson.Value],
+      input: Option[Structure.Value],
       field: Claim,
       parse: String => Result[NameError, Requirement],
       out: scala.collection.mutable.Builder[Requirement, Set[Requirement]]
   ): Result[MappingError, Unit] =
     input match
       case None => Result.unit
-      case Some(ujson.Arr(items)) =>
+      case Some(Structure.Value.Sequence(items)) =>
         var i = 0
         var failure: Option[MappingError] = None
-        while i < items.length && failure.isEmpty do
+        while i < items.size && failure.isEmpty do
           items(i) match
-            case ujson.Str(name) if name != null =>
+            case Structure.Value.Str(name) if name != null =>
               parse(name) match
                 case Result.Success(req) => out += req
                 case _ => failure = Some(MappingError.InvalidClaim(field))
@@ -187,10 +188,10 @@ final case class Profile(issuer: Issuer, audience: Audience) derives CanEqual:
       case Some(_) =>
         Result.fail(MappingError.InvalidClaim(field))
 
-  private def parseScopeClaim(input: Option[ujson.Value]): Result[MappingError, Set[Scope]] =
+  private def parseScopeClaim(input: Option[Structure.Value]): Result[MappingError, Set[Scope]] =
     input match
       case None => Result.succeed(Set.empty)
-      case Some(ujson.Str(words)) if words != null =>
+      case Some(Structure.Value.Str(words)) if words != null =>
         // Use limit = -1 so leading, trailing, or consecutive spaces preserve empty segments and fail.
         val tokens = words.split(" ", -1)
         val out = Set.newBuilder[Scope]

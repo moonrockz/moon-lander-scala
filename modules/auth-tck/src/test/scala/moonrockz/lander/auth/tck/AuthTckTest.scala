@@ -34,7 +34,7 @@ class JwtAccessProviderTckTest extends AccessProviderContract:
           audience = TckFixtures.audience,
           start = validStart,
           expiry = validExpiry,
-          scope = Some(ujson.Str(grantedScope.value))
+          scope = Some(Structure.Value.Str(grantedScope.value))
         ) match
           case Result.Success(access) => Verification.Verified(access)
           case _ => Verification.Rejected

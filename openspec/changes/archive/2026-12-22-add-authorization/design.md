@@ -8,7 +8,7 @@ Upstream `moonrockz/moon-lander` (`1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`) im
 actors, workers, and streams (`tests/authorization-acceptance/`).
 
 `moon-lander-scala` already provides cross-platform `core`, `hosting`, `mediator`, `actors`, and
-`eventing` on JVM, Scala.js, and Scala Native with Kyo `1.0.0-RC7` and `ujson` `4.3.2`.
+`eventing` on JVM, Scala.js, and Scala Native with Kyo `1.0.0-RC7` (including `kyo-schema-json`).
 
 ## Goals / Non-Goals
 
@@ -19,7 +19,7 @@ actors, workers, and streams (`tests/authorization-acceptance/`).
     single-witness deterministic `Authority.decide`, all 13 `Reason` codes, `Outcome`, `Decision`,
     `Forbidden`, and safe non-leaking diagnostics).
   - Keep `moon-lander-auth` decoupled from `hosting`, `mediator`, `actors`, and `signalr` (depending
-    only on `core`, `kyo("kyo-core")`, and `ujson`) so every boundary module — including future
+    only on `core`, `kyo("kyo-core")`, and `kyo("kyo-schema-json")`) so every boundary module — including future
     `signalr-authentication` (J3.3), plugins, and OpenRPC — can depend on it without cycles.
   - Provide idiomatic Scala 3 ADTs (`opaque type`, `enum`, immutable `final case class`), Kyo
     effectful provider traits (`SignInProvider[-S]`, `AccessProvider[-S]`) and enforcement helpers
@@ -101,17 +101,17 @@ cannot be probed via an equality oracle while supporting `Verification[Access]` 
 
 ### AUTH-3. Call — atomic verified-claim mapping matching upstream RFC 6749 strictness
 
-`Profile.fromVerified` accepts optional JSON claims (`Option[ujson.Value]`):
+`Profile.fromVerified` accepts optional Kyo JSON/schema claims (`Option[Structure.Value]`):
 ```scala
 def fromVerified(
     actor: Principal,
     audience: Audience,
     start: EpochSecond,
     expiry: EpochSecond,
-    roles: Option[ujson.Value] = None,
-    groups: Option[ujson.Value] = None,
-    entitlements: Option[ujson.Value] = None,
-    scope: Option[ujson.Value] = None
+    roles: Option[Structure.Value] = None,
+    groups: Option[Structure.Value] = None,
+    entitlements: Option[Structure.Value] = None,
+    scope: Option[Structure.Value] = None
 ): Result[MappingError, Access]
 ```
 Enforces:
@@ -120,13 +120,14 @@ Enforces:
 2. Strict half-open validity interval `[start, expiry)`: `start < expiry`, else
    `MappingError.InvalidInterval`.
 3. Optional list claims (`roles`, `groups`, `entitlements`): `None` contributes no facts; `Some(v)`
-   MUST be `ujson.Arr` containing only non-null `ujson.Str` elements that parse cleanly into
-   non-empty domain values (duplicates are deduplicated). `Some(ujson.Null)`, scalars, mixed arrays,
-   or empty strings fail the entire mapping atomically with `MappingError.InvalidClaim(Claim.*)`.
-4. Optional `scope`: `None` contributes no scopes; `Some(v)` MUST be a non-null `ujson.Str(words)`
-   where `words.split(" ", -1)` (preserving leading, trailing, and consecutive spaces) yields
-   non-empty tokens that all pass `Scope.parse` (duplicates deduplicated), else
-   `MappingError.InvalidClaim(Claim.Scopes)`.
+   MUST be `Structure.Value.Sequence` containing only non-null `Structure.Value.Str` elements that
+   parse cleanly into non-empty domain values (duplicates are deduplicated).
+   `Some(Structure.Value.Null)`, scalars, mixed sequences, or empty strings fail the entire mapping
+   atomically with `MappingError.InvalidClaim(Claim.*)`.
+4. Optional `scope`: `None` contributes no scopes; `Some(v)` MUST be a non-null
+   `Structure.Value.Str(words)` where `words.split(" ", -1)` (preserving leading, trailing, and
+   consecutive spaces) yields non-empty tokens that all pass `Scope.parse` (duplicates
+   deduplicated), else `MappingError.InvalidClaim(Claim.Scopes)`.
 
 For non-JSON adapters that already hold typed collections, `Profile.fromVerifiedTyped` enforces the
 same `WrongProfile` and `InvalidInterval` checks over immutable `Set`s:

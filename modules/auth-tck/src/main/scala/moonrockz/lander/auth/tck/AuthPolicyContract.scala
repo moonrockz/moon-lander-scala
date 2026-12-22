@@ -73,7 +73,7 @@ abstract class AuthPolicyContract extends Test[Async]:
           audience = audience,
           start = EpochSecond.of(10L),
           expiry = EpochSecond.of(20L),
-          scope = Some(ujson.Str("reports.read"))
+          scope = Some(Structure.Value.Str("reports.read"))
         )
       )
     )
@@ -182,8 +182,8 @@ abstract class AuthPolicyContract extends Test[Async]:
           audience = audience,
           start = EpochSecond.of(10L),
           expiry = EpochSecond.of(20L),
-          groups = Some(ujson.Arr("team")),
-          scope = Some(ujson.Str("reports.read"))
+          groups = Some(Structure.Value.Sequence(Chunk(Structure.Value.Str("team")))),
+          scope = Some(Structure.Value.Str("reports.read"))
         )
       )
     )
@@ -345,8 +345,8 @@ abstract class AuthPolicyContract extends Test[Async]:
         audience = audience,
         start = EpochSecond.of(10L),
         expiry = EpochSecond.of(20L),
-        roles = Some(ujson.Arr("manager")),
-        scope = Some(ujson.Str("reports.read"))
+        roles = Some(Structure.Value.Sequence(Chunk(Structure.Value.Str("manager")))),
+        scope = Some(Structure.Value.Str("reports.read"))
       ) match
         case Result.Success(a) => Verification.Verified(a)
         case _ => Verification.Rejected

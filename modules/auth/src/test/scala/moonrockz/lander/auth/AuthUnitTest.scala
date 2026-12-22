@@ -28,14 +28,20 @@ class AuthUnitTest extends Test[Async]:
   private val bot = Principal(issuer, ok(Subject.parse("ana")), Kind.Agent)
   private val svc = Principal(issuer, ok(Subject.parse("ana")), Kind.Service)
 
+  private def jArr(values: String*): Structure.Value =
+    Structure.Value.Sequence(Chunk.from(values.map(Structure.Value.Str(_))))
+
+  private def jDecode(raw: String): Structure.Value =
+    ok(Json.decode[Structure.Value](raw))
+
   private def verified(
       actor: Principal = ana,
       start: Long = 10L,
       expiry: Long = 20L,
-      roles: Option[ujson.Value] = Some(ujson.Arr("manager", "manager")),
-      groups: Option[ujson.Value] = Some(ujson.Arr("team")),
-      entitlements: Option[ujson.Value] = Some(ujson.Arr("mapped")),
-      scope: Option[ujson.Value] = Some(ujson.Str("reports.read other"))
+      roles: Option[Structure.Value] = Some(jArr("manager", "manager")),
+      groups: Option[Structure.Value] = Some(jArr("team")),
+      entitlements: Option[Structure.Value] = Some(jArr("mapped")),
+      scope: Option[Structure.Value] = Some(Structure.Value.Str("reports.read other"))
   ): Verification[Access] =
     Verification.Verified(
       ok(
@@ -120,13 +126,13 @@ class AuthUnitTest extends Test[Async]:
 
   "R131 R137 Profile.fromVerified fails atomically without leaking secrets" in {
     val canary = "super-secret-claim-value-991"
-    val badLists: Vector[ujson.Value] = Vector(
-      ujson.Num(1),
-      ujson.Arr(ujson.Str(canary), ujson.Num(9)),
-      ujson.Arr(ujson.Str("")),
-      ujson.Arr(ujson.Str(null)),
-      ujson.Str(canary),
-      ujson.Null
+    val badLists: Vector[Structure.Value] = Vector(
+      jDecode("1"),
+      jDecode(s"""["$canary", 9]"""),
+      jDecode("""[""]"""),
+      Structure.Value.Sequence(Chunk(Structure.Value.Str(null))),
+      jDecode(s""""$canary""""),
+      jDecode("null")
     )
     badLists.foreach { bad =>
       val res = profile.fromVerified(
@@ -140,16 +146,16 @@ class AuthUnitTest extends Test[Async]:
       assert(!res.toString.contains(canary))
     }
 
-    val badScopes: Vector[ujson.Value] = Vector(
-      ujson.Str(""),
-      ujson.Str("a  b"),
-      ujson.Str(" a"),
-      ujson.Str("b "),
-      ujson.Str("a\tb"),
-      ujson.Str(s"$canary \"bad\""),
-      ujson.Str(null),
-      ujson.Arr(ujson.Str("a")),
-      ujson.Null
+    val badScopes: Vector[Structure.Value] = Vector(
+      jDecode(""" "" """),
+      jDecode(""" "a  b" """),
+      jDecode(""" " a" """),
+      jDecode(""" "b " """),
+      jDecode(""" "a\tb" """),
+      Structure.Value.Str(s"$canary \"bad\""),
+      Structure.Value.Str(null),
+      jDecode("""["a"]"""),
+      jDecode("null")
     )
     badScopes.foreach { bad =>
       val res = profile.fromVerified(
@@ -169,7 +175,7 @@ class AuthUnitTest extends Test[Async]:
         audience = audience,
         start = EpochSecond.of(0L),
         expiry = EpochSecond.of(1L),
-        groups = Some(ujson.Arr(ujson.Bool(false)))
+        groups = Some(jDecode("[false]"))
       ) == Result.fail(MappingError.InvalidClaim(Claim.Groups))
     )
     assert(
@@ -178,7 +184,7 @@ class AuthUnitTest extends Test[Async]:
         audience = audience,
         start = EpochSecond.of(0L),
         expiry = EpochSecond.of(1L),
-        entitlements = Some(ujson.Num(42))
+        entitlements = Some(jDecode("42"))
       ) == Result.fail(MappingError.InvalidClaim(Claim.Entitlements))
     )
 
@@ -235,10 +241,10 @@ class AuthUnitTest extends Test[Async]:
         audience = audience,
         start = EpochSecond.of(10L),
         expiry = EpochSecond.of(20L),
-        roles = Some(ujson.Arr(secretRole)),
-        groups = Some(ujson.Arr(secretGroup)),
-        entitlements = Some(ujson.Arr(secretEnt)),
-        scope = Some(ujson.Str(secretScope))
+        roles = Some(jArr(secretRole)),
+        groups = Some(jArr(secretGroup)),
+        entitlements = Some(jArr(secretEnt)),
+        scope = Some(Structure.Value.Str(secretScope))
       )
     )
     val policy = ok(
@@ -402,8 +408,8 @@ class AuthUnitTest extends Test[Async]:
         )
       )
     )
-    val anaWithFact = verified(entitlements = Some(ujson.Arr("external.claim")))
-    val botWithManageFact = verified(actor = bot, entitlements = Some(ujson.Arr("reports.manage")))
+    val anaWithFact = verified(entitlements = Some(jArr("external.claim")))
+    val botWithManageFact = verified(actor = bot, entitlements = Some(jArr("reports.manage")))
     assert(
       Authority
         .Current(policy)
@@ -485,7 +491,7 @@ class AuthUnitTest extends Test[Async]:
     assert(current.decide(caller, Request(read, south), now).reason == Reason.UnknownTarget)
 
     // InsufficientScope must precede grant lookup even when actor (svc) has zero grants.
-    val svcCaller = verified(actor = svc, scope = Some(ujson.Str("other")))
+    val svcCaller = verified(actor = svc, scope = Some(Structure.Value.Str("other")))
     assert(current.decide(svcCaller, req, now).reason == Reason.InsufficientScope)
     assert(current.decide(svcCaller, Request(read, atlas), now).reason == Reason.NoCoveringGrant)
   }

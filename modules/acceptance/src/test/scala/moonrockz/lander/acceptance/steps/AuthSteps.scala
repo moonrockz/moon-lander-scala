@@ -103,8 +103,8 @@ final class AuthSteps extends ScalaDsl with EN:
           audience = audience,
           start = EpochSecond.of(10L),
           expiry = EpochSecond.of(20L),
-          roles = Some(ujson.Arr("manager")),
-          scope = Some(ujson.Str("reports.read"))
+          roles = Some(Structure.Value.Sequence(Chunk(Structure.Value.Str("manager")))),
+          scope = Some(Structure.Value.Str("reports.read"))
         ) match
           case Result.Success(access) => Verification.Verified(access)
           case _ => Verification.Rejected
