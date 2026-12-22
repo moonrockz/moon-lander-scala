@@ -578,6 +578,9 @@ lazy val acceptance = (project in file("modules/acceptance"))
   )
   .settings(
     Test / fork := true,
+    // Acceptance suites spawn child JVMs (WorkerProcessTest, HelloProcessTest, Cucumber);
+    // run suites sequentially so process-timing checks are not starved on 2-vCPU CI runners.
+    Test / parallelExecution := false,
     Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,
     Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
     Test / unmanagedSources += (LocalRootProject / baseDirectory).value / "scripts" / "tck" / "src" / "main" / "scala" / "Evidence.scala",

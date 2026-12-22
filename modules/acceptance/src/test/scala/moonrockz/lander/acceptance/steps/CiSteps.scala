@@ -14,11 +14,14 @@ final class CiSteps extends ScalaDsl with EN:
   private var last = Verdict(Nil, Nil)
 
   // The same checked-out tree and event are used on every retry. Only live labels and hits change.
-  private val (initial, expanded) = GitFixture.use { git =>
+  // Lazy so non-CI Cucumber scenarios do not spawn throwaway git repositories on construction.
+  private lazy val selections: (Selection, Selection) = GitFixture.use { git =>
     git.write("core.scala", "changed")
     val event = git.merge()
     (git.pr(event, Nil), git.pr(event, labels))
   }
+  private def initial: Selection = selections._1
+  private def expanded: Selection = selections._2
 
   private def schedule(selection: Selection): Unit =
     key = selection.suffix.getOrElse(sys.error("Expected same-repository PR key"))
