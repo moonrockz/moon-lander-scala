@@ -72,9 +72,9 @@ package attribution and cold startup measurement.
 
 J1.13 starts the parity campaign for the hosting, core and logging
 capabilities. It covers every requirement of the pinned `time-limits`
-specification. `PORTING.md` states when a capability can change from
-`partial` to `ported` in `openspec/port.yaml`. Six capabilities follow in the
-same way:
+specification, and `time-limits` is the first capability marked `ported` in
+`openspec/port.yaml`. `PORTING.md` states when a capability can change from
+`partial` to `ported`. Six capabilities follow in the same way:
 `object-json-properties`, `logging`, `logging-configuration`,
 `logging-sinks`, `enclosing-host-controls` and `host-lifecycle`.
 

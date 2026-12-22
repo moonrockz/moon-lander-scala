@@ -298,10 +298,13 @@ the rows of the 28 tests in `pkgs/core/time_limit_test.mbt` that no scenario nam
 the 200 000-digit inputs and the digit limits. The upstream generated law is the round-trip
 law in `CoreTypesLaws`. R3 to R5 and the five shared cases are unchanged.
 
-Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
-development machine, 55 tests in `core` on each. Scala Native compiles there but does not
-link, so it runs in the `Scala Native` CI slice. `openspec/port.yaml` keeps `time-limits` at
-`partial` until that slice has passed.
+Where each target ran (rule 3): CI run
+[51013119800](https://github.com/moonrockz/moon-lander-scala/actions/runs/51013119800) at
+commit `f93771f` ran the `core` suites on Linux in the `Linux JVM and acceptance`,
+`Scala.js` and `Scala Native` slices. `coreJVM`, `coreJS` and `coreNative` each report
+56 tests, 56 passed. The JVM and Scala.js suites give the same counts on the Windows ARM64
+development machine. Scala Native compiles there but does not link, so its only evidence
+is the CI slice. With that run `openspec/port.yaml` marks `time-limits` as `ported`.
 
 Differences removed:
 
@@ -341,7 +344,7 @@ one in its own slice.
 
 | Capability | Pinned scenarios | Asserted by a test today | Main work left |
 | --- | --- | --- | --- |
-| `time-limits` | 25 | 25 after J1.13 | The status change, after Scala.js and Scala Native run in CI. |
+| `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
 | `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
 | `logging-configuration` | 9 | 2 | Unknown-key policy, caller defaults, a rules-only binding and portable path resolution. |
 | `logging` | 51 | 21 | A parity suite for implemented behavior, level ordering, typed prefix errors and error values. |

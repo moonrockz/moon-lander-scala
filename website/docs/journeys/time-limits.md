@@ -102,8 +102,9 @@ covered: 5 requirements and 25 scenarios, plus each row of the 28 upstream
 tests. `TimeLimitParityTest` names each test after the upstream scenario.
 `CoreTypesLaws` adds generated checks for round trips, ordering, compound
 texts, whitespace and message escaping. Both suites are portable sources for
-the JVM, Scala.js and Scala Native. `PORTING.md` records where each target
-ran.
+the JVM, Scala.js and Scala Native, and each target reports the same 56
+tests in `core`. `PORTING.md` names the CI run. `openspec/port.yaml` marks
+`time-limits` as `ported`.
 
 The API differs in shape only. Constructors return `Result` and take a
 `Long`, so a wide count is checked before it is narrowed. The text form is

@@ -6,8 +6,8 @@ capabilities:
   # Journey 1: Build & run a configured, observable headless Kyo app
   - source: time-limits
     target: time-limits
-    status: partial
-    note: Five portable cases cover compound text, ordering and unit spelling. Remaining cases need verification.
+    status: ported
+    note: R300 to R304 assert all 25 pinned scenarios on the JVM, Scala.js and Scala Native. Five shared cases also run.
     wave: J1
     modules:
       - moon-lander-core
