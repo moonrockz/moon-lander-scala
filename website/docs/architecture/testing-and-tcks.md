@@ -155,3 +155,11 @@ process and rolling file tests are Scala-specific. The cross-platform
 `logging-tck` module exposes `DeliveryContract` for a destination adapter.
 It exercises the public session under backpressure, failure and virtual
 time. These tests do not establish MoonBit delivery or filesystem parity.
+
+Two of the four observability cases are the paired evidence for `logging`.
+The other pinned requirements of the upstream logging specification have
+local evidence under requirements R305 to R326: `LoggingParityTest` asserts
+50 of its 51 scenarios under their upstream names and rows of the upstream
+tests, and `LoggingParityLaws` and `LoggingCombinatorLaws` hold seven
+generated laws. Five scenarios in `log_events.feature` run on the JVM. See
+[Write and route a log event](../journeys/log-events.md).

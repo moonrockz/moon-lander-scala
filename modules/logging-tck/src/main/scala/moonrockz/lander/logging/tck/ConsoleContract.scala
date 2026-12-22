@@ -13,7 +13,7 @@ abstract class ConsoleContract extends Test[Async]:
       Some("app"),
       "a\u001b\r\n\t🌙\u0000\u007f\u0080",
       Seq.empty,
-      Some("one\ntwo")
+      Some(ConsoleContract.Fault("one\ntwo"))
     )
     val expected =
       "1970-01-01T00:00:00.000Z [WRN] app: a\\x1b\\x0d\n    \t🌙\\x00\\x7f\\x80\n    one\n    two"
@@ -68,3 +68,8 @@ abstract class ConsoleContract extends Test[Async]:
     }
   }
 end ConsoleContract
+
+object ConsoleContract:
+  /** An error whose text is exactly `text`. */
+  final private class Fault(text: String) extends Exception(text):
+    override def toString: String = text

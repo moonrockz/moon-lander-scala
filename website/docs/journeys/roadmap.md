@@ -61,6 +61,7 @@ released binaries while that work proceeds.
 | J1.11 | [Harden mixed-format configuration and nested binding](check.md#combine-yaml-json5-and-toml-layers-j111) |
 | J1.12 | [Optimize browser adoption cost and measure cold startup](qualification.md#what-acme-costs) |
 | J1.13 | [Write a time limit](time-limits.md) |
+| J1.14 | [Write and route a log event](log-events.md) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -74,9 +75,11 @@ J1.13 starts the parity campaign for the hosting, core and logging
 capabilities. It covers every requirement of the pinned `time-limits`
 specification, and `time-limits` is the first capability marked `ported` in
 `openspec/port.yaml`. `PORTING.md` states when a capability can change from
-`partial` to `ported`. Six capabilities follow in the same way:
-`object-json-properties`, `logging`, `logging-configuration`,
-`logging-sinks`, `enclosing-host-controls` and `host-lifecycle`.
+`partial` to `ported`. J1.14 does the same for `logging`: every pinned
+scenario with a Scala equivalent has a test, and the status changes when
+the Scala.js and Scala Native runs are recorded. Five capabilities follow:
+`object-json-properties`, `logging-configuration`, `logging-sinks`,
+`enclosing-host-controls` and `host-lifecycle`.
 
 ## J2 — Compose in-process messaging
 

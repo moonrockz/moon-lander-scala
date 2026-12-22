@@ -69,7 +69,10 @@ Until then it stays `partial`.
 4. **No silent difference.** This file lists each source scenario with no Scala equivalent
    (MoonBit toolchain or runtime only) and each difference in API shape, with the reason. A
    difference in observable behavior keeps the capability `partial` unless the owner accepts
-   it in writing here.
+   it in writing here. "Observable behavior" means the result of a pinned scenario or of a
+   row of a pinned test. A rule that the Scala port adds for inputs that no pinned scenario
+   or test row covers is a Scala addition: this file lists it with its reason, the local
+   specification states it, and a test asserts it.
 5. **Shared kit apart.** The shared cases (33 for J1) are upstream evidence with their own score.
    Moon-Lander owns them. A capability can be `ported` with no shared case, and a shared
    case does not make it `ported`.
@@ -334,9 +337,131 @@ Binding a time limit from configuration belongs to `configuration-binding` (R13)
 puts the full message in the binding error. Scala names the rule without the value. That
 difference stays open there and does not affect this capability.
 
-### Hosting, core and logging parity campaign
+## J1.14 — Log event parity evidence
 
-J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`. The
+The [log event guide](website/docs/journeys/log-events.md) covers the pinned
+[`logging` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/logging/spec.md):
+22 requirements and 51 scenarios. Local requirements R305 to R326 hold 50 of the 51
+scenarios under their upstream names and 24 more scenarios from the pinned tests, the pinned
+source and the Scala additions below.
+
+| Pinned requirement | Scenarios | Local requirement | Scala evidence beyond the `LoggingParityTest` group of the same name |
+| --- | --- | --- | --- |
+| Bring-your-own logger | 4 | R305 | |
+| Log levels | 1 | R306 | `LoggingParityLaws` level order law |
+| Level methods | 2 | R307 | `log_events.feature` |
+| Level check before event construction | 2 | R308 | |
+| Structured log events | 5 | R309 | |
+| Message template binding | 2 | R310 | `LoggingParityLaws` template law |
+| Template mismatches do not fail | 3 | R311 | `log_events.feature`, `LoggingParityLaws` template law |
+| Message rendering | 2 | R312 | `LoggingParityLaws` template law |
+| Text line rendering | 3 | R313 | `log_events.feature` |
+| Null logger | 1 | R314 | |
+| In-memory logger | 1 | R315 | |
+| Minimum level filter | 2 | R316 | |
+| Fan-out logger | 2 | R317 | `LoggingCombinatorLaws` fan-out law |
+| Category wrapper | 3 | R318 | `log_events.feature`, `LoggingCombinatorLaws` call-site category law |
+| Logging never fails the caller | 1 | R319 | |
+| Same behavior on all targets | 2, 1 with no Scala equivalent | R320 | `LoggingParityLaws` number text law |
+| Immutable message segments for formatters | 3 | R321 | |
+| Level filter without unemit-able event levels | 2 | R322 | `LoggingParityLaws` level order law |
+| Category prefix rules | 3 | R323 | `log_events.feature`, `LoggingParityLaws` prefix and longest-prefix laws, `QuotedTest` |
+| Dynamic level and filter switches | 2 | R324 | `log_events.feature` |
+| Explicit context enrichment | 3 | R325 | |
+| Template isolation from context | 2 | R326 | |
+
+`LoggingParityTest` has one group for each local requirement and one leaf for each scenario
+with the upstream name. Leaves marked "pinned test" assert rows of the 65 tests in
+`pkgs/logging/*_test.mbt` and of the examples in its `README.mbt.md` that no scenario names.
+Leaves marked "pinned source" assert a rule read from the pinned source that no upstream
+test asserts. R30 and the two shared cases are unchanged.
+
+The scenario "Suite runs on each target" has no assertion of its own. Its evidence is the
+count of tests that each target reports, which rule 3 records below.
+
+Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
+development machine, 99 tests in `logging` and 63 in `core` on each. Scala Native compiles there but
+does not link, so it runs in the `Scala Native` CI slice. `openspec/port.yaml` keeps `logging`
+at `partial` until that slice has passed.
+
+Differences removed:
+
+- **Nested categories.** `logger.category("morphir").category("morphir.build")` now gives
+  an event the category `morphir.build`, the name at the call site. Before, the wrapper
+  nearest the receiver gave `morphir`. A category wrapper also asks its inner logger before
+  it forwards an event.
+- **Level check of a write.** A write asks `enabled(level)`. Before, it asked
+  `enabledFor(None, level)`. The default `enabledFor` asks `enabled`, so the result changes
+  only for a logger whose `enabledFor` gives a different answer from its `enabled`. Such a
+  logger now gets the events that `enabled` accepts. A logger that overrides `enabledFor`
+  overrides `enabled` too.
+- **Direct `receive` through a category wrapper.** The wrapper asks the inner logger before
+  it forwards, as upstream does. An event given to `receive` of a category wrapper over a
+  closed session is dropped by that check and is not counted as `rejected`, the same as a
+  write. A direct `receive` on the session logger is counted as before.
+- **Error value.** `LogEvent.error` is `Option[LogError]`, which holds the `Throwable` and
+  its text. Each level method has a form that takes the error first. Before, an event held
+  the text only and only `write` took an error.
+- **Category prefix errors.** `CategoryPrefix.parse` fails with
+  `FilterError.InvalidCategoryPrefix`, which holds the input and one of the six upstream
+  rules, and its `message` gives the upstream text. Length is counted in code points.
+- **Levels.** `Level` has `<`, `<=`, `>` and `>=`. `Logger.minLevel` takes a level or a
+  `LevelSwitch`.
+- **Fan-out.** `Logger.fanOut` copies its loggers and asks each one's `enabled`.
+- **Number text.** A `Double` has one layout on each target. Before, Scala.js gave `3` where
+  the JVM gave `3.0`.
+
+One pinned scenario has no Scala equivalent. "Interface is the same on each target" reads
+the interface file that the MoonBit toolchain writes for each target. The Scala module has
+one source tree for the three targets, so there are no interfaces to compare.
+
+Scala additions (rule 4). The first two and the last cover inputs that no pinned scenario or
+test row holds. The third is a difference in the mapping of types, and the owner decides
+whether to accept it:
+
+| Addition | Reason | Local evidence |
+| --- | --- | --- |
+| `Format.line` writes a control character as `\uXXXX` and puts two spaces after a line feed. Upstream writes the text as it is. | A value cannot forge a second log line or send an escape sequence to a terminal. | R313 "Control characters in a line" |
+| A filter outside a category wrapper checks its rules with that category. Upstream checks them with no category. | A rule for a category applies in either wrapping order (R30). | R318 "Filter outside a category wrapper" |
+| A `Double` prints in the JVM layout (`3.0`, `1.0E7`). Upstream has one number type, and its number 3 prints as `3`. The pinned fixtures with a whole number pass in Scala with an `Int` or a `Long`. A Scala `Double` that holds 3 prints as `3.0`, and `1.5` and `9.5` print as upstream prints them. | Scala has `Int` and `Long` for counts. A Scala developer reads `3.0` as a `Double`, and the Kyo JSON writer gives nested values the same layout. | R320 "Number text on each target" |
+| The template and each `Arg` are read when the write runs, and only for an enabled level. Upstream reads the values at the call. | A Kyo write is a value that does nothing until it runs. A disabled level costs nothing. A change to a source value after the write has run does not change the event. | R308, R309 "A change to an argument does not change the event" |
+
+The text of a `Double` reads back as the same number on each target. For a number below the
+smallest normal `Double` (about 2.2E-308) the targets can pick different digits: the smallest
+positive number is `4.9E-324` on the JVM and `5.0E-324` on Scala.js. The fixed values of R320
+have one text on each target, and a generated law checks the layout and the read-back on
+each target.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| Free functions `with_category`, `min_level`, `filter_rules`, `with_property`, `fan_out` | Methods `category`, `minLevel`, `filtered`, `withProperty`, `withProperties` and `Logger.fanOut` | Methods on the trait read in call order. |
+| `log`, `enabled_for` | `receive`, `enabledFor` | Scala names. |
+| Values are `Json` | `Arg(value)` with a `LogEncoder`, or `LogValue.encode` with a Kyo `Schema` | Typed values. A `LogValue` holds JSON text and display text and cannot change. |
+| `error? : Error` on each method | A second form of each method with a leading `Throwable` | A default argument cannot follow `Arg*`. |
+| `event.error : Error?` | `Option[LogError]` with `value` and `text` | The text is read one time under the bind guard of the session. |
+| `raise FilterError` | `Result[FilterError, CategoryPrefix]` | Errors are values. |
+| `InvalidCharacter(Char)` | `InvalidCharacter(codePoint: Int)` | A Scala `Char` is one UTF-16 unit. |
+| `Show` for `LevelFilter` | `Render[LevelFilter]` | An enum keeps its `toString`. |
+| `FilterRules::new`, `from_level`, `off`, `with_rule`, `default_filter` | A case class with `default` and `categories`, and `fromLevel`, `off`, `withRule`, `rules` | Equality by value comes with the case class. |
+| `LevelSwitch::new`, `FilterSwitch::new`, `get`, `set` | `LevelSwitch.init`, `FilterSwitch.init`, `get`, `set`, all `< Sync` | State is an effect. |
+| `MemoryLogger::new`, `events()` gives a copy | `Logger.memory`, `events`, both `< Sync` | State is an effect. The vector cannot change. |
+| `scoped(logger, pairs, body)` | `Logger.scoped(properties)(body)` with the logger from `Env[Logger]`, and `Log.withProperty` | The ambient logger is a Kyo environment value. |
+| `to_line()` | `Format.line(event)` | Formatters are apart from the event. |
+| Reads give copies of mutable values | Immutable `Vector`, `Property`, `LogValue` | No copy is needed. The three "does not change the event" scenarios assert that a changed copy leaves the event as it was. |
+
+The quoting rules of the messages are in `moonrockz.lander.core.Quoted`, which
+`TimeLimitError` uses too. The table of characters that do not print comes from
+`builtin/char.mbt` of the MoonBit core library, because the pinned repository does not hold
+it. `Logger.kyoBackend` and `Logger.diagnostic` have no counterpart in the pinned
+`pkgs/logging` package. `kyoBackend` has no test of its own. Neither is part
+of this evidence.
+
+## Hosting, core and logging parity campaign
+
+J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, and J1.14
+is the second. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -347,15 +472,24 @@ one in its own slice.
 | `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
 | `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
 | `logging-configuration` | 9 | 2 | Unknown-key policy, caller defaults, a rules-only binding and portable path resolution. |
-| `logging` | 51 | 21 | A parity suite for implemented behavior, level ordering, typed prefix errors and error values. |
+| `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | The status change, after Scala.js and Scala Native run in CI. |
 | `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
 | `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
 Decisions the owner must make before the slice that needs them:
 
-- **Nested log categories.** `memory.category("a").category("a.b")` gives `a` in Scala and
-  `a.b` upstream. The Scala rule is deliberate.
+- **Nested log categories.** `memory.category("a").category("a.b")` gave `a` in Scala and
+  gives `a.b` upstream. J1.14 adopts the upstream rule. The old Scala rule was deliberate,
+  so the owner confirms the change or asks for the old rule back, which keeps `logging` at
+  `partial`.
+- **Error value on an event.** J1.14 changes `LogEvent.error` from `Option[String]` to
+  `Option[LogError]`. A caller that reads the text now reads `error.map(_.text)`.
+- **Scala additions.** J1.14 adds the reading of rule 4 that a rule for inputs outside the
+  pinned scenarios and test rows is a listed Scala addition and not a difference.
+- **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
+  prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
+  with no fraction, which also needs a JSON writer for nested values.
 - **First or last write.** `ServicePlan.run` keeps the first application exit code and the
   first signal. Upstream keeps the last of each.
 - **Command line.** Upstream requires subcommands, application options, `--version`,

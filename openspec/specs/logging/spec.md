@@ -2,7 +2,19 @@
 
 ## Purpose
 
-Preserve event structure in a configured headless application.
+Logging gives a library one `Logger` to write structured events to, and gives an
+application the pieces to route them: categories, level filters, switches, fan-out and
+scoped properties. An event keeps its template, its typed values and its error, so a sink
+can format it later. The pinned scenarios of the MoonBit implementation give the same
+results in the Scala implementation.
+
+R30 covers the two `j1.record` cases that both implementations run from the shared
+conformance kit. The change `port-logging` adds R305 to R326, which port the 22
+requirements of the upstream logging specification at the revision pinned in
+`openspec/port.yaml`. Each of their scenarios keeps the upstream scenario name after its
+tags. A scenario marked "pinned test" or "pinned source" comes from the upstream tests or
+source, and one marked "Scala only" states a rule that the Scala port adds. `PORTING.md`
+lists the one upstream scenario with no Scala equivalent and the Scala additions.
 
 ## Requirements
 

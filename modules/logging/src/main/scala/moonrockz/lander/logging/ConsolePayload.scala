@@ -13,7 +13,7 @@ object ConsolePayload:
     val e = record.event
     val line =
       record.utc + " [" + e.level.short + "] " + e.category.fold("")(s => escape(s) + ": ") +
-        escape(e.message) + e.error.fold("")(s => "\n    " + escape(s))
+        escape(e.message) + e.error.fold("")(s => "\n    " + escape(s.text))
     val entries = if context then e.allProperties else e.properties
     if entries.isEmpty then line
     else
