@@ -50,7 +50,7 @@ enum HttpRequestError derives CanEqual:
     case InvalidHeaderName(name) =>
       s"The header name '${HttpText.printable(name)}' is not an HTTP token."
     case InvalidHeaderValue(name) =>
-      s"The value of the header '$name' holds a line break or a control character."
+      s"The value of the header '$name' holds a line break, a control character, or a character beyond U+00FF."
 
 /** Character rules shared by the request and response values. */
 private[signalr] object HttpText:
@@ -60,9 +60,12 @@ private[signalr] object HttpText:
   def isToken(text: String): Boolean =
     text.nonEmpty && text.forall(isTokenChar)
 
-  /** A header value holds no control character other than a horizontal tab. */
+  /** A header value holds no control character other than a horizontal tab, and no character beyond
+    * U+00FF. A header is written as one byte for each character, so a character beyond U+00FF has
+    * no byte of its own, and its low byte could be a line break.
+    */
   def isFieldValue(text: String): Boolean =
-    text.forall(c => c == '\t' || (c >= 0x20 && c != 0x7f))
+    text.forall(c => c == '\t' || (c >= 0x20 && c != 0x7f && c <= 0xff))
 
   def trimOws(text: String): String =
     var start = 0
@@ -261,7 +264,7 @@ enum HttpResponseError derives CanEqual:
     case InvalidHeaderName(name) =>
       s"The header name '${HttpText.printable(name)}' is not an HTTP token."
     case InvalidHeaderValue(name) =>
-      s"The value of the header '$name' holds a line break or a control character."
+      s"The value of the header '$name' holds a line break, a control character, or a character beyond U+00FF."
     case ReservedHeader(name) => s"The server sets the header '$name' itself."
     case DuplicateHeader(name) => s"The header '$name' is given more than once."
 end HttpResponseError

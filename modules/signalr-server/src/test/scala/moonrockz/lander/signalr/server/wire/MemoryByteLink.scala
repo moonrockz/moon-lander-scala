@@ -44,9 +44,11 @@ final class MemoryByteLink private (
   private def writable: Boolean < Async =
     gate.get
       .map { current =>
+        // The gate is shared, and a write that waits can be interrupted at its time limit: the
+        // masked wait keeps that interrupt from completing the gate itself.
         current.done.map {
-          case true => current.get
-          case false => writeWaits.incrementAndGet.andThen(current.get)
+          case true => current.uninterruptible.map(_.get)
+          case false => writeWaits.incrementAndGet.andThen(current.uninterruptible.map(_.get))
         }
       }
       .map {

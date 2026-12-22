@@ -20,14 +20,20 @@ final class FakeSocket private (
       case true => false
       case false =>
         stalled.get.map {
-          case true => never.get
+          // The wait is shared by every stalled write. The masked wait keeps an interrupt of one
+          // writer from completing it for the others.
+          case true => never.uninterruptible.map(_.get)
           case false => written.updateAndGet(_ :+ text).andThen(true)
         }
     }
 
   def close: Unit < Async =
     ended.compareAndSet(false, true).map {
-      case true => inbox.offer(ClientSocketEvent.Closed(Some(1000)))
+      // A closed socket refuses each write that waits, as a real socket does.
+      case true =>
+        never
+          .completeDiscard(Result.succeed(false))
+          .andThen(inbox.offer(ClientSocketEvent.Closed(Some(1000))))
       case false => ()
     }
 
@@ -37,7 +43,8 @@ final class FakeSocket private (
   /** Give the client one hub message from the server. */
   def push(message: HubMessage): Unit < Sync = push(message.toFrame)
 
-  /** Make each later `send` wait for ever, as a server that stopped reading does. */
+  /** Make each later `send` wait until the socket is closed, as a server that stopped reading does.
+    */
   def stall: Unit < Sync = stalled.set(true)
 
   /** True once the client closed the socket. */

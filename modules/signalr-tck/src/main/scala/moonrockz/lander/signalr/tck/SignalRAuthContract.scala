@@ -249,6 +249,31 @@ abstract class SignalRAuthContract extends Test[Async]:
         assert(answer == completion("1", Outcome.Result(HubValue.Str("ana"))))
     }
 
+  "R134 a hub policy that throws is 500 with no detail, no upgrade, and no connection" in
+    Scope.run {
+      for
+        probe <- ChatProbe.init
+        events <- AtomicRef.init(Vector.empty[ServerEvent])
+        served <- serve(
+          probe,
+          _.copy(
+            authorize = _ => throw new IllegalStateException("The policy store is down."),
+            onEvent = event => events.updateAndGet(_ :+ event).unit
+          )
+        )
+        negotiated <- respond(served, Requests.post(Negotiate1))
+        upgraded <- respond(served, Requests.upgrade("/chat"))
+        pending <- served.endpoint.pendingNegotiations
+        users <- probe.connected
+        seen <- events.get
+      yield
+        val reasons = seen.collect { case ServerEvent.Refused(_, 500, reason) => reason }
+        assert(negotiated.status == 500 && negotiated.body.isEmpty)
+        assert(upgraded.status == 500 && upgraded.body.isEmpty)
+        assert(pending == 0 && users.isEmpty)
+        assert(reasons == Vector.fill(2)("The hub policy failed: The policy store is down."))
+    }
+
   "R134 a method policy refuses a caller without the claim, and the connection stays open" in
     Scope.run {
       for

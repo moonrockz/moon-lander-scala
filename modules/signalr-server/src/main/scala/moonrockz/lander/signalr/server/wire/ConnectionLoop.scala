@@ -237,6 +237,9 @@ final private class WireSocket private (
 
   def close(code: Int, reason: String): Unit < Async = sendClose(code, reason)
 
+  /** Closing the link ends a write that waits for the client, and ends the read. */
+  def abort: Unit < Async = closeSent.set(true).andThen(link.close)
+
   /** After the server sent its Close frame, wait within the time limit for the Close frame of the
     * client, so the close handshake is complete before the connection ends.
     */

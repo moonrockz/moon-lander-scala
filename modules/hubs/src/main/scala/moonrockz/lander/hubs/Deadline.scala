@@ -19,9 +19,10 @@ object Deadline:
     * itself must be interrupted and awaited. A timer whose work ended is cancelled at once, so no
     * sleeper of an ended bound stays pending.
     *
-    * The work runs on a fiber of the caller's own scope, not on one that ends with this call. A Kyo
-    * fiber inherits the scope of the fiber that starts it, so a fiber that `work` starts to outlive
-    * the bound, such as the session of an opened socket, stays alive after the call returns.
+    * The work runs on its own fiber, which ends with this call. A fiber that the work starts with
+    * `Fiber.initUnscoped`, such as the session of an opened socket, is not tied to that fiber and
+    * stays alive after the call returns. Work that ended between the timeout and the interrupt
+    * keeps its result, so what it opened is not dropped with nobody to close it.
     *
     * An interrupt in Kyo completes the promise that the interrupted fiber waits on. So work that
     * waits on a promise that other fibers share must wait through `uninterruptible`, or the end of
@@ -40,7 +41,14 @@ object Deadline:
           )
           finished <- worker.done
           out <- (if finished then worker.get.map(Maybe(_))
-                  else worker.interruptAwait.andThen(Maybe.empty[A])): Maybe[A] < Async
+                  else
+                    // Work that ended between the check and the interrupt keeps its result, so
+                    // what it opened is not dropped with nobody to close it.
+                    worker.interruptAwait.andThen(worker.poll).map {
+                      case Present(Result.Success(value)) => value.map(Maybe(_))
+                      case _ => Maybe.empty[A]
+                    }
+          ): Maybe[A] < Async
         yield out
       }
     yield out

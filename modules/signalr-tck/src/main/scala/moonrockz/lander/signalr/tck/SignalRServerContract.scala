@@ -3,14 +3,14 @@ package moonrockz.lander.signalr.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
-import moonrockz.lander.hubs.{DrainReport, HubOptions, HubRuntime}
+import moonrockz.lander.hubs.{DrainReport, HubOptions}
 import moonrockz.lander.signalr.*
 // `kyo-http` brings its own `kyo.HttpMethod`, `kyo.HttpRequest`, and `kyo.HttpResponse` on the JVM,
 // so the hub values are imported by name.
 import moonrockz.lander.signalr.{HttpMethod, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.server.*
 
-/** Black-box contract for the hub endpoint without a socket (`R120–R128`): every request decision,
+/** Black-box contract for the hub endpoint without a socket (`R120–R127`): every request decision,
   * the limits of a transported session, and the graceful drain. It runs over `MemoryNetwork` on
   * JVM, Scala.js, and Scala Native, and it checks each time limit on a virtual clock, one
   * millisecond before the limit and at it.
@@ -114,6 +114,9 @@ abstract class SignalRServerContract extends Test[Async]:
         val first = NegotiateResponse.parse(text(answer))
         assert(answer.status == 200)
         assert(text(answer).contains("\"negotiateVersion\":1"))
+        // Sixteen bytes of 1 and of 2 as unpadded base64url text, written out here by hand.
+        assert(text(answer).contains("\"connectionId\":\"AQEBAQEBAQEBAQEBAQEBAQ\""))
+        assert(text(answer).contains("\"connectionToken\":\"AgICAgICAgICAgICAgICAg\""))
         assert(
           first == Result.succeed(
             NegotiateResponse.Connection(
@@ -312,7 +315,8 @@ abstract class SignalRServerContract extends Test[Async]:
           assert(ping == Right(HubMessage.Ping.toJsonText))
           assert(before.isEmpty)
           assert(rest._1.lastOption.exists(_.isInstanceOf[HubMessage.Close]))
-          assert(!rest._1.dropRight(1).exists(_ != HubMessage.Ping))
+          // The second Ping is due at the instant of the timeout, so it can come before the Close.
+          assert(rest._1.length <= 2 && rest._1.dropRight(1).forall(_ == HubMessage.Ping))
           assert(after.map(_._2) == Vector(DisconnectCause.TimedOut))
       }
     }
@@ -557,7 +561,7 @@ abstract class SignalRServerContract extends Test[Async]:
         assert(
           refused == HubMessage.Completion(
             must(InvocationId.parse("2")),
-            Outcome.Error(HubRuntime.StoppingError)
+            Outcome.Error("The server is stopping and accepts no new invocation.")
           )
         )
         assert(logged.isEmpty)
@@ -599,7 +603,8 @@ abstract class SignalRServerContract extends Test[Async]:
           assert(early.isEmpty)
           assert(report == DrainReport(connections = 2, cancelled = 0))
           assert(rest._1.length == MemoryLink.DefaultCapacity)
-          assert(rest._2 == Some(1001))
+          // The forced end has no close handshake, as on a network: no close code arrives.
+          assert(rest._2.isEmpty)
           assert(others._1.lastOption == Some(HubMessage.Close(None, allowReconnect = true)))
           assert(others._2 == Some(1000))
       }

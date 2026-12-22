@@ -606,6 +606,27 @@ abstract class SignalRClientContract extends Test[Async]:
         assert(sum == 3)
     }
 
+  "R140 a stream whose reader takes two items and stops sends a CancelInvocation for the stream ID" in
+    Scope.run {
+      for
+        client <- scripted()
+        reader <- Fiber.init(
+          Abort.run[ClientError](client.connection.stream(ChatSample.ticks, 5).take(2).run)
+        )
+        request <- client.server.message
+        streamId = idOf(request)
+        _ <- client.server.send(HubMessage.StreamItem(streamId, int(1)))
+        _ <- client.server.send(HubMessage.StreamItem(streamId, int(2)))
+        taken <- reader.get
+        next <- Fiber.init(Abort.run[ClientError](client.connection.invoke(ChatSample.add, (1, 2))))
+        // The next message of the client is the cancel of the stream, before the next call.
+        second <- client.server.message
+      yield
+        assert(taken == Result.succeed(Chunk(1, 2)))
+        assert(second == HubMessage.CancelInvocation(streamId))
+        val _ = next
+    }
+
   "R140 a cancelled invocation at a .NET 10 server sends no CancelInvocation, and its late Completion is ignored" in
     Scope.run {
       for

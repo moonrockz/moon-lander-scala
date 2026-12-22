@@ -75,10 +75,13 @@ end ClientError
 /** Configuration of one client connection.
   *
   * `accessToken` runs before each negotiate request and before the WebSocket start, until a
-  * negotiate redirect gives its own token. `server` declares the peer, which decides whether a
-  * cancelled non-streaming invocation sends a CancelInvocation. `maxMessageSize` bounds one
-  * received hub message; with `None` only the bound of the transport applies. `onUnhandled` gets
-  * the name of each client method the server invoked that has no handler.
+  * negotiate redirect gives its own token. A redirect with no token keeps this function, so the
+  * host of the redirect URL gets the token of the program, as with the .NET and JavaScript clients:
+  * connect only to a hub that you trust to redirect. The start waits for the function with no time
+  * limit of its own. `server` declares the peer, which decides whether a cancelled non-streaming
+  * invocation sends a CancelInvocation. `maxMessageSize` bounds one received hub message; with
+  * `None` only the bound of the transport applies. `onUnhandled` gets the name of each client
+  * method the server invoked that has no handler.
   */
 final case class ClientOptions(
     skipNegotiation: Boolean = false,

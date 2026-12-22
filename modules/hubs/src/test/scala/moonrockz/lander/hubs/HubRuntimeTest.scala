@@ -426,6 +426,33 @@ class HubRuntimeTest extends Test[Async]:
     }
   }
 
+  "R112 R119 a handshake refusal reaches a client that reads while the session closes" in {
+    val rounds = 3000
+    val noopMethod = HubMethod.call(method("noop"), Arguments.args0, Codec.unit)
+    val contract = HubContract.create(hubName("race")).server(noopMethod).getOrElse(sys.error("c"))
+    val hub = Hub
+      .bind(contract)
+      .on(noopMethod)((_, _) => ())
+      .getOrElse(sys.error("b"))
+      .build
+      .getOrElse(sys.error("h"))
+    Scope.run {
+      for
+        rt <- HubRuntime.start(hub)
+        // The read and the close of the session run at the same time. In each round the refusal
+        // must come before the end of the pipe, in whatever order the two fibers run.
+        lost <- Kyo.foreach(1 to rounds) { round =>
+          for
+            pipe <- rt.connect(cid(s"r$round"))
+            _ <- pipe.sendChunk(HandshakeRequest("messagepack", 1).toFrame)
+            frame <- pipe.receiveFrame
+            _ <- pipe.awaitClosed
+          yield if frame.exists(_.contains("messagepack")) then 0 else 1
+        }
+      yield assert(lost.sum == 0)
+    }
+  }
+
   "R112 R119 post-handshake protocol violation flushes error Close frame before EOF" in {
     val noopMethod = HubMethod.call(method("noop"), Arguments.args0, Codec.unit)
     val contract = HubContract.create(hubName("viol")).server(noopMethod).getOrElse(sys.error("c"))
@@ -676,6 +703,50 @@ class HubRuntimeTest extends Test[Async]:
         assert(close == HubMessage.Close(None, allowReconnect = true))
         assert(report == DrainReport(connections = 1, cancelled = 0) && end.isEmpty)
     }
+
+  "R119 two streams of one connection that both wait for a slow client both run to their end" in {
+    val items = 40
+    val contract = HubContract.create(hubName("streams")).server(count).getOrElse(sys.error("c"))
+    val hub = (for
+      bound <- Hub.bind(contract).onStream(count) { (_, _, emit) =>
+        Kyo.foreachDiscard(1 to items)(emit(_))
+      }
+      built <- bound.build
+    yield built).getOrElse(sys.error("hub"))
+    def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
+    Scope.run {
+      for
+        rt <- HubRuntime.start(
+          hub,
+          HubOptions(parallelCalls = CountLimit.of(2).getOrElse(sys.error("p")))
+        )
+        pipe <- connected(rt, "two")
+        _ <- pipe.sendChunk(
+          HubMessage.StreamInvocation(inv("a"), method("count"), Vector.empty).toFrame +
+            HubMessage.StreamInvocation(inv("b"), method("count"), Vector.empty).toFrame
+        )
+        // The client reads nothing yet, so both streams fill the queue and wait for space.
+        _ <- awaitOpen(rt, 2)
+        _ <- Kyo.foreachDiscard(1 to 500)(_ => pause)
+        reader <- Fiber.init(Kyo.foreach(1 to (2 * items + 2))(_ => nextMsg(pipe)))
+        done <- Loop(20000) { tries =>
+          reader.done.map { finished =>
+            if finished || tries <= 0 then Loop.done(finished)
+            else pause.andThen(Loop.continue(tries - 1))
+          }
+        }
+        read <- (if done then reader.get.map(_.toVector)
+                 else Vector.empty[HubMessage]): Vector[HubMessage] < Async
+      yield
+        // A stream that the other one took the wake-up from would stay behind for ever.
+        assert(done)
+        assert(
+          read.collect { case HubMessage.Completion(id, Outcome.NoResult, _) => id }.toSet ==
+            Set(inv("a"), inv("b"))
+        )
+        assert(read.count(_.isInstanceOf[HubMessage.StreamItem]) == 2 * items)
+    }
+  }
 
   "R125 a draining runtime refuses new invocations and new pipes and still runs queued calls" in
     Clock.withTimeControl { control =>

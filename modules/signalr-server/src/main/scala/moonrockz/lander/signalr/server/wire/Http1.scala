@@ -202,11 +202,15 @@ object Http1:
     case other if other < 500 => "Client Error"
     case _ => "Server Error"
 
+  /** One byte for each character. `HttpResponse.make` admits no character beyond U+00FF; one that
+    * arrives here anyway is written as `?`, never as its low byte.
+    */
   private def ascii(text: String): Chunk[Byte] =
     val bytes = new Array[Byte](text.length)
     var index = 0
     while index < text.length do
-      bytes(index) = text.charAt(index).toByte
+      val c = text.charAt(index)
+      bytes(index) = if c <= 0xff then c.toByte else '?'.toByte
       index += 1
     Chunk.from(bytes)
 

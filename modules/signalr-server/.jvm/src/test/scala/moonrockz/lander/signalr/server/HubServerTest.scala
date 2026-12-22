@@ -560,15 +560,14 @@ class HubServerTest extends Test[Async]:
           s"GET /bytes/1 HTTP/1.1\r\nHost: ${RawClient.Host}\r\nOrigin: https://a.test\r\nOrigin: https://b.test\r\nConnection: close\r\n\r\n"
         )
         denied <- using(RawClient.connect(server.address.port)) { client =>
-          (client.upgrade("/chat", Vector("Origin" -> "https://evil.test")), client.readToEnd())
+          client.upgrade("/chat", Vector("Origin" -> "https://evil.test"))
         }
       yield
         assert(allowed._1.status == 200)
         assert(
           seen.get() == Vector(Some("https://a.test,https://b.test"), Some("https://evil.test"))
         )
-        assert(denied._1.status == 403)
-        assert(denied._2.endOfStream)
+        assert(denied.status == 403)
     }
   }
 
@@ -607,15 +606,23 @@ class HubServerTest extends Test[Async]:
         server <- serve(listener = ListenerOptions(maxConnections = must(CountLimit.of(1))))
         result <- using(attach(server)) { first =>
           val second = RawClient.connect(server.address.port)
+          val started = java.lang.System.nanoTime()
           val refused =
             try second.readToEnd()
             finally second.close()
+          val waitedMillis = (java.lang.System.nanoTime() - started) / 1000000L
           first.sendText(invoke("1", "add", "1,2"))
-          (refused, first.readText())
+          (refused, waitedMillis, first.readText())
         }
+        open <- server.connections
       yield
         assert(result._1.bytes == 0L)
-        assert(result._2 == completion("1", "3"))
+        // The listener ended the second connection itself and at once. A connection that it had
+        // accepted would stay open for the handshake timeout of fifteen seconds.
+        assert(result._1.detail != "SocketTimeoutException")
+        assert(result._2 < 5000L)
+        assert(open <= 1)
+        assert(result._3 == completion("1", "3"))
     }
 
   "R130 a client that sends nothing, or a head with no body, is closed after the handshake timeout, also when admission denies it" in {

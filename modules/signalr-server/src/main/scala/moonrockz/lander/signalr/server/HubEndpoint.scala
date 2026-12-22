@@ -39,8 +39,16 @@ trait TextSocket:
   /** Write one text message. Returns `false` once the socket is closed. */
   def send(text: String): Boolean < Async
 
-  /** End the socket with a close code. */
+  /** End the socket with a close code. A socket of a network can first have to wait for a client
+    * that does not read.
+    */
   def close(code: Int, reason: String): Unit < Async
+
+  /** End the socket now, with no close handshake and with no wait for a client that does not read.
+    * A write that waits for the client ends with `false`.
+    */
+  def abort: Unit < Async
+end TextSocket
 
 /** One hub endpoint without a socket: it decides every request before any upgrade, and it runs the
   * hub session of each upgraded WebSocket. A listener, or a test, gives it request values.
@@ -173,8 +181,17 @@ final class HubEndpoint private (
             Abort.run[AuthRefused](Async.defer(authenticator(credentials)))
         identity.map {
           case Result.Success(who) =>
-            if options.authorize(who) then accepted(who)
-            else refuse(request, 403, "The hub policy refused the identity of the request.")
+            // The policy is program code: a policy that throws refuses the request, as a failed
+            // authenticator does.
+            Abort.run[Throwable](Sync.defer(options.authorize(who))).map {
+              case Result.Success(true) => accepted(who)
+              case Result.Success(false) =>
+                refuse(request, 403, "The hub policy refused the identity of the request.")
+              case Result.Failure(error) =>
+                refuse(request, 500, s"The hub policy failed: ${describe(error)}")
+              case Result.Panic(error) =>
+                refuse(request, 500, s"The hub policy failed: ${describe(error)}")
+            }
           case Result.Failure(AuthRefused(reason)) => refuse(request, 401, reason)
           case Result.Panic(error) =>
             refuse(request, 500, s"The authenticator failed: ${describe(error)}")
@@ -317,7 +334,7 @@ final class HubEndpoint private (
         Kyo.foreachDiscard(bridges)(_.done.uninterruptible.map(_.get))
       )
       _ <- (if ended.isDefined then ()
-            else Kyo.foreachDiscard(bridges)(_.socket.close(GoingAway, ""))): Unit < Async
+            else Kyo.foreachDiscard(bridges)(_.socket.abort)): Unit < Async
     yield report
 
   /** True once `stop` was called. */
@@ -335,7 +352,6 @@ object HubEndpoint:
   final private class Bridge(val socket: TextSocket, val done: Fiber.Promise[Unit, Any])
 
   private val NormalClosure = 1000
-  private val GoingAway = 1001
   private val TokenDraws = 8
   private val WeakEntropy =
     "The random source gave fewer than 128 bits, or the same identifier again and again."

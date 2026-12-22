@@ -97,16 +97,26 @@ final class HubConnection private (
   private def receiveLoop: Unit < Async =
     socket.receive.map {
       case ClientSocketEvent.Text(text) =>
-        for
+        // The next turn is the last step, with nothing mapped over it. A turn inside a `for` that
+        // ends in `yield` would keep one continuation for each message of the connection.
+        (for
           now <- nowMillis
           _ <- keepAliveRef.updateAndGet(_.received(now))
           outputs <- modify(stateRef)(_.receive(text))
+          // As in `stop`, the cause is recorded before a Close message is written. A server that
+          // does not read that message then cannot hold the cause back: the keep-alive fiber ends
+          // the connection with it.
+          _ <- (outputs.foldLeft(Maybe.empty[CloseInfo])((ended, output) =>
+            closing(output, ended)
+          ) match
+            case Present(info) => record(info).unit
+            case Absent => ()
+          ): Unit < Sync
           ended <- react(outputs, 0, Absent)
-          _ <- (ended match
-            case Present(info) => finish(info)
-            case Absent => receiveLoop
-          ): Unit < Async
-        yield ()
+        yield ended).map {
+          case Present(info) => finish(info)
+          case Absent => receiveLoop
+        }
       case ClientSocketEvent.Closed(_) =>
         finish(CloseInfo(CloseCause.TransportLost(TransportLostText), None, false))
     }
@@ -128,8 +138,6 @@ final class HubConnection private (
             _ <- signal.notifyChanged
             _ <- handshake.completeDiscard(Result.succeed(Right(())))
           yield ended
-        case Output.HandshakeFailed(error) =>
-          Present(CloseInfo(CloseCause.ServerClosed, Some(error), false))
         case Output.Dispatch(call) => calls.offer(Present(call)).andThen(ended)
         case Output.ItemReceived(id, item) =>
           pendingRef.get.map(_.get(id)).map {
@@ -142,14 +150,9 @@ final class HubConnection private (
             case Some(entry) => entry.complete(outcome).andThen(ended)
             case None => ended
           }
-        case Output.CloseReceived(close) =>
-          Present(CloseInfo(CloseCause.ServerClosed, close.error, close.allowReconnect))
-        case Output.Violation(error) =>
-          Present(
-            CloseInfo(CloseCause.ProtocolViolation(error.message), Some(error.message), false)
-          )
-        case Output.Closed =>
-          ended.orElse(Present(CloseInfo(CloseCause.ServerClosed, None, false)))
+        case Output.HandshakeFailed(_) | Output.CloseReceived(_) | Output.Violation(_) |
+            Output.Closed =>
+          closing(outputs(index), ended)
         case Output.UploadItem(_, _) | Output.UploadEnded(_, _) | Output.CancelRequested(_) => ended
       next.map(react(outputs, index + 1, _))
 
@@ -191,11 +194,13 @@ final class HubConnection private (
 
   private def keepAliveLoop: Unit < Async =
     closedInfoRef.get.map {
-      case Present(_) => ()
+      // A cause is recorded before the Close message is written. When that write was interrupted,
+      // or waits for a server that does not read, this fiber ends the connection.
+      case Present(info) => settle(info)
       case Absent =>
         KeepAliveLoop.awaitNext(keepAliveRef.get, signal).map {
           case KeepAliveEvent.SendPing =>
-            for
+            (for
               now <- nowMillis
               // The time is recorded before the write, and the write runs on its own fiber, so a
               // server that stopped reading cannot hold back the server timeout.
@@ -206,8 +211,11 @@ final class HubConnection private (
                   case _ => (state, Vector.empty[Output])
               }
               _ <- (if frames.isEmpty then ()
-                    else Fiber.initUnscoped(transmit(frames)).andThen(keepAliveLoop)): Unit < Async
-            yield ()
+                    else Fiber.initUnscoped(transmit(frames)).unit): Unit < Async
+            yield ())
+              // The loop goes on also when the state is closed and gave no Ping, so a connection
+              // that is closing never loses its timer.
+              .andThen(keepAliveLoop)
           case KeepAliveEvent.TimedOut =>
             finish(CloseInfo(CloseCause.TimedOut, Some(ServerTimeoutText), false))
           case KeepAliveEvent.HandshakeTimedOut =>
@@ -246,7 +254,8 @@ final class HubConnection private (
 
   /** Stop the connection: send a Close message, end the WebSocket, and fail each open call. The
     * Close message is written within the handshake timeout; after that the WebSocket ends without
-    * it. A second call does nothing more.
+    * it. A second call does nothing more. When the fiber that calls `stop` is interrupted while the
+    * Close message is written, the connection ends at its next keep-alive time.
     *
     * The cause is recorded before the Close message is written. A server ends the WebSocket when it
     * reads that message, and that end must not replace the cause.
@@ -405,6 +414,20 @@ final class HubConnection private (
 end HubConnection
 
 object HubConnection:
+  /** How the connection ends once `output` is applied: the information of `output` when it ends the
+    * connection, and `ended` otherwise.
+    */
+  private def closing(output: Output, ended: Maybe[CloseInfo]): Maybe[CloseInfo] =
+    output match
+      case Output.HandshakeFailed(error) =>
+        Present(CloseInfo(CloseCause.ServerClosed, Some(error), false))
+      case Output.CloseReceived(close) =>
+        Present(CloseInfo(CloseCause.ServerClosed, close.error, close.allowReconnect))
+      case Output.Violation(error) =>
+        Present(CloseInfo(CloseCause.ProtocolViolation(error.message), Some(error.message), false))
+      case Output.Closed => ended.orElse(Present(CloseInfo(CloseCause.ServerClosed, None, false)))
+      case _ => ended
+
   /** The most negotiate redirects a start follows. */
   val MaxRedirects: Int = 100
 

@@ -166,6 +166,11 @@ class RequestTest extends Test[Any]:
       parse("/", Vector("X-A" -> "a\r\nb")).failure
         .contains(HttpRequestError.InvalidHeaderValue("x-a"))
     )
+    assert(
+      parse("/", Vector("X-A" -> "a\u010Ab")).failure
+        .contains(HttpRequestError.InvalidHeaderValue("x-a"))
+    )
+    assert(parse("/", Vector("X-A" -> "caf\u00E9")).isSuccess)
   }
 
   "R122 isWebSocketUpgrade needs GET, the upgrade headers, version 13, and a 16-byte key" in {
@@ -201,6 +206,21 @@ class RequestTest extends Test[Any]:
         .failure
         .contains(HttpResponseError.InvalidHeaderValue("X-A"))
     )
+    // A header is written one byte for each character. A character beyond U+00FF has no single
+    // byte, and its low byte can be a line break: U+010D U+010A would be written as CR LF.
+    assert(
+      HttpResponse
+        .make(302, Vector("Location" -> "/login?next=\u010D\u010ASet-Cookie: x=y"))
+        .failure
+        .contains(HttpResponseError.InvalidHeaderValue("Location"))
+    )
+    assert(
+      HttpResponse
+        .make(200, Vector("X-A" -> "\u0100"))
+        .failure
+        .contains(HttpResponseError.InvalidHeaderValue("X-A"))
+    )
+    assert(HttpResponse.make(200, Vector("X-A" -> "caf\u00E9 \u00FF")).isSuccess)
     assert(
       HttpResponse
         .make(200, Vector("X\r\nA" -> "v"))

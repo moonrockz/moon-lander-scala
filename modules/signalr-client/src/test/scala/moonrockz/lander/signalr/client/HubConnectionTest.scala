@@ -184,4 +184,70 @@ class HubConnectionTest extends Test[Async]:
           assert(ended)
       }
     }
+
+  private def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
+  private def settle: Unit < Async = Kyo.foreachDiscard(1 to 50)(_ => pause)
+
+  /** Wait, without a clock, until `fiber` is done. Gives `false` when it is not done in time. */
+  private def ends(fiber: Fiber[CloseInfo, Any], tries: Int = 20000): Boolean < Async =
+    fiber.done.map { done =>
+      if done || tries <= 0 then done else pause.andThen(ends(fiber, tries - 1))
+    }
+
+  "R141 a stop that is interrupted while its Close message waits still ends the connection, at the next keep-alive time" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          socket <- FakeSocket.accepted
+          connection <- connect(socket)
+          _ <- socket.stall
+          // The keep-alive wait is the first sleeper; the bound on the Close write is the second.
+          _ <- control.awaitPendingSleepers(1)
+          stop <- Fiber.init(connection.stop)
+          _ <- control.awaitPendingSleepers(2)
+          _ <- stop.interruptAwait
+          waiter <- Fiber.init(connection.closed)
+          _ <- control.advance(14999.millis, Duration.Zero)
+          _ <- settle
+          early <- waiter.done
+          _ <- control.advance(1.millis, Duration.Zero)
+          ended <- ends(waiter)
+          info <- (if ended then waiter.get.map(Some(_)) else None): Option[CloseInfo] < Async
+          closed <- socket.isEnded
+        yield
+          assert(!early)
+          assert(info == Some(CloseInfo(CloseCause.Stopped, None, allowReconnect = false)))
+          assert(closed)
+      }
+    }
+
+  "R143 a message beyond the size limit ends the connection with that cause, also when the server takes no Close message" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          socket <- FakeSocket.accepted
+          connection <- connect(
+            socket,
+            options = ClientOptions(maxMessageSize = Some(must(SizeLimit.bytes(128))))
+          )
+          _ <- socket.stall
+          _ <- control.awaitPendingSleepers(1)
+          waiter <- Fiber.init(connection.closed)
+          _ <- socket.push("x" * 200)
+          _ <- settle
+          early <- waiter.done
+          // The Close message of the client waits for a server that does not read. The connection
+          // ends at the next keep-alive time.
+          _ <- control.advance(15.seconds, Duration.Zero)
+          ended <- ends(waiter)
+          info <- (if ended then waiter.get.map(Some(_)) else None): Option[CloseInfo] < Async
+          closed <- socket.isEnded
+        yield
+          assert(!early)
+          assert(info.exists(_.cause match
+            case CloseCause.ProtocolViolation(text) => text.contains("128")
+            case _ => false))
+          assert(closed)
+      }
+    }
 end HubConnectionTest

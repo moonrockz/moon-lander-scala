@@ -54,7 +54,8 @@ class ConnectionLoopTest extends Test[Async]:
   final private class Served(
       val link: MemoryByteLink,
       val loop: Fiber[Unit, Any],
-      val gone: AtomicRef[Vector[DisconnectCause]]
+      val gone: AtomicRef[Vector[DisconnectCause]],
+      val endpoint: HubEndpoint
   )
 
   private def serve(
@@ -71,7 +72,7 @@ class ConnectionLoopTest extends Test[Async]:
       )
       link <- MemoryByteLink.init
       loop <- Fiber.init(ConnectionLoop.run(link, endpoint, listener, limit))
-    yield new Served(link, loop, gone)
+    yield new Served(link, loop, gone, endpoint)
 
   private def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
   private def settle: Unit < Async = Kyo.foreachDiscard(1 to 50)(_ => pause)
@@ -519,6 +520,9 @@ class ConnectionLoopTest extends Test[Async]:
           closed <- served.link.isClosed
           gone <- eventually(served.gone.get)(_.nonEmpty)
           output <- served.link.output
+          // The loop ends with no failure: the write that passed its limit left the link usable
+          // for the close that follows.
+          _ <- served.loop.get
         yield
           assert(!early && before.isEmpty)
           assert(closed)
@@ -527,29 +531,67 @@ class ConnectionLoopTest extends Test[Async]:
       }
     }
 
+  "R125 a stop ends the socket of a client that does not read at the close grace, with no wait for the handshake timeout" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          // The write that waits for the client has the handshake timeout of fifteen seconds. The
+          // close grace is five seconds, so only the grace can end the socket this early.
+          served <- serve()
+          _ <- attach(served)
+          _ <- served.link.stall
+          _ <- served.link.send(clientText(invoke("1", 1, 2)))
+          _ <- eventually(served.link.waitsForOutput)(_ >= 1)
+          _ <- settle
+          stop <- Fiber.init(served.endpoint.stop(must(TimeLimit.ofSeconds(1))))
+          _ <- eventually(served.endpoint.draining)(identity)
+          gone <- eventually(served.gone.get)(_.nonEmpty)
+          _ <- settle
+          early <- stop.done
+          // The clock moves in steps of one second. The grace starts when the drain ended, which
+          // the test cannot see, so the stop ends at the fifth or the sixth step, and far before
+          // the fifteenth, where the write itself would give up.
+          steps <- Loop(0) { taken =>
+            stop.done.map { done =>
+              if done || taken >= 20 then Loop.done(taken)
+              else
+                control
+                  .advance(1.second, Duration.Zero)
+                  .andThen(settle)
+                  .andThen(Loop.continue(taken + 1))
+            }
+          }
+          closed <- eventually(served.link.isClosed)(identity)
+          _ <- served.loop.get
+        yield
+          assert(gone.length == 1 && !early)
+          assert(steps == 5 || steps == 6)
+          assert(closed)
+      }
+    }
+
   "R129 after its own Close frame the listener waits for the Close frame of the client, for the handshake timeout at most" in
     Clock.withTimeControl { control =>
       Scope.run {
-        def advanceSeconds(count: Int): Unit < Async =
-          Kyo.foreachDiscard(1 to count)(_ =>
-            control.advance(1.second, Duration.Zero).andThen(settle)
-          )
         for
           served <- serve()
           _ <- attach(served)
+          _ <- settle
+          waits <- served.link.waitsForInput
           // A binary message breaks the hub protocol, so the server closes the WebSocket.
           _ <- served.link.send(
             encode(WebSocketWire.Binary, Chunk.from(Array[Byte](1, 2, 3)), maskKey = Present(Key))
           )
           output <- eventually(served.link.output)(output => closeCode(output).isDefined)
           _ <- eventually(served.gone.get)(_.nonEmpty)
+          // After the binary message the session reads once more, and the wait for the Close frame
+          // of the client is the read after that. Its time limit is set before that read starts.
+          _ <- eventually(served.link.waitsForInput)(_ >= waits + 2)
           _ <- settle
-          _ <- advanceSeconds(14)
+          _ <- control.advance(14999.millis, Duration.Zero)
+          _ <- settle
           early <- served.link.isClosed
-          _ <- control.advance(1.second, Duration.Zero)
-          _ <- eventually(served.link.isClosed, tries = 20000)(identity)
-          // The wait starts at a moment the test cannot see: after the first second at the latest.
-          _ <- control.advance(1.second, Duration.Zero)
+          _ <- control.advance(1.millis, Duration.Zero)
           _ <- served.loop.get
           closed <- served.link.isClosed
         yield

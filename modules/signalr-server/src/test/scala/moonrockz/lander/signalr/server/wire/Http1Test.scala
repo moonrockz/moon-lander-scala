@@ -183,6 +183,13 @@ class Http1Test extends Test[Any]:
     )
   }
 
+  "R129 a header value is written as one byte for each character" in {
+    val response =
+      HttpResponse.make(200, Vector("X-Name" -> "caf\u00E9")).getOrElse(sys.error("response"))
+    val head = Http1.responseHead(response, keepAlive = true)
+    assert(head.count(_ == 0xe9.toByte) == 1 && !head.exists(_ == 0xc3.toByte))
+  }
+
   "R129 a HEAD response names the length of the body it leaves out, and 204 and 304 name none" in {
     val page =
       HttpResponse.make(200, Vector.empty, bytes("<p>hi</p>")).getOrElse(sys.error("response"))

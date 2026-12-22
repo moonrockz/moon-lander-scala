@@ -155,7 +155,9 @@ object Utf8:
     bytes
   end byteLength
 
-  /** UTF-8 bytes of `text`. An unpaired surrogate is written as `U+FFFD`. */
+  /** UTF-8 bytes of `text`. An unpaired surrogate has no UTF-8 form: it is replaced as
+    * `String.getBytes` replaces it on the platform.
+    */
   def encode(text: String): Chunk[Byte] = Chunk.from(encodeArray(text))
 
   /** Strictly decode UTF-8 bytes. Returns `None` for a truncated or overlong sequence, an encoded

@@ -134,7 +134,12 @@ enum ServerError derives CanEqual:
     case BindFailed(address, detail) => s"The hub server could not bind $address: $detail"
     case UnsupportedBackend(detail) => s"The hub server does not support this backend: $detail"
 
-/** Bounds of the hub listener. */
+/** Bounds of the hub listener.
+  *
+  * Keep `maxWebSocketMessage` above the message size limit of the hub (`HubOptions`). The listener
+  * closes a WebSocket message beyond its own bound with the code `1009` before the hub sees it, so
+  * with a smaller bound the client gets no hub Close message that names the hub limit.
+  */
 final case class ListenerOptions(
     maxConnections: CountLimit = CountLimit.DefaultConnections,
     maxRequestHead: SizeLimit = SizeLimit.DefaultRequestHead,

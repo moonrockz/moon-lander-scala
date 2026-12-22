@@ -497,7 +497,7 @@ object MemoryNetwork extends NetworkFixture   // shared sources: `exchange` call
 
 | Contract | Runs on | Clock |
 | --- | --- | --- |
-| `SignalRServerContract` (R120–R128) | `MemoryNetwork`, three targets | `Clock.withTimeControl` for R123–R125 |
+| `SignalRServerContract` (R120–R127; R128 is proven by `RequestTest`, `RequestLaws`, and the `HEAD` cases of the listener tests) | `MemoryNetwork`, three targets | `Clock.withTimeControl` for R123–R125 |
 | `SignalRAuthContract` (R131–R135) | `MemoryNetwork`, three targets | none |
 | `SignalRClientContract` (R136–R143) | `MemoryNetwork` and a scripted `ClientTransport`, three targets | `Clock.withTimeControl` for R136 and R141 |
 | `SignalRNetworkContract` | any `NetworkFixture`: `MemoryNetwork` on three targets, `LiveNetwork` on the JVM | none; no case of it depends on time |
@@ -579,8 +579,14 @@ The implementation differs from the sketches above in these points. The requirem
 | Laws | `NegotiationsLaws`, `HubUrlLaws` | Both sets live in `RequestLaws` | One law suite per module |
 | TCK helpers | Not listed | `TestSocket`, `RawPeer`, `Requests`, `ScriptedTransport`, `MemoryLink.serverSide`, `Waits` (with `poll` for a real clock); sample hub methods `nap` and `gated` | Contracts for a real clock cannot advance time, and drain needs an invocation that stays open |
 | Acceptance tags | Every requirement of a step on its scenario | Each scenario carries only the requirements it exercises; `CucumberAcceptanceTest` checks that R120–R144 all appear | A tag is a claim of evidence |
+| Forced close | `stop` closes a socket that is still open after `closeGrace` | `TextSocket.abort` ends the socket with no close handshake; `stop` calls it. On the wire it closes the link, which ends a write that waits for a client that does not read. The memory socket gives its client an end with no close code, as a network does | `close` on the wire queues a Close frame behind the write that waits, so the socket stayed open for the handshake timeout |
+| Policy failure | Not stated | A hub policy that throws refuses the request with `500` and a `Refused` event | The policy is program code, as the authenticator is |
+| Header values | No control character | Also no character beyond U+00FF, in `HttpResponse.make` and `HttpRequest.parse`; the encoder writes `?` for one that arrives anyway | A header is written as one byte for each character, and the low byte of U+010A is a line feed |
+| Client end of connection | The receive fiber ends the connection | The cause is recorded before a Close message is written, in `stop` and in the receive loop, and the keep-alive fiber ends a connection whose cause is recorded and whose writer was interrupted or waits | A server that does not read must not hold the end of the connection back |
+| Loops | Recursion inside `for` | The reader and dispatch loops of `HubRuntime` and the receive and keep-alive loops of `HubConnection` make the next turn their last step | A turn inside a `for` that ends in `yield` keeps one continuation for each turn: measured at about 100 bytes for each message, about 200 MiB after two million |
+| `Deadline.within` | Not stated | Work that ended between the timeout and the interrupt keeps its result | A socket that opened at that instant would have nobody to close it |
 
-Defects of J3.1 that this slice corrected in `moon-lander-hubs`: a cancelled invocation was not interrupted (`interruptDiscard` with no argument is a function value); `FramePipe.awaitClosed` lost the disconnect cause when its waiter was interrupted; one R119 case of `HubRuntimeTest` raced its own assertion.
+Defects of J3.1 that this slice corrected in `moon-lander-hubs`: with more than one call at a time, a second stream that waited for a slow client lost its wake-up (`streamSpaceRef` held one promise); the reader loop kept one continuation for each chunk; a reader of the outgoing queue checked for a frame and for the close in two steps, so it could miss a frame queued just before the close (a stress test of 3,000 refused handshakes lost one in one run of three); a cancelled invocation was not interrupted (`interruptDiscard` with no argument is a function value); `FramePipe.awaitClosed` lost the disconnect cause when its waiter was interrupted; one R119 case of `HubRuntimeTest` raced its own assertion.
 
 ## Risks / Trade-offs
 

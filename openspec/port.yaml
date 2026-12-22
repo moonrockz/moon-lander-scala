@@ -322,7 +322,7 @@ capabilities:
       limits, drain, request admission, the fallback, response values, the listener and
       slow clients. HubEndpoint and the HTTP/1.1 and RFC 6455 codec run on JVM, JS and
       Native in memory. The HubServer listener is JVM-only on the kyo-net NIO backend
-      with loopback evidence. R123 and the timers of R124 have memory evidence only.
+      with loopback evidence. The timers of R124 have memory evidence only.
       No TLS, CORS, JS or Native listener.
     wave: J3
     modules:
@@ -336,9 +336,8 @@ capabilities:
       R136-R143 cover start with and without negotiation, redirects, invoke, send,
       streams, client methods, cancellation, keep-alive, close, the access token and
       limits. HubConnection runs on JVM, JS and Native over a supplied ClientTransport.
-      KyoHttpTransport is JVM-only with loopback evidence. R137, R140, R143 and the
-      timers of R141 have memory evidence only. No JS or Native transport and no
-      automatic reconnect.
+      KyoHttpTransport is JVM-only with loopback evidence. The timers of R141 have
+      memory evidence only. No JS or Native transport and no automatic reconnect.
     wave: J3
     modules:
       - moon-lander-signalr

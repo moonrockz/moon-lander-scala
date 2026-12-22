@@ -1,0 +1,166 @@
+# signalr-client Specification
+
+## Purpose
+
+Connect a Scala 3 and Kyo program to a SignalR hub, a Moon-Lander hub or an ASP.NET Core hub, and call its methods with typed values. The connection logic runs on JVM, Scala.js, and Scala Native over a transport port; a network transport exists for the JVM.
+
+```text
+connect(url)  -> negotiate (unless skipped) -> WebSocket -> handshake -> Connected
+invoke / send / stream  ->  Completion / StreamItem
+on(client method)       <-  Invocation from the server
+stop()        -> Close message -> Disconnected
+```
+
+## Requirements
+
+### Requirement: R136 Connection start
+
+When a program starts a connection, the client SHALL send a negotiate request, open a WebSocket with the connection token, and complete the JSON handshake. Where the program skips negotiation, the client SHALL open the WebSocket at once. A start SHALL end as connected or as a typed failure that names the failed step, also when a step does not end within the handshake timeout (default 15 seconds) on a clock that tests can replace. A hub URL SHALL be a parsed value.
+
+#### Scenario: @j32.connect @R136 Start with negotiate
+- **WHEN** a client starts a connection to `http://127.0.0.1:5000/chat`
+- **THEN** it sends `POST /chat/negotiate?negotiateVersion=1`, opens `ws://127.0.0.1:5000/chat?id=<token>`, and completes the handshake
+
+#### Scenario: @j32.connect @R136 Start with negotiation skipped
+- **WHEN** a program skips negotiation and starts a connection to `https://example.test/chat`
+- **THEN** the client sends no negotiate request and opens `wss://example.test/chat`
+
+#### Scenario: @j32.connect @R136 Negotiate refused
+- **WHEN** the negotiate response is `{"error":"not allowed"}`
+- **THEN** the start fails with a negotiate failure that holds `not allowed`
+
+#### Scenario: @j32.connect @R136 WebSocket refused
+- **WHEN** the server replies `401 Unauthorized` to the WebSocket upgrade
+- **THEN** the start fails with a WebSocket failure that holds the status 401
+
+#### Scenario: @j32.connect @R136 Handshake error
+- **WHEN** the server replies to the handshake with an error
+- **THEN** the start fails with a handshake failure that holds the server text
+
+#### Scenario: @j32.connect @R136 Server that does not answer the handshake
+- **WHEN** the server opens the WebSocket and sends nothing for 15 seconds on the test clock
+- **THEN** the start has not ended one millisecond before the timeout, and at the timeout it fails with a handshake failure that says the step timed out
+
+#### Scenario: @j32.connect @R136 Hub URL that is not valid
+- **WHEN** a program parses `ftp://example.test/chat`, a URL with a fragment, and a URL with user information
+- **THEN** each parse returns a typed error that names the broken rule
+
+### Requirement: R137 Negotiate redirect
+
+When a negotiate response holds a redirect, the client SHALL negotiate again at its `url` and SHALL use its access token for the next requests. If the client meets more than 100 redirects, then the start SHALL fail with a typed failure.
+
+#### Scenario: @j32.connect @R137 One redirect
+- **WHEN** the negotiate response holds a `url` and an `accessToken`
+- **THEN** the client negotiates at that URL with that token as its bearer token and connects there
+
+#### Scenario: @j32.connect @R137 Redirect loop
+- **WHEN** every negotiate response redirects to another URL
+- **THEN** the client follows 100 redirects, and the start fails with a redirect failure at the next one
+
+### Requirement: R138 Invocations from the client
+
+While connected, the client SHALL invoke a hub method and wait for its typed result, send a non-blocking invocation that returns when the message is written, and start a stream that gives typed items. If a Completion holds an error, then the client SHALL fail the call with a typed hub error that holds the text of the server.
+
+#### Scenario: @j32.call @R138 Invoke with a result
+- **WHEN** a client invokes `add` with `(1, 2)` and the hub returns 3
+- **THEN** the call gives 3
+
+#### Scenario: @j32.call @R138 Hub error
+- **WHEN** the Completion for an invocation holds the error `denied`
+- **THEN** the call fails with a hub error that holds `denied`
+
+#### Scenario: @j32.call @R138 Send with no response
+- **WHEN** a client sends `log` as a non-blocking invocation
+- **THEN** the Invocation has no invocation ID, and the call returns when the message is written
+
+#### Scenario: @j32.call @R138 Stream of items
+- **WHEN** a client starts the stream `countTo` with 3 and the hub emits 1, 2, 3 and completes
+- **THEN** the stream gives 1, 2, 3 in order and then ends
+
+#### Scenario: @j32.call @R138 Result that does not decode
+- **WHEN** the hub completes an invocation that expects an integer with a text value
+- **THEN** the call fails with a typed decode failure that names the value path, and the connection stays open
+
+### Requirement: R139 Client methods
+
+The client SHALL accept a handler for each client method of the contract before the connection starts. When the server invokes a method that has a handler, the client SHALL run the handler with the decoded arguments, and SHALL return the handler result when the server waits for one. If the server invokes a method with no handler, then the client SHALL keep the connection open and report the method name to the program.
+
+#### Scenario: @j32.call @R139 Message from the server
+- **WHEN** the server invokes `receiveMessage` with `("ana", "hi")`
+- **THEN** the handler gets the user name `ana` and the text `hi`
+
+#### Scenario: @j32.call @R139 Message at connect
+- **WHEN** the hub invokes `receiveMessage` on a client from its connected handler
+- **THEN** the client handler gets that message
+
+#### Scenario: @j32.call @R139 Client result
+- **WHEN** the hub invokes the client call `confirm` on one client and the handler returns `true`
+- **THEN** the hub handler receives `true`
+
+#### Scenario: @j32.call @R139 Method with no handler
+- **WHEN** the server invokes `unknownMethod`
+- **THEN** the client keeps the connection open and reports the method name
+
+### Requirement: R140 Cancellation from the client
+
+When the task that reads a stream is cancelled, the client SHALL send a CancelInvocation for the stream ID and ignore later items. When the task that waits for a non-streaming invocation is cancelled, the client SHALL send a CancelInvocation only where the program declares a Moon-Lander server or a server of .NET 11 or later.
+
+#### Scenario: @j32.call @R140 Cancel a stream
+- **WHEN** the task that reads a stream is cancelled after two items
+- **THEN** the client sends a CancelInvocation for the stream ID, the hub handler is cancelled, and later items are ignored
+
+#### Scenario: @j32.call @R140 Cancel an invocation at a .NET 10 server
+- **WHEN** a program declares a .NET 10 server and cancels an invocation
+- **THEN** the client sends no CancelInvocation and ignores the later Completion
+
+#### Scenario: @j32.call @R140 Cancel an invocation at a Moon-Lander server
+- **WHEN** a program declares a Moon-Lander server and cancels an invocation
+- **THEN** the client sends a CancelInvocation for the invocation ID
+
+### Requirement: R141 Client keep-alive, close, and disconnect
+
+While connected, the client SHALL send a Ping when it sent no message for the keep-alive interval (default 15 seconds) and SHALL close the connection with a timeout when it got no message for the server timeout (default 30 seconds), on a clock that tests can replace. A stop SHALL send a Close message and end the WebSocket. When the connection ends, the client SHALL fail every open invocation with a disconnect error and give the program the error text and the reconnect hint.
+
+#### Scenario: @j32.drain @R141 Silent server
+- **WHEN** the server sends nothing for 30 seconds on the test clock
+- **THEN** the client sent one Ping at 15 seconds, and at 30 seconds it closes the connection and reports a timeout
+
+#### Scenario: @j32.drain @R141 Server closes with an error
+- **WHEN** the server sends a Close with the error `restart` and permits a reconnect while one invocation is open
+- **THEN** the invocation fails with a disconnect error, and the program gets `restart` and the reconnect hint
+
+#### Scenario: @j32.drain @R141 Client stop
+- **WHEN** a program stops a connected client
+- **THEN** the server receives a Close message, the WebSocket ends, and the hub gets a disconnect with a client-closed cause
+
+#### Scenario: @j32.drain @R141 Transport lost
+- **WHEN** the WebSocket ends without a Close message while one invocation is open
+- **THEN** the invocation fails with a disconnect error, and the program gets a transport cause with no reconnect hint
+
+### Requirement: R142 Access token and transports
+
+Where the program gives an access token function, the client SHALL call it before each negotiate request and before each WebSocket start. The client SHALL send the token as a bearer header for negotiate. For the WebSocket it SHALL use the bearer header where the transport permits one, and the `access_token` query value otherwise.
+
+#### Scenario: @j32.connect @R142 Transport that permits headers
+- **WHEN** a JVM client starts a WebSocket with a token
+- **THEN** the upgrade request holds `Authorization: Bearer <token>` and the URL holds no `access_token`
+
+#### Scenario: @j32.connect @R142 Transport without headers
+- **WHEN** a client whose transport permits no WebSocket header starts a WebSocket with a token
+- **THEN** the WebSocket URL holds the token in `access_token`, and the upgrade holds no bearer header
+
+#### Scenario: @j32.connect @R142 Token asked for each request
+- **WHEN** a client negotiates, is redirected once, and opens the WebSocket
+- **THEN** the token function ran before the first negotiate request and the redirect token is used afterwards
+
+### Requirement: R143 Client message depth and size limits
+
+The client SHALL enforce a maximum nesting depth (default 64 levels) on negotiate responses, handshake responses, and hub messages from the server, and SHALL accept an optional maximum size for received messages. Where the program sets no maximum size, the client SHALL apply only the bound of its transport. If a received message exceeds a limit, then the client SHALL close the connection with a protocol error that names the limit.
+
+#### Scenario: @j32.call @R143 Deep message closes the client connection
+- **WHEN** a server sends a Completion 65 levels deep to a client with default options
+- **THEN** the client closes the connection without a stack overflow and reports a protocol error that names the 64-level limit
+
+#### Scenario: @j32.call @R143 Optional client message size limit
+- **WHEN** a client sets a maximum message size and receives a larger message
+- **THEN** the client closes the connection and reports a protocol error that names the byte limit

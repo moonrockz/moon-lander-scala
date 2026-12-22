@@ -381,7 +381,7 @@ outside the 44 shared MoonSpec cases in the J1 and J2 inventories.
 
 | Pinned upstream fixture | Scala evidence |
 | --- | --- |
-| `pkgs/signalr/server/routing_test.mbt`, `http_test.mbt`, `http_hostile_test.mbt` | `RequestTest`, `RequestLaws`, `SignalRServerContract` R120 and R126–R128 cover the target split, route totality, `HttpResponse` validation, the admission check and the fallback. `Http1Test`, `WebSocketWireTest`, `WireLaws`, `ConnectionLoopTest` and `HubServerTest` R129–R130 cover the HTTP/1.1 and RFC 6455 codec that this port owns. |
+| `pkgs/signalr/server/routing_test.mbt`, `http_test.mbt`, `http_hostile_test.mbt` | `RequestTest` and `RequestLaws` cover the target split, route totality and `HttpResponse` validation (R128), and `SignalRServerContract` R120, R126 and R127 cover routing, the admission check and the fallback. `Http1Test`, `WebSocketWireTest`, `WireLaws`, `ConnectionLoopTest` and `HubServerTest` R129–R130 cover the HTTP/1.1 and RFC 6455 codec that this port owns. |
 | `pkgs/signalr/server/server_test.mbt`, `behavior_test.mbt`, `order_test.mbt`, `manual_clock_test.mbt`, `hostile_test.mbt` | `SignalRServerContract` R121–R125 cover negotiate versions with fixed entropy, attach once by token, expiry one millisecond before and at the limit on Kyo virtual time, session limits, and drain with `503` during a stop. |
 | `pkgs/signalr/server/auth_test.mbt` | `SignalRAuthContract` R131–R135 cover the bearer header and the `access_token` query, the authenticator result, user addressing, hub policies, and redaction of tokens in events, failures and `toString`. |
 | `pkgs/signalr/client/client_native_test.mbt`, `calls_native_test.mbt`, `manual_clock_native_test.mbt`, `urls_test.mbt` | `SignalRClientContract` R136–R143, `ClientModelTest`, `MailboxTest`, `HubConnectionTest` and `KyoHttpTransportTest` cover start with and without negotiation, redirects, invoke, send, streams, client methods, cancellation, keep-alive and close on virtual time, the access token, and limits. |
@@ -400,13 +400,19 @@ loopback sockets.
 | The four TCK contracts over `MemoryNetwork` | Run locally | Run locally | Compiled locally; the run is left to CI |
 | `HubServer`, `HubHosting`, `KyoHttpTransport`, `LiveNetwork`, the acceptance feature | Run locally over loopback sockets on the NIO backend | No listener and no transport in this slice | No listener and no transport in this slice |
 
-These requirements have memory evidence only, because a socket adds no rule to them:
-R123 (expiry), the timers of R124 and R141, R137 (redirect), R140 (cancellation), and
-R143 (limits). R144 has JVM evidence only, because `moon-lander-hosting` is a JVM
-dependency of the listener module. The listener supports the NIO backend of `kyo-net`
-and refuses any other backend at bind unless the program forced one by name. The
-wire tests ran on Windows; one earlier run of the listener suite on Linux (WSL)
-covered 8 of its tests.
+The timers of R124 and R141 have memory evidence only, on a virtual clock. R123
+(expiry), R137 (redirect), R140 (cancellation) and R143 (limits) have their boundary
+cases in memory and one loopback run each in the acceptance feature. R144 has JVM
+evidence only, because `moon-lander-hosting` is a JVM dependency of the listener
+module. The listener supports the NIO backend of `kyo-net` and refuses any other
+backend at bind unless the program forced one by name.
+
+The wire tests ran locally on Windows. The R130 check that a closed connection gives
+its descriptor back reads the open-descriptor count of the process, which Windows does
+not give, so that check asserts nothing there and runs on Linux in CI. The raw socket
+client of the wire tests writes and reads frames with the codec of this port; the
+frame bytes of RFC 6455 in `WebSocketWireTest` and the `kyo-http` client in
+`LiveNetwork` and the acceptance feature are the checks that do not share it.
 
 Differences from the pinned MoonBit packages:
 
@@ -423,12 +429,19 @@ Differences from the pinned MoonBit packages:
 11. **Names:** `RequestAdmission` (not `Admission`), because `kyo.Admission` exists. `ClientError.Protocol` is dropped and `ClientError.EncodeFailed` is added.
 12. **Client stream items:** items of a server stream are buffered without a bound on the client.
 13. **Negotiation identifiers:** weak entropy gives `500`. The WebSocket closes with code 1000 after the hub Close message.
+14. **Policy failure:** a hub policy that throws gives `500`, as a failed authenticator does.
+15. **Header values:** `HttpResponse.make` and `HttpRequest.parse` refuse a header value with a character beyond U+00FF, because a header is written as one byte for each character.
+16. **Redirect token:** a redirect with no token keeps the token function of the program, as in the source and in the .NET and JavaScript clients, so the redirect host gets that token.
 
-This slice also corrected three J3.1 defects in `moon-lander-hubs`. A cancelled
+This slice also corrected six J3.1 defects in `moon-lander-hubs`. A cancelled
 invocation was not interrupted, because `interruptDiscard` with no argument is only a
 function value. A wait for the end of a session (`FramePipe.awaitClosed`) lost the
-disconnect cause when the waiting fiber was interrupted. One `HubRuntimeTest` case for
-R119 raced its own assertion.
+disconnect cause when the waiting fiber was interrupted. With more than one call at a
+time, a second stream that waited for a slow client lost its wake-up and never ended.
+The reader loop of a session kept about 100 bytes for each chunk it read until the
+session ended. A client that read while its session closed could miss the last frame,
+such as a handshake refusal, because the queue was checked for a frame and for its
+close in two steps. One `HubRuntimeTest` case for R119 raced its own assertion.
 
 Parity is partial. No Scala.js or Scala Native network evidence, no TLS, no CORS, no
 automatic reconnect, no MessagePack, no Server-Sent Events and no long polling are

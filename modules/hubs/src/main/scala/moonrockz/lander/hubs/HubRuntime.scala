@@ -22,8 +22,8 @@ object HubOptions:
   /** Default SignalR hub runtime options matching ASP.NET Core / Moon-Lander defaults. */
   val Default: HubOptions = HubOptions()
 
-/** Result of a graceful drain: the connections that were closed, and the invocations that were
-  * still open at the drain time limit and were cancelled.
+/** Result of a graceful drain: the connections that had completed their handshake and were closed,
+  * and the invocations that were still open at the drain time limit and were cancelled.
   */
 final case class DrainReport(connections: Int, cancelled: Int) derives CanEqual
 
@@ -434,15 +434,22 @@ object HubRuntime:
       * lossless draining of queued handshake refusal / `Close` frames after session close.
       */
     def receiveOutgoingFrame: Option[String] < Async =
-      def pollNext: Option[(String, Boolean)] < Sync =
+      // One read gives the next frame, or says whether the queue is closed. A check for a frame
+      // and a later check for the close could miss a frame that the session queued between them,
+      // such as a handshake refusal that comes just before the close.
+      def pollNext: Maybe[Option[(String, Boolean)]] < Sync =
         modifyRef(sendQueueRef) { q =>
           if q.protocolFrames.nonEmpty then
-            (q.copy(protocolFrames = q.protocolFrames.tail), Some((q.protocolFrames.head, false)))
+            (
+              q.copy(protocolFrames = q.protocolFrames.tail),
+              Present(Some((q.protocolFrames.head, false)))
+            )
           else if q.streamFrames.nonEmpty then
-            (q.copy(streamFrames = q.streamFrames.tail), Some((q.streamFrames.head, true)))
+            (q.copy(streamFrames = q.streamFrames.tail), Present(Some((q.streamFrames.head, true))))
           else if q.hubSends.nonEmpty then
-            (q.copy(hubSends = q.hubSends.tail), Some((q.hubSends.head, false)))
-          else (q, None)
+            (q.copy(hubSends = q.hubSends.tail), Present(Some((q.hubSends.head, false))))
+          else if q.closed then (q, Present(None))
+          else (q, Absent)
         }
 
       def taken(frame: String, wasStream: Boolean): Option[String] < Sync =
@@ -450,26 +457,21 @@ object HubRuntime:
           .andThen(notifyDrain)
           .andThen(Some(frame))
 
+      def settled(polled: Option[(String, Boolean)]): Option[String] < Sync =
+        polled match
+          case Some((frame, wasStream)) => taken(frame, wasStream)
+          case None => None
+
       def loop: Option[String] < Async =
         pollNext.map {
-          case Some((frame, wasStream)) => taken(frame, wasStream)
-          case None =>
-            sendQueueRef.get.map { q =>
-              if q.closed then None
-              else
-                for
-                  fresh <- Fiber.Promise.init[Unit, Any]
-                  _ <- sendSignalRef.set(fresh)
-                  recheck <- pollNext
-                  res <- (recheck match
-                    case Some((frame, wasStream)) => taken(frame, wasStream)
-                    case None =>
-                      sendQueueRef.get.map { q2 =>
-                        if q2.closed then None
-                        else fresh.get.andThen(loop)
-                      }
-                  ): Option[String] < Async
-                yield res
+          case Present(polled) => settled(polled)
+          case Absent =>
+            Fiber.Promise.init[Unit, Any].map { fresh =>
+              // The wake promise is in place before the second read, so no frame is missed.
+              sendSignalRef.set(fresh).andThen(pollNext).map {
+                case Present(polled) => settled(polled)
+                case Absent => fresh.get.andThen(loop)
+              }
             }
         }
       loop
@@ -494,7 +496,10 @@ object HubRuntime:
           case _ =>
             for
               fresh <- Fiber.Promise.init[Unit, Any]
-              _ <- streamSpaceRef.set(fresh)
+              // With more than one call at a time, two producers can wait for space. The new
+              // promise wakes the one before it, so a wake-up reaches every waiting producer.
+              previous <- streamSpaceRef.getAndSet(fresh)
+              _ <- fresh.onComplete(_ => previous.completeUnitDiscard)
               recheck <- sendQueueRef.get
               _ <- (if recheck.closed then ()
                     else if recheck.streamFrames.length < QueueState.StreamBackpressureLimit then
@@ -677,14 +682,15 @@ object HubRuntime:
       def loop: Unit < Async =
         Abort.run[Closed](c2s.take).map {
           case Result.Success(chunk) =>
-            for
+            // The next turn is the last step, with nothing mapped over it. A turn inside a `for`
+            // that ends in `yield` would keep one continuation for each chunk of the connection.
+            (for
               now <- Clock.now
               nowMs = now.toJava.toEpochMilli
               _ <- updateRef(keepAliveRef)(_.received(nowMs))
               outs <- modifyRef(protoRef)(_.receive(chunk))
               keepGoing <- handleOutputs(outs, nowMs, callQueue)
-              _ <- (if keepGoing then loop else ()): Unit < Async
-            yield ()
+            yield keepGoing).map(keepGoing => if keepGoing then loop else ())
           case _ =>
             closeSession(DisconnectCause.ClientClosed(None), None, allowReconnect = false)
         }
@@ -911,14 +917,14 @@ object HubRuntime:
                       val counted = Sync.ensure(callEnded)(executeCall(call))
                       if maxParallel == 1 then counted.andThen(loop)
                       else
-                        for
+                        // As in the reader loop, the next turn is the last step.
+                        (for
                           wFiber <- Fiber.initUnscoped(
                             Abort.run[Closed](permits.run(counted)).unit
                           )
                           _ <- updateRef(parallelWorkersRef)(_ + wFiber)
                           _ <- wFiber.onComplete(_ => updateRef(parallelWorkersRef)(_ - wFiber))
-                          _ <- loop
-                        yield ()
+                        yield ()).andThen(loop)
                     case _ => ()
                   }
               }

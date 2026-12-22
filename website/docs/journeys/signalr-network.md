@@ -33,9 +33,10 @@ server and the connection end with the scope.
 
 ```scala
 import kyo.{Hub as _, *}
+import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
-import moonrockz.lander.signalr.Codec
+import moonrockz.lander.signalr.{Codec, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
 
@@ -119,8 +120,11 @@ val withPage = options.copy(fallback = Some(request => if request.path == "/" th
 
 `HttpResponse.make` refuses a status outside `200–599`, a body for a status
 that permits none, a header name or value that is not valid, a header given
-twice, and a header that the listener owns, such as `Content-Length`. A `HEAD` request gets the head of the `GET` response and no
-body. A fallback that fails gives `500` with no detail, and the reason reaches
+twice, and a header that the listener owns, such as `Content-Length`. A header
+value holds no line break, no control character other than a tab, and no
+character beyond U+00FF; percent-encode other text before you put it in a
+header such as `Location`. A `HEAD` request gets the head of the `GET`
+response and no body. A fallback that fails gives `500` with no detail, and the reason reaches
 `onEvent` as `ServerEvent.FallbackFailed`.
 
 ## Admit requests
@@ -140,8 +144,11 @@ val guarded = options.copy(admit =
 A header that a client sent more than once arrives as one value joined with a
 comma. The reason of a denial goes to `onEvent` and never to the client.
 
-The listener has no CORS handling. A browser page from another origin needs a
-proxy in front of the server, or a fallback that answers the preflight request.
+The listener has no CORS handling, and a fallback cannot add it: the endpoint
+answers each request at the hub path itself, so the preflight `OPTIONS`
+request of a negotiate `POST` gets `405`. Serve the page and the hub at one
+origin, put a proxy that answers the preflight in front of the server, or let
+the browser client skip negotiation.
 
 ## Authenticate and authorize connections
 
@@ -174,6 +181,7 @@ The token comes from the `Authorization: Bearer` header first and from the
 | The token text is not a valid token value | `401`, and the authenticator is not called |
 | The authenticator fails in another way | `500` with no detail |
 | `authorize` gives `false` for the identity | `403` |
+| `authorize` throws | `500` with no detail |
 
 `authorize` is the policy of the hub. A method can have its own policy:
 `on(method, policy = _.hasClaim("role", "admin"))`. A caller that the method
@@ -184,9 +192,9 @@ connection of a user with `context.clients.user(userId)`.
 
 ### Tokens stay inside the authenticator
 
-`AccessToken` and `ConnectionToken` show a mask in `toString`. Only
-`expose` gives the text, and the authenticator is the one place of a program
-that needs it.
+`AccessToken` and `ConnectionToken` show a mask in `toString`. `expose` gives
+the text, and the authenticator is the one place of a program that needs it.
+The library itself reads the text only to write a token on the wire.
 
 - A `ServerEvent` holds the request target with each `id` and `access_token`
   value replaced by the mask.
@@ -233,7 +241,9 @@ the order the server sent the calls.
 start. A transport that can send headers on the upgrade, such as
 `KyoHttpTransport`, sends the token as a bearer header and puts it in no URL.
 A negotiate redirect that holds its own token replaces the token of the
-program from then on.
+program from then on. A redirect with no token keeps the token function, so
+the host of the redirect URL gets the token of the program, as with the .NET
+and JavaScript clients. Connect only to a hub that you trust to redirect.
 
 `skipNegotiation = true` opens the WebSocket at the hub URL at once. The
 connection then has no connection ID.
@@ -310,7 +320,8 @@ working.
 3. Each client gets its last Completion and then a Close message that permits
    a reconnect.
 4. Each session has `closeGrace` (5 seconds) to write its last messages. A
-   socket that is still open after that is closed.
+   socket that is still open after that, such as one of a client that does not
+   read, is closed with no close handshake.
 
 The call gives a `DrainReport` with the number of closed connections and the
 number of cancelled invocations. The listener itself runs until its scope
@@ -355,6 +366,11 @@ the whole stop. When the address cannot be bound, the host start fails with
 | `maxRequestHead` | 16 KiB | `431`, and the connection is closed |
 | `maxRequestBody` | 64 KiB | `413`, and the connection is closed |
 | `maxWebSocketMessage` | 1 MiB | Close code `1009` |
+
+Keep `maxWebSocketMessage` above the message size limit of the hub. The
+listener closes a larger WebSocket message with `1009` before the hub sees it,
+so with a smaller bound the client gets no hub Close message that names the
+hub limit.
 
 A request that is not strict HTTP/1.1 gets `400` and its connection is closed:
 `Transfer-Encoding`, two different `Content-Length` values, a line fold, a

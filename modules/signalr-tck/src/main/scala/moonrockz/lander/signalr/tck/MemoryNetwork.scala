@@ -189,6 +189,7 @@ final class MemoryLink private (
     def send(text: String): Boolean < Async = down.put(ClientSocketEvent.Text(text))
     def close(code: Int, reason: String): Unit < Async =
       end(SocketEvent.Closed(code, reason), ClientSocketEvent.Closed(Some(code)))
+    def abort: Unit < Async = end(SocketEvent.Closed(1006, ""), ClientSocketEvent.Closed(None))
 
   /** The server side of the link as a socket that a test drives by hand, for a test that plays the
     * server of a real client.
