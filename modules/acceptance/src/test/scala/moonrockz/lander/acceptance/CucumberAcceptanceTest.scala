@@ -166,6 +166,16 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(logSettings.forall(_.tags.contains("@logging-configuration")))
 
+      val named = results.filter(_.tags.exists(_.startsWith("@j1.named-")))
+      val namedTags = named.flatMap(_.tags).toSet
+      assert(
+        named.size >= 6 && Set("@j1.named-read", "@j1.named-history", "@j1.named-roll").subsetOf(
+          namedTags
+        ) && List(333, 334, 335, 336, 337).forall(n => namedTags(s"@R$n")),
+        s"Missing named properties journey coverage, ran ${named.size} scenarios with $namedTags"
+      )
+      assert(named.forall(_.tags.contains("@object-json-properties")))
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>

@@ -2,7 +2,10 @@
 
 ## Purpose
 
-Keep duplicate history in a configured headless application.
+Give each log property at its name, with the complete history of each repeated name, through an
+opt-in JSON Lines format of schema version 2 and a typed policy on a rolling file destination,
+while the ordered array of schema version 1 stays the default. The pinned source is the
+`object-json-properties` specification of `moonrockz/moon-lander`.
 
 ## Requirements
 

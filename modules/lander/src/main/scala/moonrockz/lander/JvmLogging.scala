@@ -80,17 +80,12 @@ object JvmLogging:
     val writer = new RollingWriter(settings, delete)
     Destination(
       settings.name,
-      r =>
-        settings.format match
-          case FileFormat.Text => Format.text(r, settings.context)
-          case FileFormat.JsonLines => Format.json(r, settings.properties)
-      ,
+      settings.render,
       (record, text) => Sync.defer(writer.write(record, text.getBytes(UTF_8))),
       () => Sync.defer(writer.close()),
       settings.filter,
       () => Sync.defer(writer.retain())
     )
-  end fileWithRetention
 end JvmLogging
 
 /** Only the session writer calls these methods. The marker persists across restarts. */

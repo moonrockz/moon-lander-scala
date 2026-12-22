@@ -194,6 +194,14 @@ final case class FileSettings[P] private[logging] (
     * uses the session rules.
     */
   def minimum: Level = LoggingSettings.floor(filter)
+
+  /** The text of one record for this file: a text line, with the context properties when the file
+    * includes them, or a JSON Lines record with the property policy of the file. The policy does
+    * not change a text line.
+    */
+  def render(record: LogRecord): String = format match
+    case FileFormat.Text => Format.text(record, context)
+    case FileFormat.JsonLines => Format.json(record, properties)
 end FileSettings
 final case class LoggingSettings[P] private (
     rules: FilterRules,

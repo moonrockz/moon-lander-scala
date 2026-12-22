@@ -14,6 +14,28 @@ enum Color:
 final case class LogRecord(sequence: Long, timestamp: Instant, event: LogEvent):
   def utc: String = UtcFormat.format(timestamp)
 
+/** The named form of an ordered property list. `winners` has one property for each name, in the
+  * order of the first occurrence of the names, with the value of the last occurrence. `history` has
+  * each name that occurs more than one time, in the same order, with every value in its original
+  * order. The last value of a history is the winner.
+  */
+final case class NamedProperties private (
+    winners: Vector[Property],
+    history: Vector[(String, Vector[LogValue])]
+)
+object NamedProperties:
+  /** The named form of `ordered`. The order of the list decides each winner and each history. */
+  def of(ordered: Vector[Property]): NamedProperties =
+    val values = ordered.groupMap(_.name)(_.value)
+    val names = ordered.map(_.name).distinct
+    NamedProperties(
+      names.map(name => Property(name, values(name).last)),
+      names.filter(name => values(name).sizeIs > 1).map(name => name -> values(name))
+    )
+
+  /** The named form of the context properties and then the template properties of an event. */
+  def of(event: LogEvent): NamedProperties = of(event.allProperties)
+
 object Format:
   private def safe(s: String) = s.flatMap {
     case '\n' => "\n  "
@@ -58,12 +80,15 @@ object Format:
             .mkString("[", ",", "]")
         )
       case JsonProperties.NamedObject =>
-        val groups = props.groupMap(_.name)(_.value.json)
-        val names = props.map(_.name).distinct
-        val history =
-          names.filter(k => groups(k).size > 1).map(k => k -> groups(k).mkString("[", ",", "]"))
-        Vector("properties" -> obj(names.map(k => k -> groups(k).last))) ++
-          Option.when(history.nonEmpty)("duplicateProperties" -> obj(history))
+        val named = NamedProperties.of(props)
+        Vector("properties" -> obj(named.winners.map(p => p.name -> p.value.json))) ++
+          Option.when(named.history.nonEmpty)(
+            "duplicateProperties" -> obj(
+              named.history.map((name, values) =>
+                name -> values.map(_.json).mkString("[", ",", "]")
+              )
+            )
+          )
     obj(
       Vector(
         "schemaVersion" -> (if mode == JsonProperties.OrderedArray then "1" else "2"),

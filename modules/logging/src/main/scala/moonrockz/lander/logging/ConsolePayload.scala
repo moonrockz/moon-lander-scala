@@ -17,18 +17,20 @@ object ConsolePayload:
     val entries = if context then e.allProperties else e.properties
     if entries.isEmpty then line
     else
-      val groups = entries.groupMap(_.name)(_.value.json)
-      val keys = entries.map(_.name).distinct
-      val values =
-        keys.map(k => JsonString.quote(k) + ":" + groups(k).last).mkString("{", ",", "}")
-      val repeated = keys.filter(k => groups(k).size > 1)
-      val data = if repeated.isEmpty then values
+      val named = NamedProperties.of(entries)
+      val values = named.winners
+        .map(p => JsonString.quote(p.name) + ":" + p.value.json)
+        .mkString("{", ",", "}")
+      val data = if named.history.isEmpty then values
       else
-        val history = repeated
-          .map(k => JsonString.quote(k) + ":" + groups(k).mkString("[", ",", "]"))
+        val history = named.history
+          .map((name, all) =>
+            JsonString.quote(name) + ":" + all.map(_.json).mkString("[", ",", "]")
+          )
           .mkString("{", ",", "}")
         s"""{"properties":$values,"duplicateProperties":$history}"""
       line + "\u0000" + data
+    end if
   end render
 
   def split(payload: String): (String, Option[String]) =

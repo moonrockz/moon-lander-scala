@@ -599,9 +599,127 @@ Differences in API shape that remain:
 | `SessionSettings.filter_switch()` | No switch in the settings. `Session.filters` starts from the rules. | Settings are values. The pinned test row "the settings hold no switch" cannot be written. The other three rows are asserted on rules. |
 | `FileTreePath` | A private tree in `LogDirectory` | Only directory resolution is ported. |
 
+## J1.16 — Named JSON properties parity evidence
+
+The [named properties guide](website/docs/journeys/named-properties.md) covers the pinned
+[`object-json-properties` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/object-json-properties/spec.md):
+5 requirements and 10 scenarios. Local requirements R333 to R337 hold the 10 scenarios and 25
+more: 16 from the pinned tests, 3 from rules read in the pinned source, 4 for Scala rules, one
+for the requirement text about numbers that are not finite, and one for the run on each
+target.
+
+| Pinned requirement | Scenarios | Local requirement | Scala evidence beyond the `ObjectJsonParityTest` group of the same name |
+| --- | --- | --- | --- |
+| Opt-in object format | 2 | R333 | `named_properties.feature`, `ObjectJsonLaws` schema law |
+| Last value and complete duplicate history | 2 | R334 | `named_properties.feature`, `ObjectJsonLaws` winner and history law |
+| Preserve JSON values | 2 | R335 | `named_properties.feature`, both laws with a value of each JSON type |
+| Public rolling sink selection | 1 | R336 | `ObjectJsonFilesTest` in `lander`, `named_properties.feature` |
+| Context property precedence in named JSON | 3 | R337 | `named_properties.feature`, `ObjectJsonLaws` with an outer and an inner scope |
+
+`ObjectJsonParityTest` has one group for each of R333 to R337 and one leaf for each scenario
+that needs no file. `ObjectJsonFilesTest` has the 8 leaves of R336 that write files through
+`JvmLogging.bind`, `JvmLogging.file` and `Session.open`. Each record is decoded with `ujson`,
+which shares no code with the formatter. R33 is unchanged.
+
+The pinned tests and programs, and where their rows are asserted:
+
+| Pinned source | Tests | Scala leaf |
+| --- | --- | --- |
+| `pkgs/logging/formatting/object_json_test.mbt` | 3 | R334 "Object properties retain last values and complete interleaved histories", R334 "No repeated names", R334 "A null last value wins", R335 "Strings remain one physical JSON line" |
+| `pkgs/logging/formatting/context_format_test.mbt` | 3 of 6 | R337 "Ordered array writes context before event properties", "Precedence and metadata isolation in one record", "Unique context properties do not create duplicateProperties" |
+| `pkgs/logging/formatting/README.mbt.md` | 1 | R333 "Named JSON with complete duplicate history", "Event lookup keeps the first occurrence" |
+| `pkgs/logging-hosting-async/runtime/files_wbtest.mbt` | 1 | R336 "File sinks include context in both schemas" (the two JSON files) |
+| `pkgs/logging-hosting-async/settings_test.mbt` | 1 | R336 "JSON policies share file ownership and default to the ordered array" |
+| `pkgs/logging-hosting-async/README.mbt.md` | 1 | R336 "Select named properties for a rolling JSON file" |
+| `tests/logging-sinks-acceptance/acceptance_wbtest.mbt` | 3 | R336 "Object records across file rolls", "Named record of the second pinned event", "Ordered array of the second pinned event", "A restart keeps the policy", "Context enrichment reaches a JSONL v2 file", "A configured file drains JSONL v2 records" |
+| `tests/registry-consumers/logging/main.mbt` | 1 | R333 "Registry consumer reads the last path" |
+| `tests/registry-consumers/logging-hosting-async/main.mbt` | 1 | R336 "Select named properties for a rolling JSON file" (the program only compiles the policy argument) |
+
+Rows of these tests that belong to another capability stay with it. The text and console
+lines of `files_wbtest.mbt` and of the two acceptance programs belong to `logging-sinks`.
+So do their ownership rows: `assert_no_owner` after the close in the three acceptance tests,
+and the equal marker path of the two policies in `settings_test.mbt`. The Scala leaf for
+`settings_test.mbt` compares the directory, the stem and the format of the two file sets, and
+"A restart keeps the policy" opens the same files a second time after the close.
+The `--log-level` flag of the configured host program belongs to `host-lifecycle`: the Scala
+leaf sets the level from a later configuration layer. The browser console payload belongs to
+`browser-console-logging`. The rows of `bind_test.mbt` for the `json_properties` key are in
+J1.15.
+
+Upstream writes a property value as a `Json` value. Scala writes a value with a
+`LogEncoder`, and `LogValue.encode` reads any type with a Kyo `Schema`. The tests write each
+upstream value in this form, and R335 "Scala values write the pinned JSON values" asserts
+the JSON text of each one:
+
+| Upstream value | Scala value |
+| --- | --- |
+| `Json::null()` | `LogValue.empty` |
+| `[1, Json::null()]` | `Vector[Option[Int]](Some(1), None)` |
+| `{ "nested": [true, 2] }` | a case class with the field `nested: Vector[Boolean \| Int]` |
+| `[1, Json::null(), { "nested": true }]` | `Vector[Option[Int \| FlagJson]]` with a case class `FlagJson(nested: Boolean)` |
+| `{}` | a case class with no field |
+
+Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
+development machine, 184 tests in `logging` on each. `ObjectJsonFilesTest` and the feature
+ran on the JVM there: 32 tests in `lander` and 29 in `acceptance`. Scala Native does not
+link on that machine. A Linux run under WSL, at the commit before this record, reports 184
+tests in `loggingNative`, 23 in `loggingTckNative`, 67 in `coreNative` and 55 in
+`configNative`, all passed. The `Scala Native` CI slice of the pull request runs the same
+suites.
+
+Code changes. Neither changes a byte that the formatter writes:
+
+- **One rule for the winner and the history.** `NamedProperties.of` holds the rule.
+  `Format.json` and `ConsolePayload.render` read it. Before, each had its own copy.
+- **Formatter choice of a file.** `FileSettings.render` gives the text of one record for a
+  file on each target. Before, the choice was inside the JVM adapter.
+
+Status. `openspec/port.yaml` keeps `object-json-properties` at `partial`. The pinned
+requirement "Public rolling sink selection" says that tests decode rolling files "on native
+and JS", the two upstream targets with a file system. The Scala rolling file destination is
+in `moon-lander` and runs on the JVM. Scala.js and Scala Native have the formatter and the
+choice of formatter, and no file destination. The status changes when `logging-sinks` adds
+one for each and `ObjectJsonFilesTest` passes there, or when the owner accepts the JVM-only
+destination in writing.
+
+Differences that this slice found and does not remove. Each is in the JSON text and not in
+the decoded value, and each is the same in both schemas, so `logging-sinks` owns them:
+
+- **Number text.** A Scala `Double` that holds 3 prints as `3.0`, and a large one as
+  `1.0E21`. Upstream prints `3` and `1e+21`. R320 of J1.14 fixes the Scala layout.
+- **Kept number text.** Upstream can keep the text of a number (`Json::number(1.0,
+  repr="1.00")`). A Scala value comes from a `Schema` and has no such text.
+- **Half of a surrogate pair.** Scala writes it as a `\u` escape. The MoonBit core library
+  that the local toolchain installs writes it as it is.
+- **Text inside a nested value.** Kyo's JSON writer escapes a text inside a value that a
+  `Schema` encodes. `JsonString.quote` escapes a text given as a `String`. The pinned rows
+  hold no text inside a nested value with a character that the two could escape in a
+  different way.
+
+Seeded faults: 29 faults were put one at a time into `Format.scala` (18), `Settings.scala`
+(6), `Event.scala` (2), `ConsolePayload.scala` (2) and `JvmLogging.scala` (1), and each one
+fails at least one test on the JVM. Decision EVD-2 of the design lists them. They cover the first value as the winner, a history without the winner, in
+reverse order, for a name that occurs one time or only from three values, an empty
+`duplicateProperties`, names in sorted order or in the order of the last occurrence, a wrong
+schema version, the object format as a default, a property that replaces `level`, a value
+written as text, template properties before context properties, inner context before outer
+context, a text file that the policy changes, a file that ignores its policy, and a history
+name of the console payload without JSON escapes.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| `format_json_line(record)` and `format_json_object_line(record)` | `Format.json(record, mode)` with `JsonProperties.OrderedArray` as the default | The file settings hold the same type as the argument. |
+| `FileSink::new(json_properties=NamedObject)` and `json_properties()` | `FileSettings.properties`, bound from `json_properties` | Settings are values that the binder makes. |
+| `LogRecord::capture(event, timestamp)` | `LogRecord(sequence, timestamp, event)` | Existing Scala type. |
+| A `Json` value for a property | A value with a `LogEncoder` or a Kyo `Schema` | See the table of values above. |
+| None | `NamedProperties.of(properties)` and `NamedProperties.of(event)` | One place for the rule that two writers use. |
+
 ## Hosting, core and logging parity campaign
+
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
-the second and J1.15 is the third. The
+the second, J1.15 is the third and J1.16 is the fourth. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -610,7 +728,7 @@ one in its own slice.
 | Capability | Pinned scenarios | Asserted by a test today | Main work left |
 | --- | --- | --- | --- |
 | `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
-| `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
+| `object-json-properties` | 10 | 10 after J1.16, one of them on the JVM only | A rolling file destination for Scala.js and Scala Native in `logging-sinks`, or the owner's decision below. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
@@ -635,6 +753,11 @@ Decisions the owner must make before the slice that needs them:
   the owner decides there whether settings should hold a switch.
 - **Diagnostic code of a logging failure.** J1.15 changes it from `config.control` to
   `config.decode` or `config.validation`.
+- **Named properties with a JVM-only file destination.** J1.16 asserts each pinned scenario
+  of `object-json-properties`. The scenario "Object records across file rolls" runs on the
+  JVM, where the rolling file destination is. Upstream asks for the file tests on each target
+  with a file system. The owner accepts the JVM-only destination for `ported`, or the status
+  waits for `logging-sinks`. The recommendation is to wait.
 - **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
   prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
   with no fraction, which also needs a JSON writer for nested values.

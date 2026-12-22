@@ -87,6 +87,8 @@ JSON Lines defaults to schema 1 with ordered name/value objects. The example
 opts into schema 2. Each name's last value wins in `properties`, and
 `duplicateProperties` retains every value for repeated names in order.
 Context precedes template properties. Event metadata stays separate.
+[Read named log properties](named-properties.md) lists the rules of both
+schemas.
 
 ## Write library events
 

@@ -172,3 +172,13 @@ of the base directory type. `SettingsParityLaws` and `AbsolutePathLaws` hold
 five generated laws. `JvmLoggingBindTest` and seven scenarios in
 `logging_settings.feature` run on the JVM. See
 [Configure logging settings](../journeys/log-settings.md).
+
+The upstream `object-json-properties` specification has local evidence under
+requirements R333 to R337. `ObjectJsonParityTest` asserts the 9 scenarios
+that need no file under their upstream names, and rows of the upstream
+formatter tests. `ObjectJsonLaws` holds two generated laws that compare the
+formatter with a model. `ObjectJsonFilesTest` asserts the tenth scenario and
+the upstream acceptance program on the rolling file destination of the JVM,
+and six scenarios in `named_properties.feature` run on the JVM. No file
+destination exists for Scala.js or Scala Native, so the capability stays
+`partial`. See [Read named log properties](../journeys/named-properties.md).
