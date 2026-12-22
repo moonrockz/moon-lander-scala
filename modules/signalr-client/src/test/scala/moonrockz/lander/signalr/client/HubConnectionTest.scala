@@ -234,6 +234,10 @@ class HubConnectionTest extends Test[Async]:
           _ <- control.awaitPendingSleepers(1)
           waiter <- Fiber.init(connection.closed)
           _ <- socket.push("x" * 200)
+          // The cause is recorded before the Close message is written. The clock moves only once
+          // that write waits: a keep-alive time that passed before the cause was recorded would
+          // leave the connection open until the time after it.
+          waits <- socket.awaitStalled(1)
           _ <- settle
           early <- waiter.done
           // The Close message of the client waits for a server that does not read. The connection
@@ -243,6 +247,7 @@ class HubConnectionTest extends Test[Async]:
           info <- (if ended then waiter.get.map(Some(_)) else None): Option[CloseInfo] < Async
           closed <- socket.isEnded
         yield
+          assert(waits)
           assert(!early)
           assert(info.exists(_.cause match
             case CloseCause.ProtocolViolation(text) => text.contains("128")
