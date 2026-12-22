@@ -590,7 +590,7 @@ Differences in API shape that remain:
 | `bind_session_settings(config, base_dir~, key~, defaults?, unknown~)` raises | `LoggingSettings.bind(section, base, path, defaults, unknown)(locate)` returns `Result` | The caller gives the node. Errors are values. |
 | `bind_filter_rules(config, key~, default_level~)` | `LoggingSettings.bindRules(section, path, defaultLevel)` | The same. |
 | `SessionSettings` with typed limits | `LoggingSettings[P]` with `Limits` | Existing Scala types. |
-| `RollingPolicy`, `Retention` | `rolling`, `maxBytes`, `retained: Option[Int]` | `logging-sinks` owns the rolling types. |
+| `RollingPolicy`, `Retention` | `rolling`, `maxBytes`, `retained: Option[Int]` until J1.17, which gives `FileSettings` the values `FileSet` and `Retention` | `logging-sinks` owns the rolling types. |
 | `SinkFilter::Inherit`, `Rules` | `Option[FilterRules]` | A destination with no rules uses the session rules. |
 | `FileSink::directory(): LogDirectory` | `FileSettings.directory: P` | `P` is the handle of the adapter: `LogDirectory` for the portable binder and `Path` on the JVM. |
 | `UnknownKeys` in the configuration package | `UnknownKeys` in the logging module | No other Scala binder runs the check. |
@@ -718,10 +718,148 @@ Differences in API shape that remain:
 | A `Json` value for a property | A value with a `LogEncoder` or a Kyo `Schema` | See the table of values above. |
 | None | `NamedProperties.of(properties)` and `NamedProperties.of(event)` | One place for the rule that two writers use. |
 
+## J1.17 — Rolling plan parity evidence
+
+The [rolling plan guide](website/docs/journeys/rolling-plan.md) covers the pinned package
+[`pkgs/logging/rolling`](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging/rolling):
+37 tests in 4 files and 4 checked examples in its README. It is the pure part of
+`logging-sinks`: the file name, the file action for the next record and the files that
+retention deletes. Local requirements R338 to R343 hold 59 scenarios: 37 for the pinned
+tests, 4 for the README examples, 7 for rules read in the pinned source, 10 for Scala rules
+and one for the run on each target.
+
+| Local requirement | Scenarios | Pinned tests and examples | Scala evidence beyond the `RollingParityTest` group of the same name |
+| --- | --- | --- | --- |
+| R338 Typed rolling values | 13 | 9 | `RollingLaws` stem law and byte count law, `rolling_plan.feature` |
+| R339 Owned file names | 8 | 6 | `RollingLaws` name law, the `UtcFormat` leaf and law of `TextEncodingTest`, `rolling_plan.feature` |
+| R340 The file plan | 25 | 19 | `RollingLaws` plan law with a model directory, `rolling_plan.feature` |
+| R341 Retention selection | 8 | 7 | `RollingLaws` retention law, `rolling_plan.feature` |
+| R342 Settings hold the typed rolling values | 4 | 0 | `SettingsParityTest`, whose expected failure texts did not change |
+| R343 One rolling suite on each target | 1 | 0 | The same source on each target |
+
+`RollingParityTest` has one group for each of R338 to R343 and 58 leaves. A leaf has the name
+of its pinned test and the suffix `(pinned test)`, `(pinned README)` or `(pinned source)`. A
+leaf for a Scala rule has `(Scala only)`. The fifty-ninth scenario is the `UtcFormat` leaf of
+`TextEncodingTest`. The scenario names of the pinned `logging-sinks` specification are not
+used: they assert written files, and this slice asserts the plan. R32, R34, R76, R77 and R78
+are unchanged.
+
+The pinned tests, and where they are asserted:
+
+| Pinned source | Tests | Scala group |
+| --- | --- | --- |
+| `pkgs/logging/rolling/settings_test.mbt` | 9 | R338, one leaf for each test |
+| `pkgs/logging/rolling/names_test.mbt` | 5 | R339, one leaf for each test |
+| `pkgs/logging/rolling/state_test.mbt` | 17 | R340, one leaf for each test |
+| `pkgs/logging/rolling/retention_test.mbt` | 6 | R341, one leaf for each test |
+| `pkgs/logging/rolling/README.mbt.md` | 4 | R339 "the file set owns only its exact names", R340 "a day with two size rolls" and "a restart appends to the newest file of the day", R341 "keep the newest three files" |
+
+Each leaf uses the fixture values of its pinned test: the stem `acme`, the time
+2026-10-27T00:00:00Z (the epoch millisecond 1793059200000, the UTC day 20753), the byte limits
+and the record sizes. A plan is compared as text, for example `open acme-20261027.log at 0`
+and `roll acme-20261028_002.log at 40`.
+
+Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
+development machine, 249 tests in `logging` on each. `loggingTckJVM` reports 23 tests,
+`lander` 32 and `acceptance` 29 on the JVM there. Scala Native does not link on that machine.
+`mise run build` compiles the Native main and test sources of `logging` there.
+A Linux run under WSL, at the commit before this record, reports 249 tests in
+`loggingNative`, 23 in `loggingTckNative`, 67 in `coreNative` and 55 in `configNative`, all
+passed. The `Scala Native` CI slice of the pull request runs the same suites.
+
+Code changes:
+
+- **A pure rolling source.** `Rolling.scala` in `moon-lander-logging` holds `StemRule`,
+  `RollingError`, `Stem`, `ByteCount`, `FileByteLimit`, `RetainedFileCount`, `RollingPolicy`,
+  `Retention`, `FileFormat`, `FileSet`, `LogFileName`, `ListedFile`, `FilePlan` and
+  `RollingState`. It has no effect type and no `java.nio` call. It reads a time only through
+  `UtcFormat.epochDay`, which reads the epoch second of the `Instant`.
+- **Date functions.** `UtcFormat` gains `epochDay`, `compactDate`, `daysInMonth` and
+  `daysFromCivil`. They share one conversion from a day to a date with the timestamp
+  formatter. The text of a timestamp does not change.
+- **Stem rules.** `Stem.parse` gives `Result[RollingError.InvalidStem, Stem]` with the six
+  pinned rules in the pinned order. `Stem.Invalid` is removed.
+- **File settings.** `FileSettings` holds `files: FileSet` and `retention: Retention`. `enum
+  Rolling`, `maxBytes` and `retained` are removed. The constructor is public and has the pinned
+  defaults.
+- **Binder.** It makes the typed values. The path, the text and the order of each binding
+  failure do not change. The binder maps `Empty`, `TooLong`, `NotLetterStart` and
+  `InvalidCharacter` to the one text that it had for them.
+- **JVM writer.** `RollingWriter` reads the policy, the limit and the retention from the new
+  values. It has no other change.
+
+Scala additions (rule 4). Each is a rule for an input that the pinned tests do not hold:
+
+- **A time outside 1970 to 9999.** Upstream takes a `LogTimestamp`, which holds only that
+  range. `kyo.Instant` holds more. The plan uses the nearest day: `acme-19700101.log` for an
+  earlier time and `acme-99991231.log` for a later time. R340 "A time outside 1970 to 9999
+  plans the nearest day" asserts it.
+- **The size of the open file.** `RollingState.wrote` stops at the largest `Long`. Upstream
+  adds two `Int64` values with no check. R340 "The size of the active file stops at the
+  largest number" asserts it.
+- **Text order.** `Stem` and `LogFileName` sort texts as the MoonBit core library does: the
+  shorter text first, then by UTF-16 code units. The rule was read in the core library that
+  the local toolchain installs, as in J1.15. R338 "Rolling values compare by their numbers"
+  asserts it. No pinned row sorts two stems or the names of two file sets.
+- **Defaults of `FileSet`.** `FileSet(stem)` has the default format and policy. R342 "File
+  settings made in code hold the defaults" asserts it.
+
+What stays open. `RollingWriter` in
+`modules/lander/src/main/scala/moonrockz/lander/JvmLogging.scala` has its own copy of the
+rules and does not call the plan. A reading of its code finds these differences. No test of
+this slice runs the writer against the plan:
+
+| Case | `RollingWriter` | The plan | Lines of `JvmLogging.scala` |
+| --- | --- | --- | --- |
+| A restart when the directory holds a file of a later day | Takes the newest owned file of all days and stays in it when its day is not before the day of the record | Counts only the files of the day of the record, and opens the first or the newest file of that day | 238 to 239 |
+| A new day with an open file, when files of the new day exist | Does not list the directory. Takes the first name of the day, and when that file has no room opens `_001`, also when `_001` and `_002` exist | Reads the listing and continues the newest file of the new day: `roll acme-20261028_002.log at 40` in the pinned test | 238 to 239, 245 to 251 |
+| An owned name that is a directory or a link | Leaves the entry out of its listing. It appends to the newest regular file, and a roll onto that name fails with `IOException("not a regular log file")` | Counts the entry as the newest name and opens the next sequence number | 154, 185 to 186 |
+| Retention when the active file is not among the newest files | Keeps the newest `n` listed files and also the active file: `n + 1` files | Keeps the active file and the newest `n - 1` other files: `n` files | 209 |
+| The largest sequence number | `Math.incrementExact` throws `ArithmeticException` | Fails with `RollingError.SequenceExhausted` | 147 |
+| A time outside 1970 to 9999 with a dated file set | Throws `IOException("date outside log range")` | Plans the nearest day | 235 to 237 |
+| A JSON Lines file whose last line has no line feed, at the first open | Opens the next file | Has no input for the content of a file | 246 to 249 |
+| Retention after an open | Runs after each open, also the first open after a restart | The pinned documentation of `FilePlan` names retention after `Roll` | 197, 201 to 203 |
+
+The same reading finds the same rule in both for an exact fit, for an oversized record in an
+empty file, for a clock that moves back in one run, for the validity of a date and for the
+text form of a sequence number (line 244, lines 139 to 147 and 157 to 164), and the same
+marker name (line 124).
+
+Also open in `logging-sinks`: the pinned scenarios about written files, the ownership marker
+and its lock, a file destination for Scala.js and Scala Native, the console sink, the text
+formats and the failure type of a session. `openspec/port.yaml` keeps `logging-sinks` at
+`partial`.
+
+Seeded faults: 70 faults were put one at a time into `Rolling.scala` (57), `TextEncoding.scala`
+(4), `Settings.scala` (6) and `JvmLogging.scala` (3), and each one fails at least one test on
+the JVM. Decision EVD-2 of the design lists them. They cover the exact fit, the empty-file
+rule, the day comparison, the text form of a sequence number, a real date, each retention
+rule, the order of the stem rules, the device names, the marker name, each restart rule, the
+last sequence number, the listing rule, the text order, the three smart constructors, the UTF-8 width, the
+clamp of the day, the size at the largest number, each default, the binder values and the
+binder texts.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| `LogFileStem` | `Stem` | The existing Scala name. |
+| `StemRule::InvalidCharacter(Char)` | `StemRule.InvalidCharacter(codePoint: Int)` | A Scala `Char` is one UTF-16 unit and cannot hold each code point. |
+| A function that raises `RollingError` | A function that returns `Result` with one case of `RollingError` | A caller matches only the case that can occur. |
+| `FileByteLimit::default()`, `Retention::default()` and the other default functions | `FileByteLimit.default`, `Retention.default` as values | Scala constants. |
+| `to_int64()`, `to_int()`, `to_string()` | `value` | The form of the other opaque types of the module. |
+| `FileSet::new(stem, format, policy)` | `FileSet(stem, format, policy)` with defaults for the format and the policy | See the Scala additions. |
+| `@formatting.LogTimestamp` | `kyo.Instant` | The time type of a Scala log record. See the Scala additions. |
+| `Array[ListedFile]` and `Array[LogFileName]` | `Seq[ListedFile]` and `Vector[LogFileName]` | Immutable collections. |
+| The binder writes `RollingError::message()` for a stem | The binder writes one of three texts with no stem | J1.15 keeps the configured value out of each binding failure. |
+| None | `RollingPolicy.dated` and `RollingPolicy.byteLimit`, visible only inside `moonrockz.lander` | The JVM writer reads them until it calls the plan. |
+| Only the package makes a `RollingError` | The cases of `RollingError` and `StemRule` have public constructors | Scala enum cases. A test compares a failure with a value that it makes. |
+| `SessionSettings::new(files=...)` rejects two equal file sets | `FileSettings(...)` is public, and `LoggingSettings` takes files only from the binder | The typed session settings belong to a later slice of `logging-sinks`. |
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
-the second, J1.15 is the third and J1.16 is the fourth. The
+the second, J1.15 is the third, J1.16 is the fourth and J1.17 is the fifth. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -733,7 +871,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16, one of them on the JVM only | A rolling file destination for Scala.js and Scala Native in `logging-sinks`, or the owner's decision below. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
+| `logging-sinks` | 59 | 25. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. | The JVM writer on the rolling plan, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
 | `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -760,6 +898,12 @@ Decisions the owner must make before the slice that needs them:
   JVM, where the rolling file destination is. Upstream asks for the file tests on each target
   with a file system. The owner accepts the JVM-only destination for `ported`, or the status
   waits for `logging-sinks`. The recommendation is to wait.
+- **The JVM writer and the rolling plan.** J1.17 lists eight cases where `RollingWriter`
+  differs from the pinned plan, among them a new day when files of that day exist and
+  retention when the active file is not among the newest files that are kept. The owner takes the plan in each case, or
+  names the cases where the writer keeps its rule. The recommendation is the plan.
+- **A log time outside 1970 to 9999.** The plan of J1.17 uses the nearest day. The JVM writer
+  fails the write. Upstream cannot hold such a time. The owner picks one rule for both.
 - **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
   prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
   with no fraction, which also needs a JSON writer for nested values.

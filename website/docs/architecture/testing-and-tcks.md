@@ -182,3 +182,15 @@ the upstream acceptance program on the rolling file destination of the JVM,
 and six scenarios in `named_properties.feature` run on the JVM. No file
 destination exists for Scala.js or Scala Native, so the capability stays
 `partial`. See [Read named log properties](../journeys/named-properties.md).
+
+The upstream `rolling` package of `logging-sinks` has local evidence under
+requirements R338 to R343. `RollingParityTest` asserts its 37 tests and the
+4 examples of its README under their upstream names, with the upstream
+fixture values and expected texts, and rules read from the upstream source.
+`RollingLaws` holds five generated laws that compare the stem, the byte
+count, the file names, the plans of a run and the retention selection with
+models written apart from the code. Six scenarios in `rolling_plan.feature`
+run on the JVM. These tests give no file to the plan and assert no written
+file. The JVM rolling file tests still run the writer of `JvmLogging`, which
+does not call the plan, so `logging-sinks` stays `partial`. See
+[Plan the next log file](../journeys/rolling-plan.md).

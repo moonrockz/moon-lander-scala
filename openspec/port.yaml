@@ -109,7 +109,10 @@ capabilities:
     note: >-
       Managed delivery, multi-sink overload isolation, reentrancy guard, failure observer,
       and immediate post-timeout drain verified on JVM, JS and Native; JVM console/rolling
-      files verified on JVM. Shared-kit overload cases and non-JVM OS file sinks remain open.
+      files verified on JVM. The pure rolling plan (file names, next file action, retention
+      selection) has a test for each of the 37 pinned tests of the rolling package (R338 to
+      R343) in one portable suite. The JVM file writer does not call the plan yet. Shared-kit
+      overload cases and non-JVM OS file sinks remain open.
     wave: J1
     modules:
       - moon-lander-logging

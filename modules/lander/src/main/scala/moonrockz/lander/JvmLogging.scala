@@ -134,7 +134,8 @@ final private class RollingWriter(settings: FileSettings[Path], delete: Option[P
     then throw new IOException("logging directory changed")
   private val stem = settings.stem.value
   private val ext = settings.format.extension
-  private val dated = settings.rolling != Rolling.Size
+  private val dated = settings.files.policy.dated
+  private val limit = settings.files.policy.byteLimit.map(_.value)
   private val pattern =
     (stem + (if dated then "-([0-9]{8})" else "()") + "(?:_([0-9]{3,10}))?\\." + ext).r
   private case class Part(day: String, index: Int):
@@ -201,7 +202,10 @@ final private class RollingWriter(settings: FileSettings[Path], delete: Option[P
   def retain(): Unit = if needsRetention then
     needsRetention = false
     verify()
-    settings.retained.foreach { keep =>
+    val kept = settings.retention match
+      case Retention.KeepNewest(count) => Some(count.value)
+      case Retention.KeepAll => None
+    kept.foreach { keep =>
       existing().dropRight(keep).filterNot(p => active.exists(_._1 == p)).foreach { old =>
         verify()
         if Files.isRegularFile(old.path, NOFOLLOW_LINKS) then
@@ -237,7 +241,7 @@ final private class RollingWriter(settings: FileSettings[Path], delete: Option[P
     val size =
       current.fold(if Files.isRegularFile(part.path, NOFOLLOW_LINKS) then Files.size(part.path)
       else 0L)(_.size())
-    val tooLarge = settings.rolling != Rolling.Daily && size > settings.maxBytes - bytes.length
+    val tooLarge = limit.exists(max => size > max - bytes.length)
     val output =
       if size > 0 && (tooLarge || (current.isEmpty && settings.format == FileFormat.JsonLines && incomplete(
           part.path,

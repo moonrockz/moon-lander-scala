@@ -27,6 +27,7 @@ const sidebars: SidebarsConfig = {
         'journeys/log-events',
         'journeys/log-settings',
         'journeys/named-properties',
+        'journeys/rolling-plan',
         'journeys/mediator',
         'journeys/actors',
         'journeys/actor-work',

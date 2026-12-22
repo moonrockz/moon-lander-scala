@@ -176,6 +176,16 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(named.forall(_.tags.contains("@object-json-properties")))
 
+      val rolling = results.filter(_.tags.exists(_.startsWith("@j1.roll-")))
+      val rollingTags = rolling.flatMap(_.tags).toSet
+      assert(
+        rolling.size >= 6 && Set("@j1.roll-name", "@j1.roll-plan", "@j1.roll-retain").subsetOf(
+          rollingTags
+        ) && List(338, 339, 340, 341).forall(n => rollingTags(s"@R$n")),
+        s"Missing rolling plan journey coverage, ran ${rolling.size} scenarios with $rollingTags"
+      )
+      assert(rolling.forall(_.tags.contains("@logging-sinks")))
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>

@@ -8,10 +8,13 @@ private[logging] object UtcFormat:
     val ji = instant.toJava
     formatEpochSecond(ji.getEpochSecond, ji.getNano / 1_000_000)
 
-  def formatEpochSecond(epochSec: Long, milliOfSec: Int): String =
-    val epochDay = Math.floorDiv(epochSec, 86400L)
-    val secOfDay = Math.floorMod(epochSec, 86400L).toInt
-    // Howard Hinnant's civil-from-days algorithm (proleptic Gregorian calendar).
+  /** A date of the proleptic Gregorian calendar: a year, a month from 1 to 12 and a day from 1. */
+  final private case class Civil(year: Long, month: Int, day: Int)
+
+  /** The date of the day `epochDay` days after 1970-01-01. This is the civil-from-days algorithm of
+    * Howard Hinnant.
+    */
+  private def civil(epochDay: Long): Civil =
     val z = epochDay + 719468L
     val era = Math.floorDiv(z, 146097L)
     val doe = (z - era * 146097L).toInt
@@ -21,7 +24,45 @@ private[logging] object UtcFormat:
     val mp = (5 * doy + 2) / 153
     val day = doy - (153 * mp + 2) / 5 + 1
     val month = if mp < 10 then mp + 3 else mp - 9
-    val year = if month <= 2 then y + 1L else y
+    Civil(if month <= 2 then y + 1L else y, month, day)
+
+  /** The whole UTC days from 1970-01-01 to the day of `instant`. The number is negative for a time
+    * before 1970-01-01.
+    */
+  def epochDay(instant: Instant): Long = Math.floorDiv(instant.toJava.getEpochSecond, 86400L)
+
+  /** The UTC date of the day `epochDay` days after 1970-01-01, as digits with no separator, for
+    * example `20261027`. The text has eight digits for each day from 0000-01-01 to 9999-12-31.
+    */
+  def compactDate(epochDay: Long): String =
+    val date = civil(epochDay)
+    val sb = new java.lang.StringBuilder(8)
+    appendYear(sb, date.year)
+    append2(sb, date.month)
+    append2(sb, date.day)
+    sb.toString
+
+  /** The number of days in `month` (1 to 12) of `year`. */
+  def daysInMonth(year: Long, month: Int): Int = month match
+    case 2 => if (year % 4L == 0L && year % 100L != 0L) || year % 400L == 0L then 29 else 28
+    case 4 | 6 | 9 | 11 => 30
+    case _ => 31
+
+  /** The days from 1970-01-01 to a valid date. This is the days-from-civil algorithm of Howard
+    * Hinnant, the inverse of the date that `compactDate` writes.
+    */
+  def daysFromCivil(year: Long, month: Int, day: Int): Long =
+    val y = if month <= 2 then year - 1L else year
+    val era = Math.floorDiv(y, 400L)
+    val yoe = y - era * 400L
+    val mp = if month > 2 then month - 3 else month + 9
+    val doy = (153 * mp + 2) / 5 + day - 1
+    val doe = yoe * 365L + yoe / 4L - yoe / 100L + doy
+    era * 146097L + doe - 719468L
+
+  def formatEpochSecond(epochSec: Long, milliOfSec: Int): String =
+    val date = civil(Math.floorDiv(epochSec, 86400L))
+    val secOfDay = Math.floorMod(epochSec, 86400L).toInt
 
     val hour = secOfDay / 3600
     val rem = secOfDay % 3600
@@ -29,11 +70,11 @@ private[logging] object UtcFormat:
     val second = rem % 60
 
     val sb = new java.lang.StringBuilder(24)
-    appendYear(sb, year)
+    appendYear(sb, date.year)
     val _ = sb.append('-')
-    append2(sb, month)
+    append2(sb, date.month)
     val _ = sb.append('-')
-    append2(sb, day)
+    append2(sb, date.day)
     val _ = sb.append('T')
     append2(sb, hour)
     val _ = sb.append(':')

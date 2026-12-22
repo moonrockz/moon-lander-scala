@@ -64,6 +64,7 @@ released binaries while that work proceeds.
 | J1.14 | [Write and route a log event](log-events.md) |
 | J1.15 | [Configure logging settings](log-settings.md) |
 | J1.16 | [Read named log properties](named-properties.md) |
+| J1.17 | [Plan the next log file](rolling-plan.md) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -88,8 +89,11 @@ with one rule on each target. A logging failure now has the diagnostic code
 gives each scenario of `object-json-properties` a test with the upstream
 values. That capability stays `partial`: the rolling file destination runs on
 the JVM only, and Moon-Lander requires the file tests on each target with a
-file system. Three capabilities follow: `logging-sinks`,
-`enclosing-host-controls` and `host-lifecycle`.
+file system. J1.17 is the first slice of `logging-sinks`: the file names,
+the next file action and the retention selection are pure values with a
+test for each test of the upstream `rolling` package. `logging-sinks` stays
+`partial`, and the JVM writer does not call the plan yet. The rest of
+`logging-sinks`, `enclosing-host-controls` and `host-lifecycle` follow.
 
 ## J2 — Compose in-process messaging
 

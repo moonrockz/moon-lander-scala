@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Deliver accepted events in a configured headless application.
+Deliver accepted events in a configured headless application, and plan the names, the rolls and the retention of its log files with pure values.
 
 ## Requirements
 
