@@ -101,3 +101,13 @@ for distinct sign-in and API access providers, validated entitlement-implication
 resource-hierarchy policies, unattended delegated work, safe audit decisions, and
 reusable Kyo boundary guards across hosted commands, mediator senders, actors, and
 streams.
+
+## J4-openrpc — Read, edit, validate, and write OpenRPC documents
+
+[J4.2 — Read, edit, validate, and write OpenRPC documents](openrpc.md) adds
+`moon-lander-openrpc` and `moon-lander-openrpc-tck` across JVM, Scala.js, and Scala
+Native for zero-I/O OpenRPC `1.3.2` and `1.4.x` documents: exact arbitrary-precision
+JSON numbers, source-preserving CST and ownership-checked value edits, bounded Kyo
+`Structure.Value` interop, draft-07 schema-document validation with dialect gating,
+pure RFC 3986/6901 and plain-name `$id` reference resolution, five-facet profiled
+validation with pruned pinned metaschemas, and profile-gated `ValidatedDocument` tokens.

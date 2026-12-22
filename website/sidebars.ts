@@ -30,6 +30,7 @@ const sidebars: SidebarsConfig = {
         'journeys/messaging-parity',
         'journeys/signalr',
         'journeys/authorization',
+        'journeys/openrpc',
       ],
     },
   ],

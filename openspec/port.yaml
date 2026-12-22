@@ -378,7 +378,15 @@ capabilities:
       - moon-lander-plugins
   - source: openrpc-documents
     target: openrpc-documents
-    status: not-started
+    status: partial
+    note: >-
+      R160-168 verify exact arbitrary-precision JsonNumber, strict iterative RFC 8259 CST with
+      ownership-checked replaceValue, bounded Structure.Value interop, complete OpenRPC 1.3.2
+      and 1.4.x AST, draft-07 schema validation with 4-URI dialect gating and $ref sibling
+      short-circuiting, pure zero-I/O RFC 3986/6901 and plain-name $id resolution, five-facet
+      profiled validation with pruned pinned metaschemas, and pluggable cross-platform TCKs on
+      JVM, JS, and Native plus JVM Cucumber scenarios. External Ajv qualification, full Unicode
+      property-escape regex tables, and openrpc-rollout remain open.
     wave: J4-openrpc
     modules:
       - moon-lander-openrpc
