@@ -80,6 +80,9 @@ to false to disable it. Use `include_context = true` for readable context.
 Prefer a file if another process consumes stdout. Text output escapes control
 characters. Color can be Auto, Always or Never.
 
+[Configure logging settings](log-settings.md) lists each key, the directory
+rules, the unknown key policy and the path of each failure.
+
 JSON Lines defaults to schema 1 with ordered name/value objects. The example
 opts into schema 2. Each name's last value wins in `properties`, and
 `duplicateProperties` retains every value for repeated names in order.
@@ -106,6 +109,9 @@ Use `Arg` to delay evaluation until the level is enabled. Provide a
 Derived encoders serialize the fields you give them. Keep secrets out of
 templates, error text and context. For a text bridge, `Logger.kyoBackend`
 forwards Critical to Kyo error with the original level code.
+
+[Write and route a log event](log-events.md) covers errors on an event,
+nested categories, level switches, fan-out and the category prefix rules.
 
 ## Delivery and failure
 

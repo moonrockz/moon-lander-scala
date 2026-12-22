@@ -53,6 +53,30 @@ import ABI and transactions across tabs are outside this Scala.js scope.
 4. **User journeys first:** Deliver thin, end-to-end vertical slices that produce real value and
    runnable examples early rather than porting bottom-up layers in isolation.
 
+## What `ported` means
+
+`openspec/port.yaml` marks a capability `ported` only when all five rules hold.
+Until then it stays `partial`.
+
+1. **Coverage.** The local specification has a requirement for each requirement of the
+   pinned source specification and a scenario for each source scenario, with the source
+   scenario name kept.
+2. **Proof.** A named Scala test asserts each scenario through the public API, with the
+   source fixture values where the source gives them. The rows of the pinned source tests
+   for the capability are asserted too.
+3. **Every target has run.** The tests have passed on every target the module supports, and
+   this file says where each target ran. A target that only compiled does not count.
+4. **No silent difference.** This file lists each source scenario with no Scala equivalent
+   (MoonBit toolchain or runtime only) and each difference in API shape, with the reason. A
+   difference in observable behavior keeps the capability `partial` unless the owner accepts
+   it in writing here. "Observable behavior" means the result of a pinned scenario or of a
+   row of a pinned test. A rule that the Scala port adds for inputs that no pinned scenario
+   or test row covers is a Scala addition: this file lists it with its reason, the local
+   specification states it, and a test asserts it.
+5. **Shared kit apart.** The shared cases (33 for J1) are upstream evidence with their own score.
+   Moon-Lander owns them. A capability can be `ported` with no shared case, and a shared
+   case does not make it `ported`.
+
 ## J0.1 — Run repository automation with Scala CLI
 
 Prioritize this work independently of the planned Mission Control port.
@@ -255,6 +279,376 @@ while keeping `scripts/qualification/` strictly manual-only (`R68`) and leaving
   - **Steady-state direct logging (format 2, `2` units):**
     Run 1 median `7.70 µs/op` (`8.30 µs/op` p95); Run 2 median `12.80 µs/op`
     (`68.65 µs/op` p95 on shared host; not directly compared against format-1 `1`-unit runs).
+
+## J1.13 — Time limit parity evidence
+
+The [time limit guide](website/docs/journeys/time-limits.md) covers the pinned
+[`time-limits` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/time-limits/spec.md)
+in full: 5 requirements and 25 scenarios. The Scala parser already followed
+`pkgs/core/time_limit.mbt` step for step. J1.13 removed three differences and added the
+missing evidence.
+
+| Pinned requirement | Scenarios | Local requirement | Scala evidence |
+| --- | --- | --- | --- |
+| Time limit range | 5 | R300 | `TimeLimitParityTest` "R300 Time limit range" |
+| Time limit constructors | 2 | R301 | `TimeLimitParityTest` "R301 Time limit constructors", `CoreTypesLaws` ordering law |
+| Time limit text form | 4 | R302 | `TimeLimitParityTest` "R302 Time limit text form", `CoreTypesLaws` compound text law, `time_limit_text.feature` |
+| Time limit text errors | 12 | R303 | `TimeLimitParityTest` "R303 Time limit text errors", `CoreTypesLaws` totality, whitespace and message laws, `time_limit_text.feature` |
+| Time limit text round trip | 2 | R304 | `TimeLimitParityTest` "R304 Time limit text round trip", `CoreTypesLaws` round-trip law |
+
+Each test leaf has the name of the upstream scenario. Leaves marked "pinned test" assert
+the rows of the 28 tests in `pkgs/core/time_limit_test.mbt` that no scenario names, such as
+the 200 000-digit inputs and the digit limits. The upstream generated law is the round-trip
+law in `CoreTypesLaws`. R3 to R5 and the five shared cases are unchanged.
+
+Where each target ran (rule 3): CI run
+[51013119800](https://github.com/moonrockz/moon-lander-scala/actions/runs/51013119800) at
+commit `f93771f` ran the `core` suites on Linux in the `Linux JVM and acceptance`,
+`Scala.js` and `Scala Native` slices. `coreJVM`, `coreJS` and `coreNative` each report
+56 tests, 56 passed. The JVM and Scala.js suites give the same counts on the Windows ARM64
+development machine. Scala Native compiles there but does not link, so its only evidence
+is the CI slice. With that run `openspec/port.yaml` marks `time-limits` as `ported`.
+
+Differences removed:
+
+- **Whitespace.** The parser used the Java whitespace set. It now uses the Unicode
+  `White_Space` set, as MoonBit `Char::is_whitespace` does. A text holding U+0085, U+00A0,
+  U+2007 or U+202F now fails with `UnexpectedSpace`. A text holding U+001C to U+001F no
+  longer does. No accepted text changed.
+- **Messages.** `TimeLimitError.message` gives the ten upstream reasons word for word and
+  escapes the input and the unit as MoonBit `String::escape` does. The upstream tests pin
+  three messages. The other seven and the escape rule come from the pinned source.
+- **Comparison.** `TimeLimit` has `<`, `<=`, `>` and `>=`.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| `millis(Int32)`, `seconds(Int32)` | `ofMillis(Long)`, `ofSeconds(Long)` | A wider count is checked with the same rules before it is narrowed. |
+| `to_millis()` for `moonbitlang/core/async` | `millis`, `toKyoDuration`, `fromKyo` | Kyo `Duration` is the timeout type of the Scala runtime. `fromKyo` reports its input in `ns`, which is not a parse unit. |
+| `Show` gives the canonical text | `canonical` and `Render[TimeLimit]` | An opaque type cannot override `toString`, which prints the count. |
+| `raise TimeLimitError` | `Result[TimeLimitError, TimeLimit]` | Errors are values. |
+| `TimeLimitError` made by the constructors | public `final case class` | A plain record. Making one cannot make an invalid `TimeLimit`. |
+
+No source scenario lacks a Scala equivalent. "Long digit runs" names the MoonBit targets
+wasm, wasm-gc, js and native. The Scala targets are JVM, Scala.js and Scala Native.
+
+Binding a time limit from configuration belongs to `configuration-binding` (R13). Upstream
+puts the full message in the binding error. Scala names the rule without the value. That
+difference stays open there and does not affect this capability.
+
+## J1.14 — Log event parity evidence
+
+The [log event guide](website/docs/journeys/log-events.md) covers the pinned
+[`logging` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/logging/spec.md):
+22 requirements and 51 scenarios. Local requirements R305 to R326 hold 50 of the 51
+scenarios under their upstream names and 24 more scenarios from the pinned tests, the pinned
+source and the Scala additions below.
+
+| Pinned requirement | Scenarios | Local requirement | Scala evidence beyond the `LoggingParityTest` group of the same name |
+| --- | --- | --- | --- |
+| Bring-your-own logger | 4 | R305 | |
+| Log levels | 1 | R306 | `LoggingParityLaws` level order law |
+| Level methods | 2 | R307 | `log_events.feature` |
+| Level check before event construction | 2 | R308 | |
+| Structured log events | 5 | R309 | |
+| Message template binding | 2 | R310 | `LoggingParityLaws` template law |
+| Template mismatches do not fail | 3 | R311 | `log_events.feature`, `LoggingParityLaws` template law |
+| Message rendering | 2 | R312 | `LoggingParityLaws` template law |
+| Text line rendering | 3 | R313 | `log_events.feature` |
+| Null logger | 1 | R314 | |
+| In-memory logger | 1 | R315 | |
+| Minimum level filter | 2 | R316 | |
+| Fan-out logger | 2 | R317 | `LoggingCombinatorLaws` fan-out law |
+| Category wrapper | 3 | R318 | `log_events.feature`, `LoggingCombinatorLaws` call-site category law |
+| Logging never fails the caller | 1 | R319 | |
+| Same behavior on all targets | 2, 1 with no Scala equivalent | R320 | `LoggingParityLaws` number text law |
+| Immutable message segments for formatters | 3 | R321 | |
+| Level filter without unemit-able event levels | 2 | R322 | `LoggingParityLaws` level order law |
+| Category prefix rules | 3 | R323 | `log_events.feature`, `LoggingParityLaws` prefix and longest-prefix laws, `QuotedTest` |
+| Dynamic level and filter switches | 2 | R324 | `log_events.feature` |
+| Explicit context enrichment | 3 | R325 | |
+| Template isolation from context | 2 | R326 | |
+
+`LoggingParityTest` has one group for each local requirement and one leaf for each scenario
+with the upstream name. Leaves marked "pinned test" assert rows of the 65 tests in
+`pkgs/logging/*_test.mbt` and of the examples in its `README.mbt.md` that no scenario names.
+Leaves marked "pinned source" assert a rule read from the pinned source that no upstream
+test asserts. R30 and the two shared cases are unchanged.
+
+The scenario "Suite runs on each target" has no assertion of its own. Its evidence is the
+count of tests that each target reports, which rule 3 records below.
+
+Where each target ran (rule 3): CI run
+[51054818624](https://github.com/moonrockz/moon-lander-scala/actions/runs/51054818624) at
+commit `590f439` passed the `Linux JVM and acceptance`, `Scala.js` and `Scala Native`
+slices. The JVM and Scala.js suites report 99 tests in `logging` and 63 in `core` on the
+Windows ARM64 development machine. Scala Native does not link on that machine. A Linux run
+of the same commit under WSL reports 99 tests in `loggingNative` and 23 in
+`loggingTckNative`, all passed. With that run `openspec/port.yaml` marks `logging` as
+`ported`.
+
+The first CI run of the `Scala Native` slice, at commit `8e5fb71`, reported 63 passed in
+`coreNative` and failed one leaf of `loggingNative`: "a later change to the given loggers
+does not change the fan-out". `Logger.fanOut` built its `Vector` with `toVector`, which may
+keep the caller's array when the array does not record its element class. A Scala Native
+array of references does not. Commit `590f439` copies the elements. The CI log of that
+slice prints suite names and counts and no leaf name, so the leaf was found with a Linux
+run.
+
+Differences removed:
+
+- **Nested categories.** `logger.category("morphir").category("morphir.build")` now gives
+  an event the category `morphir.build`, the name at the call site. Before, the wrapper
+  nearest the receiver gave `morphir`. A category wrapper also asks its inner logger before
+  it forwards an event.
+- **Level check of a write.** A write asks `enabled(level)`. Before, it asked
+  `enabledFor(None, level)`. The default `enabledFor` asks `enabled`, so the result changes
+  only for a logger whose `enabledFor` gives a different answer from its `enabled`. Such a
+  logger now gets the events that `enabled` accepts. A logger that overrides `enabledFor`
+  overrides `enabled` too.
+- **Direct `receive` through a category wrapper.** The wrapper asks the inner logger before
+  it forwards, as upstream does. An event given to `receive` of a category wrapper over a
+  closed session is dropped by that check and is not counted as `rejected`, the same as a
+  write. A direct `receive` on the session logger is counted as before.
+- **Error value.** `LogEvent.error` is `Option[LogError]`, which holds the `Throwable` and
+  its text. Each level method has a form that takes the error first. Before, an event held
+  the text only and only `write` took an error.
+- **Category prefix errors.** `CategoryPrefix.parse` fails with
+  `FilterError.InvalidCategoryPrefix`, which holds the input and one of the six upstream
+  rules, and its `message` gives the upstream text. Length is counted in code points.
+- **Levels.** `Level` has `<`, `<=`, `>` and `>=`. `Logger.minLevel` takes a level or a
+  `LevelSwitch`.
+- **Fan-out.** `Logger.fanOut` copies its loggers and asks each one's `enabled`.
+- **Number text.** A `Double` has one layout on each target. Before, Scala.js gave `3` where
+  the JVM gave `3.0`.
+
+One pinned scenario has no Scala equivalent. "Interface is the same on each target" reads
+the interface file that the MoonBit toolchain writes for each target. The Scala module has
+one source tree for the three targets, so there are no interfaces to compare.
+
+Scala additions (rule 4). The first two and the last cover inputs that no pinned scenario or
+test row holds. The third is a difference in the mapping of types, and the owner decides
+whether to accept it:
+
+| Addition | Reason | Local evidence |
+| --- | --- | --- |
+| `Format.line` writes a control character as `\uXXXX` and puts two spaces after a line feed. Upstream writes the text as it is. | A value cannot forge a second log line or send an escape sequence to a terminal. | R313 "Control characters in a line" |
+| A filter outside a category wrapper checks its rules with that category. Upstream checks them with no category. | A rule for a category applies in either wrapping order (R30). | R318 "Filter outside a category wrapper" |
+| A `Double` prints in the JVM layout (`3.0`, `1.0E7`). Upstream has one number type, and its number 3 prints as `3`. The pinned fixtures with a whole number pass in Scala with an `Int` or a `Long`. A Scala `Double` that holds 3 prints as `3.0`, and `1.5` and `9.5` print as upstream prints them. | Scala has `Int` and `Long` for counts. A Scala developer reads `3.0` as a `Double`, and the Kyo JSON writer gives nested values the same layout. | R320 "Number text on each target" |
+| The template and each `Arg` are read when the write runs, and only for an enabled level. Upstream reads the values at the call. | A Kyo write is a value that does nothing until it runs. A disabled level costs nothing. A change to a source value after the write has run does not change the event. | R308, R309 "A change to an argument does not change the event" |
+
+The text of a `Double` reads back as the same number on each target. For a number below the
+smallest normal `Double` (about 2.2E-308) the targets can pick different digits: the smallest
+positive number is `4.9E-324` on the JVM and `5.0E-324` on Scala.js. The fixed values of R320
+have one text on each target, and a generated law checks the layout and the read-back on
+each target.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| Free functions `with_category`, `min_level`, `filter_rules`, `with_property`, `fan_out` | Methods `category`, `minLevel`, `filtered`, `withProperty`, `withProperties` and `Logger.fanOut` | Methods on the trait read in call order. |
+| `log`, `enabled_for` | `receive`, `enabledFor` | Scala names. |
+| Values are `Json` | `Arg(value)` with a `LogEncoder`, or `LogValue.encode` with a Kyo `Schema` | Typed values. A `LogValue` holds JSON text and display text and cannot change. |
+| `error? : Error` on each method | A second form of each method with a leading `Throwable` | A default argument cannot follow `Arg*`. |
+| `event.error : Error?` | `Option[LogError]` with `value` and `text` | The text is read one time under the bind guard of the session. |
+| `raise FilterError` | `Result[FilterError, CategoryPrefix]` | Errors are values. |
+| `InvalidCharacter(Char)` | `InvalidCharacter(codePoint: Int)` | A Scala `Char` is one UTF-16 unit. |
+| `Show` for `LevelFilter` | `Render[LevelFilter]` | An enum keeps its `toString`. |
+| `FilterRules::new`, `from_level`, `off`, `with_rule`, `default_filter` | A case class with `default` and `categories`, and `fromLevel`, `off`, `withRule`, `rules` | Equality by value comes with the case class. |
+| `LevelSwitch::new`, `FilterSwitch::new`, `get`, `set` | `LevelSwitch.init`, `FilterSwitch.init`, `get`, `set`, all `< Sync` | State is an effect. |
+| `MemoryLogger::new`, `events()` gives a copy | `Logger.memory`, `events`, both `< Sync` | State is an effect. The vector cannot change. |
+| `scoped(logger, pairs, body)` | `Logger.scoped(properties)(body)` with the logger from `Env[Logger]`, and `Log.withProperty` | The ambient logger is a Kyo environment value. |
+| `to_line()` | `Format.line(event)` | Formatters are apart from the event. |
+| Reads give copies of mutable values | Immutable `Vector`, `Property`, `LogValue` | No copy is needed. The three "does not change the event" scenarios assert that a changed copy leaves the event as it was. |
+
+The quoting rules of the messages are in `moonrockz.lander.core.Quoted`, which
+`TimeLimitError` uses too. The table of characters that do not print comes from
+`builtin/char.mbt` of the MoonBit core library, because the pinned repository does not hold
+it. `Logger.kyoBackend` and `Logger.diagnostic` have no counterpart in the pinned
+`pkgs/logging` package. `kyoBackend` has no test of its own. Neither is part
+of this evidence.
+
+## J1.15 — Logging configuration parity evidence
+
+The [logging settings guide](website/docs/journeys/log-settings.md) covers the pinned
+[`logging-configuration` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/logging-configuration/spec.md):
+4 requirements and 9 scenarios. Local requirements R327 to R332 hold the 9 scenarios and 47
+more: 15 from the pinned tests, 24 from rules read in the pinned source, and 8 for the Scala
+rules below.
+
+| Pinned requirement | Scenarios | Local requirement | Scala evidence beyond the `SettingsParityTest` group of the same name |
+| --- | --- | --- | --- |
+| Portable declarative logging binding | 2 | R327 | `logging_settings.feature`, `ConfigNodeSectionTest` in `config` |
+| Declarative level, category and console schema | 2 | R328 | `logging_settings.feature`, `SettingsParityLaws` option text law |
+| Named rolling file sinks with explicit base directory | 2 | R329 | `logging_settings.feature`, `SettingsParityLaws` directory law |
+| Queue limits and strict validation with blame | 3 | R330 | `logging_settings.feature`, `SettingsParityLaws` unknown key and queue limit laws |
+| `AbsolutePath` of `pkgs/core` (3 pinned tests, no scenario) | 0 | R331 | `AbsolutePathTest` and `AbsolutePathLaws` in `core` |
+| None | 0 | R332 | `SettingsParityTest`, `JvmLoggingBindTest` in `lander`, `logging_settings.feature` |
+
+`SettingsParityTest` has one group for each of R327 to R330 and R332 and one leaf for each
+scenario. The fixtures are the TOML texts of the 13 tests in
+`pkgs/hosting/logging/config/bind_test.mbt`, loaded with `MixedConfig.load`. Leaves marked
+"pinned test" assert rows of those tests and of the 3 tests in
+`pkgs/core/absolute_path_test.mbt` that no scenario names. Leaves marked "pinned source"
+assert a rule read from `bind.mbt`, `pkgs/config/file_tree_path.mbt`,
+`pkgs/config/unknown_keys.mbt` and `pkgs/logging-hosting-async/settings.mbt` that no upstream
+test asserts. R31 is unchanged.
+
+One upstream scenario name changes (rule 1). "Binding runs on all four targets without I/O"
+is "Binding runs on all targets without I/O" here, because Scala has three targets. Its
+evidence is the type of the binder, which has no effect, and the count of tests that each
+target reports.
+
+Where each target ran (rule 3): CI run
+[51054877812](https://github.com/moonrockz/moon-lander-scala/actions/runs/51054877812) at
+commit `1a88b75` passed the `Linux JVM and acceptance`, `Windows JVM and acceptance`,
+`Scala.js` and `Scala Native` slices. Its Linux and Windows JVM slices each report 24 tests
+in `lander`, 24 passed. `JvmLoggingBindTest` has a POSIX half and a Windows half: the first
+runs in the Linux slice and the second in the Windows slice. The JVM and Scala.js suites
+report 154 tests in `logging`, 67 in `core` and 55 in `config` on the Windows ARM64
+development machine. Scala Native does not link on that machine. A Linux run under WSL at
+commit `b5b0d53`, which has the same Scala sources, reports 154 tests in `loggingNative`,
+67 in `coreNative`, 55 in `configNative` and 23 in `loggingTckNative`, all passed. With that
+run `openspec/port.yaml` marks `logging-configuration` as `ported`.
+
+Differences removed:
+
+- **Section path.** `LoggingSettings.bind` takes the path of the section, which starts each
+  failure path. Before, each path started with `logging`.
+- **Caller defaults.** The binder takes defaults. A present section keeps the default level,
+  the category rules, the console, the files and each queue limit of the defaults for the
+  keys that it does not set. Before, the binder had fixed defaults.
+- **Unknown keys.** `UnknownKeys.Allow`, `Reject` and `RejectExcept(paths)`. Before, every
+  unknown key failed.
+- **Rules-only binding.** `LoggingSettings.bindRules` reads `level` and `categories` and
+  checks no other key.
+- **Option text.** An option text ignores ASCII case and tab, line feed, carriage return and
+  space at its ends. Before, the Scala binder used the case rules of the JVM and did not
+  trim. A text that matched only by a Unicode case rule, such as U+017F for `s`, now fails.
+- **Base directory and directories.** The binder takes an `AbsolutePath` and resolves each
+  `directory` to a `LogDirectory` with the upstream rules on each target. Before, the JVM
+  adapter asked `java.nio.file`, and Scala.js and Scala Native had no rule. These texts
+  change on the JVM: a relative directory with `\` fails; `/var/log/acme` on Windows and
+  `C:/logs` on a POSIX platform fail, where before the first took the drive of the base and
+  the second was a relative name; `x/../logs` keeps its `..`, so it is not a duplicate of
+  `logs` at bind time; and two directories that differ only in case are two file sets on
+  Windows at bind time. The marker lock of the JVM writer still stops a second writer of one
+  file set when it opens.
+- **File order.** Files are read shorter names first and then by UTF-16 unit, the order of
+  `String::compare` in the MoonBit core library, so the later name in that order holds a
+  duplicate failure.
+- **Failures.** A failure is `ConfigError.Decode` or `DecodeAt` at the key with the sources
+  of the value. A record limit above the queue limit names both keys in one
+  `ConfigError.Validation` when both are set, and the one key that is set otherwise. Before,
+  a failure was a `ConfigError.Control` with one path text. The diagnostic code changes from
+  `config.control` to `config.decode` or `config.validation`.
+- **Queries.** `LoggingSettings.allows` and `consoleAllows`, and `minimum` of a console and a
+  file.
+
+Scala rules (rule 4). Each covers inputs that no pinned scenario or test row holds, and R332
+asserts each one:
+
+| Rule | Reason | Local evidence |
+| --- | --- | --- |
+| A failure does not hold the configured value. Upstream writes the escaped text into the message of an invalid option text and the directory into the message of a duplicate file set. | R31 and the rule of `DecodeError`: a secret in the wrong key does not reach a log or a terminal. The pinned tests assert paths and no message text. | R332 "Failure text holds no configured value" |
+| A file table name must be a `SinkName`. | Reports name the destination `file.<name>`. | R332 "File name must be a sink name" |
+| Unknown keys and category entries of one table are checked shorter names first and then by UTF-16 unit. Upstream checks them in the order of the source text. | A `ConfigNode` holds its fields in a map with no order. With two invalid entries in one table, the two implementations can name different keys. | R332 "Sibling keys are checked shorter names first" |
+| A file with no `directory` fails at the file table with `DecodeError.MissingField("directory")`. Upstream fails at `logging.files.<name>.directory` with the detail `no value`. | The shape of a missing field in the Scala configuration module. | R332 "Missing directory names the file table and the field" |
+| An exception path with no step accepts every key. | Upstream cannot write such a path. A `DecodePath` can. | R332 "Empty exception path accepts every key" |
+| A value with no source has the source `none` in a queue conflict. | A node made from values in code has no origin, and a `Violation` needs one. | R332 "Queue conflict of values with no source" |
+| The JVM adapter rejects a directory that is not absolute on its platform, or that the platform cannot read as a path, at the `directory` key. Upstream accepts the text and fails when the file opens. | The operator reads the key and the source at startup. | R332 "JVM adapter rejects a directory that is not absolute on its platform" |
+
+A table in the shape of a secret reference is not a difference. `MixedConfig.load` gives a
+table with the one key `env`, `file`, `command` or `keyring` to the binder as a secret
+reference, where upstream keeps the table. A `categories` table with the one prefix `file`
+is such a table. The binder reads the reference as the table that it was written as and
+never resolves it, so the result is the upstream result. A layer replaces such a table as a
+whole in both implementations. R328 "Category named as a secret key" asserts these cases.
+Limits of this evidence:
+
+- **Two keys of a queue conflict.** A `Violation` holds only `KeyPath` values. For a section
+  path with a name that a `KeyPath` cannot hold, such as `services."worker.a".logging`, the
+  failure names the record key alone.
+- **Rule texts.** The Scala rule texts name the rule and the accepted texts. They are not
+  the upstream messages, which hold the value.
+- **MoonBit core rules.** The trim set and the ASCII case rule of an option text and the
+  order of file names were read from the core library that the local MoonBit toolchain
+  `1.0.0-rc1+3c0520448` installs. They are not verified against the toolchain that the pinned
+  commit names.
+
+Seeded faults: 41 faults were put one at a time into `Settings.scala`, `AbsolutePath.scala`
+and `JvmLogging.scala`, and each one fails at least one test on the JVM. One fault passed the
+first run: any Unicode letter before `:` was a drive letter. Two rows of `AbsolutePathTest`
+now fail it.
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| `bind_session_settings(config, base_dir~, key~, defaults?, unknown~)` raises | `LoggingSettings.bind(section, base, path, defaults, unknown)(locate)` returns `Result` | The caller gives the node. Errors are values. |
+| `bind_filter_rules(config, key~, default_level~)` | `LoggingSettings.bindRules(section, path, defaultLevel)` | The same. |
+| `SessionSettings` with typed limits | `LoggingSettings[P]` with `Limits` | Existing Scala types. |
+| `RollingPolicy`, `Retention` | `rolling`, `maxBytes`, `retained: Option[Int]` | `logging-sinks` owns the rolling types. |
+| `SinkFilter::Inherit`, `Rules` | `Option[FilterRules]` | A destination with no rules uses the session rules. |
+| `FileSink::directory(): LogDirectory` | `FileSettings.directory: P` | `P` is the handle of the adapter: `LogDirectory` for the portable binder and `Path` on the JVM. |
+| `UnknownKeys` in the configuration package | `UnknownKeys` in the logging module | No other Scala binder runs the check. |
+| `Decode(failure={at: [...]})` | `Decode`, `DecodeAt`, `Validation` | The error types of the Scala configuration module. |
+| `Decode` with the detail `no value` at a missing `directory` | `Decode` at the file table with `MissingField("directory")` | The shape of a missing field in the Scala configuration module. |
+| `SessionSettings.filter_switch()` | No switch in the settings. `Session.filters` starts from the rules. | Settings are values. The pinned test row "the settings hold no switch" cannot be written. The other three rows are asserted on rules. |
+| `FileTreePath` | A private tree in `LogDirectory` | Only directory resolution is ported. |
+
+## Hosting, core and logging parity campaign
+J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
+the second and J1.15 is the third. The
+table records a reading of the pinned specifications against `main` at `9057624`. The
+counts are scenarios. They come from reading tests, not from a run, and some count a test
+that runs on one target or asserts part of a scenario. Treat them as a plan and check each
+one in its own slice.
+
+| Capability | Pinned scenarios | Asserted by a test today | Main work left |
+| --- | --- | --- | --- |
+| `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
+| `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
+| `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
+| `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
+| `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
+| `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
+| `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
+
+Decisions the owner must make before the slice that needs them:
+
+- **Nested log categories.** `memory.category("a").category("a.b")` gave `a` in Scala and
+  gives `a.b` upstream. J1.14 adopts the upstream rule. The old Scala rule was deliberate,
+  so the owner confirms the change or asks for the old rule back, which keeps `logging` at
+  `partial`.
+- **Error value on an event.** J1.14 changes `LogEvent.error` from `Option[String]` to
+  `Option[LogError]`. A caller that reads the text now reads `error.map(_.text)`.
+- **Scala additions.** J1.14 adds the reading of rule 4 that a rule for inputs outside the
+  pinned scenarios and test rows is a listed Scala addition and not a difference.
+- **Values in logging failures.** J1.15 keeps the configured value out of each binding
+  failure. Upstream writes the escaped value into some messages. The owner confirms the
+  rule or asks for the upstream messages.
+- **Filter switch in settings.** Upstream settings can hold a live `FilterSwitch`. Scala
+  settings hold rules, and the session owns the switch. `logging-sinks` owns the session, so
+  the owner decides there whether settings should hold a switch.
+- **Diagnostic code of a logging failure.** J1.15 changes it from `config.control` to
+  `config.decode` or `config.validation`.
+- **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
+  prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
+  with no fraction, which also needs a JSON writer for nested values.
+- **First or last write.** `ServicePlan.run` keeps the first application exit code and the
+  first signal. Upstream keeps the last of each.
+- **Command line.** Upstream requires subcommands, application options, `--version`,
+  `--isolated`, `--project` and argument overrides. Port the argument model, or define a
+  smaller one and record the rest as a difference.
+- **Console and file text.** The Scala console line, escapes and context block differ from
+  the upstream text formats.
+
+Shared-kit cases for hosting and for sink overload cannot be added here. Moon-Lander owns
+the kit, and its runner does not export the hosting or managed-delivery packages. Rule 5
+above keeps that work apart from `ported`.
 
 ## J2.1 — Typed mediator evidence
 

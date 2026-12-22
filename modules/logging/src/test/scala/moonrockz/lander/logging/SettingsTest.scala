@@ -2,14 +2,16 @@ package moonrockz.lander.logging
 
 import kyo.test.*
 import moonrockz.lander.config.{ConfigNode, ConfigValue}
+import moonrockz.lander.core.AbsolutePath
 
 class SettingsTest extends Test[Any]:
   import ConfigValue.*
+  private val base = AbsolutePath.parse("/srv/acme").getOrElse(sys.error("base"))
   private def bind(fields: (String, ConfigValue)*) =
-    LoggingSettings.bind(Some(ConfigNode.fromValue(Record(fields.toMap))))(s => Some(s))
+    LoggingSettings.bind(Some(ConfigNode.fromValue(Record(fields.toMap))), base)(Some(_))
   private val dir = "directory" -> Text("logs")
   "R31 strict nested binding" in {
-    val standard = LoggingSettings.bind[String](None)(Some(_)).getOrElse(fail("defaults"))
+    val standard = LoggingSettings.bind(None, base)(Some(_)).getOrElse(fail("defaults"))
     assert(standard.console.exists(_.stream == Stream.Stderr) && standard.files.isEmpty)
     assert(bind("console" -> Record(Map("colour" -> Text("always")))).isFailure)
     assert(bind("queue" -> Record(Map("max_events" -> Whole(0)))).isFailure)
