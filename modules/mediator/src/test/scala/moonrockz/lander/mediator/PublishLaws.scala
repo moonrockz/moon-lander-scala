@@ -23,3 +23,18 @@ class PublishLaws extends PropertyTest[Any]:
       }
   }
 end PublishLaws
+
+class MiddlewareLaws extends PropertyTest[Async]:
+  "j26.wrap R255 layers enter in attachment order and unwind in reverse" - forAll(Gen.int) { seed =>
+    val ids = Vector.range(1, 1 + (seed & 15))
+    val base = Mediator.sender[Unit, Vector[Int], Vector[Int], Nothing]((_, path) => path :+ 0)
+    val wrapped = ids.foldLeft(base) { (sender, i) =>
+      sender.use((_, path, next) => next(path :+ i).map(_ :+ -i))
+    }
+    for
+      observed <- Abort.run[MediatorError](wrapped.send((), Vector.empty))
+      original <- Abort.run[MediatorError](base.send((), Vector.empty))
+    yield
+      assert(observed == Result.succeed(ids ++ Vector(0) ++ ids.reverse.map(i => -i)))
+      assert(original == Result.succeed(Vector(0)))
+  }

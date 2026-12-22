@@ -79,6 +79,15 @@ object Audit:
       else Result.fail(Invalid("Duplicate or unknown evidence fields"))
     }
 
+  /** The suite identifies the portable inputs independently of the MoonBit runner. */
+  def suiteRevision(lock: String, kit: Kit): Result[Invalid, String] =
+    lock.split("\n", -1).toList match
+      case List(revision, hash, "")
+          if revision.matches("[0-9a-f]{40}") &&
+            hash.matches("[0-9a-f]{64}") && hash == kit.sha256 =>
+        Result.succeed(revision)
+      case _ => Result.fail(Invalid("Invalid suite revision or kit digest"))
+
   // Fail closed if the source block changes shape. Other manifest sections may contain commits.
   def pin(manifest: String): Result[Invalid, String] =
     val source = manifest.linesIterator.takeWhile(_ != "capabilities:").toList

@@ -24,17 +24,21 @@ object Tck:
     val j2 = Files.readString(Path.of("conformance/j2.txt")).linesIterator.toList
     require(j1.size == 33 && j1.forall(!_.startsWith("@case.j2.")), "Invalid J1 inventory")
     require(j2.nonEmpty && j2.forall(_.startsWith("@case.j2.")), "Invalid J2 inventory")
+    val files = Kit.read(kit)
+    val suite = checked(
+      Audit.suiteRevision(Files.readString(Path.of("conformance/suite.lock")), files)
+    )
     val verified = checked(
       Audit.verify(
         checked(Audit.decode[Lock](Files.readString(lock))),
-        Kit.read(kit),
+        files,
         pin,
         Files.readAllBytes(reference),
         (j1 ++ j2).sorted
       )
     )
     println(
-      s"Verified ${verified.required.size} MoonSpec JS cases at $pin, kit ${verified.kitRevision}"
+      s"Verified ${verified.required.size} MoonSpec JS cases at $pin, runner ${verified.kitRevision}, suite $suite"
     )
     verified
   end verify

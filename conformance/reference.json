@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "kitRevision": "c5f8b766196c50944674ac9553f0fa6671572e8c",
-  "kitSha256": "a2eec9e90953bcd9f17bbf04551d7abefd52664b8cc2217ba495e586c78e9d7a",
+  "kitRevision": "5e8faebf12a71bbf6c7d0f7699895f4fd76856e9",
+  "kitSha256": "e691578fcae2c54cb0d45cfaad00131cab469eca3711115616d291fa28269ffe",
   "implementation": "1b9e87dd62a36c3e6bf9245c921b497106ef0ee7",
   "target": "moonbit-js",
   "runner": "MoonSpec",
@@ -26,10 +26,16 @@
     "@case.config.space",
     "@case.diagnostics.invalid",
     "@case.diagnostics.namespace",
+    "@case.j2.call-limit",
+    "@case.j2.cancel-publish",
+    "@case.j2.cancel-send",
     "@case.j2.concurrent",
     "@case.j2.counter",
     "@case.j2.events",
     "@case.j2.gather",
+    "@case.j2.immediate",
+    "@case.j2.local-limit",
+    "@case.j2.nested",
     "@case.j2.publish",
     "@case.j2.reject",
     "@case.j2.reply",
@@ -153,6 +159,21 @@
       "outcome": "passed"
     },
     {
+      "id": "@case.j2.call-limit",
+      "scenario": "A send deadline stops the handler before cleanup",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.cancel-publish",
+      "scenario": "Cancellation takes precedence over a prior failure",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.cancel-send",
+      "scenario": "Caller cancellation stops a blocked request",
+      "outcome": "passed"
+    },
+    {
       "id": "@case.j2.concurrent",
       "scenario": "Concurrent failures retain registration order",
       "outcome": "passed"
@@ -170,6 +191,21 @@
     {
       "id": "@case.j2.gather",
       "scenario": "A later branch releases the first branch",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.immediate",
+      "scenario": "Immediate topic middleware handles one safe report",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.local-limit",
+      "scenario": "A subscriber deadline leaves the next subscriber eligible",
+      "outcome": "passed"
+    },
+    {
+      "id": "@case.j2.nested",
+      "scenario": "Two middleware layers surround one reply",
       "outcome": "passed"
     },
     {
