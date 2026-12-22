@@ -379,10 +379,22 @@ test asserts. R30 and the two shared cases are unchanged.
 The scenario "Suite runs on each target" has no assertion of its own. Its evidence is the
 count of tests that each target reports, which rule 3 records below.
 
-Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
-development machine, 99 tests in `logging` and 63 in `core` on each. Scala Native compiles there but
-does not link, so it runs in the `Scala Native` CI slice. `openspec/port.yaml` keeps `logging`
-at `partial` until that slice has passed.
+Where each target ran (rule 3): CI run
+[51054818624](https://github.com/moonrockz/moon-lander-scala/actions/runs/51054818624) at
+commit `590f439` passed the `Linux JVM and acceptance`, `Scala.js` and `Scala Native`
+slices. The JVM and Scala.js suites report 99 tests in `logging` and 63 in `core` on the
+Windows ARM64 development machine. Scala Native does not link on that machine. A Linux run
+of the same commit under WSL reports 99 tests in `loggingNative` and 23 in
+`loggingTckNative`, all passed. With that run `openspec/port.yaml` marks `logging` as
+`ported`.
+
+The first CI run of the `Scala Native` slice, at commit `8e5fb71`, reported 63 passed in
+`coreNative` and failed one leaf of `loggingNative`: "a later change to the given loggers
+does not change the fan-out". `Logger.fanOut` built its `Vector` with `toVector`, which may
+keep the caller's array when the array does not record its element class. A Scala Native
+array of references does not. Commit `590f439` copies the elements. The CI log of that
+slice prints suite names and counts and no leaf name, so the leaf was found with a Linux
+run.
 
 Differences removed:
 
@@ -472,7 +484,7 @@ one in its own slice.
 | `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
 | `object-json-properties` | 10 | 3 | Tests for the implemented formatter. Rolling files exist on the JVM only. |
 | `logging-configuration` | 9 | 2 | Unknown-key policy, caller defaults, a rules-only binding and portable path resolution. |
-| `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | The status change, after Scala.js and Scala Native run in CI. |
+| `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 | A pure rolling planner, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
 | `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |

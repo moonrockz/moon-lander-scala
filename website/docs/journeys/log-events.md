@@ -170,5 +170,4 @@ Use an `Int` or a `Long` for a count. Values are read when the write runs,
 and only for an enabled level. See
 [PORTING.md](https://github.com/moonrockz/moon-lander-scala/blob/main/PORTING.md)
 for the reasons, the differences in API shape and what `ported` means in
-this repository. `logging` stays `partial` in `openspec/port.yaml` until the
-Scala.js and Scala Native runs are recorded there.
+this repository. `logging` is `ported` in `openspec/port.yaml`.
