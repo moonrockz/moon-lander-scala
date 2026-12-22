@@ -84,6 +84,8 @@ characters. Color can be Auto, Always or Never.
 rules, the unknown key policy and the path of each failure.
 [Plan the next log file](rolling-plan.md) gives the file names, the rule
 for a new file and the rule for the files that `retain_files` deletes.
+[Write rolled log files](file-writer.md) covers the writer: the ownership of
+a file set, a restart, and the operation and the file of each failure.
 
 JSON Lines defaults to schema 1 with ordered name/value objects. The example
 opts into schema 2. Each name's last value wins in `properties`, and

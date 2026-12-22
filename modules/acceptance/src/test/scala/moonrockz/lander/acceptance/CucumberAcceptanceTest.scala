@@ -186,6 +186,17 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(rolling.forall(_.tags.contains("@logging-sinks")))
 
+      val writer = results.filter(_.tags.exists(_.startsWith("@j1.file-")))
+      val writerTags = writer.flatMap(_.tags).toSet
+      assert(
+        writer.size >= 6 &&
+          Set("@j1.file-own", "@j1.file-roll", "@j1.file-retain", "@j1.file-fail").subsetOf(
+            writerTags
+          ) && (344 to 348).forall(n => writerTags(s"@R$n")),
+        s"Missing file writer journey coverage, ran ${writer.size} scenarios with $writerTags"
+      )
+      assert(writer.forall(_.tags.contains("@logging-sinks")))
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>

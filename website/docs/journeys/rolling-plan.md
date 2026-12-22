@@ -206,24 +206,17 @@ J1.17.
 
 ## What writes the files
 
-On the JVM, `JvmLogging.file` writes rolling files. Its writer has its own
-copy of the rules and does not call the plan yet. A reading of its code
-finds the same rule for an exact fit, for an oversized record in an empty
-file and for a clock that moves back. It finds a different result in these
-cases:
+`FileOutput` writes the files. It calls the plan for each record and
+`FileSet.retention` after each open, and it is the same source on each
+target. On the JVM, `JvmLogging.file` is that writer over a JVM file system
+adapter. Scala.js and Scala Native have the writer and no adapter for a real
+file system.
 
-- A new day when files of that day already exist.
-- A restart when the directory holds a file of a later day.
-- An owned name that is a directory or a link.
-- Retention when the active file is not among the newest files.
-- A time outside 1970 to 9999, and the end of the sequence numbers: the
-  writer fails with an exception.
-- A JSON Lines file whose last line has no line feed: the writer starts the
-  next file. The plan has no input for the content of a file.
+The writer adds one rule that the plan has no input for: a JSON Lines file
+whose last line has no line feed is not continued. `FileSet.after(name)`
+gives the next name of the period for it.
 
-[PORTING.md](https://github.com/moonrockz/moon-lander-scala/blob/main/PORTING.md)
-lists each case with the line of the code. Scala.js and Scala Native have
-the plan and no file destination.
+[Write rolled log files](file-writer.md) covers the writer.
 
 ## Parity with Moon-Lander
 
@@ -242,5 +235,6 @@ nearest day, the size of the open file stops at the largest `Long`, and a
 stem is counted in Unicode code points.
 
 `logging-sinks` stays `partial` in `openspec/port.yaml`. This slice is its
-pure part. The writer on the plan, the file and console sinks of each target
-and the failure type of a session are open.
+pure part. J1.18 puts the writer on the plan. A file system adapter for
+Scala.js and Scala Native, the console sink and the failure type of a
+session are open.

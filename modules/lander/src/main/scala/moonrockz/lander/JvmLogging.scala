@@ -1,20 +1,27 @@
 package moonrockz.lander
 
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.{FileChannel, SeekableByteChannel}
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.{SecureDirectoryStream, OpenOption}
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, LinkOption, Path, StandardOpenOption}
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-import kyo.{Result, Sync}
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.{
+  Files,
+  LinkOption,
+  NoSuchFileException,
+  OpenOption,
+  Path,
+  SecureDirectoryStream,
+  StandardOpenOption
+}
+import java.nio.{ByteBuffer, CharBuffer}
+import java.util.concurrent.atomic.AtomicReference
+import kyo.{Async, Result, Sync, <}
 import moonrockz.lander.config.{ConfigError, ConfigNode, DecodeError, DecodePath}
 import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.logging.*
 import scala.jdk.CollectionConverters.*
+import scala.util.control.{NoStackTrace, NonFatal}
 import scala.util.{Try, Using}
 
 object JvmLogging:
@@ -70,32 +77,35 @@ object JvmLogging:
     console.toVector ++ settings.files.map(file)
   end outputs
 
+  /** The destination of one file set: the portable file writer on the file system of the JVM. */
   def file(settings: FileSettings[Path]): Destination =
-    fileWithRetention(settings, None)
+    FileOutput.destination(settings, fileIo())
 
+  /** A new file system port of the JVM. The value remembers the directory that it verified, so one
+    * value serves one writer: it refuses a second log directory, and a second ownership while it
+    * has one.
+    */
+  def fileIo(): FileIo[Path] = new JvmFileIo(None)
+
+  /** As `file`, with `delete` in place of the deletion of an old file. */
   private[lander] def fileWithRetention(
       settings: FileSettings[Path],
       delete: Option[Path => Unit]
   ): Destination =
-    val writer = new RollingWriter(settings, delete)
-    Destination(
-      settings.name,
-      settings.render,
-      (record, text) => Sync.defer(writer.write(record, text.getBytes(UTF_8))),
-      () => Sync.defer(writer.close()),
-      settings.filter,
-      () => Sync.defer(writer.retain())
-    )
+    FileOutput.destination(settings, new JvmFileIo(delete))
 end JvmLogging
 
-/** Only the session writer calls these methods. The marker persists across restarts. */
+/** A step that the adapter refuses, with the reason as the error text of the step. */
+final private class Refused(val text: String) extends Exception(text) with NoStackTrace
+
+/** The marker files that this process has locked. The marker persists across restarts. */
 private object Markers:
   // POSIX releases process-wide locks when *any* descriptor for that inode closes.
   // Reject a second local claimant before opening even a temporary descriptor.
   private val held = scala.collection.mutable.Set.empty[Path]
   def acquire(path: Path): FileChannel = synchronized {
-    if held.contains(path) || (Files.exists(path) && held.exists(p => Files.isSameFile(p, path)))
-    then throw new IOException("file set already owned")
+    if held.contains(path) || (Files.exists(path) && held.exists(same(_, path)))
+    then throw new Refused("another writer has the lock")
     val channel = FileChannel.open(
       path,
       StandardOpenOption.CREATE,
@@ -103,159 +113,265 @@ private object Markers:
       LinkOption.NOFOLLOW_LINKS
     )
     try
-      if channel.tryLock() == null then throw new IOException("file set already owned")
+      if channel.tryLock() == null then throw new Refused("another writer has the lock")
       held += path
       channel
     catch
-      case scala.util.control.NonFatal(error) =>
+      case NonFatal(error) =>
         channel.close()
         throw error
   }
+  // A held marker whose file was deleted is no file of this claimant, and it must not stop the
+  // writers of other file sets.
+  private def same(held: Path, path: Path): Boolean =
+    try Files.isSameFile(held, path)
+    catch case _: IOException => false
   def release(path: Path, channel: FileChannel): Unit = synchronized {
     try channel.close()
     finally held -= path
   }
 end Markers
 
-final private class RollingWriter(settings: FileSettings[Path], delete: Option[Path => Unit]):
-  import StandardOpenOption.*
+/** The file system steps of the file writer on the JVM, for one writer.
+  *
+  * `makeDirectory` refuses a log directory that is a symbolic link, and remembers the real path and
+  * the file key of the directory. Each later step, and each write, checks that the directory is
+  * still that directory. While the writer owns a file set, the adapter opens and deletes files
+  * through a handle of the directory when the platform has `SecureDirectoryStream`. No step follows
+  * a link. The ownership is a lock of the operating system on the marker file, together with a list
+  * of the markers of this process. The marker file stays after the release.
+  *
+  * @param delete
+  *   a deletion of an old file for a test, in place of the deletion of the file system
+  */
+final private class JvmFileIo(delete: Option[Path => Unit]) extends FileIo[Path]:
+  import JvmFileIo.*
   import LinkOption.NOFOLLOW_LINKS
-  private lazy val directory = settings.directory.toRealPath()
-  private lazy val marker = directory.resolve(s"$stem.$ext.lock")
-  private var directoryKey = Option.empty[Object]
-  private var handle = Option.empty[SecureDirectoryStream[Path]]
-  private var needsRetention = false
-  private def key() = Option(
-    Files.readAttributes(directory, classOf[BasicFileAttributes], NOFOLLOW_LINKS).fileKey()
-  )
-  private def verify(): Unit =
-    if !Files.isDirectory(directory, NOFOLLOW_LINKS) || key() != directoryKey || settings.directory
-        .toRealPath() != directory
-    then throw new IOException("logging directory changed")
-  private val stem = settings.stem.value
-  private val ext = settings.format.extension
-  private val dated = settings.files.policy.dated
-  private val limit = settings.files.policy.byteLimit.map(_.value)
-  private val pattern =
-    (stem + (if dated then "-([0-9]{8})" else "()") + "(?:_([0-9]{3,10}))?\\." + ext).r
-  private case class Part(day: String, index: Int):
-    def path: Path =
-      val date = if dated then "-" + day else ""
-      val suffix =
-        if index == 0 then "" else "_" + String.format(Locale.ROOT, "%03d", Int.box(index))
-      directory.resolve(stem + date + suffix + "." + ext)
-    def next: Part = copy(index = Math.incrementExact(index))
+  import StandardOpenOption.*
 
-  private var owner = Option.empty[FileChannel]
-  private var active = Option.empty[(Part, SeekableByteChannel)]
+  private val known = new AtomicReference(Option.empty[Known])
 
-  private def existing(): Vector[Part] = Using.resource(Files.list(directory)) { files =>
-    files.iterator.asScala
-      .filter(p => Files.isRegularFile(p, NOFOLLOW_LINKS))
-      .flatMap { file =>
-        file.getFileName.toString match
-          case pattern(day, suffix)
-              if !dated || (day >= "19700101" && Try(
-                LocalDate.parse(day, DateTimeFormatter.BASIC_ISO_DATE)
-              ).isSuccess) =>
-            Option(suffix)
-              .fold(Option(0))(_.toIntOption)
-              .map(n => Part(day, n))
-              .filter(_.path == file)
-          case _ => None
-      }
-      .toVector
-      .sortBy(p => (p.day, p.index))
+  private def attempt[A](body: => A): Result[String, A] < Sync =
+    Sync.defer {
+      try Result.succeed(body)
+      catch case NonFatal(error) => Result.fail(describe(error))
+    }
+
+  /** The directory that `makeDirectory` verified. It fails when `directory` is another path or does
+    * not lead to that directory any more.
+    */
+  private def verified(directory: Path): Known =
+    known.get() match
+      case Some(seen) if seen.configured == directory =>
+        if !Files.isDirectory(seen.real, NOFOLLOW_LINKS) || key(seen.real) != seen.key ||
+          directory.toRealPath() != seen.real
+        then throw new Refused("logging directory changed")
+        seen
+      case _ => throw new Refused("the log directory was not created through this adapter")
+
+  def path(directory: Path): String = directory.toString
+
+  def path(directory: Path, entry: String): String = directory.resolve(entry).toString
+
+  def makeDirectory(directory: Path): Result[String, Unit] < Async = attempt {
+    known.get() match
+      case Some(seen) if seen.configured != directory =>
+        throw new Refused("this adapter serves another log directory")
+      // The writer owns a file set in this directory: the directory must not change now.
+      case Some(seen) if seen.owned =>
+        val _ = verified(directory)
+      case _ =>
+        val _ = Files.createDirectories(directory)
+        if Files.isSymbolicLink(directory) then throw new Refused("symbolic log directory")
+        val real = directory.toRealPath()
+        known.set(Some(Known(directory, real, key(real), None, owned = false)))
+        val _ = verified(directory)
   }
-  private def acquire(): Unit =
-    val _ = Files.createDirectories(settings.directory)
-    if Files.isSymbolicLink(settings.directory) then throw new IOException("symbolic log directory")
-    directoryKey = key()
-    val ds = Files.newDirectoryStream(directory)
-    ds match
-      case secure: SecureDirectoryStream[Path] => handle = Some(secure)
-      case _ => ds.close()
-    verify()
-    owner = Some(Markers.acquire(marker))
-    verify()
 
-  private def replace(part: Part): SeekableByteChannel =
-    verify()
-    val path = part.path
-    if Files.exists(path, NOFOLLOW_LINKS) && !Files.isRegularFile(path, NOFOLLOW_LINKS) then
-      throw new IOException("not a regular log file")
-    val channel = handle match
-      case Some(ds) =>
-        ds.newByteChannel(
-          path.getFileName,
-          Set[OpenOption](CREATE, WRITE, APPEND, NOFOLLOW_LINKS).asJava
-        )
-      case None => FileChannel.open(path, CREATE, WRITE, APPEND, NOFOLLOW_LINKS)
-    val previous = active
-    active = Some(part -> channel)
-    previous.foreach(_._2.close())
-    needsRetention = true
-    channel
-  end replace
-
-  // Prune only after a complete write to the final replacement, including on restart.
-  def retain(): Unit = if needsRetention then
-    needsRetention = false
-    verify()
-    val kept = settings.retention match
-      case Retention.KeepNewest(count) => Some(count.value)
-      case Retention.KeepAll => None
-    kept.foreach { keep =>
-      existing().dropRight(keep).filterNot(p => active.exists(_._1 == p)).foreach { old =>
-        verify()
-        if Files.isRegularFile(old.path, NOFOLLOW_LINKS) then
-          delete match
-            case Some(remove) => remove(old.path)
-            case None =>
-              handle match
-                case Some(ds) => ds.deleteFile(old.path.getFileName)
-                case None => Files.delete(old.path)
-      }
+  def takeOwnership(directory: Path, markerName: String): Result[String, Ownership] < Async =
+    attempt {
+      val seen = verified(directory)
+      if seen.owned then throw new Refused("this adapter serves one writer")
+      val marker = seen.real.resolve(markerName)
+      val channel = Markers.acquire(marker)
+      try
+        val stream = Files.newDirectoryStream(seen.real)
+        val secure = stream match
+          case handle: SecureDirectoryStream[Path] => Some(handle)
+          case _ =>
+            stream.close()
+            None
+        try
+          val _ = verified(directory)
+        catch
+          case NonFatal(error) =>
+            secure.foreach(_.close())
+            throw error
+        known.set(Some(seen.copy(secure = secure, owned = true)))
+        new Ownership:
+          // The close of the channel releases the lock also when it reports an error. The marker
+          // entry and the directory handle go in each case, and a later release succeeds.
+          def release: Result[String, Unit] < Async = attempt {
+            try Markers.release(marker, channel)
+            finally
+              known
+                .getAndUpdate(_.map(_.copy(secure = None, owned = false)))
+                .flatMap(_.secure)
+                .foreach(_.close())
+          }
+      catch
+        case NonFatal(error) =>
+          Markers.release(marker, channel)
+          throw error
+      end try
     }
 
-  private def incomplete(path: Path, size: Long): Boolean =
-    val input = handle match
-      case Some(ds) =>
-        ds.newByteChannel(path.getFileName, Set[OpenOption](READ, NOFOLLOW_LINKS).asJava)
-      case None => FileChannel.open(path, READ, NOFOLLOW_LINKS)
-    Using.resource(input) { channel =>
+  private def channel(seen: Known, file: Path, options: OpenOption*): SeekableByteChannel =
+    seen.secure match
+      case Some(handle) => handle.newByteChannel(file.getFileName, options.toSet.asJava)
+      case None => FileChannel.open(file, options*)
+
+  /** True when the last byte of the `size` bytes of `file` is a line feed. */
+  private def endsWithLineFeed(seen: Known, file: Path, size: Long): Boolean =
+    Using.resource(channel(seen, file, READ, NOFOLLOW_LINKS)) { input =>
       val tail = ByteBuffer.allocate(1)
-      val _ = channel.position(size - 1)
-      channel.read(tail) != 1 || tail.get(0) != '\n'.toByte
+      val _ = input.position(size - 1)
+      input.read(tail) == 1 && tail.get(0) == '\n'.toByte
     }
 
-  def write(record: LogRecord, bytes: Array[Byte]): Unit =
-    if owner.isEmpty then acquire()
-    verify()
-    val day = if dated then record.utc.take(10).replace("-", "") else ""
-    if dated && (day.length != 8 || day < "19700101" || !day.forall(_.isDigit)) then
-      throw new IOException("date outside log range")
-    val last = active.map(_._1).orElse(existing().lastOption)
-    val part = last.filter(_.day >= day).getOrElse(Part(day, 0))
-    val current = active.filter(_._1 == part).map(_._2)
-    val size =
-      current.fold(if Files.isRegularFile(part.path, NOFOLLOW_LINKS) then Files.size(part.path)
-      else 0L)(_.size())
-    val tooLarge = limit.exists(max => size > max - bytes.length)
-    val output =
-      if size > 0 && (tooLarge || (current.isEmpty && settings.format == FileFormat.JsonLines && incomplete(
-          part.path,
-          size
-        )))
-      then replace(part.next)
-      else current.getOrElse(replace(part))
-    val buffer = ByteBuffer.wrap(bytes)
-    while buffer.hasRemaining do
-      if output.write(buffer) <= 0 then throw new IOException("short log write")
-  end write
-  def close(): Unit =
-    try active.foreach(_._2.close())
-    finally
-      try owner.foreach(c => Markers.release(marker, c))
-      finally handle.foreach(_.close())
-end RollingWriter
+  private def regularOrMissing(file: Path): Unit =
+    if Files.exists(file, NOFOLLOW_LINKS) && !Files.isRegularFile(file, NOFOLLOW_LINKS) then
+      throw new Refused("not a regular log file")
+
+  def openAppend(directory: Path, name: LogFileName): Result[String, OpenedFile] < Async = attempt {
+    val seen = verified(directory)
+    val file = seen.real.resolve(name.value)
+    regularOrMissing(file)
+    val output = channel(seen, file, CREATE, WRITE, APPEND, NOFOLLOW_LINKS)
+    try
+      val size = output.size()
+      val bytes = ByteCount.of(size) match
+        case Result.Success(count) => count
+        case _ => throw new Refused(s"the file system gave the size $size")
+      OpenedFile(new Appender(directory, file, output), bytes)
+    catch
+      case NonFatal(error) =>
+        output.close()
+        throw error
+  }
+
+  /** An open log file. Each write checks the directory first, so a record never goes to a file
+    * below a directory that was replaced.
+    */
+  final private class Appender(directory: Path, file: Path, output: SeekableByteChannel)
+      extends OpenFile:
+    def wholeLines: Result[String, Boolean] < Async = attempt {
+      val seen = verified(directory)
+      val size = output.size()
+      size == 0L || endsWithLineFeed(seen, file, size)
+    }
+
+    def write(text: String): Result[String, Unit] < Async = Sync.defer {
+      val buffer = encode(text)
+      val total = buffer.remaining()
+      try
+        val _ = verified(directory)
+        while buffer.hasRemaining do
+          if output.write(buffer) <= 0 then throw new Refused("short log write")
+        Result.succeed(())
+      catch
+        case NonFatal(error) =>
+          // As the Node.js adapter upstream: a partial write names the bytes that the file has.
+          val done = total - buffer.remaining()
+          Result.fail(if done > 0 then s"${describe(error)} (after $done bytes)"
+          else describe(error))
+    }
+
+    def close: Result[String, Unit] < Async = attempt(output.close())
+  end Appender
+
+  def listDirectory(directory: Path): Result[String, Seq[ListedFile]] < Async = attempt {
+    val seen = verified(directory)
+    Using
+      .resource(Files.list(seen.real))(_.iterator.asScala.flatMap(inspect).toVector)
+      .sortBy(_.name)
+  }
+
+  def removeFile(directory: Path, name: LogFileName): Result[String, Unit] < Async = attempt {
+    val seen = verified(directory)
+    val file = seen.real.resolve(name.value)
+    regularOrMissing(file)
+    delete match
+      case Some(remove) => remove(file)
+      case None =>
+        seen.secure match
+          case Some(handle) => handle.deleteFile(file.getFileName)
+          case None => Files.delete(file)
+  }
+end JvmFileIo
+
+private object JvmFileIo:
+  /** What the adapter knows about the log directory of its writer.
+    *
+    * @param configured
+    *   the path that the writer gives to each step
+    * @param real
+    *   the real path of the directory when `makeDirectory` ran
+    * @param key
+    *   the file key of the directory then, or none on a platform that has no file key
+    * @param secure
+    *   the handle of the directory while the writer owns a file set, on a platform that has one
+    * @param owned
+    *   true while the writer owns a file set in the directory
+    */
+  final case class Known(
+      configured: Path,
+      real: Path,
+      key: Option[Object],
+      secure: Option[SecureDirectoryStream[Path]],
+      owned: Boolean
+  )
+
+  def key(directory: Path): Option[Object] = Option(
+    Files
+      .readAttributes(directory, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      .fileKey()
+  )
+
+  /** The error text of a failed step: the reason of a refusal, or the class and the message of an
+    * exception of the file system.
+    */
+  def describe(error: Throwable): String = error match
+    case refused: Refused => refused.text
+    case other =>
+      val kind = other.getClass.getSimpleName
+      Option(other.getMessage).filter(_.nonEmpty).fold(kind)(text => s"$kind: $text")
+
+  /** The UTF-8 bytes of `text`. Half of a surrogate pair is written as U+FFFD, which has three
+    * bytes, so the file grows by the number of bytes that `ByteCount.ofText` counts.
+    */
+  def encode(text: String): ByteBuffer =
+    UTF_8
+      .newEncoder()
+      .onMalformedInput(CodingErrorAction.REPLACE)
+      .onUnmappableCharacter(CodingErrorAction.REPLACE)
+      .replaceWith(Array(0xef.toByte, 0xbf.toByte, 0xbd.toByte))
+      .encode(CharBuffer.wrap(text))
+
+  /** One entry of a listing, without following a link. An entry that disappeared while the listing
+    * ran is left out, and an entry that cannot be inspected is not regular.
+    */
+  def inspect(entry: Path): Option[ListedFile] =
+    val name = entry.getFileName.toString
+    try
+      val attributes =
+        Files.readAttributes(entry, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      val size =
+        if attributes.isRegularFile then ByteCount.of(attributes.size()) else Result.fail(())
+      size match
+        case Result.Success(bytes) => Some(ListedFile(name, bytes, regular = true))
+        case _ => Some(ListedFile(name, ByteCount.zero, regular = false))
+    catch
+      case _: NoSuchFileException => None
+      case _: IOException => Some(ListedFile(name, ByteCount.zero, regular = false))
+end JvmFileIo

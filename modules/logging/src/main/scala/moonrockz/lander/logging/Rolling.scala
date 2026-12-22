@@ -274,12 +274,12 @@ enum RollingPolicy:
   case DailyAndSize(limit: FileByteLimit)
 
   /** True when the file names have a UTC date. */
-  private[lander] def dated: Boolean = this match
+  private[logging] def dated: Boolean = this match
     case Daily | DailyAndSize(_) => true
     case Size(_) => false
 
   /** The size limit of the policy, or none for `Daily`. */
-  private[lander] def byteLimit: Option[FileByteLimit] = this match
+  private[logging] def byteLimit: Option[FileByteLimit] = this match
     case Daily => None
     case Size(limit) => Some(limit)
     case DailyAndSize(limit) => Some(limit)
@@ -456,6 +456,14 @@ final case class FileSet(
     * another stem or format and the marker are not owned.
     */
   def parseName(text: String): Option[LogFileName] = LogFileName.parse(this, text)
+
+  /** The name of this file set after `name` in its period: the same UTC day and the next sequence
+    * number, for example `acme-20261027_001.log` after `acme-20261027.log`. It fails with
+    * `SequenceExhausted` after the largest sequence number. A writer opens this name when it does
+    * not continue the file `name`.
+    */
+  def after(name: LogFileName): Result[RollingError.SequenceExhausted, LogFileName] =
+    LogFileName.after(this, name)
 
   /** The owned files to delete under `retention`, after `active` opened. Only regular entries of
     * `listing` whose names have the complete owned form count, so directories, links, the marker

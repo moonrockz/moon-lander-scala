@@ -808,10 +808,13 @@ Scala additions (rule 4). Each is a rule for an input that the pinned tests do n
 - **Defaults of `FileSet`.** `FileSet(stem)` has the default format and policy. R342 "File
   settings made in code hold the defaults" asserts it.
 
-What stays open. `RollingWriter` in
-`modules/lander/src/main/scala/moonrockz/lander/JvmLogging.scala` has its own copy of the
-rules and does not call the plan. A reading of its code finds these differences. No test of
-this slice runs the writer against the plan:
+What stayed open after this slice. `RollingWriter` in
+`modules/lander/src/main/scala/moonrockz/lander/JvmLogging.scala` had its own copy of the
+rules and did not call the plan. A reading of its code at commit `d45ae3d` found these
+differences, and no test of this slice ran the writer against the plan. J1.18 removes
+`RollingWriter`. The JVM file destination is now the portable writer, which calls the plan.
+The [J1.18 section](#j118--file-writer-parity-evidence) names the test for each row. The
+table keeps the reading and the line numbers of that commit:
 
 | Case | `RollingWriter` | The plan | Lines of `JvmLogging.scala` |
 | --- | --- | --- | --- |
@@ -829,10 +832,9 @@ empty file, for a clock that moves back in one run, for the validity of a date a
 text form of a sequence number (line 244, lines 139 to 147 and 157 to 164), and the same
 marker name (line 124).
 
-Also open in `logging-sinks`: the pinned scenarios about written files, the ownership marker
-and its lock, a file destination for Scala.js and Scala Native, the console sink, the text
-formats and the failure type of a session. `openspec/port.yaml` keeps `logging-sinks` at
-`partial`.
+Open in `logging-sinks` after J1.18: a file system adapter for Scala.js and Scala Native,
+the console sink, the text formats and the failure type of a session. `openspec/port.yaml`
+keeps `logging-sinks` at `partial`.
 
 Seeded faults: 70 faults were put one at a time into `Rolling.scala` (57), `TextEncoding.scala`
 (4), `Settings.scala` (6) and `JvmLogging.scala` (3), and each one fails at least one test on
@@ -856,14 +858,385 @@ Differences in API shape that remain:
 | `@formatting.LogTimestamp` | `kyo.Instant` | The time type of a Scala log record. See the Scala additions. |
 | `Array[ListedFile]` and `Array[LogFileName]` | `Seq[ListedFile]` and `Vector[LogFileName]` | Immutable collections. |
 | The binder writes `RollingError::message()` for a stem | The binder writes one of three texts with no stem | J1.15 keeps the configured value out of each binding failure. |
-| None | `RollingPolicy.dated` and `RollingPolicy.byteLimit`, visible only inside `moonrockz.lander` | The JVM writer reads them until it calls the plan. |
+| None | `RollingPolicy.dated` and `RollingPolicy.byteLimit`, visible only inside `moonrockz.lander.logging` | The plan reads them. Before J1.18 they were visible inside `moonrockz.lander`, because `RollingWriter` read them. |
 | Only the package makes a `RollingError` | The cases of `RollingError` and `StemRule` have public constructors | Scala enum cases. A test compares a failure with a value that it makes. |
 | `SessionSettings::new(files=...)` rejects two equal file sets | `FileSettings(...)` is public, and `LoggingSettings` takes files only from the binder | The typed session settings belong to a later slice of `logging-sinks`. |
+
+## J1.18 — File writer parity evidence
+
+The [file writer guide](website/docs/journeys/file-writer.md) covers the pinned `FileOutput` of
+[`pkgs/logging-hosting-async/runtime/destinations.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/runtime/destinations.mbt)
+and the 17 tests of
+[`runtime/files_wbtest.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/runtime/files_wbtest.mbt).
+It is the second part of `logging-sinks`: one writer that takes the ownership of a file set,
+follows the rolling plan of J1.17, runs the retention after each open and gives a typed fault
+for each failed step. The writer reaches the file system through the port `FileIo`. Local
+requirements R344 to R349 hold 71 scenarios: 17 for the pinned tests of `files_wbtest.mbt`, 3
+for tests adapted from `ownership_wbtest.mbt`, 20 for rules read in the pinned source, 8 for
+Scala rules, one for a generated law, 6 for the other leaves of the file system contract, 8
+for the rules of the JVM adapter, 6 for the feature scenarios and 2 for the runs.
+
+| Local requirement | Scenarios | Pinned tests | Scala evidence beyond the `FileWriterParityTest` group of the same name |
+| --- | --- | --- | --- |
+| R344 One file system port and a typed fault | 10 | 2 | Two leaves of `FileIoContract`, one leaf of `JvmFileIoTest` |
+| R345 One writer owns a file set | 17 | 4, and 3 adapted from `ownership_wbtest.mbt` | Three leaves of `FileIoContract`, six leaves of `JvmFileIoTest`, two scenarios of `file_writer.feature` |
+| R346 Roll files through the plan | 22 | 5 | `FileWriterLaws`, two leaves of `FileIoContract`, one leaf of `JvmFileIoTest`, two scenarios of `file_writer.feature` |
+| R347 Retention at each open | 10 | 4 | One leaf of `FileIoContract`, one scenario of `file_writer.feature` |
+| R348 Failures of a file set | 10 | 2 | One leaf of `FileIoContract`, one scenario of `file_writer.feature` |
+| R349 One file writer on each target | 2 | 0 | The same source on each target, and `JvmFileIoTest` as a whole |
+
+`FileWriterParityTest` has one group for each of R344 to R349 and 46 leaves. A leaf has the
+name of its pinned test and the suffix `(pinned test)`. A leaf with `(pinned source)` asserts
+a rule read in `destinations.mbt`, and a leaf with `(Scala only)` asserts a rule that the port
+adds. R32 and R34 have no changed requirement text, so the change has no `MODIFIED` entry.
+Three expectations of `FileDeliveryTest` changed. The list is below.
+
+The 17 pinned tests, and where they are asserted:
+
+| Pinned test of `runtime/files_wbtest.mbt` | Scala group |
+| --- | --- |
+| `live FilterSwitch updates an inheriting file sink without reopening the file` | R344 |
+| `file sinks respect include_context for Text and include context in JSONL v1 and v2` | R344 |
+| `no file-directed event creates no directory, marker or file` | R345 |
+| `the first event creates the directory, marker and file; close releases the marker` | R345 |
+| `a file set that another writer owns fails, and no file changes` | R345 |
+| `two formats in one directory keep their own markers and files` | R345 |
+| `a restart appends to the newest file of the period and keeps its bytes` | R346 |
+| `a size roll writes whole records, exact fits stay, and one byte more rolls` | R346 |
+| `a record larger than the file limit goes whole into an empty file` | R346 |
+| `the writer period does not move back with the clock` | R346 |
+| `a new day continues a file of that day from an earlier run` | R346 |
+| `a replacement that cannot open stops the file and skips retention` | R347 |
+| `a deletion failure is reported and the active file keeps the event` | R347 |
+| `retention leaves links, directories, unrelated files and other sets` | R347 |
+| `keep all deletes nothing` | R347 |
+| `a full disk stops the file and a partial write is not replayed` | R348 |
+| `a directory that cannot be created is a create directory failure` | R348 |
+
+Each leaf uses the fixture values of its pinned test: the directory `/logs`, the stem `acme`,
+the time 2026-10-27T14:23:07.024Z (the epoch millisecond 1793110987024), the byte limits and
+the failure texts. `MemoryFiles` in the tests of `moon-lander-logging` is the pinned `FakeFs`:
+an in-memory directory with regular files, directories and links, failures on request, and a
+record of each step that the writer calls. As in `FakeFs`, the marker file is the ownership.
+
+A pinned test reads the `SessionReport`. The Scala session report has no typed failure yet, so
+a leaf reads the same facts from two places: the delivery counts of the session, and the
+`FileFault` values of the `FileFaultException` that the destination raises. A wrapper around
+the destination notes them.
+
+Two leaves assert a value that differs from the pinned test (rule 4). Each difference belongs
+to a part of `logging-sinks` that is still open, and neither is in the file writer:
+
+| Pinned test | Upstream asserts | The Scala leaf asserts | Open part |
+| --- | --- | --- | --- |
+| `file sinks respect include_context for Text and include context in JSONL v1 and v2` | The text line has `{Target=native RequestId=req-7}` | The text line has `Target=native RequestId=req-7`, with no braces | The text formats |
+| `a deletion failure is reported and the active file keeps the event` | `report.delivery_failed()` is false, because the pinned report keeps a retention failure apart from a failed delivery | The delivery has the one failure `Operation.Retention`, no undelivered record and no timeout. `Delivery.successful` is false. | The session report. The J1.10 section lists this difference of the success test. |
+
+The three tests of
+[`runtime/ownership_wbtest.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/runtime/ownership_wbtest.mbt)
+use the file system of the process. Upstream runs them on native and wasm. `FileIoContract`
+has a leaf for each under R345, with the pinned name and the suffix
+`(adapted from ownership_wbtest.mbt)`, and `JvmFileIoTest` runs them on the JVM adapter. The
+leaves are adapted: they use a file set with a size policy, so no file name depends on the
+clock, and they write records through the writer where the pinned tests log events through a
+session. The contract asserts that a refused write has a detail, and `JvmFileIoTest` asserts
+the pinned detail `another writer has the lock`. No Scala.js or Scala Native adapter exists,
+so the leaves run on no other target.
+
+The pinned `logging-sinks` scenarios about written files, and the test for each. The portable
+suite ran on the JVM and Scala.js. The contract, `FileDeliveryTest` and the feature run on the
+JVM:
+
+| Pinned requirement and scenario | Local evidence | Where it runs |
+| --- | --- | --- |
+| Sink failures are observable and isolated: "File output fails but console output survives" | In part. R348 "a full disk stops the file and a partial write is not replayed" asserts the failure, the two records that are not written and no second write. That test has no console. | Portable suite |
+| Sink failures are observable and isolated: "Retention deletion fails" | R347 "a deletion failure is reported and the active file keeps the event", and `FileDeliveryTest` "R34 retention failure leaves the current writer healthy" | Portable suite, JVM |
+| Combined time and size rolling: "One day has several size rolls" | R346 "a size roll writes whole records, exact fits stay, and one byte more rolls", the law, `FileIoContract` "the rolls and a restart keep the contents of each file" | Portable suite, JVM |
+| Combined time and size rolling: "The first event of the next day" | R346 "a new day continues a file of that day from an earlier run" and "The file comes from the writer clock, and the record keeps its captured time". The day is the UTC day of the epoch second. No leaf sets a time zone. | Portable suite |
+| Combined time and size rolling: "A backward clock does not reopen an older period" | R346 "the writer period does not move back with the clock", the law | Portable suite |
+| Combined time and size rolling: "Record larger than the file limit" | R346 "a record larger than the file limit goes whole into an empty file" | Portable suite |
+| Exclusive ownership and restart behavior: "Restart after a clean close" | R346 "a restart appends to the newest file of the period and keeps its bytes", `FileIoContract` "the rolls and a restart keep the contents of each file", the feature scenario "Roll at the size limit and continue the newest file after a restart" | Portable suite, JVM |
+| Exclusive ownership and restart behavior: "Concurrent owner or stale ownership marker" | R345 "a file set that another writer owns fails, and no file changes", with the marker as the ownership, and `FileIoContract` "a second writer fails while the first one is active, and works after it", with a lock | Portable suite, JVM |
+| Exclusive ownership and restart behavior: "No event means no file output" | R345 "no file-directed event creates no directory, marker or file", `FileIoContract` "a file set with no event has no lock file" | Portable suite, JVM |
+| Retention touches only the owned file set: "Another file resembles a log" | R347 "retention leaves links, directories, unrelated files and other sets", `FileIoContract` "the retention deletes only old regular files that the file set owns" | Portable suite, JVM |
+| Retention touches only the owned file set: "A new roll cannot open" | R347 "a replacement that cannot open stops the file and skips retention", `FileIoContract` "a failed open stops the write, deletes nothing and leaves the earlier file", `FileDeliveryTest` "R34 a restart that cannot open a file prunes nothing" | Portable suite, JVM |
+| End of the ownership: "A file without a lock" | `FileIoContract` "a lock file without an owner does not stop the next writer" | JVM |
+| End of the ownership: "Restart after a killed process on native and wasm" | None. No test kills a process. | None |
+
+Where each target ran (rule 3): the JVM and Scala.js suites ran on the Windows ARM64
+development machine, 296 tests in `logging` on each. `loggingTckJVM` and `loggingTckJS` report
+23 tests each, `lander` 50 and `acceptance` 29 on the JVM there. Scala Native does not link on
+that machine. `mise run build` compiles the Native main and test sources of `logging` and
+`logging-tck` there.
+
+A Linux run under WSL, at the commit before this record with the same Scala sources, reports
+296 tests in `loggingNative`, 23 in `loggingTckNative`, 67 in `coreNative` and 55 in
+`configNative`, all passed. The `Scala Native` CI slice of the pull request runs the same
+suites.
+
+`FileIoContract` is compiled for each target and runs only on the JVM, in `JvmFileIoTest`.
+The three leaves of `JvmFileIoTest` about symbolic links fail on a POSIX system that makes no
+link. On Windows a process with no right to create a link makes none, and the leaves then
+assert only that no file changed. The development machine has that right. The leaf of
+`FileDeliveryTest` that moves an open log directory runs only on a POSIX system. On Windows
+the file system gives no file key and no `SecureDirectoryStream`, so the adapter compares the
+real path of the directory there, and no test covers the handle of the directory.
+
+Code changes:
+
+- **A portable writer.** `FileWriter.scala` in `moon-lander-logging` holds `SinkOperation`,
+  `FileFault`, `FileFaultException`, `OpenFile`, `Ownership`, `OpenedFile`, `FileIo` and
+  `FileOutput`. It has no `java.nio` and no `java.io` call. The writer reads `kyo.Clock` one
+  time for a record and changes its state only after a step succeeded.
+- **The plan.** `Rolling.scala` gains `FileSet.after(name)`. `RollingPolicy.dated` and
+  `RollingPolicy.byteLimit` are visible only inside `moonrockz.lander.logging`.
+- **The JVM adapter.** `RollingWriter` is removed. `JvmLogging.file(settings)` is
+  `FileOutput.destination(settings, JvmLogging.fileIo())`, and `JvmLogging.fileIo()` is public.
+  One adapter value serves one writer: it refuses a second log directory, and a second
+  ownership while it has one. `JvmLogging.file` and `JvmLogging.outputs` keep their
+  signatures.
+- **The session.** `Session.scala` has no change. The destination maps a fault that stops a
+  write to a failed write, a retention fault to a failed maintenance step and the faults of
+  the close to a failed close. The message of the exception has the text of each fault.
+- **The contract.** `FileIoContract` in `moon-lander-logging-tck` has nine leaves for an
+  adapter whose ownership is a lock of the operating system. `moon-lander` has a test
+  dependency on `moon-lander-logging-tck`.
+
+The eight differences of the J1.17 record. Seven are removed, and each has a test:
+
+| Case | Behavior now | Test |
+| --- | --- | --- |
+| A restart when the directory holds a file of a later day | The writer counts only the files of the day of the record | R346 "A restart counts only the files of the day of the record (pinned source)" |
+| A new day with an open file, when files of the new day exist | The writer lists the directory and continues the newest file of the new day | R346 "a new day continues a file of that day from an earlier run (pinned test)", and the law |
+| An owned name that is a directory or a link | The entry is counted, and the next name opens | R346 "A directory or a link with an owned name is counted, and the next name opens (pinned source)", `FileIoContract` "a directory with an owned name is not written to, and the next name opens" |
+| Retention when the active file is not among the newest files | The active file and the newest `n - 1` other files stay | R347 "Retention keeps the active file and the newest n - 1 other files (pinned source)" |
+| The largest sequence number | A `PlanFile` fault with the message of `SequenceExhausted` | R346 "No next file name is a plan file fault (pinned source)" |
+| A time outside 1970 to 9999 with a dated file set | The file of the nearest day | R346 "A time outside 1970 to 9999 writes the file of the nearest day (Scala only)" |
+| Retention after an open | After each open that succeeded, also the first open after a restart, and before the write. Never after a failed open. | R347 "Retention runs after each open and before the write, also at a restart (pinned source)" |
+| A JSON Lines file whose last line has no line feed | Not removed. It is a Scala addition. | R346, four leaves with `(Scala only)` |
+
+Expectations of existing tests that changed. All three are in `FileDeliveryTest`:
+
+- **"R32 UTC periods never go back".** The file of a record comes from the writer clock, so
+  the test drains the session after each event before it moves the clock. The assertions did
+  not change.
+- **"R34 keep files outside the supported period and avoid pruning on failed restart"** is now
+  "R34 keep files outside the supported period and count a directory with an owned name at
+  restart". Before, a directory named `audit_002.jsonl` made the restart fail, and the test
+  asserted a failed delivery and an unchanged `audit.jsonl`. Now the plan counts the directory
+  and opens `audit_003.jsonl`: the delivery succeeds, the directory stays, the event is in
+  `audit_003.jsonl`, and the retention deletes `audit.jsonl` and `audit_001.jsonl`.
+- **"R34 a restart that cannot open a file prunes nothing"** is new. It keeps the rule of the
+  old leaf: with `audit_2147483647.jsonl` in the directory no next name exists, the write
+  fails, and both old files stay.
+
+`ObjectJsonFilesTest` and the other features did not change.
+
+Scala additions (rule 4). Each is a rule for an input that the pinned tests do not hold:
+
+- **A broken JSON Lines file.** A JSON Lines file that is not empty and does not end with a
+  line feed is not continued. The writer closes it and opens `FileSet.after(name)`. The rule
+  holds at each open of an existing file, also the first open of a new day. Upstream appends
+  to the file, and no pinned test opens such a file. `OpenFile.wholeLines` gives the fact
+  from the adapter. The writer asks it only for a JSON Lines file that held bytes at its open,
+  so it reads no text file and no new file. When the end cannot be read, the writer closes
+  the file and gives an `OpenFile` fault. R346 "A JSON Lines file with a broken last line is
+  not continued", "A broken JSON Lines file of a new day is not continued", "A broken JSON
+  Lines file with no next name is a fault, and its failed close is a fault" and "A JSON Lines
+  file whose end cannot be read is an open file fault, and a text file is never read" assert
+  it.
+- **A time outside 1970 to 9999.** The writer follows the plan of J1.17 to the nearest day.
+- **Half of a surrogate pair on the JVM.** The adapter writes U+FFFD, three bytes, so the
+  file grows by the count of `ByteCount.ofText`. `JvmFileIoTest` "half of a surrogate pair is
+  written as three bytes, as the byte count of the plan" asserts it.
+- **The checks of the JVM adapter.** It refuses a log directory that is a symbolic link,
+  follows no link, opens only a regular file, and checks at each step and each write that the
+  directory is the one that it made. `RollingWriter` had these checks. Five leaves of
+  `JvmFileIoTest` and the leaves of `FileDeliveryTest` assert them.
+- **One adapter value for one writer.** A `JvmLogging.fileIo()` value keeps what it learned
+  about its directory. It refuses a second log directory and a second ownership while it has
+  one. `JvmFileIoTest` "one adapter value serves one writer in one directory" asserts it.
+- **A held marker whose file was deleted.** `Markers` treats it as not equal to a different
+  marker. Before, the comparison raised, and each later writer of a different file set in the
+  process failed.
+
+Behavior that follows upstream and differs from `RollingWriter`, beyond the eight cases:
+
+- **Retention before the write.** `RollingWriter` deleted old files only after the write to
+  the new file was complete. The writer deletes them after the open and before the write, as
+  the pinned `open`. A write that fails after its roll leaves the old files deleted.
+- **A roll closes the file first.** `RollingWriter` opened the next file and then closed the
+  earlier one. The writer closes the open file and then opens the next name, as the pinned
+  `Roll`. After a failed open at a roll the writer has no open file.
+- **An old file that is gone or not regular at its deletion.** `RollingWriter` skipped it. The
+  adapter fails the step, and the writer gives a `DeleteOldFile` warning for it.
+- **The text of a refused ownership.** It is `another writer has the lock`. It was
+  `file set already owned`.
+
+Differences from the pinned writer and its session that remain (rule 4). The slice that ports
+the session report decides each:
+
+- **A retention fault of a write that then fails.** The pinned session records the retention
+  failure and the write failure. The Scala session stops a destination after a failed write
+  and calls no maintenance step, so it records one `Operation.Write`. The exception of that
+  write has the text of the retention fault and of the stopping fault, in that order. R344 "A
+  write that fails after a retention fault raises the two faults in one exception" asserts
+  it.
+- **The faults of a close.** The pinned report has `CloseFile` as the failure of the
+  destination and `ReleaseOwnership` in the place of a retention failure. The Scala session
+  records one `Operation.Close` for the two, and the exception has each text.
+- **The two leaves above** whose expected value differs from the pinned test.
+
+Not covered by a test:
+
+- **A session that interrupts its writer.** The close of a session interrupts the writer
+  fiber after the deadline. A step of the file system that returns after the interrupt can
+  leave an open file or a held marker in the process, because the writer never stores it.
+  `RollingWriter` had the same exposure. No test of this slice interrupts a step.
+- **The lock of the operating system between two processes**, and a writer process that is
+  killed. See the seeded faults below.
+
+Pinned rows that this slice does not port:
+
+- **The lock of the operating system on Scala Native.** The pinned `files.native.mbt` has it.
+  No Scala Native adapter exists.
+- **The marker rule on Node.js.** In the pinned `files.js.mbt` the marker file is the
+  ownership: the adapter creates it with the flag `wx` and deletes it at the release. No
+  Scala.js adapter exists. `MemoryFiles` has that rule, so the 17 tests assert it in memory.
+- **`ownership_wbtest.mbt` on a target other than the JVM.** See above.
+- **The pinned acceptance tests and programs.** They are `tests/logging-sinks-acceptance`,
+  `tests/logging-sinks-scenarios`, `tests/logging-sinks-program` and
+  `tests/logging-owner-program`. No test of this slice starts a second process for a file
+  set, and no test kills a writer.
+- **The typed failure of a session.** The pinned `SessionReport` has a `SinkFailure` with a
+  `SinkOperation`. The Scala report keeps `Operation.Write`, `Operation.Close` and
+  `Operation.Retention`.
+- **The `Drain` operation.** `SinkOperation.Drain` exists with its text, and the writer never
+  gives it.
+- **The console sink and the text formats.**
+
+`openspec/port.yaml` keeps `logging-sinks` and `object-json-properties` at `partial`.
+
+Seeded faults: 80 faults were put one at a time into `FileWriter.scala` (61) and
+`JvmLogging.scala` (19). The first 66 are F01 to F51 and J01 to J15. The independent review
+then changed the code: the line feed fact moved from the open to `OpenFile.wholeLines`, a
+failed write raises its retention faults with it, and the adapter refuses a second writer.
+The faults F31 to F36, F46, F47 and J07 were run before that change, in code that the change
+replaced. Fourteen more faults, R1 to R14, were seeded in the changed code. R7 to R14 repeat
+those earlier faults there. A script applies one fault, runs
+`FileWriterParityTest` and `FileWriterLaws` for a fault of the writer, or `JvmFileIoTest`,
+`FileDeliveryTest` and `ObjectJsonFilesTest` for a fault of the adapter, and restores the file.
+Each fault fails at least one test on the JVM. The leaf R346 "The size of a record is the
+count of its UTF-8 bytes" was added together with the fault F51, and it is the only test that
+fails for it.
+No fault disables the lock of the operating system: the list of markers of the process
+refuses a second writer first, so no test would fail.
+
+| Fault | Change | Failed tests | First failed test |
+| --- | --- | --- | --- |
+| F01 | Retention runs when the open failed | 1 | R347 Retention at each open › a replacement that cannot open stops the file and skips retention (pinned test) |
+| F02 | A failed retention listing gives no warning | 1 | R347 Retention at each open › A listing failure in the retention is a warning and deletes nothing (pinned source) |
+| F03 | The state counts the bytes of a failed write | 1 | R348 Failures of a file set › A failed write does not count its bytes (pinned source) |
+| F04 | The state moves to the file of a failed open | 1 | R348 Failures of a file set › A failed open does not move the state (pinned source) |
+| F05 | The writer keeps the file after a failed close | 2 | R348 Failures of a file set › Close gives each fault, keeps the ownership after a failed release, and a later close is safe (pinned source) |
+| F06 | The file day comes from the time of the record | 1 | R346 Rolling through the plan › The file comes from the writer clock, and the record keeps its captured time (pinned source) |
+| F07 | No listing at a new day while a file is open | 2 | R346 Rolling through the plan › a new day continues a file of that day from an earlier run (pinned test) |
+| F08 | A listing for each record | 2 | R344 The file system port, the file destination and the typed fault › The first record calls each step of the port in the pinned order (pinned source) |
+| F09 | The ownership is taken for each record | 20 | R346 R347 a run with rolls, restarts and a clock that moves back writes the files of a model directory › forAll @ FileWriterLaws.scala:20 |
+| F10 | The ownership is dropped after a failed release | 1 | R348 Failures of a file set › Close gives each fault, keeps the ownership after a failed release, and a later close is safe (pinned source) |
+| F11 | The ownership stays after a release that succeeded | 1 | R348 Failures of a file set › Close gives each fault, keeps the ownership after a failed release, and a later close is safe (pinned source) |
+| F12 | The close creates the directory and takes the ownership with no record | 4 | R345 Ownership of a file set › A writer with no record calls no step, also at its close (pinned source) |
+| F13 | A failed directory creation has the operation AcquireOwnership | 2 | R348 Failures of a file set › a directory that cannot be created is a create directory failure (pinned test) |
+| F14 | A failed directory creation has the marker as its subject | 2 | R348 Failures of a file set › A failed step of the acquisition is tried again at the next record (pinned source) |
+| F15 | A refused ownership has the operation CreateDirectory | 2 | R345 Ownership of a file set › a file set that another writer owns fails, and no file changes (pinned test) |
+| F16 | A refused ownership has the directory as its subject | 2 | R345 Ownership of a file set › a file set that another writer owns fails, and no file changes (pinned test) |
+| F17 | A failed listing before the plan has the operation PlanFile | 1 | R348 Failures of a file set › A listing failure before the plan is a list directory fault, and the next record lists again (pinned source) |
+| F18 | A failed listing before the plan has no subject | 1 | R348 Failures of a file set › A listing failure before the plan is a list directory fault, and the next record lists again (pinned source) |
+| F19 | A failed plan has the operation OpenFile | 1 | R346 Rolling through the plan › No next file name is a plan file fault (pinned source) |
+| F20 | A failed plan has the text of the error value as its detail | 1 | R346 Rolling through the plan › No next file name is a plan file fault (pinned source) |
+| F21 | A failed open has the operation Write | 3 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F22 | A failed open has no subject | 3 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F23 | A failed write has the operation OpenFile | 3 | R347 Retention at each open › Retention runs after each open and before the write, also at a restart (pinned source) |
+| F24 | A record with no open file has the operation CloseFile | 1 | R348 Failures of a file set › A failed close at a roll drops the file, and a record with no open file is a write fault (pinned source) |
+| F25 | A failed close has the operation Write | 3 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F26 | A failed release has the operation CloseFile | 2 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F27 | A failed release has no subject | 2 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F28 | A failed deletion has the operation ListDirectory | 2 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F29 | A failed deletion has the path as its subject | 2 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F30 | A failed retention listing has the operation DeleteOldFile | 1 | R347 Retention at each open › A listing failure in the retention is a warning and deletes nothing (pinned source) |
+| F31 | A broken JSON Lines file is continued | 3 | R346 Rolling through the plan › A JSON Lines file with a broken last line is not continued (Scala only) |
+| F32 | A text file with a broken last line is not continued | 1 | R346 Rolling through the plan › A JSON Lines file with a broken last line is not continued (Scala only) |
+| F33 | A broken JSON Lines file is not closed before the next open | 2 | R346 Rolling through the plan › A JSON Lines file with a broken last line is not continued (Scala only) |
+| F34 | No name after a broken file has the operation OpenFile | 1 | R346 Rolling through the plan › A broken JSON Lines file with no next name is a fault, and its failed close is a fault (Scala only) |
+| F35 | A failed close of a broken file has the operation Write | 1 | R346 Rolling through the plan › A broken JSON Lines file with no next name is a fault, and its failed close is a fault (Scala only) |
+| F36 | The retention faults of an open are dropped | 3 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F37 | An opened file counts as empty | 1 | R346 R347 a run with rolls, restarts and a clock that moves back writes the files of a model directory › forAll @ FileWriterLaws.scala:20 |
+| F38 | A written record counts two times | 5 | R346 R347 a run with rolls, restarts and a clock that moves back writes the files of a model directory › forAll @ FileWriterLaws.scala:20 |
+| F39 | The record is appended after a fault of the file action | 5 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F40 | A failed close at a roll is ignored | 1 | R348 Failures of a file set › A failed close at a roll drops the file, and a record with no open file is a write fault (pinned source) |
+| F41 | The close does not close the open file | 3 | R344 The file system port, the file destination and the typed fault › The first record calls each step of the port in the pinned order (pinned source) |
+| F42 | The message writes the subject in square brackets | 3 | R344 The file system port, the file destination and the typed fault › A fault message names the operation, the target, the subject and the detail (pinned source) |
+| F43 | The message says failed at | 3 | R344 The file system port, the file destination and the typed fault › A fault message names the operation, the target, the subject and the detail (pinned source) |
+| F44 | The text of DeleteOldFile is delete file | 2 | R344 The file system port, the file destination and the typed fault › Each sink operation has its text (pinned source) |
+| F45 | The target is the directory, not the marker | 3 | R344 The file system port, the file destination and the typed fault › A fault message names the operation, the target, the subject and the detail (pinned source) |
+| F46 | The destination drops the retention faults | 2 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F47 | The destination does not raise the stopping fault | 5 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F48 | The destination does not raise the faults of the close | 1 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F49 | The maintenance step raises the same retention faults again | 1 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F50 | The exception joins the fault texts with a semicolon | 1 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| F51 | The size of a record is its count of characters | 1 | R346 Rolling through the plan › The size of a record is the count of its UTF-8 bytes (pinned source) |
+| J01 | The release deletes the marker file | 4 | R344 the JVM adapter › a directory with the name of a log file is not opened and not removed |
+| J02 | The list of markers refuses no second writer | 1 | R345 the JVM adapter › the second writer of a file set has the detail of the lock |
+| J03 | A symbolic log directory is accepted | 1 | R345 the JVM adapter › a symbolic log directory is refused, and no file follows it |
+| J04 | The open does not check for a regular file | 1 | R344 the JVM adapter › a directory with the name of a log file is not opened and not removed |
+| J05 | The removal does not check for a regular file | 1 | R344 the JVM adapter › a directory with the name of a log file is not opened and not removed |
+| J06 | An open gives the size 0 | 3 | R344 the file system port › an open gives the size in UTF-8 bytes and whether the file ends with a line feed |
+| J07 | An open says whole lines for each file | 2 | R34 preserve a truncated tail and resume on a clean JSON line |
+| J08 | The listing says regular for a directory | 5 | R346 rolling › a directory with an owned name is not written to, and the next name opens |
+| J09 | The listing leaves out an entry that is not regular | 4 | R346 rolling › a directory with an owned name is not written to, and the next name opens |
+| J10 | Half of a surrogate pair is written as one byte | 1 | R346 the JVM adapter › half of a surrogate pair is written as three bytes, as the byte count of the plan |
+| J11 | The missing parents of the log directory are not created | 1 | R345 ownership › a file set with no event has no lock file (adapted from ownership_wbtest.mbt) |
+| J12 | The release keeps the lock of the marker | 6 | R34 keep files outside the supported period and count a directory with an owned name at restart |
+| J13 | A refusal has the class name as its text | 4 | R344 the JVM adapter › a directory with the name of a log file is not opened and not removed |
+| J14 | The deletion of a test is not used | 1 | R34 retention failure leaves the current writer healthy |
+| J15 | An open truncates the file | 5 | R34 preserve a truncated tail and resume on a clean JSON line |
+| R1 | A failed write raises only the stopping fault | 1 | R344 The file system port, the file destination and the typed fault › A write that fails after a retention fault raises the two faults in one exception (Scala only) |
+| R2 | The writer reads the end of a file of each format | 2 | R346 Rolling through the plan › A JSON Lines file with a broken last line is not continued (Scala only) |
+| R3 | A file whose end cannot be read is not closed | 1 | R346 Rolling through the plan › A JSON Lines file whose end cannot be read is an open file fault, and a text file is never read (Scala only) |
+| R4 | The adapter serves a second directory while it owns nothing | 1 | R345 the JVM adapter › one adapter value serves one writer in one directory |
+| R5 | The adapter gives a second ownership | 1 | R345 the JVM adapter › one adapter value serves one writer in one directory |
+| R6 | The adapter says the opposite about the last byte | 2 | R344 the file system port › an open gives the size in UTF-8 bytes and whether the file ends with a line feed |
+| R7 | A broken JSON Lines file is continued | 4 | R346 Rolling through the plan › A JSON Lines file with a broken last line is not continued (Scala only) |
+| R8 | A broken file is not closed before the next open | 2 | R346 Rolling through the plan › A JSON Lines file with a broken last line is not continued (Scala only) |
+| R9 | No name after a broken file has the operation OpenFile | 1 | R346 Rolling through the plan › A broken JSON Lines file with no next name is a fault, and its failed close is a fault (Scala only) |
+| R10 | A failed close of a broken file has the operation Write | 1 | R346 Rolling through the plan › A broken JSON Lines file with no next name is a fault, and its failed close is a fault (Scala only) |
+| R11 | The retention faults of an open are dropped | 4 | R344 The file system port, the file destination and the typed fault › A write that fails after a retention fault raises the two faults in one exception (Scala only) |
+| R12 | The destination drops the retention faults of a write that succeeded | 2 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| R13 | The destination does not raise the stopping fault | 6 | R344 The file system port, the file destination and the typed fault › The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only) |
+| R14 | The adapter says whole lines for each file | 2 | R34 preserve a truncated tail and resume on a clean JSON line |
+
+Differences in API shape that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| `FileIo` with a `String` path | `FileIo[P]` with `path(directory)` and `path(directory, entry)` | `FileSettings[P]` holds a `Path` on the JVM. The writer needs the text for a subject and for the target. |
+| A step of `FileIo` gives `String?` for a failure, or `Result[A, String]` | Each step gives `Result[String, A]` | One form for each step. The error is the first type argument of a Kyo `Result`. |
+| `FileOutput::new` takes a clock function | `FileOutput(settings, io)` reads `kyo.Clock` | The clock of a Kyo effect. A test sets it with `Clock.withTimeControl`. |
+| An open file has `write` and `close` | `OpenFile` has `write`, `wholeLines` and `close` | The Scala rule for a broken JSON Lines file. The writer reads the end of a file only for that rule. |
+| `remove_file(path)` and `open_append(path)` | `removeFile(directory, name: LogFileName)` and `openAppend(directory, name: LogFileName)` | An adapter cannot be asked for a name that the file set does not own. |
+| `SinkFailure` with an operation, a target, a subject and a detail | `FileFault(operation, subject, detail)` and `message(target)` | The Scala `SinkFailure` is a type of `Session.scala`, which this slice does not change. |
+| `FileOutput::write(text, warn)` with a callback for a warning | `write(text): Written(warnings, fault)` | A returned value has the order of the faults and needs no mutable callback. |
+| `FileOutput::close()` gives `Array[SinkFailure]` | `close: Vector[FileFault]` | Immutable collections. |
+| A `SinkFailure` in the `SessionReport` | `FileFaultException` with `target` and `faults`, which the destination raises | The session records a failed write, close or maintenance step. The message has each fault text. |
+| The target functions `file_io()` of `files.native.mbt` and `files.js.mbt` | `JvmLogging.fileIo()` in `moon-lander`, one value for one writer | The JVM adapter keeps what it learned about the directory. Scala.js and Scala Native have no adapter. |
+| None | `FileSet.after(name)` | The Scala rule for a broken JSON Lines file. |
+| None | `FileIoContract[P]` in `moon-lander-logging-tck` | A reusable test suite for an adapter. |
 
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
-the second, J1.15 is the third, J1.16 is the fourth and J1.17 is the fifth. The
+the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth and J1.18 is the
+sixth. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -872,10 +1245,10 @@ one in its own slice.
 | Capability | Pinned scenarios | Asserted by a test today | Main work left |
 | --- | --- | --- | --- |
 | `time-limits` | 25 | 25 after J1.13 | None. `ported` since J1.13. |
-| `object-json-properties` | 10 | 10 after J1.16, one of them on the JVM only | A rolling file destination for Scala.js and Scala Native in `logging-sinks`, or the owner's decision below. |
+| `object-json-properties` | 10 | 10 after J1.16, one of them on the JVM only | A file system adapter for Scala.js and Scala Native in `logging-sinks`, or the owner's decision below. The file writer is portable since J1.18. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. | The JVM writer on the rolling plan, file and console sinks for Scala.js on Node and Scala Native, and a fuller failure type. |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. | A file system adapter for Scala.js on Node and for Scala Native, the console sinks of those targets, and a fuller failure type. |
 | `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -903,11 +1276,17 @@ Decisions the owner must make before the slice that needs them:
   with a file system. The owner accepts the JVM-only destination for `ported`, or the status
   waits for `logging-sinks`. The recommendation is to wait.
 - **The JVM writer and the rolling plan.** J1.17 lists eight cases where `RollingWriter`
-  differs from the pinned plan, among them a new day when files of that day exist and
-  retention when the active file is not among the newest files that are kept. The owner takes the plan in each case, or
-  names the cases where the writer keeps its rule. The recommendation is the plan.
-- **A log time outside 1970 to 9999.** The plan of J1.17 uses the nearest day. The JVM writer
-  fails the write. Upstream cannot hold such a time. The owner picks one rule for both.
+  differed from the pinned plan. J1.18 takes the plan in seven of them, as recommended, and
+  removes `RollingWriter`. In the eighth, a JSON Lines file whose last line has no line
+  feed, the writer keeps the Scala rule and does not continue the file. The owner confirms
+  that rule, or asks for the upstream rule, which appends after the broken line.
+- **A log time outside 1970 to 9999.** The plan of J1.17 uses the nearest day. Since J1.18
+  the JVM writer follows the plan and writes the file of the nearest day. It failed the
+  write before. Upstream cannot hold such a time. The owner confirms the rule.
+- **Retention before the write.** Since J1.18 the writer deletes old files after an open
+  that succeeded and before it writes the record, as upstream. `RollingWriter` deleted them
+  only after the write to the new file was complete. A write that fails after its roll
+  leaves the old files deleted. The owner confirms the upstream order.
 - **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
   prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
   with no fraction, which also needs a JSON writer for nested values.

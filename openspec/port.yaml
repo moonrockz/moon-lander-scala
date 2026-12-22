@@ -111,8 +111,12 @@ capabilities:
       and immediate post-timeout drain verified on JVM, JS and Native; JVM console/rolling
       files verified on JVM. The pure rolling plan (file names, next file action, retention
       selection) has a test for each of the 37 pinned tests of the rolling package (R338 to
-      R343) in one portable suite. The JVM file writer does not call the plan yet. Shared-kit
-      overload cases and non-JVM OS file sinks remain open.
+      R343) in one portable suite. The file writer follows the plan through a file system
+      port and has a test for each of the 17 pinned tests of runtime/files_wbtest.mbt (R344
+      to R349) in one portable suite on an in-memory file system. The JVM file destination is
+      that writer over a JVM adapter, which passes three tests adapted from the pinned ownership tests.
+      Shared-kit overload cases, a file system adapter for JS and Native, the console sink,
+      the text formats and the typed session failure remain open.
     wave: J1
     modules:
       - moon-lander-logging
@@ -132,8 +136,9 @@ capabilities:
     note: >-
       Each pinned scenario has a test with the upstream values (R333 to R337). The formatter
       suite runs on JVM, JS and Native. The rolling file scenario and the pinned acceptance
-      program run on the JVM. No file destination exists for JS or Native, so the file tests
-      that upstream requires on each target remain open until logging-sinks adds one.
+      program run on the JVM. The file writer is portable since J1.18, but no file system
+      adapter exists for JS or Native, so the file tests that upstream requires on each
+      target remain open until logging-sinks adds one.
     wave: J1
     modules:
       - moon-lander-logging

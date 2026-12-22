@@ -191,6 +191,19 @@ fixture values and expected texts, and rules read from the upstream source.
 count, the file names, the plans of a run and the retention selection with
 models written apart from the code. Six scenarios in `rolling_plan.feature`
 run on the JVM. These tests give no file to the plan and assert no written
-file. The JVM rolling file tests still run the writer of `JvmLogging`, which
-does not call the plan, so `logging-sinks` stays `partial`. See
-[Plan the next log file](../journeys/rolling-plan.md).
+file. See [Plan the next log file](../journeys/rolling-plan.md).
+
+The upstream file writer of `logging-sinks` has local evidence under
+requirements R344 to R349. `FileWriterParityTest` asserts the 17 tests of
+the upstream `files_wbtest.mbt` under their upstream names, with the
+upstream fixture values, and rules read from the upstream source. It writes
+to `MemoryFiles`, an in-memory file system with failures on request, so the
+suite is the same source on the JVM, Scala.js and Scala Native.
+`FileWriterLaws` holds one generated law that compares runs with rolls,
+restarts and a clock that moves back with a model directory. The
+`logging-tck` module exposes `FileIoContract` for a file system adapter
+whose ownership is a lock of the operating system. `JvmFileIoTest` runs it
+for the JVM adapter with real directories, and six scenarios in
+`file_writer.feature` run on the JVM. Scala.js and Scala Native have no
+adapter for a real file system, so `logging-sinks` stays `partial`. See
+[Write rolled log files](../journeys/file-writer.md).

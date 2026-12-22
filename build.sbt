@@ -560,7 +560,7 @@ lazy val prepareParent = taskKey[Unit]("Write an argument file for the enclosing
 
 lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(hosting.jvm, logging.jvm, diagnostics.jvm)
+  .dependsOn(hosting.jvm, logging.jvm, diagnostics.jvm, loggingTck.jvm % Test)
   .settings(
     sharedSettings,
     kyoTestJvmSettings,
