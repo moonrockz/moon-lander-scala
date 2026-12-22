@@ -654,4 +654,75 @@ class AuthUnitTest extends Test[Async]:
         assert(emitCount == 1)
       end for
     }
+
+  "R136 R138 AuthGuard refreshes Clock.now after async verification and authority loading cross expiry" in
+    Clock.withTimeControl { control =>
+      val grant = Grant(ok(GrantId.parse("g1")), ana, atlas, read)
+      val allowPolicy = ok(
+        Policy.create(
+          profile = profile,
+          revision = revision,
+          entitlements = Vector(read),
+          resources = Vector(atlas -> None),
+          grants = Vector(grant)
+        )
+      )
+      val caller = verified(start = 10L, expiry = 20L)
+      val req = Request(read, atlas)
+      val slowVerifyProvider: AccessProvider[Async] = (_, _) =>
+        control.set(Instant.fromJava(java.time.Instant.ofEpochSecond(21L))).map(_ => caller)
+      val fastVerifyProvider: AccessProvider[Any] = (_, _) => caller
+      def slowAuthority: Authority < Async =
+        control
+          .set(Instant.fromJava(java.time.Instant.ofEpochSecond(20L)))
+          .map(_ => Authority.Current(allowPolicy))
+      var effectRan = false
+
+      for
+        _ <- control.set(Instant.fromJava(java.time.Instant.ofEpochSecond(19L)))
+        dDecideNow <- AuthGuard.decideNow(
+          Authority.Current(allowPolicy),
+          slowVerifyProvider,
+          profile,
+          req
+        )
+        _ <- control.set(Instant.fromJava(java.time.Instant.ofEpochSecond(19L)))
+        rSlowVerify <- Abort.run[Forbidden](
+          AuthGuard.protectWith(
+            Authority.Current(allowPolicy),
+            slowVerifyProvider,
+            profile,
+            req
+          ) {
+            effectRan = true
+            "should-not-run"
+          }
+        )
+        _ <- control.set(Instant.fromJava(java.time.Instant.ofEpochSecond(19L)))
+        rSlowAuth <- Abort.run[Forbidden](
+          AuthGuard.protectWith(
+            slowAuthority,
+            fastVerifyProvider,
+            profile,
+            req
+          ) {
+            effectRan = true
+            "should-not-run"
+          }
+        )
+        _ <- control.set(Instant.fromJava(java.time.Instant.ofEpochSecond(19L)))
+        rSlowStream <- Abort.run[Forbidden](
+          AuthGuard.streamStep(slowAuthority, caller, req) {
+            effectRan = true
+            "should-not-emit"
+          }
+        )
+      yield
+        assert(!dDecideNow.allowed && dDecideNow.reason == Reason.Expired)
+        assert(rSlowVerify == Result.fail(Forbidden(Reason.Expired)))
+        assert(rSlowAuth == Result.fail(Forbidden(Reason.Expired)))
+        assert(rSlowStream == Result.fail(Forbidden(Reason.Expired)))
+        assert(!effectRan)
+      end for
+    }
 end AuthUnitTest

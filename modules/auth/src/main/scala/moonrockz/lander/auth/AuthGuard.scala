@@ -25,16 +25,20 @@ object AuthGuard:
   ): Decision < S =
     provider.verify(profile, now).map(caller => authority.decide(caller, request, now))
 
-  /** Evaluate `provider` and `authority` at the current Kyo `Clock.now` instant. */
+  /** Evaluate `provider` at the current Kyo `Clock.now`, then refresh `Clock.now` after
+    * verification completes before evaluating `authority.decide`.
+    */
   def decideNow[S](
       authority: Authority,
       provider: AccessProvider[S],
       profile: Profile,
       request: Request
   ): Decision < (S & Sync) =
-    Clock.now.map(instant =>
-      decide(authority, provider, profile, request, EpochSecond.fromInstant(instant))
-    )
+    for
+      verifyInstant <- Clock.now
+      caller <- provider.verify(profile, EpochSecond.fromInstant(verifyInstant))
+      decideInstant <- Clock.now
+    yield authority.decide(caller, request, EpochSecond.fromInstant(decideInstant))
 
   /** Enforce `authority.decide(caller, request, now)`, optionally observing the `Decision` for
     * audit logging, and invoke `effect` lazily only when `Outcome.Allow`.
@@ -51,8 +55,9 @@ object AuthGuard:
       decision.enforce.map(_ => effect)
     }
 
-  /** Fetch current Kyo `Clock.now`, verify via `provider`, fetch `currentAuthority`, observe the
-    * `Decision`, enforce, and evaluate `effect` lazily only when `Outcome.Allow`.
+  /** Verify via `provider` at `Clock.now`, fetch `currentAuthority`, refresh `Clock.now` after both
+    * complete so verification or policy loading cannot cross token expiry, observe the `Decision`,
+    * enforce, and evaluate `effect` lazily only when `Outcome.Allow`.
     */
   def protectWith[A, S](
       currentAuthority: => Authority < S,
@@ -62,18 +67,18 @@ object AuthGuard:
       onDecision: Decision => Unit < S = (_: Decision) => ()
   )(effect: => A < S): A < (S & Sync & Abort[Forbidden]) =
     for
-      instant <- Clock.now
-      now = EpochSecond.fromInstant(instant)
-      caller <- provider.verify(profile, now)
+      verifyInstant <- Clock.now
+      caller <- provider.verify(profile, EpochSecond.fromInstant(verifyInstant))
       authority <- currentAuthority
-      decision = authority.decide(caller, request, now)
+      decideInstant <- Clock.now
+      decision = authority.decide(caller, request, EpochSecond.fromInstant(decideInstant))
       _ <- onDecision(decision)
       _ <- decision.enforce
       out <- effect
     yield out
 
-  /** Guard one emitted item in a long-lived stream by re-reading both `Clock.now` and
-    * `currentAuthority` before lazily running `emitItem`.
+  /** Guard one emitted item in a long-lived stream by fetching `currentAuthority` and reading
+    * `Clock.now` after authority resolution before lazily running `emitItem`.
     */
   def streamStep[A, S](
       currentAuthority: => Authority < S,
@@ -82,10 +87,9 @@ object AuthGuard:
       onDecision: Decision => Unit < S = (_: Decision) => ()
   )(emitItem: => A < S): A < (S & Sync & Abort[Forbidden]) =
     for
-      instant <- Clock.now
-      now = EpochSecond.fromInstant(instant)
       authority <- currentAuthority
-      decision = authority.decide(caller, request, now)
+      decideInstant <- Clock.now
+      decision = authority.decide(caller, request, EpochSecond.fromInstant(decideInstant))
       _ <- onDecision(decision)
       _ <- decision.enforce
       item <- emitItem
