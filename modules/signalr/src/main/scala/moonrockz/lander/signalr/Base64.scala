@@ -37,6 +37,20 @@ object Base64:
     end if
   end encode
 
+  /** Encode bytes as unpadded base64url text (RFC 4648 section 5), safe in a URL query value. */
+  def encodeUrl(bytes: Chunk[Byte]): String =
+    val padded = encode(bytes)
+    val sb = new StringBuilder(padded.length)
+    var i = 0
+    while i < padded.length do
+      padded.charAt(i) match
+        case '+' => sb.append('-')
+        case '/' => sb.append('_')
+        case '=' => ()
+        case c => sb.append(c)
+      i += 1
+    sb.toString
+
   /** Strictly decode padded RFC 4648 Base64 text, rejecting invalid characters, bad padding, or
     * non-zero trailing pad bits.
     */
