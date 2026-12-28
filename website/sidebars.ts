@@ -33,6 +33,7 @@ const sidebars: SidebarsConfig = {
         'journeys/signalr',
         'journeys/signalr-network',
         'journeys/authorization',
+        'journeys/openrpc',
       ],
     },
   ],
