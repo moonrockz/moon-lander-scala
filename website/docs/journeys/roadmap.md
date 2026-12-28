@@ -29,7 +29,7 @@ journey
 | **J0.1** | Prioritize Scala CLI automation and pinned upstream conformance evidence | Repository scripts, CI and acceptance |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` |
 | **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) |
-| **J3** | Real-time hubs & SignalR wire compatibility | `hubs`, `signalr` (+ TCK) |
+| **J3** | Real-time hubs & SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) |
 | **J4+** | Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | Dedicated modules per capability |
 
 ## J0.1 — Automate a checkout with the JDK
@@ -88,10 +88,13 @@ remain partial. The guide lists the shared results and the open gaps.
 Start with [J3.1 — Speak SignalR JSON protocol and run a typed hub](signalr.md)
 for `0x1E` framing, depth/size bounds, .NET Web-default payload codecs, typed hub
 contracts, inspectable target addressing, in-memory Kyo `HubRuntime` sessions,
-virtual-time keep-alive boundaries, and public cross-platform TCKs. HTTP/WebSocket
-server & client transports (`signalr-server`, `signalr-client`), HTTP credential
-middleware (`signalr-authentication`), and cross-runtime peer compatibility
-(`signalr-compatibility`) remain planned for J3.2 and J3.3.
+virtual-time keep-alive boundaries, and public cross-platform TCKs.
+
+[J3.2 — Serve a hub over HTTP and connect a typed client](signalr-network.md)
+gives the hub an address: negotiate and WebSocket upgrade through `HubEndpoint`,
+a JVM listener (`HubServer`), bearer-token authentication and policies, and the
+typed `HubConnection` client. Cross-runtime peer compatibility with ASP.NET Core
+and `@microsoft/signalr` (`signalr-compatibility`) remains planned for J3.3.
 
 ## J4-auth — Enforce authorization across boundaries
 

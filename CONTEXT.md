@@ -35,6 +35,13 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Hub completion (`HubMessage.Completion`)** | SignalR Hub Protocol type 3 wire message terminating an invocation, server stream, or upload stream with exclusively `NoResult`, `Result`, or `Error` (distinct from host **Completion**). |
 | **Hub contract (`HubContract`)** | Immutable declaration of a hub name and its unique case-sensitive hub methods and client methods with typed argument and result codecs. |
 | **Target (`Target`)** | Plain inspectable value identifying which open hub connections receive a client invocation (all, caller, others, connections, groups, or users). |
+| **Hub endpoint (`HubEndpoint`)** | Transport-free decision for one HTTP request at a hub path: a response, or an upgrade that binds one hub session. |
+| **Negotiation** | Server record made by `POST <hub path>/negotiate` that holds a connection ID, a connection token, and the identity. One WebSocket can attach to it before it expires. |
+| **Request admission (`RequestAdmission`)** | Program decision to admit or deny one HTTP request before routing, for example by its `Origin` header (distinct from actor mailbox admission). |
+| **Authenticator** | Program code that maps the credentials of a request to an identity or a refusal. A refusal is `401` with no upgrade. |
+| **Hub connection (`HubConnection`)** | Typed client side of one hub session: start, invoke, send, stream, client methods, and close information. |
+| **Client transport (`ClientTransport`)** | The two operations a hub connection needs from a network: a negotiate request and an open WebSocket. |
+| **Hub drain (`DrainReport`)** | Bounded stop of a hub: new requests get `503`, open invocations may finish, and the report counts the connections it closed and the invocations it cancelled at the time limit. |
 | **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
 | **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |
 | **Functional Core / Kyo Shell** | Pure, immutable, total domain models paired with explicit Kyo effect boundaries (`Abort`, `Env`, `Emit`, `Clock`, `Resource`, `Async`). |
