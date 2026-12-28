@@ -37,3 +37,4 @@ val kyoDuration = timeout.map(_.toKyoDuration)
 
 Every domain primitive is a zero-allocation `opaque type` with smart constructors returning
 explicit `kyo.Result` errors — no primitive obsession, no thrown exceptions.
+[Write a time limit](journeys/time-limits.md) lists the accepted text and each rejection rule.

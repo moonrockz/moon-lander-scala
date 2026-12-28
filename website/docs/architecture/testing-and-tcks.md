@@ -96,11 +96,17 @@ both bindings have demonstrated.
 
 ## What the result covers
 
-The five time limit examples cover composition, unit order and spelling. They
-leave other requirements open, including overflow and error precedence.
-The Kyo Duration bridge is local to Scala. Unit tests and generated
-round-trip laws run with `kyo-test` and `kyo-test-prop` on the JVM, Scala.js
-and Scala Native. Only the JVM runs Cucumber-Scala.
+The five shared time limit examples cover composition, unit order and
+spelling. Both bindings run them, so they are the only time limit behavior
+with paired evidence. The other pinned requirements, including overflow,
+whitespace, error precedence and message text, have local evidence:
+`TimeLimitParityTest` asserts every scenario of the upstream specification
+and the example rows of the upstream tests under requirements R300 to R304,
+and `CoreTypesLaws` holds the generated round-trip law. See
+[Write a time limit](../journeys/time-limits.md). The Kyo Duration bridge is
+local to Scala. Unit tests and generated laws run with `kyo-test` and
+`kyo-test-prop` on the JVM, Scala.js and Scala Native. Only the JVM runs
+Cucumber-Scala.
 
 The nine scenarios in `configuration.feature` exercise defaults, a partial
 file, an environment override, a missing file, and nested variables. Both
