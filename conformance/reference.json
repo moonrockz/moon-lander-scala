@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "kitRevision": "c9cf8adef623e1a48113ba262645808d4bf37aca",
+  "kitRevision": "812387666b97dceb284c402c7006c84fc0a20431",
   "kitSha256": "e691578fcae2c54cb0d45cfaad00131cab469eca3711115616d291fa28269ffe",
   "implementation": "1b9e87dd62a36c3e6bf9245c921b497106ef0ee7",
   "target": "moonbit-js",
