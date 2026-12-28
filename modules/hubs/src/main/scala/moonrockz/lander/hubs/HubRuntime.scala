@@ -22,12 +22,18 @@ object HubOptions:
   /** Default SignalR hub runtime options matching ASP.NET Core / Moon-Lander defaults. */
   val Default: HubOptions = HubOptions()
 
+/** Result of a graceful drain: the connections that had completed their handshake and were closed,
+  * and the invocations that were still open at the drain time limit and were cancelled.
+  */
+final case class DrainReport(connections: Int, cancelled: Int) derives CanEqual
+
 /** In-memory framed text transport pipe representing one client's side of a hub connection. */
 final class FramePipe private[hubs] (
     val connectionId: ConnectionId,
     private val clientToServer: Channel[String],
     private val dequeueFrame: () => Option[String] < Async,
-    private val closedPromise: Fiber.Promise[DisconnectCause, Any]
+    private val closedPromise: Fiber.Promise[DisconnectCause, Any],
+    private val violate: String => Unit < Async
 ):
   /** Send a raw text chunk (zero, one, or more `0x1E`-framed messages) to the server. */
   def sendChunk(chunk: String): Unit < Async =
@@ -43,16 +49,26 @@ final class FramePipe private[hubs] (
   def closeTransport: Unit < Async =
     clientToServer.close.unit
 
+  /** End the session because the transport saw input that the hub protocol cannot carry, such as a
+    * binary WebSocket message on a JSON connection. An open session gets a `Close` message with
+    * `detail`, and the hub gets a disconnect with a protocol violation cause.
+    */
+  def protocolViolation(detail: String): Unit < Async =
+    violate(detail)
+
   /** Wait until the server session finishes and reports its `DisconnectCause`. */
   def awaitClosed: DisconnectCause < Async =
-    closedPromise.get
+    // The wait goes through a fiber that an interrupt cannot reach: an interrupt of a fiber that
+    // waits on the promise itself would complete it for every other waiter.
+    closedPromise.uninterruptible.map(_.get)
 end FramePipe
 
 /** Scoped in-memory Kyo runtime hosting a compiled `Hub` over `FramePipe` connections. */
 final class HubRuntime private (
     val hub: Hub,
     val options: HubOptions,
-    private val stateRef: AtomicRef[HubRuntime.RuntimeState]
+    private val stateRef: AtomicRef[HubRuntime.RuntimeState],
+    private val drainWakeRef: AtomicRef[Fiber.Promise[Unit, Any]]
 ):
   import HubRuntime.*
   import KeepAliveLoop.{modifyRef, updateRef}
@@ -88,6 +104,12 @@ final class HubRuntime private (
     def readUpload(streamId: StreamId): Option[HubValue] < (Async & Abort[HubFailure]) =
       Abort.fail(HubFailure.Unexpected("readUpload is only valid within an active session context"))
 
+  /** Wake a waiting drain so it reads the sessions again. A no-op outside a drain. */
+  private val notifyDrain: Unit < Sync =
+    stateRef.get.map { s =>
+      if s.draining then drainWakeRef.get.map(_.completeUnitDiscard) else ()
+    }
+
   /** Hub-wide client addressing proxy usable from outside hub handlers. */
   val clients: Clients = new Clients(hubBackend)
 
@@ -100,15 +122,27 @@ final class HubRuntime private (
   /** Number of currently non-empty groups. */
   def groupCount: Int < Sync = stateRef.get.map(_.membership.groupCount)
 
+  /** Invocations that sessions accepted and whose handlers have not finished: running, or queued
+    * behind a running one, with or without an invocation ID. A drain waits for this to reach zero.
+    */
+  def openInvocations: Int < Sync =
+    stateRef.get.map(s => Kyo.foreach(s.allSessions.toVector)(_.openCalls).map(_.sum))
+
   /** Open a new in-memory framed connection to this hub.
     *
     * If `connectionId` is already reserved by an active or handshaking session, the duplicate pipe
     * closes immediately with `DisconnectCause.ProtocolViolation` without disturbing the live
-    * session.
+    * session. While the runtime drains, or after a drain, a new pipe closes immediately with
+    * `DisconnectCause.ServerStopped`.
+    *
+    * `secrets` are the tokens of the connection. Each of them is replaced in a text of the client
+    * that reaches the hub program: the error of a Close message, of a client result, or of an
+    * upload stream, and the detail of a protocol violation.
     */
   def connect(
       connectionId: ConnectionId,
-      identity: Identity = Identity.Anonymous
+      identity: Identity = Identity.Anonymous,
+      secrets: Vector[String] = Vector.empty
   ): FramePipe < Async =
     for
       now <- Clock.now
@@ -140,11 +174,13 @@ final class HubRuntime private (
       cancelledIdsRef <- AtomicRef.init(Set.empty[InvocationId])
       uploadsRef <- AtomicRef.init(Map.empty[StreamId, UploadBuffer])
       bgFibersRef <- AtomicRef.init(Vector.empty[Fiber[Unit, Any]])
+      openCallsRef <- AtomicInt.init(0)
       connectedFlag <- AtomicBoolean.init(false)
       closingFlag <- AtomicBoolean.init(false)
       session = new Session(
         connectionId = connectionId,
         identity = identity,
+        secrets = secrets,
         hub = hub,
         options = options,
         runtimeStateRef = stateRef,
@@ -164,32 +200,46 @@ final class HubRuntime private (
         cancelledIdsRef = cancelledIdsRef,
         uploadsRef = uploadsRef,
         bgFibersRef = bgFibersRef,
+        openCallsRef = openCallsRef,
+        notifyDrain = notifyDrain,
         connectedFlag = connectedFlag,
         closingFlag = closingFlag
       )
-      reserved <- modifyRef(stateRef) { s =>
-        if s.reservedIds.contains(connectionId) then (s, false)
+      refusal <- modifyRef(stateRef) { s =>
+        if s.draining then (s, Some(DisconnectCause.ServerStopped))
+        else if s.reservedIds.contains(connectionId) then
+          val msg = s"Connection ID '${connectionId.value}' is already in use."
+          (s, Some(DisconnectCause.ProtocolViolation(Redaction.text(msg, secrets))))
         else
           (
             s.copy(
               reservedIds = s.reservedIds + connectionId,
               allSessions = s.allSessions + session
             ),
-            true
+            None
           )
       }
-      _ <- (if reserved then session.start
-            else
-              val msg = s"Connection ID '${connectionId.value}' is already in use."
-              updateRef(sendQueueRef)(_.copy(closed = true))
-                .andThen(c2s.close.unit)
-                .andThen(
-                  closedPromise.completeDiscard(
-                    Result.succeed(DisconnectCause.ProtocolViolation(msg))
-                  )
-                )
-      ) : Unit < Async
-    yield new FramePipe(connectionId, c2s, () => session.receiveOutgoingFrame, closedPromise)
+      _ <- (refusal match
+        case None => session.start
+        case Some(cause) =>
+          updateRef(sendQueueRef)(_.copy(closed = true))
+            .andThen(c2s.close.unit)
+            .andThen(closedPromise.completeDiscard(Result.succeed(cause)))
+      ): Unit < Async
+    yield new FramePipe(
+      connectionId,
+      c2s,
+      () => session.receiveOutgoingFrame,
+      closedPromise,
+      detail =>
+        if refusal.isEmpty then
+          session.closeSession(
+            DisconnectCause.ProtocolViolation(detail),
+            Some(detail),
+            allowReconnect = false
+          )
+        else ()
+    )
 
   /** Gracefully close all active and pending sessions with `DisconnectCause.ServerStopped` and
     * `allowReconnect = true`.
@@ -201,16 +251,76 @@ final class HubRuntime private (
         _.closeSession(DisconnectCause.ServerStopped, None, allowReconnect = true)
       )
     yield ()
+
+  /** Stop gracefully: refuse new pipes and new invocations, wait on `Clock` until every session has
+    * no open invocation and no queued stream or hub message, or until `limit`, then close every
+    * session with a `Close` message that permits a reconnect.
+    *
+    * An open invocation is one a session accepted whose handler has not finished, running or
+    * queued, with or without an invocation ID. A drain that ends before the limit queues each
+    * `Close` after every stream item and `Completion`. At the limit the invocations still open are
+    * cancelled and counted.
+    */
+  def drain(limit: TimeLimit): DrainReport < Async =
+    def quiet: Boolean < Sync =
+      stateRef.get.map { s =>
+        Kyo.foreach(s.allSessions.toVector)(_.isQuiet).map(_.forall(identity))
+      }
+
+    def awaitQuiet(expired: AtomicBoolean, sleeper: Fiber[Unit, Any]): Boolean < Async =
+      for
+        fresh <- Fiber.Promise.init[Unit, Any]
+        // Install the wake promise before the sessions are read, so no change is lost.
+        _ <- drainWakeRef.set(fresh)
+        isQuiet <- quiet
+        timedOut <- expired.get
+        result <- (if isQuiet then true
+                   else if timedOut then false
+                   else
+                     for
+                       done <- Fiber.Promise.init[Unit, Any]
+                       _ <- fresh.onComplete(_ => done.completeUnitDiscard)
+                       _ <- sleeper.onComplete(_ => done.completeUnitDiscard)
+                       _ <- done.get
+                       again <- awaitQuiet(expired, sleeper)
+                     yield again
+        ) : Boolean < Async
+      yield result
+
+    for
+      _ <- updateRef(stateRef)(_.copy(draining = true))
+      finished <- Scope.run {
+        for
+          expired <- AtomicBoolean.init(false)
+          sleeper <- Fiber.init(Async.sleep(limit.toKyoDuration).andThen(expired.set(true)))
+          result <- awaitQuiet(expired, sleeper)
+          _ <- sleeper.interruptAwait
+        yield result
+      }
+      state <- stateRef.get
+      sessions = state.allSessions.toVector
+      cancelled <- (if finished then 0
+                    else Kyo.foreach(sessions)(_.openCalls).map(_.sum)): Int < Sync
+      _ <- Kyo.foreachDiscard(sessions)(
+        _.closeSession(DisconnectCause.ServerStopped, None, allowReconnect = true)
+      )
+    yield DrainReport(state.sessions.size, cancelled)
+    end for
+  end drain
 end HubRuntime
 
 object HubRuntime:
   import KeepAliveLoop.{modifyRef, updateRef}
 
+  /** Completion error of an invocation that arrives while the runtime drains. */
+  val StoppingError: String = "The server is stopping and accepts no new invocation."
+
   final private[hubs] case class RuntimeState(
       membership: Membership,
       sessions: Map[ConnectionId, Session],
       reservedIds: Set[ConnectionId],
-      allSessions: Set[Session]
+      allSessions: Set[Session],
+      draining: Boolean = false
   )
 
   final private[hubs] case class QueueState(
@@ -234,14 +344,17 @@ object HubRuntime:
   /** Start a scoped `HubRuntime` that gracefully stops all sessions on `Scope` exit. */
   def start(hub: Hub, options: HubOptions = HubOptions.Default): HubRuntime < (Scope & Sync) =
     Scope.acquireRelease(
-      AtomicRef
-        .init(RuntimeState(Membership.Empty, Map.empty, Set.empty, Set.empty))
-        .map(new HubRuntime(hub, options, _))
+      for
+        stateRef <- AtomicRef.init(RuntimeState(Membership.Empty, Map.empty, Set.empty, Set.empty))
+        wake <- Fiber.Promise.init[Unit, Any]
+        wakeRef <- AtomicRef.init(wake)
+      yield new HubRuntime(hub, options, stateRef, wakeRef)
     )(_.stop)
 
   final private[hubs] class Session(
       val connectionId: ConnectionId,
       val identity: Identity,
+      val secrets: Vector[String],
       val hub: Hub,
       val options: HubOptions,
       val runtimeStateRef: AtomicRef[RuntimeState],
@@ -263,9 +376,29 @@ object HubRuntime:
       val cancelledIdsRef: AtomicRef[Set[InvocationId]],
       val uploadsRef: AtomicRef[Map[StreamId, UploadBuffer]],
       val bgFibersRef: AtomicRef[Vector[Fiber[Unit, Any]]],
+      val openCallsRef: AtomicInt,
+      val notifyDrain: Unit < Sync,
       val connectedFlag: AtomicBoolean,
       val closingFlag: AtomicBoolean
   ):
+    /** Replace each token of the connection in a text that the client sent. */
+    private def redact(text: String): String =
+      if secrets.isEmpty then text else Redaction.text(text, secrets)
+
+    private def redactCause(cause: DisconnectCause): DisconnectCause =
+      cause match
+        case DisconnectCause.ClientClosed(error) => DisconnectCause.ClientClosed(error.map(redact))
+        case DisconnectCause.ProtocolViolation(detail) =>
+          DisconnectCause.ProtocolViolation(redact(detail))
+        case DisconnectCause.TransportError(detail) =>
+          DisconnectCause.TransportError(redact(detail))
+        case other => other
+
+    private def redactOutcome(outcome: Outcome): Outcome =
+      outcome match
+        case Outcome.Error(text) => Outcome.Error(redact(text))
+        case other => other
+
     private val sessionBackend: Backend = new Backend:
       def send(target: Target, method: MethodName, arguments: Vector[HubValue]): Unit < Async =
         hubBackend.send(target, method, arguments)
@@ -299,6 +432,23 @@ object HubRuntime:
     private def context(uploads: Vector[StreamId] = Vector.empty): HubContext =
       new HubContext(connectionId, identity, sessionBackend, uploads)
 
+    /** Invocations that this session accepted and whose handlers have not finished. */
+    def openCalls: Int < Sync =
+      closingFlag.get.map(closing => if closing then 0 else openCallsRef.get)
+
+    /** True when a drain need not wait for this session: it is closing, or it has no open
+      * invocation and no queued stream or hub message.
+      */
+    def isQuiet: Boolean < Sync =
+      closingFlag.get.map {
+        case true => true
+        case false =>
+          for
+            open <- openCallsRef.get
+            queue <- sendQueueRef.get
+          yield open == 0 && queue.streamFrames.isEmpty && queue.hubSends.isEmpty
+      }
+
     private def wakeReceiver: Unit < Sync =
       sendSignalRef.get.map(_.completeUnitDiscard)
 
@@ -309,39 +459,44 @@ object HubRuntime:
       * lossless draining of queued handshake refusal / `Close` frames after session close.
       */
     def receiveOutgoingFrame: Option[String] < Async =
-      def pollNext: Option[(String, Boolean)] < Sync =
+      // One read gives the next frame, or says whether the queue is closed. A check for a frame
+      // and a later check for the close could miss a frame that the session queued between them,
+      // such as a handshake refusal that comes just before the close.
+      def pollNext: Maybe[Option[(String, Boolean)]] < Sync =
         modifyRef(sendQueueRef) { q =>
           if q.protocolFrames.nonEmpty then
-            (q.copy(protocolFrames = q.protocolFrames.tail), Some((q.protocolFrames.head, false)))
+            (
+              q.copy(protocolFrames = q.protocolFrames.tail),
+              Present(Some((q.protocolFrames.head, false)))
+            )
           else if q.streamFrames.nonEmpty then
-            (q.copy(streamFrames = q.streamFrames.tail), Some((q.streamFrames.head, true)))
+            (q.copy(streamFrames = q.streamFrames.tail), Present(Some((q.streamFrames.head, true))))
           else if q.hubSends.nonEmpty then
-            (q.copy(hubSends = q.hubSends.tail), Some((q.hubSends.head, false)))
-          else (q, None)
+            (q.copy(hubSends = q.hubSends.tail), Present(Some((q.hubSends.head, false))))
+          else if q.closed then (q, Present(None))
+          else (q, Absent)
         }
+
+      def taken(frame: String, wasStream: Boolean): Option[String] < Sync =
+        (if wasStream then wakeStreamProducer else (): Unit < Sync)
+          .andThen(notifyDrain)
+          .andThen(Some(frame))
+
+      def settled(polled: Option[(String, Boolean)]): Option[String] < Sync =
+        polled match
+          case Some((frame, wasStream)) => taken(frame, wasStream)
+          case None => None
 
       def loop: Option[String] < Async =
         pollNext.map {
-          case Some((frame, wasStream)) =>
-            if wasStream then wakeStreamProducer.andThen(Some(frame)) else Some(frame)
-          case None =>
-            sendQueueRef.get.map { q =>
-              if q.closed then None
-              else
-                for
-                  fresh <- Fiber.Promise.init[Unit, Any]
-                  _ <- sendSignalRef.set(fresh)
-                  recheck <- pollNext
-                  res <- (recheck match
-                    case Some((frame, wasStream)) =>
-                      if wasStream then wakeStreamProducer.andThen(Some(frame)) else Some(frame)
-                    case None =>
-                      sendQueueRef.get.map { q2 =>
-                        if q2.closed then None
-                        else fresh.get.andThen(loop)
-                      }
-                  ): Option[String] < Async
-                yield res
+          case Present(polled) => settled(polled)
+          case Absent =>
+            Fiber.Promise.init[Unit, Any].map { fresh =>
+              // The wake promise is in place before the second read, so no frame is missed.
+              sendSignalRef.set(fresh).andThen(pollNext).map {
+                case Present(polled) => settled(polled)
+                case Absent => fresh.get.andThen(loop)
+              }
             }
         }
       loop
@@ -366,7 +521,10 @@ object HubRuntime:
           case _ =>
             for
               fresh <- Fiber.Promise.init[Unit, Any]
-              _ <- streamSpaceRef.set(fresh)
+              // With more than one call at a time, two producers can wait for space. The new
+              // promise wakes the one before it, so a wake-up reaches every waiting producer.
+              previous <- streamSpaceRef.getAndSet(fresh)
+              _ <- fresh.onComplete(_ => previous.completeUnitDiscard)
               recheck <- sendQueueRef.get
               _ <- (if recheck.closed then ()
                     else if recheck.streamFrames.length < QueueState.StreamBackpressureLimit then
@@ -549,14 +707,15 @@ object HubRuntime:
       def loop: Unit < Async =
         Abort.run[Closed](c2s.take).map {
           case Result.Success(chunk) =>
-            for
+            // The next turn is the last step, with nothing mapped over it. A turn inside a `for`
+            // that ends in `yield` would keep one continuation for each chunk of the connection.
+            (for
               now <- Clock.now
               nowMs = now.toJava.toEpochMilli
               _ <- updateRef(keepAliveRef)(_.received(nowMs))
               outs <- modifyRef(protoRef)(_.receive(chunk))
               keepGoing <- handleOutputs(outs, nowMs, callQueue)
-              _ <- (if keepGoing then loop else ()): Unit < Async
-            yield ()
+            yield keepGoing).map(keepGoing => if keepGoing then loop else ())
           case _ =>
             closeSession(DisconnectCause.ClientClosed(None), None, allowReconnect = false)
         }
@@ -627,7 +786,15 @@ object HubRuntime:
                     allowReconnect = false
                   ).andThen(false)
                 case true =>
-                  Abort.run[Closed](callQueue.put(call)).andThen(step(idx + 1))
+                  // Count the call before the draining flag is read, so a drain that starts now
+                  // either sees this call as open or this call sees the drain.
+                  openCallsRef.incrementAndGet
+                    .andThen(runtimeStateRef.get.map(_.draining))
+                    .map {
+                      case true => refuseWhileDraining(call).andThen(callEnded)
+                      case false => Abort.run[Closed](callQueue.put(call)).unit
+                    }
+                    .andThen(step(idx + 1))
               }
 
             case Output.UploadItem(sid, item) =>
@@ -654,14 +821,14 @@ object HubRuntime:
                   // Enqueue the terminal sentinel without closing the channel early so the
                   // handler drains all buffered items before observing stream end/error.
                   Abort
-                    .run[Closed](buf.channel.put(Left(errOpt)))
+                    .run[Closed](buf.channel.put(Left(errOpt.map(redact))))
                     .andThen(step(idx + 1))
               }
 
             case Output.Completed(invId, outcome) =>
               modifyRef(pendingClientCallsRef)(m => (m - invId, m.get(invId)))
                 .map {
-                  case Some(p) => p.completeDiscard(Result.succeed(Right(outcome)))
+                  case Some(p) => p.completeDiscard(Result.succeed(Right(redactOutcome(outcome))))
                   case None => ()
                 }
                 .andThen(step(idx + 1))
@@ -671,7 +838,7 @@ object HubRuntime:
               updateRef(cancelledIdsRef)(_ + invId)
                 .andThen(activeInvocationsRef.get.map(_.get(invId)))
                 .map {
-                  case Some(fiber) => fiber.interruptDiscard
+                  case Some(fiber) => fiber.interrupt.unit
                   case None => ()
                 }
                 .andThen(step(idx + 1))
@@ -710,6 +877,20 @@ object HubRuntime:
         else ()
       prepareTimer.andThen(step(0))
     end handleOutputs
+
+    private def callEnded: Unit < Sync =
+      openCallsRef.decrementAndGet.andThen(notifyDrain)
+
+    private def refuseWhileDraining(call: Call): Unit < Async =
+      val refused: Unit < Sync = call.invocationId match
+        case Some(invId) =>
+          completeIncoming(
+            invId,
+            Outcome.Error(StoppingError),
+            isStream = call.kind == CallKind.Stream
+          )
+        case None => ()
+      refused.andThen(cleanupUploads(call.streamIds))
 
     private def registerUploads(ids: Vector[StreamId]): Boolean < Sync =
       if ids.isEmpty then true
@@ -758,16 +939,17 @@ object HubRuntime:
                 case false =>
                   Abort.run[Closed](callQueue.take).map {
                     case Result.Success(call) =>
-                      if maxParallel == 1 then executeCall(call).andThen(loop)
+                      val counted = Sync.ensure(callEnded)(executeCall(call))
+                      if maxParallel == 1 then counted.andThen(loop)
                       else
-                        for
+                        // As in the reader loop, the next turn is the last step.
+                        (for
                           wFiber <- Fiber.initUnscoped(
-                            Abort.run[Closed](permits.run(executeCall(call))).unit
+                            Abort.run[Closed](permits.run(counted)).unit
                           )
                           _ <- updateRef(parallelWorkersRef)(_ + wFiber)
                           _ <- wFiber.onComplete(_ => updateRef(parallelWorkersRef)(_ - wFiber))
-                          _ <- loop
-                        yield ()
+                        yield ()).andThen(loop)
                     case _ => ()
                   }
               }
@@ -894,19 +1076,21 @@ object HubRuntime:
       }
 
     def closeSession(
-        cause: DisconnectCause,
+        reason: DisconnectCause,
         closeError: Option[String],
         allowReconnect: Boolean
     ): Unit < Async =
+      // The cause goes to the hub program. The Close message goes back to the client as it is.
+      val cause = redactCause(reason)
       closingFlag.compareAndSet(false, true).map {
         case false => ()
         case true =>
           for
             // Interrupt active invocations and parallel workers so no handler starts after disconnect.
             active <- activeInvocationsRef.getAndSet(Map.empty)
-            _ <- Kyo.foreachDiscard(active.values.toVector)(_.interruptDiscard)
+            _ <- Kyo.foreachDiscard(active.values.toVector)(_.interrupt.unit)
             workers <- parallelWorkersRef.getAndSet(Set.empty)
-            _ <- Kyo.foreachDiscard(workers.toVector)(_.interruptDiscard)
+            _ <- Kyo.foreachDiscard(workers.toVector)(_.interrupt.unit)
             // Enqueue Close frame if protocol is still open; retain protocolFrames so FramePipe
             // drains HandshakeResponse.Refused / Close before returning None.
             closeOuts <- modifyRef(protoRef)(_.close(closeError, allowReconnect))
@@ -945,12 +1129,13 @@ object HubRuntime:
             }
             _ <- wakeReceiver
             _ <- wakeStreamProducer
+            _ <- notifyDrain
             _ <- c2s.close.unit
             _ <- closedPromise.completeDiscard(Result.succeed(cause))
             fibers <- bgFibersRef.getAndSet(Vector.empty)
             timerOpt <- timerFiberRef.getAndSet(None)
             _ <- Fiber.initUnscoped(
-              Kyo.foreachDiscard(fibers ++ timerOpt.toVector)(_.interruptDiscard)
+              Kyo.foreachDiscard(fibers ++ timerOpt.toVector)(_.interrupt.unit)
             )
           yield ()
       }
