@@ -4,6 +4,8 @@ import kyo.{Hub as _, *}
 import kyo.test.*
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
+// `kyo-http` brings `kyo.Codec` on the JVM, so the hub codec is imported by name.
+import moonrockz.lander.signalr.Codec
 
 /** Public black-box driver facade for `SignalRHubContract`. */
 trait SignalRHubDriver:

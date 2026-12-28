@@ -11,3 +11,13 @@ class BuiltInSignalRProtocolTckTest extends SignalRProtocolContract:
   */
 class BuiltInSignalRHubTckTest extends SignalRHubContract:
   override val driver: SignalRHubDriver = new SignalRHubDriver {}
+
+/** Runs the network contract over the in-memory network on JVM, Scala.js, and Scala Native. */
+class MemorySignalRNetworkTckTest extends SignalRNetworkContract:
+  override val fixture: NetworkFixture = MemoryNetwork
+
+class MemorySignalRServerTckTest extends SignalRServerContract
+
+class MemorySignalRAuthTckTest extends SignalRAuthContract
+
+class MemorySignalRClientTckTest extends SignalRClientContract
