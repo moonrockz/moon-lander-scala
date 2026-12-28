@@ -163,3 +163,12 @@ local evidence under requirements R305 to R326: `LoggingParityTest` asserts
 tests, and `LoggingParityLaws` and `LoggingCombinatorLaws` hold seven
 generated laws. Five scenarios in `log_events.feature` run on the JVM. See
 [Write and route a log event](../journeys/log-events.md).
+
+The upstream `logging-configuration` specification has local evidence under
+requirements R327 to R332. `SettingsParityTest` asserts its 9 scenarios
+under their upstream names, rows of the 13 upstream binder tests and rules
+read from the upstream source. `AbsolutePathTest` holds the 3 upstream tests
+of the base directory type. `SettingsParityLaws` and `AbsolutePathLaws` hold
+five generated laws. `JvmLoggingBindTest` and seven scenarios in
+`logging_settings.feature` run on the JVM. See
+[Configure logging settings](../journeys/log-settings.md).

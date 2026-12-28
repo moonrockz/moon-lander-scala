@@ -14,6 +14,15 @@ final class ConfigNode private (
   private[config] def at(path: Vector[String]): Option[ConfigNode] =
     path.foldLeft(Option(this))((node, name) => node.flatMap(_.fields.get(name)))
 
+  /** The node at `path` below this node. A field step may hold any name, also one with a dot, which
+    * a `KeyPath` cannot hold. `None` when a step names no field, and for every index step.
+    */
+  def section(path: DecodePath): Option[ConfigNode] =
+    path.steps.foldLeft(Option(this)) {
+      case (node, PathStep.Field(name)) => node.flatMap(_.fields.get(name))
+      case (_, PathStep.Index(_)) => None
+    }
+
   private def leaves: Iterator[(Int, Origin)] = value match
     case Value.Table(_) => fields.valuesIterator.flatMap(_.leaves)
     case _ => rankedOrigins.iterator

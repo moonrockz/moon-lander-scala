@@ -37,8 +37,8 @@ class FileDeliveryTest extends Test[Async]:
         )
       )
     )
-    LoggingSettings
-      .bind(Some(node))(s => Some(dir.resolve(s).normalize()))
+    JvmLogging
+      .bind(Some(node), dir)
       .getOrElse(sys.error("file"))
       .files
       .head
