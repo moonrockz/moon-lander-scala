@@ -24,7 +24,7 @@ cleanup. The caller observes cancellation.
 
 From a clean checkout run `mise run tck:compare`. Find `@case.j2.cancel-publish`
 in both reports under `target/tck/`. The reports contain the ID, title and
-outcome. The [suite feature](https://github.com/moonrockz/moon-lander-suite/blob/43001b26e16162b125eba61b4497206fc5c2df4a/conformance/kit/messaging.feature)
+outcome. The [suite feature](https://github.com/moonrockz/moon-lander-suite/blob/d55936432beeacdf5d67e75aaa917d6f35f085a6/conformance/kit/messaging.feature)
 contains the expected trace. Both runners check it independently. The Scala
 binding uses a promise to establish entry. For deadlines the Scala TCK
 advances virtual time to 49 ms, checks that work remains pending, then

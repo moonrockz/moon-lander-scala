@@ -387,7 +387,7 @@ The [network journey](website/docs/journeys/signalr-network.md) covers Slice J3.
 (`signalr-server`, `signalr-client`, `signalr-authentication`, and the hosted hub
 service of `signalr-hubs`) as R120–R144 from the pinned upstream revision
 `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. The J3.2 tests run locally and are
-outside the 44 shared MoonSpec cases in the J1 and J2 inventories.
+outside the 50 shared MoonSpec cases in the J1 and J2 inventories.
 
 | Pinned upstream fixture | Scala evidence |
 | --- | --- |
