@@ -1,7 +1,13 @@
+@case.j2.call-limit
+@case.j2.cancel-publish
+@case.j2.cancel-send
 @case.j2.concurrent
 @case.j2.counter
 @case.j2.events
 @case.j2.gather
+@case.j2.immediate
+@case.j2.local-limit
+@case.j2.nested
 @case.j2.publish
 @case.j2.reject
 @case.j2.reply
