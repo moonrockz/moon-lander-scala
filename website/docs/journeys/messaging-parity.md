@@ -19,8 +19,8 @@ mise run tck:compare
 
 The first command verifies the cached MoonSpec report and kit against the
 implementation pin and reviewed inventories. The second runs fresh Cucumber
-scenarios through the public Scala APIs. Expect **44 matching case IDs**,
-including the original 33 and 11 messaging examples. A local MoonBit
+scenarios through the public Scala APIs. Expect **50 matching case IDs**,
+including the original 33 and 17 messaging examples. A local MoonBit
 installation is optional. To regenerate the reference, follow the
 [upstream export procedure](../architecture/testing-and-tcks.md#refresh-the-snapshot).
 
@@ -51,8 +51,8 @@ A single example can touch several requirements.
 
 | Capability | Headings | Shared example and observation | Still outside the paired evidence |
 | --- | ---: | --- | --- |
-| mediator | 14 | `reply` and `reject` check context, transformation and bypass | Synchronous topic publication and nested middleware |
-| mediator-async | 18 | `publish` and `concurrent` check ordered and overlapping delivery and aggregate positions | Caller cancellation, timeouts and cleanup |
+| mediator | 14 | `reply` and `reject` check context, transformation and bypass. `nested` and `immediate` check unwind and aggregate recovery | Compile-time construction and target coverage |
+| mediator-async | 18 | `publish` and `concurrent` check ordered and overlapping delivery and aggregate positions. `local-limit`, `call-limit`, `cancel-send` and `cancel-publish` distinguish exits | Concurrent interruption and host drivers |
 | actors | 38 | `counter` reads seven after adding three to four | Mailbox saturation and request deadlines |
 | actor-coordination | 4 | `gather` returns ten then twenty despite a dependency on the second branch | Quorum and cancellation |
 | actor-runtime-events | 10 | `events` checks start and completed end at the same address | Subscriber overflow and inheritance |
@@ -62,6 +62,8 @@ A single example can touch several requirements.
 | eventing-mediator | 6 | `shipment` accepts a command and stores one order event | Rejection and failed notifications |
 | eventing-actors | 6 | `shipment` observes state seven and one stored shipment with correlation and cause | Conflicts and snapshots |
 | eventing-hosting | 6 | `shipment` checks the dispatching reactor's first checkpoint and graceful stop | Failure modes and restart |
+
+See [the J2.6 requirement map](mediator-parity.md) for the precise limits of these examples.
 
 ## Decide whether to promote a capability
 
