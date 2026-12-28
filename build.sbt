@@ -219,6 +219,12 @@ lazy val root = (project in file("."))
     hubs.jvm,
     hubs.js,
     hubs.native,
+    signalrServer.jvm,
+    signalrServer.js,
+    signalrServer.native,
+    signalrClient.jvm,
+    signalrClient.js,
+    signalrClient.native,
     signalrTck.jvm,
     signalrTck.js,
     signalrTck.native,
@@ -296,6 +302,12 @@ lazy val root = (project in file("."))
         "hubsJVM" -> (hubs.jvm / Test / testFull / testResultLogger).value,
         "hubsJS" -> (hubs.js / Test / testFull / testResultLogger).value,
         "hubsNative" -> (hubs.native / Test / testFull / testResultLogger).value,
+        "signalrServerJVM" -> (signalrServer.jvm / Test / testFull / testResultLogger).value,
+        "signalrServerJS" -> (signalrServer.js / Test / testFull / testResultLogger).value,
+        "signalrServerNative" -> (signalrServer.native / Test / testFull / testResultLogger).value,
+        "signalrClientJVM" -> (signalrClient.jvm / Test / testFull / testResultLogger).value,
+        "signalrClientJS" -> (signalrClient.js / Test / testFull / testResultLogger).value,
+        "signalrClientNative" -> (signalrClient.native / Test / testFull / testResultLogger).value,
         "signalrTckJVM" -> (signalrTck.jvm / Test / testFull / testResultLogger).value,
         "signalrTckJS" -> (signalrTck.js / Test / testFull / testResultLogger).value,
         "signalrTckNative" -> (signalrTck.native / Test / testFull / testResultLogger).value,
@@ -516,13 +528,43 @@ lazy val hubs = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+// The hub endpoint core and the HTTP/1.1 and WebSocket codecs are shared sources. Only the JVM
+// binds a socket, so `kyo-net` and `hosting` are JVM-only dependencies.
+lazy val signalrServer = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-server"))
+  .dependsOn(hubs)
+  .settings(sharedSettings, name := "moon-lander-signalr-server")
+  .settings(libraryDependencies += kyo("kyo-core"))
+  .jvmConfigure(_.dependsOn(hosting.jvm))
+  .jvmSettings(libraryDependencies += kyo("kyo-net"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// The connection core is a shared source over a transport port. `kyo-http` backs the JVM transport.
+lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-client"))
+  .dependsOn(hubs)
+  .settings(sharedSettings, name := "moon-lander-signalr-client")
+  .settings(libraryDependencies += kyo("kyo-core"))
+  .jvmSettings(libraryDependencies += kyo("kyo-http"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/signalr-tck"))
-  .dependsOn(signalr, hubs)
+  .dependsOn(signalr, hubs, signalrServer, signalrClient)
   .settings(sharedSettings, name := "moon-lander-signalr-tck")
   .settings(libraryDependencies += kyo("kyo-test-api"))
+  // The live fixture reuses the raw socket client of the listener tests.
+  .jvmConfigure(_.dependsOn(signalrServer.jvm % "test->test"))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
@@ -606,7 +648,17 @@ lazy val lander = (project in file("modules/lander"))
 // user-journey Gherkin `.feature` files driven by a kyo-test runner harness.
 lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(lander, mediator.jvm, actors.jvm, eventing.jvm, signalr.jvm, hubs.jvm, auth.jvm)
+  .dependsOn(
+    lander,
+    mediator.jvm,
+    actors.jvm,
+    eventing.jvm,
+    signalr.jvm,
+    hubs.jvm,
+    signalrServer.jvm,
+    signalrClient.jvm,
+    auth.jvm
+  )
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
   )

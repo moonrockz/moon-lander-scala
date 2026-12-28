@@ -1,0 +1,209 @@
+package moonrockz.lander.signalr.server.wire
+
+import kyo.*
+import moonrockz.lander.signalr.Utf8
+
+/** RFC 6455 frames: decoding with the checks a server needs, and encoding for both sides. */
+object WebSocketWire:
+  val Continuation: Int = 0
+  val Text: Int = 1
+  val Binary: Int = 2
+  val Close: Int = 8
+  val Ping: Int = 9
+  val Pong: Int = 10
+
+  /** Close codes the listener sends or reports. */
+  val NormalClosure: Int = 1000
+  val GoingAway: Int = 1001
+  val ProtocolError: Int = 1002
+  val NoStatus: Int = 1005
+  val Abnormal: Int = 1006
+  val InvalidPayload: Int = 1007
+  val MessageTooBig: Int = 1009
+
+  /** Most payload bytes of a control frame. */
+  val MaxControlPayload: Int = 125
+
+  /** Result of reading one frame from the bytes received so far. */
+  enum Decoded derives CanEqual:
+    /** The bytes do not hold a whole frame yet. */
+    case Incomplete
+
+    /** One frame with its payload unmasked. `length` is the number of bytes the frame took. */
+    case Frame(fin: Boolean, opcode: Int, payload: Chunk[Byte], length: Int)
+
+    /** The bytes break the protocol; the connection closes with `code`. */
+    case Invalid(code: Int, detail: String)
+
+  private def isControl(opcode: Int): Boolean = opcode >= 8
+
+  /** Apply a masking key to `payload` in place. Masking twice with one key gives the input back. */
+  def mask(payload: Array[Byte], key: Array[Byte]): Unit =
+    var index = 0
+    while index < payload.length do
+      payload(index) = (payload(index) ^ key(index & 3)).toByte
+      index += 1
+
+  /** Read the first frame of `input`.
+    *
+    * `expectMasked` is `true` for a server, which accepts only masked frames, and `false` for a
+    * client, which accepts only unmasked ones. A data frame whose payload passes `maxData` is
+    * refused from its header alone, before its payload is read.
+    */
+  def decode(input: Chunk[Byte], maxData: Int, expectMasked: Boolean): Decoded =
+    if input.length < 2 then Decoded.Incomplete
+    else
+      val head = input.take(14).toArray
+      val first = head(0) & 0xff
+      val second = head(1) & 0xff
+      val fin = (first & 0x80) != 0
+      val opcode = first & 0x0f
+      val masked = (second & 0x80) != 0
+      val short = second & 0x7f
+      val known = opcode <= Binary || (opcode >= Close && opcode <= Pong)
+      if (first & 0x70) != 0 then Decoded.Invalid(ProtocolError, "A reserved bit is set.")
+      else if !known then Decoded.Invalid(ProtocolError, s"The opcode $opcode is not known.")
+      else if masked != expectMasked then
+        Decoded.Invalid(
+          ProtocolError,
+          if expectMasked then "A client frame is not masked." else "A server frame is masked."
+        )
+      else if isControl(opcode) && (!fin || short > MaxControlPayload) then
+        Decoded.Invalid(ProtocolError, "A control frame is fragmented or longer than 125 bytes.")
+      else
+        val lengthBytes = if short == 126 then 2 else if short == 127 then 8 else 0
+        if head.length < 2 + lengthBytes then Decoded.Incomplete
+        else
+          var declared = 0L
+          if lengthBytes == 0 then declared = short.toLong
+          else
+            var index = 0
+            while index < lengthBytes do
+              declared = (declared << 8) | (head(2 + index) & 0xff).toLong
+              index += 1
+          val minimal =
+            if lengthBytes == 2 then declared >= 126
+            else if lengthBytes == 8 then declared >= 65536
+            else true
+          if declared < 0 || !minimal then
+            Decoded.Invalid(ProtocolError, "The payload length is not in its shortest form.")
+          else if !isControl(opcode) && declared > maxData.toLong then
+            Decoded.Invalid(MessageTooBig, s"The message passes $maxData bytes.")
+          else
+            val keyBytes = if masked then 4 else 0
+            val headerLength = 2 + lengthBytes + keyBytes
+            val total = headerLength.toLong + declared
+            if input.length.toLong < total then Decoded.Incomplete
+            else
+              val payload = input.slice(headerLength, total.toInt).toArray
+              if masked then mask(payload, head.slice(2 + lengthBytes, headerLength))
+              Decoded.Frame(fin, opcode, Chunk.from(payload), total.toInt)
+        end if
+      end if
+    end if
+  end decode
+
+  /** Encode one frame. With a masking key the frame is a client frame; without one it is a server
+    * frame.
+    */
+  def encode(
+      opcode: Int,
+      payload: Chunk[Byte],
+      fin: Boolean = true,
+      maskKey: Maybe[Chunk[Byte]] = Absent
+  ): Chunk[Byte] =
+    val size = payload.length
+    val lengthBytes = if size < 126 then 0 else if size < 65536 then 2 else 8
+    val keyBytes = if maskKey.isDefined then 4 else 0
+    val out = new Array[Byte](2 + lengthBytes + keyBytes + size)
+    out(0) = ((if fin then 0x80 else 0) | (opcode & 0x0f)).toByte
+    val maskBit = if maskKey.isDefined then 0x80 else 0
+    if lengthBytes == 0 then out(1) = (maskBit | size).toByte
+    else
+      out(1) = (maskBit | (if lengthBytes == 2 then 126 else 127)).toByte
+      var index = 0
+      while index < lengthBytes do
+        out(2 + index) = (size.toLong >>> (8 * (lengthBytes - 1 - index))).toByte
+        index += 1
+    val body = payload.toArray
+    maskKey.foreach { key =>
+      val keyArray = key.take(4).toArray
+      java.lang.System.arraycopy(keyArray, 0, out, 2 + lengthBytes, 4)
+      mask(body, keyArray)
+    }
+    java.lang.System.arraycopy(body, 0, out, 2 + lengthBytes + keyBytes, size)
+    Chunk.from(out)
+  end encode
+
+  /** Payload of a Close frame: the code and a reason of at most 123 UTF-8 bytes. */
+  def closePayload(code: Int, reason: String): Chunk[Byte] =
+    val text = Utf8.encode(reason)
+    val kept = if text.length <= MaxControlPayload - 2 then text else Chunk.empty[Byte]
+    Chunk.from(Array[Byte]((code >>> 8).toByte, code.toByte)).concat(kept)
+
+  /** True for a close code that a peer may send in a Close frame. */
+  def isSendableCode(code: Int): Boolean =
+    (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999)
+
+  /** What one frame means for the reader of a connection. */
+  enum Inbound derives CanEqual:
+    /** A fragment of a message that is not complete yet, or a Pong. */
+    case Idle
+    case TextMessage(text: String)
+    case BinaryMessage
+    case PingFrame(payload: Chunk[Byte])
+    case CloseFrame(code: Int, reason: String)
+    case Invalid(code: Int, detail: String)
+
+  /** Joins the fragments of a message up to `maxMessage` bytes. */
+  final case class Assembler private (
+      private val opcode: Int,
+      private val parts: Chunk[Byte],
+      maxMessage: Int
+  ) derives CanEqual:
+    /** Bytes the next data frame may hold. */
+    def room: Int = maxMessage - parts.length
+
+    /** Take one frame. */
+    def accept(frame: Decoded.Frame): (Assembler, Inbound) =
+      frame.opcode match
+        case Ping => (this, Inbound.PingFrame(frame.payload))
+        case Pong => (this, Inbound.Idle)
+        case Close => (this, closeOf(frame.payload))
+        case Continuation if opcode == Continuation =>
+          (this, Inbound.Invalid(ProtocolError, "A continuation frame starts no message."))
+        case Text | Binary if opcode != Continuation =>
+          (this, Inbound.Invalid(ProtocolError, "A message starts inside another message."))
+        case code =>
+          val kind = if code == Continuation then opcode else code
+          val joined = parts.concat(frame.payload)
+          if joined.length > maxMessage then
+            (this, Inbound.Invalid(MessageTooBig, s"The message passes $maxMessage bytes."))
+          else if !frame.fin then (copy(opcode = kind, parts = joined), Inbound.Idle)
+          else
+            val empty = copy(opcode = Continuation, parts = Chunk.empty)
+            if kind == Binary then (empty, Inbound.BinaryMessage)
+            else
+              Utf8.decode(joined) match
+                case Some(text) => (empty, Inbound.TextMessage(text))
+                case None =>
+                  (empty, Inbound.Invalid(InvalidPayload, "A text message is not valid UTF-8."))
+
+    private def closeOf(payload: Chunk[Byte]): Inbound =
+      if payload.isEmpty then Inbound.CloseFrame(NoStatus, "")
+      else if payload.length == 1 then
+        Inbound.Invalid(ProtocolError, "A Close frame holds half a close code.")
+      else
+        val code = ((payload(0) & 0xff) << 8) | (payload(1) & 0xff)
+        if !isSendableCode(code) then
+          Inbound.Invalid(ProtocolError, s"The close code $code is not valid in a Close frame.")
+        else
+          Utf8.decode(payload.drop(2)) match
+            case Some(reason) => Inbound.CloseFrame(code, reason)
+            case None => Inbound.Invalid(InvalidPayload, "A close reason is not valid UTF-8.")
+  end Assembler
+
+  object Assembler:
+    /** An assembler with no message in progress. */
+    def empty(maxMessage: Int): Assembler = Assembler(Continuation, Chunk.empty, maxMessage)
+end WebSocketWire
