@@ -60,6 +60,7 @@ released binaries while that work proceeds.
 | J1.10 | [Deliver logs safely under bounded sink overload](observe.md#delivery-and-failure) |
 | J1.11 | [Harden mixed-format configuration and nested binding](check.md#combine-yaml-json5-and-toml-layers-j111) |
 | J1.12 | [Optimize browser adoption cost and measure cold startup](qualification.md#what-acme-costs) |
+| J1.13 | [Write a time limit](time-limits.md) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -68,6 +69,14 @@ precedence, display redaction, secret-reference isolation, ordered format
 layers, nested binding, and Kyo `Schema` interop, and J1.12 cut Acme's
 production Scala.js bundle by 90.1% raw / 84.3% gzip while adding reproducible
 package attribution and cold startup measurement.
+
+J1.13 starts the parity campaign for the hosting, core and logging
+capabilities. It covers every requirement of the pinned `time-limits`
+specification, and `time-limits` is the first capability marked `ported` in
+`openspec/port.yaml`. `PORTING.md` states when a capability can change from
+`partial` to `ported`. Six capabilities follow in the same way:
+`object-json-properties`, `logging`, `logging-configuration`,
+`logging-sinks`, `enclosing-host-controls` and `host-lifecycle`.
 
 ## J2 — Compose in-process messaging
 
@@ -106,3 +115,13 @@ for distinct sign-in and API access providers, validated entitlement-implication
 resource-hierarchy policies, unattended delegated work, safe audit decisions, and
 reusable Kyo boundary guards across hosted commands, mediator senders, actors, and
 streams.
+
+## J4-openrpc — Read, edit, validate, and write OpenRPC documents
+
+[J4.2 — Read, edit, validate, and write OpenRPC documents](openrpc.md) adds
+`moon-lander-openrpc` and `moon-lander-openrpc-tck` across JVM, Scala.js, and Scala
+Native for zero-I/O OpenRPC `1.3.2` and `1.4.x` documents: exact arbitrary-precision
+JSON numbers, source-preserving CST and ownership-checked value edits, bounded Kyo
+`Structure.Value` interop, draft-07 schema-document validation with dialect gating,
+pure RFC 3986/6901 and plain-name `$id` reference resolution, five-facet profiled
+validation with pruned pinned metaschemas, and profile-gated `ValidatedDocument` tokens.

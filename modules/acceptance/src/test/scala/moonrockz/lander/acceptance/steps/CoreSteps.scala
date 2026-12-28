@@ -84,4 +84,29 @@ final class CoreSteps extends ScalaDsl with EN:
     (unit: String, input: String) =>
       expectError(input, TimeLimitRule.UnknownUnit(unit))
   }
+
+  When("""I parse the time limit {string} then a non-breaking space then {string}""") {
+    (number: String, unit: String) =>
+      timeLimitResult = Some(TimeLimit.parse(s"$number\u00A0$unit"))
+  }
+
+  private def timeLimitError: TimeLimitError =
+    timeLimitResult match
+      case Some(Result.Failure(error)) => error
+      case other => throw new AssertionError(s"Expected a time limit error, got $other")
+
+  Then("""the time limit error reports rule {string}""") { (expectedRule: String) =>
+    val actual = timeLimitError.rule.productPrefix
+    assert(actual == expectedRule, s"Expected rule '$expectedRule', got '$actual'")
+  }
+
+  Then("""the time limit error message ends with {string}""") { (expected: String) =>
+    val actual = timeLimitError.message
+    assert(actual.endsWith(s": $expected"), s"Expected a message ending '$expected', got '$actual'")
+  }
+
+  Then("""the time limit error message is:""") { (expected: String) =>
+    val actual = timeLimitError.message
+    assert(actual == expected.trim, s"Expected '${expected.trim}', got '$actual'")
+  }
 end CoreSteps
