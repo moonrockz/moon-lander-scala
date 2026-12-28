@@ -51,6 +51,41 @@ class TextEncodingTest extends Test[Any]:
     }
   }
 
+  "R339 UtcFormat gives the UTC day of a time and the date digits of a day (Scala only)" in {
+    def at(millis: Long): Instant = Instant.fromJava(JInstant.ofEpochMilli(millis))
+    assert(UtcFormat.epochDay(Instant.Epoch) == 0L)
+    assert(UtcFormat.epochDay(at(86399999L)) == 0L)
+    assert(UtcFormat.epochDay(at(86400000L)) == 1L)
+    assert(UtcFormat.epochDay(at(-1L)) == -1L)
+    assert(UtcFormat.epochDay(at(-86400000L)) == -1L)
+    assert(UtcFormat.epochDay(at(-86400001L)) == -2L)
+    assert(UtcFormat.epochDay(at(1793059200000L)) == 20753L)
+    assert(UtcFormat.epochDay(at(253402300799999L)) == 2932896L)
+    val days = Vector(
+      0L -> "19700101",
+      58L -> "19700228",
+      59L -> "19700301",
+      11016L -> "20000229",
+      19782L -> "20240229",
+      20753L -> "20261027",
+      47540L -> "21000228",
+      47541L -> "21000301",
+      2932896L -> "99991231",
+      -1L -> "19691231"
+    )
+    days.foreach { (day, digits) =>
+      assert(UtcFormat.compactDate(day) == digits, digits)
+      val (year, month, date) =
+        (digits.take(4).toLong, digits.slice(4, 6).toInt, digits.drop(6).toInt)
+      assert(UtcFormat.daysFromCivil(year, month, date) == day, digits)
+      assert(date <= UtcFormat.daysInMonth(year, month), digits)
+    }
+    val lengths = Vector(31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+    assert((1 to 12).map(UtcFormat.daysInMonth(2026L, _)) == lengths)
+    assert(UtcFormat.daysInMonth(2024L, 2) == 29 && UtcFormat.daysInMonth(2000L, 2) == 29)
+    assert(UtcFormat.daysInMonth(2023L, 2) == 28 && UtcFormat.daysInMonth(2100L, 2) == 28)
+  }
+
   "JsonString escapes controls and unpaired UTF-16 surrogates while preserving valid surrogate pairs" in {
     val pair = "\uD83D\uDE80"
     assert(JsonString.quote(pair) == s"\"$pair\"")
@@ -97,6 +132,20 @@ class TextEncodingLaws extends PropertyTest[Any]:
       val sec = Math.floorMod(rawSec, maxSec - minSec) + minSec
       val expected = javaTruncated(JInstant.ofEpochSecond(sec, ms.toLong * 1_000_000L))
       assert(UtcFormat.formatEpochSecond(sec, ms) == expected)
+    }
+
+  "R339 the date digits of a day are the date of java.time.Instant, and they give the day back" -
+    forAll(Gen.long, Gen.oneOf((0 to 86399)*)) { (raw, second) =>
+      // A day from 1970-01-01 to 9999-12-31, the range of a dated file name.
+      val day = Math.floorMod(raw, 2932897L)
+      val instant = JInstant.ofEpochSecond(day * 86400L + second)
+      val digits = instant.toString.take(10).replace("-", "")
+      assert(UtcFormat.epochDay(Instant.fromJava(instant)) == day)
+      assert(UtcFormat.compactDate(day) == digits)
+      val (year, month, date) =
+        (digits.take(4).toLong, digits.slice(4, 6).toInt, digits.drop(6).toInt)
+      assert(UtcFormat.daysFromCivil(year, month, date) == day)
+      assert(date >= 1 && date <= UtcFormat.daysInMonth(year, month))
     }
 
   "JsonString.quote produces valid single-line NUL-free JSON strings that round-trip" -

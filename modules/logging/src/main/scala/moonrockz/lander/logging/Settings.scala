@@ -19,25 +19,6 @@ import moonrockz.lander.core.{AbsolutePath, Ascii, TimeLimit}
 import scala.util.boundary
 import scala.util.boundary.break
 
-opaque type Stem = String
-object Stem:
-  /** The rule of a file stem that a text breaks, with the rule in words. */
-  enum Invalid(val text: String):
-    case Syntax
-        extends Invalid(
-          "expected an ASCII letter and then at most 63 ASCII letters, ASCII digits, _ or -"
-        )
-    case Reserved extends Invalid("the text is a reserved Windows device name")
-    case NumericSuffix extends Invalid("the text must not end with _ or - and digits")
-  def parse(s: String): Result[Invalid, Stem] =
-    if s.length > 64 || !s.matches("[A-Za-z][A-Za-z0-9_-]*") then Result.fail(Invalid.Syntax)
-    else if Ascii.upper(s).matches("CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9]") then
-      Result.fail(Invalid.Reserved)
-    else if s.matches(".*[-_][0-9]+") then Result.fail(Invalid.NumericSuffix)
-    else Result.succeed(s)
-  extension (s: Stem) def value: String = s
-end Stem
-
 /** The rule of a log directory that a text breaks, with the rule in words. */
 enum LogDirectoryRule(val text: String):
   case Empty extends LogDirectoryRule("the path is empty")
@@ -162,11 +143,6 @@ enum UnknownKeys:
 
 enum Stream:
   case Stderr, Stdout
-enum Rolling:
-  case Daily, Size, DailyAndSize
-enum FileFormat(val extension: String):
-  case Text extends FileFormat("log")
-  case JsonLines extends FileFormat("jsonl")
 final case class ConsoleSettings(
     stream: Stream = Stream.Stderr,
     color: Color = Color.Auto,
@@ -178,18 +154,40 @@ final case class ConsoleSettings(
     * that uses the session rules.
     */
   def minimum: Level = LoggingSettings.floor(filter)
-final case class FileSettings[P] private[logging] (
+
+/** One log file destination. Each field is valid by construction, so a caller can make the settings
+  * in code or bind them from configuration.
+  *
+  * @param name
+  *   the sink name, for example `SinkName.file` of the configured name
+  * @param directory
+  *   the caller's handle for the log directory
+  * @param files
+  *   the stem, the format and the rolling policy of the files
+  * @param retention
+  *   which old files stay after a roll
+  * @param properties
+  *   the property layout of a JSON Lines record
+  * @param context
+  *   true when a text line includes the context properties
+  * @param filter
+  *   the rules of this file, or none to use the session rules
+  */
+final case class FileSettings[P](
     name: SinkName,
     directory: P,
-    stem: Stem,
-    format: FileFormat,
-    properties: JsonProperties,
-    rolling: Rolling,
-    maxBytes: Long,
-    retained: Option[Int],
-    context: Boolean,
-    filter: Option[FilterRules]
+    files: FileSet,
+    retention: Retention = Retention.default,
+    properties: JsonProperties = JsonProperties.OrderedArray,
+    context: Boolean = false,
+    filter: Option[FilterRules] = None
 ):
+  /** The stem of the file names. */
+  def stem: Stem = files.stem
+
+  /** The format of the records. */
+  def format: FileFormat = files.format
+
   /** The default level of the file rules: `Critical` for `Off`, and `Information` for a file that
     * uses the session rules.
     */
@@ -240,8 +238,6 @@ object LoggingSettings:
 
   private type Stop = boundary.Label[Result[ConfigError, Nothing]]
 
-  private val DefaultFileBytes = 10485760L
-  private val DefaultRetained = 31
   private val RecordAboveQueue =
     "invalid record byte limit: it must not be more than the queue byte limit"
 
@@ -429,19 +425,26 @@ object LoggingSettings:
       }
     end console
 
-    /** `Some(count)` for the newest `count` files, or `None` for all files. */
-    def retention(using Stop): Option[Int] = node.map(_.value) match
-      case None => Some(DefaultRetained)
+    /** The newest `count` files for a number, all files for the text `all`, and the default with no
+      * value.
+      */
+    def retention(using Stop): Retention = node.map(_.value) match
+      case None => Retention.default
       case Some(Value.Text(text)) =>
-        if token(text) == "all" then None
+        if token(text) == "all" then Retention.KeepAll
         else fail("invalid retain_files: expected a positive integer or \"all\"")
       case Some(_) =>
-        Some(
-          positive(
-            DefaultRetained,
-            "invalid retained file count: the value must be greater than zero"
-          )
-        )
+        RetainedFileCount.count(as[Int]) match
+          case Result.Success(count) => Retention.KeepNewest(count)
+          case _ => fail("invalid retained file count: the value must be greater than zero")
+
+    /** The file byte limit, or the default with no value. */
+    def byteLimit(using Stop): FileByteLimit =
+      if !present then FileByteLimit.default
+      else
+        FileByteLimit.bytes(as[Long]) match
+          case Result.Success(limit) => limit
+          case _ => fail("invalid file byte limit: the value must be greater than zero")
 
     def limits(policy: UnknownKeys, defaults: Limits)(using Stop): Limits =
       if !present then defaults
@@ -488,6 +491,14 @@ object LoggingSettings:
         case _ => fail(RecordAboveQueue)
   end Cursor
 
+  /** The broken stem rule in the words of a binding failure. The text never holds the stem. */
+  private def stemRule(rule: StemRule): String = rule match
+    case StemRule.Empty | StemRule.TooLong | StemRule.NotLetterStart |
+        StemRule.InvalidCharacter(_) =>
+      "expected an ASCII letter and then at most 63 ASCII letters, ASCII digits, _ or -"
+    case StemRule.NumericSuffix => "the text must not end with _ or - and digits"
+    case StemRule.ReservedDeviceName => "the text is a reserved Windows device name"
+
   private def files[P](
       key: Cursor,
       base: AbsolutePath,
@@ -533,8 +544,9 @@ object LoggingSettings:
         val stemKey = file.child("stem")
         val stem = Stem.parse(if stemKey.present then stemKey.as[String] else id) match
           case Result.Success(parsed) => parsed
-          case Result.Failure(rule) =>
-            (if stemKey.present then stemKey else file).fail("invalid log file stem: " + rule.text)
+          case Result.Failure(error) =>
+            (if stemKey.present then stemKey else file)
+              .fail("invalid log file stem: " + stemRule(error.rule))
           case Result.Panic(error) => throw error
         val format = file
           .child("format")
@@ -556,33 +568,29 @@ object LoggingSettings:
             "named_object" -> JsonProperties.NamedObject,
             "namedobject" -> JsonProperties.NamedObject
           )
-        val maxBytes = file
-          .child("max_bytes")
-          .positive(
-            DefaultFileBytes,
-            "invalid file byte limit: the value must be greater than zero"
-          )
-        val rolling = file
+        // A byte limit that breaks its rule fails for each policy, also for `daily`.
+        val limit = file.child("max_bytes").byteLimit
+        val daily: FileByteLimit => RollingPolicy = _ => RollingPolicy.Daily
+        val size: FileByteLimit => RollingPolicy = RollingPolicy.Size(_)
+        val both: FileByteLimit => RollingPolicy = RollingPolicy.DailyAndSize(_)
+        val policy = file
           .child("rolling")
-          .optionOr(Rolling.DailyAndSize, "rolling policy", "daily, size, or daily_and_size")(
-            "daily" -> Rolling.Daily,
-            "size" -> Rolling.Size,
-            "daily_and_size" -> Rolling.DailyAndSize,
-            "dailyandsize" -> Rolling.DailyAndSize
-          )
-        val retained = file.child("retain_files").retention
+          .optionOr(both, "rolling policy", "daily, size, or daily_and_size")(
+            "daily" -> daily,
+            "size" -> size,
+            "daily_and_size" -> both,
+            "dailyandsize" -> both
+          )(limit)
+        val retention = file.child("retain_files").retention
         val fileContext = file.child("include_context").flag(context)
         val rules = file.sinkRules(sessionDefault)
         if !seen.add((resolved, stem, format)) then file.fail("duplicate log file set")
         FileSettings(
           SinkName.file(name),
           directory,
-          stem,
-          format,
+          FileSet(stem, format, policy),
+          retention,
           properties,
-          rolling,
-          maxBytes,
-          retained,
           fileContext,
           rules
         )

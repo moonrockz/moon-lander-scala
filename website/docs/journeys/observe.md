@@ -82,6 +82,8 @@ characters. Color can be Auto, Always or Never.
 
 [Configure logging settings](log-settings.md) lists each key, the directory
 rules, the unknown key policy and the path of each failure.
+[Plan the next log file](rolling-plan.md) gives the file names, the rule
+for a new file and the rule for the files that `retain_files` deletes.
 
 JSON Lines defaults to schema 1 with ordered name/value objects. The example
 opts into schema 2. Each name's last value wins in `properties`, and

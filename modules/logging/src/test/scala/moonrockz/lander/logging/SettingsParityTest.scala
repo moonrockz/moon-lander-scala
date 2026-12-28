@@ -397,8 +397,8 @@ class SettingsParityTest extends Test[Any]:
       assert(main.stem.value == "main")
       assert(main.format == FileFormat.JsonLines)
       assert(main.properties == JsonProperties.NamedObject)
-      assert(main.rolling == Rolling.DailyAndSize && main.maxBytes == 2048L)
-      assert(main.retained == Some(7))
+      assert(main.files.policy == RollingPolicy.DailyAndSize(byteLimit(2048L)))
+      assert(main.retention == keep(7))
       assert(main.minimum == Warning)
     }
     "Overlay disables one named file sink" in {
@@ -409,8 +409,8 @@ class SettingsParityTest extends Test[Any]:
       assert(names(both) == Vector("file.main", "file.trace"))
       val trace = both.files(1)
       assert(trace.directory.value == "/var/log/acme" && trace.stem.value == "traces")
-      assert(trace.format == FileFormat.Text && trace.rolling == Rolling.Daily)
-      assert(trace.retained.isEmpty && trace.context)
+      assert(trace.format == FileFormat.Text && trace.files.policy == RollingPolicy.Daily)
+      assert(trace.retention == Retention.KeepAll && trace.context)
     }
     "Windows base directory resolves a relative directory (pinned test)" in {
       val bound = settings(
@@ -418,15 +418,15 @@ class SettingsParityTest extends Test[Any]:
         base = absolute("C:\\srv\\acme")
       )
       assert(bound.files.head.directory.value == "C:/srv/acme/logs/diag")
-      assert(bound.files.head.retained.isEmpty)
+      assert(bound.files.head.retention == Retention.KeepAll)
     }
     "File defaults (pinned source)" in {
       val file = settings(toml("[logging.files.audit]\ndirectory = \"logs\"\n")).files.head
       assert(file.stem.value == "audit")
       assert(file.format == FileFormat.Text)
       assert(file.properties == JsonProperties.OrderedArray)
-      assert(file.rolling == Rolling.DailyAndSize && file.maxBytes == 10485760L)
-      assert(file.retained == Some(31))
+      assert(file.files.policy == RollingPolicy.DailyAndSize(byteLimit(10485760L)))
+      assert(file.retention == keep(31))
       assert(!file.context)
       assert(file.filter.isEmpty)
     }
@@ -456,11 +456,11 @@ class SettingsParityTest extends Test[Any]:
                                   |retain_files = 1
                                   |""".stripMargin)).files
       assert(
-        files.map(_.rolling) == Vector(
-          Rolling.Daily,
-          Rolling.Size,
-          Rolling.DailyAndSize,
-          Rolling.DailyAndSize
+        files.map(_.files.policy) == Vector(
+          RollingPolicy.Daily,
+          RollingPolicy.Size(byteLimit(4096L)),
+          RollingPolicy.DailyAndSize(byteLimit(10485760L)),
+          RollingPolicy.DailyAndSize(byteLimit(10485760L))
         )
       )
       assert(
@@ -475,8 +475,7 @@ class SettingsParityTest extends Test[Any]:
           JsonProperties.NamedObject
         )
       )
-      assert(files.map(_.retained) == Vector(Some(31), Some(31), None, Some(1)))
-      assert(files.map(_.maxBytes) == Vector(10485760L, 4096L, 10485760L, 10485760L))
+      assert(files.map(_.retention) == Vector(keep(31), keep(31), Retention.KeepAll, keep(1)))
       val rows = Vector(
         "format = \"json\"" -> Blame(
           "logging.files.a.format",
@@ -1128,6 +1127,15 @@ object SettingsParityTest:
       .getOrElse(sys.error("limits"))
 
   def text(value: String): ConfigNode = ConfigNode.fromValue(ConfigValue.Text(value))
+
+  def byteLimit(bytes: Long): FileByteLimit =
+    FileByteLimit.bytes(bytes).getOrElse(sys.error(s"not a file byte limit: $bytes"))
+
+  /** Keep the newest `count` files. */
+  def keep(count: Int): Retention =
+    Retention.KeepNewest(
+      RetainedFileCount.count(count).getOrElse(sys.error(s"not a file count: $count"))
+    )
 
   /** A section with one file made from values in code, for a text that TOML cannot hold. */
   def fileSection(name: String, fields: (String, ConfigValue)*): ConfigNode =
