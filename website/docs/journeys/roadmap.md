@@ -65,6 +65,7 @@ released binaries while that work proceeds.
 | J1.15 | [Configure logging settings](log-settings.md) |
 | J1.16 | [Read named log properties](named-properties.md) |
 | J1.17 | [Plan the next log file](rolling-plan.md) |
+| J1.18 | [Write rolled log files](file-writer.md) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -91,9 +92,13 @@ values. That capability stays `partial`: the rolling file destination runs on
 the JVM only, and Moon-Lander requires the file tests on each target with a
 file system. J1.17 is the first slice of `logging-sinks`: the file names,
 the next file action and the retention selection are pure values with a
-test for each test of the upstream `rolling` package. `logging-sinks` stays
-`partial`, and the JVM writer does not call the plan yet. The rest of
-`logging-sinks`, `enclosing-host-controls` and `host-lifecycle` follow.
+test for each test of the upstream `rolling` package. J1.18 is the second
+slice: one file writer for each target follows the plan through a file
+system port, with a test for each of the 17 upstream file tests, and the JVM
+file destination is that writer over a JVM adapter. `logging-sinks` stays
+`partial`: Scala.js and Scala Native have no adapter for a real file system.
+The rest of `logging-sinks`, `enclosing-host-controls` and `host-lifecycle`
+follow.
 
 ## J2 — Compose in-process messaging
 
