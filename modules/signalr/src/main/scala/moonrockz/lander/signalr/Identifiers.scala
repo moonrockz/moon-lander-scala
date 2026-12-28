@@ -393,6 +393,25 @@ object AccessToken:
 /** Credentials extracted from a request (bearer token or absent). */
 final case class Credentials(token: Option[AccessToken]) derives CanEqual
 
+object Credentials:
+  /** Credentials with no token. */
+  val Empty: Credentials = Credentials(None)
+
+  /** Read the access token of a request: the `Authorization: Bearer` header first, and the
+    * `access_token` query value when there is no bearer header. A token text that is not a valid
+    * token value is an error that never holds the text.
+    */
+  def from(request: HttpRequest): Result[IdentifierError, Credentials] =
+    val bearer = request.header("authorization").flatMap { value =>
+      if value.length >= 7 && HubMap.toAsciiLower(value.substring(0, 7)) == "bearer " then
+        Some(HttpText.trimOws(value.substring(7)))
+      else None
+    }
+    bearer.orElse(request.queryValue("access_token")) match
+      case None => Result.succeed(Credentials.Empty)
+      case Some(text) => AccessToken.parse(text).map(token => Credentials(Some(token)))
+end Credentials
+
 /** Caller identity attached to a SignalR connection. */
 final case class Identity private (
     userId: Option[UserId],
