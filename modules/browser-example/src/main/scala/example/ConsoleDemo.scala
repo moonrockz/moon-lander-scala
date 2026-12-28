@@ -7,6 +7,10 @@ import scala.scalajs.js
 import scala.scalajs.js.annotation.JSExportTopLevel
 
 object ConsoleDemo:
+  /** An error whose text is exactly `text`. */
+  final private class Fault(text: String) extends Exception(text):
+    override def toString: String = text
+
   private val all = FilterRules(LevelFilter.AtLeast(Level.Trace))
   private def send(log: Logger): Unit < Sync =
     for
@@ -15,7 +19,7 @@ object ConsoleDemo:
       _ <- log.info("🌙\u001b\r\n\t{Count}", Arg(2))
       _ <- log.warn("warn")
       _ <- log.receive(
-        LogEvent.bind(Level.Error, None, "failure", Seq.empty, Some("first\nsecond"))
+        LogEvent.bind(Level.Error, None, "failure", Seq.empty, Some(Fault("first\nsecond")))
       )
       _ <- log.critical("stop")
       _ <- log

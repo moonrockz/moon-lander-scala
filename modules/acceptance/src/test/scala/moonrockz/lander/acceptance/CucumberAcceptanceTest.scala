@@ -175,6 +175,14 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(openrpc.forall(s => !s.tags.contains("@tck")))
 
+      val logEvents = results.filter(_.tags.exists(_.startsWith("@j1.log-")))
+      val logTags = logEvents.flatMap(_.tags).toSet
+      assert(
+        logEvents.size >= 5 && Set("@j1.log-write", "@j1.log-route").subsetOf(logTags) &&
+          List(307, 311, 313, 318, 323, 324).forall(n => logTags(s"@R$n")),
+        s"Missing log event journey coverage, ran ${logEvents.size} scenarios with $logTags"
+      )
+
       val required = kit.required
       val portable = results.filter(_.tags.contains("@tck"))
       val observations = portable.map { result =>

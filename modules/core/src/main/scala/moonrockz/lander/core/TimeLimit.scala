@@ -38,7 +38,7 @@ final case class TimeLimitError(input: String, rule: TimeLimitRule) derives CanE
       case TimeLimitRule.MissingUnit =>
         "each number needs a unit, such as ms, s, m or h"
       case TimeLimitRule.UnknownUnit(unit) =>
-        s"the unit ${TimeLimitError.quoted(unit)} is not known; " +
+        s"the unit ${Quoted.text(unit)} is not known; " +
           "use ms, s, m or h, or millisecond(s), second(s), minute(s) or hour(s)"
       case TimeLimitRule.UnitsOutOfOrder =>
         "the parts must go from the largest unit to the smallest"
@@ -51,34 +51,8 @@ final case class TimeLimitError(input: String, rule: TimeLimitRule) derives CanE
       case TimeLimitRule.AboveLargest =>
         s"the value must not be more than ${TimeLimit.MaxMillis} milliseconds " +
           s"(${TimeLimit.LargestText})"
-    s"Invalid time limit ${TimeLimitError.quoted(input)}: $reason"
+    s"Invalid time limit ${Quoted.text(input)}: $reason"
   end message
-end TimeLimitError
-
-object TimeLimitError:
-  private val hex = "0123456789abcdef"
-
-  /** `text` in double quotes with the escapes of a MoonBit string literal: `\"`, `\\`, `\n`, `\r`,
-    * `\b`, `\t`, and `\u{hh}` for every other character below U+0020. Other characters stay.
-    */
-  private def quoted(text: String): String =
-    val out = new StringBuilder(text.length + 2)
-    out.append('"')
-    var i = 0
-    while i < text.length do
-      text.charAt(i) match
-        case '"' => out.append("\\\"")
-        case '\\' => out.append("\\\\")
-        case '\n' => out.append("\\n")
-        case '\r' => out.append("\\r")
-        case '\b' => out.append("\\b")
-        case '\t' => out.append("\\t")
-        case c if c < ' ' =>
-          out.append("\\u{").append(hex.charAt(c >> 4)).append(hex.charAt(c & 0xf)).append('}')
-        case c => out.append(c)
-      i += 1
-    out.append('"').toString
-  end quoted
 end TimeLimitError
 
 /** Validated positive finite time limit in whole milliseconds (1..Int.MaxValue).

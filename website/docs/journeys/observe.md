@@ -107,6 +107,9 @@ Derived encoders serialize the fields you give them. Keep secrets out of
 templates, error text and context. For a text bridge, `Logger.kyoBackend`
 forwards Critical to Kyo error with the original level code.
 
+[Write and route a log event](log-events.md) covers errors on an event,
+nested categories, level switches, fan-out and the category prefix rules.
+
 ## Delivery and failure
 
 Use `Session.open` under Kyo `Scope`. Give each output a distinct name with

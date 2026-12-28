@@ -24,7 +24,7 @@ object Format:
   def line(event: LogEvent): String =
     "[" + event.level.short + "] " + event.category.fold("")(c => safe(c) + ": ") + safe(
       event.message
-    ) + event.error.fold("")(e => "\n  error: " + safe(e))
+    ) + event.error.fold("")(e => "\n  error: " + safe(e.text))
   def text(record: LogRecord, includeContext: Boolean = false, colored: Boolean = false): String =
     val e = record.event
     def paint(code: String, s: String) =
@@ -41,7 +41,7 @@ object Format:
     }.mkString
     paint("90", record.utc) + " " + paint(severity, "[" + e.level.short + "]") + " " + e.category
       .fold("")(s => paint("35", safe(s)) + ": ") + body + context +
-      e.error.fold("")(e => "\n  " + paint("31", "error: " + safe(e))) + "\n"
+      e.error.fold("")(e => "\n  " + paint("31", "error: " + safe(e.text))) + "\n"
   end text
 
   private def quote(s: String): String = JsonString.quote(s)
@@ -72,7 +72,7 @@ object Format:
         "category" -> e.category.fold("null")(quote),
         "messageTemplate" -> quote(e.template),
         "message" -> quote(e.message)
-      ) ++ values :+ ("error" -> e.error.fold("null")(quote))
+      ) ++ values :+ ("error" -> e.error.fold("null")(e => quote(e.text)))
     ) + "\n"
   end json
 end Format
