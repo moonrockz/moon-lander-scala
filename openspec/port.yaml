@@ -126,10 +126,15 @@ capabilities:
   - source: object-json-properties
     target: object-json-properties
     status: partial
-    note: Both schemas on JVM, JS and Native with rolled JVM file tests. Other platform file checks remain open.
+    note: >-
+      Each pinned scenario has a test with the upstream values (R333 to R337). The formatter
+      suite runs on JVM, JS and Native. The rolling file scenario and the pinned acceptance
+      program run on the JVM. No file destination exists for JS or Native, so the file tests
+      that upstream requires on each target remain open until logging-sinks adds one.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander
   - source: host-lifecycle
     target: host-lifecycle
     status: partial

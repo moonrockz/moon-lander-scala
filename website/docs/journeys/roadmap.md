@@ -63,6 +63,7 @@ released binaries while that work proceeds.
 | J1.13 | [Write a time limit](time-limits.md) |
 | J1.14 | [Write and route a log event](log-events.md) |
 | J1.15 | [Configure logging settings](log-settings.md) |
+| J1.16 | [Read named log properties](named-properties.md) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -83,8 +84,11 @@ Native, and `logging` is `ported`. J1.15 covers
 section path and a policy for unknown keys, and it resolves log directories
 with one rule on each target. A logging failure now has the diagnostic code
 `config.decode` or `config.validation`, where it had `config.control`.
-`logging-configuration` is `ported`. Four
-capabilities follow: `object-json-properties`, `logging-sinks`,
+`logging-configuration` is `ported`. J1.16
+gives each scenario of `object-json-properties` a test with the upstream
+values. That capability stays `partial`: the rolling file destination runs on
+the JVM only, and Moon-Lander requires the file tests on each target with a
+file system. Three capabilities follow: `logging-sinks`,
 `enclosing-host-controls` and `host-lifecycle`.
 
 ## J2 — Compose in-process messaging
