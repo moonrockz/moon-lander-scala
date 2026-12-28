@@ -265,6 +265,7 @@ object SchemaDoc:
     end parseCharClass
 
     val groupIsAssertion = mutable.Stack[Boolean]()
+    val seenGroupNames = mutable.HashSet.empty[String]
     var canQuantify = false
     while pos < len do
       val c = pattern.charAt(pos)
@@ -314,6 +315,8 @@ object SchemaDoc:
                         Character.isLetterOrDigit(ch) || ch == '_' || ch == '$'
                       )
                     then return Result.fail(s"Invalid named capture group '$name'")
+                    if !seenGroupNames.add(name) then
+                      return Result.fail(s"Duplicate capture group name '$name'")
                     pos = end + 1
                 end match
               case other =>

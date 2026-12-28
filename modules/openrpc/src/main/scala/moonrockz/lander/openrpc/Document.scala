@@ -28,13 +28,22 @@ enum ExamplePayload derives CanEqual:
   case InlineValue(value: JsonValue)
   case ExternalValue(uri: UriReference)
 
-final case class Contact(
+final case class Contact private[openrpc] (
     name: Option[String] = None,
     url: Option[UriReference] = None,
     email: Option[String] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: Option[String]): Contact =
+    copy(name = v, raw = OpenRpc.syncOpt(raw, "name", v.map(JsonValue.Str(_))))
+  def withUrl(v: Option[UriReference]): Contact =
+    copy(url = v, raw = OpenRpc.syncOpt(raw, "url", v.map(u => JsonValue.Str(u.raw))))
+  def withEmail(v: Option[String]): Contact =
+    copy(email = v, raw = OpenRpc.syncOpt(raw, "email", v.map(JsonValue.Str(_))))
+  def withExtensions(v: Extensions): Contact =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Contact
 
 object Contact:
   def create(
@@ -48,14 +57,20 @@ object Contact:
     url.foreach(v => b += ("url" -> JsonValue.Str(v.raw)))
     email.foreach(v => b += ("email" -> JsonValue.Str(v)))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Contact(name, url, email, extensions, JsonValue.objUnsafe(b.result()))
+    new Contact(name, url, email, extensions, JsonValue.objUnsafe(b.result()))
 
-final case class License(
+final case class License private[openrpc] (
     name: Option[String] = None,
     url: Option[UriReference] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: Option[String]): License =
+    copy(name = v, raw = OpenRpc.syncOpt(raw, "name", v.map(JsonValue.Str(_))))
+  def withUrl(v: Option[UriReference]): License =
+    copy(url = v, raw = OpenRpc.syncOpt(raw, "url", v.map(u => JsonValue.Str(u.raw))))
+  def withExtensions(v: Extensions): License =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
 
 object License:
   def create(
@@ -67,14 +82,20 @@ object License:
     name.foreach(v => b += ("name" -> JsonValue.Str(v)))
     url.foreach(v => b += ("url" -> JsonValue.Str(v.raw)))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    License(name, url, extensions, JsonValue.objUnsafe(b.result()))
+    new License(name, url, extensions, JsonValue.objUnsafe(b.result()))
 
-final case class ExternalDocumentation(
+final case class ExternalDocumentation private[openrpc] (
     url: UriReference,
     description: Option[String] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withUrl(v: UriReference): ExternalDocumentation =
+    copy(url = v, raw = raw.updated("url", JsonValue.Str(v.raw)))
+  def withDescription(v: Option[String]): ExternalDocumentation =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withExtensions(v: Extensions): ExternalDocumentation =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
 
 object ExternalDocumentation:
   def create(
@@ -86,9 +107,9 @@ object ExternalDocumentation:
     b += ("url" -> JsonValue.Str(url.raw))
     description.foreach(v => b += ("description" -> JsonValue.Str(v)))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    ExternalDocumentation(url, description, extensions, JsonValue.objUnsafe(b.result()))
+    new ExternalDocumentation(url, description, extensions, JsonValue.objUnsafe(b.result()))
 
-final case class Info(
+final case class Info private[openrpc] (
     title: String,
     version: String,
     description: Option[String] = None,
@@ -97,7 +118,25 @@ final case class Info(
     license: Option[License] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withTitle(v: String): Info =
+    copy(title = v, raw = raw.updated("title", JsonValue.Str(v)))
+  def withVersion(v: String): Info =
+    copy(version = v, raw = raw.updated("version", JsonValue.Str(v)))
+  def withDescription(v: Option[String]): Info =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withTermsOfService(v: Option[UriReference]): Info =
+    copy(
+      termsOfService = v,
+      raw = OpenRpc.syncOpt(raw, "termsOfService", v.map(u => JsonValue.Str(u.raw)))
+    )
+  def withContact(v: Option[Contact]): Info =
+    copy(contact = v, raw = OpenRpc.syncOpt(raw, "contact", v.map(_.raw)))
+  def withLicense(v: Option[License]): Info =
+    copy(license = v, raw = OpenRpc.syncOpt(raw, "license", v.map(_.raw)))
+  def withExtensions(v: Extensions): Info =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Info
 
 object Info:
   def create(
@@ -117,7 +156,7 @@ object Info:
     contact.foreach(v => b += ("contact" -> v.raw))
     license.foreach(v => b += ("license" -> v.raw))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Info(
+    new Info(
       title,
       version,
       description,
@@ -130,13 +169,25 @@ object Info:
   end create
 end Info
 
-final case class ServerVariable(
+final case class ServerVariable private[openrpc] (
     defaultValue: String,
     enumValues: Option[Vector[String]] = None,
     description: Option[String] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withDefaultValue(v: String): ServerVariable =
+    copy(defaultValue = v, raw = raw.updated("default", JsonValue.Str(v)))
+  def withEnumValues(v: Option[Vector[String]]): ServerVariable =
+    copy(
+      enumValues = v,
+      raw = OpenRpc.syncOpt(raw, "enum", v.map(vs => JsonValue.Arr(vs.map(JsonValue.Str(_)))))
+    )
+  def withDescription(v: Option[String]): ServerVariable =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withExtensions(v: Extensions): ServerVariable =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end ServerVariable
 
 object ServerVariable:
   def create(
@@ -150,7 +201,7 @@ object ServerVariable:
     enumValues.foreach(vs => b += ("enum" -> JsonValue.Arr(vs.map(JsonValue.Str(_)))))
     description.foreach(v => b += ("description" -> JsonValue.Str(v)))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    ServerVariable(
+    new ServerVariable(
       defaultValue,
       enumValues,
       description,
@@ -160,7 +211,7 @@ object ServerVariable:
   end create
 end ServerVariable
 
-final case class Server(
+final case class Server private[openrpc] (
     url: String,
     name: Option[String] = None,
     summary: Option[String] = None,
@@ -168,7 +219,28 @@ final case class Server(
     variables: Option[Vector[(String, ServerVariable)]] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withUrl(v: String): Server =
+    copy(url = v, raw = raw.updated("url", JsonValue.Str(v)))
+  def withName(v: Option[String]): Server =
+    copy(name = v, raw = OpenRpc.syncOpt(raw, "name", v.map(JsonValue.Str(_))))
+  def withSummary(v: Option[String]): Server =
+    copy(summary = v, raw = OpenRpc.syncOpt(raw, "summary", v.map(JsonValue.Str(_))))
+  def withDescription(v: Option[String]): Server =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withVariables(v: Option[Vector[(String, ServerVariable)]]): Server =
+    val dedup = v.map(OpenRpc.dedupPairs)
+    copy(
+      variables = dedup,
+      raw = OpenRpc.syncOpt(
+        raw,
+        "variables",
+        dedup.map(vs => OpenRpc.dedupObj(vs.map { case (k, sv) => k -> sv.raw }))
+      )
+    )
+  def withExtensions(v: Extensions): Server =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Server
 
 object Server:
   def create(
@@ -189,18 +261,29 @@ object Server:
       b += ("variables" -> OpenRpc.dedupObj(vs.map { case (k, v) => k -> v.raw }))
     )
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Server(url, name, summary, description, dedupVars, extensions, OpenRpc.dedupObj(b.result()))
+    new Server(url, name, summary, description, dedupVars, extensions, OpenRpc.dedupObj(b.result()))
   end create
 end Server
 
-final case class Tag(
+final case class Tag private[openrpc] (
     name: String,
     summary: Option[String] = None,
     description: Option[String] = None,
     externalDocs: Option[ExternalDocumentation] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: String): Tag =
+    copy(name = v, raw = raw.updated("name", JsonValue.Str(v)))
+  def withSummary(v: Option[String]): Tag =
+    copy(summary = v, raw = OpenRpc.syncOpt(raw, "summary", v.map(JsonValue.Str(_))))
+  def withDescription(v: Option[String]): Tag =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withExternalDocs(v: Option[ExternalDocumentation]): Tag =
+    copy(externalDocs = v, raw = OpenRpc.syncOpt(raw, "externalDocs", v.map(_.raw)))
+  def withExtensions(v: Extensions): Tag =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Tag
 
 object Tag:
   def create(
@@ -216,16 +299,25 @@ object Tag:
     description.foreach(v => b += ("description" -> JsonValue.Str(v)))
     externalDocs.foreach(v => b += ("externalDocs" -> v.raw))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Tag(name, summary, description, externalDocs, extensions, JsonValue.objUnsafe(b.result()))
+    new Tag(name, summary, description, externalDocs, extensions, JsonValue.objUnsafe(b.result()))
 end Tag
 
-final case class ErrorObject(
+final case class ErrorObject private[openrpc] (
     code: ErrorCode,
     message: String,
     data: Option[JsonValue] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withCode(v: ErrorCode): ErrorObject =
+    copy(code = v, raw = raw.updated("code", JsonValue.Num(v.number)))
+  def withMessage(v: String): ErrorObject =
+    copy(message = v, raw = raw.updated("message", JsonValue.Str(v)))
+  def withData(v: Option[JsonValue]): ErrorObject =
+    copy(data = v, raw = OpenRpc.syncOpt(raw, "data", v))
+  def withExtensions(v: Extensions): ErrorObject =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end ErrorObject
 
 object ErrorObject:
   def create(
@@ -239,9 +331,9 @@ object ErrorObject:
     b += ("message" -> JsonValue.Str(message))
     data.foreach(v => b += ("data" -> v))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    ErrorObject(code, message, data, extensions, JsonValue.objUnsafe(b.result()))
+    new ErrorObject(code, message, data, extensions, JsonValue.objUnsafe(b.result()))
 
-final case class ContentDescriptor(
+final case class ContentDescriptor private[openrpc] (
     name: String,
     schema: SchemaDoc,
     summary: Option[String] = None,
@@ -250,7 +342,22 @@ final case class ContentDescriptor(
     deprecated: Option[Boolean] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: String): ContentDescriptor =
+    copy(name = v, raw = raw.updated("name", JsonValue.Str(v)))
+  def withSchema(v: SchemaDoc): ContentDescriptor =
+    copy(schema = v, raw = raw.updated("schema", v.toJson))
+  def withSummary(v: Option[String]): ContentDescriptor =
+    copy(summary = v, raw = OpenRpc.syncOpt(raw, "summary", v.map(JsonValue.Str(_))))
+  def withDescription(v: Option[String]): ContentDescriptor =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withRequired(v: Option[Boolean]): ContentDescriptor =
+    copy(required = v, raw = OpenRpc.syncOpt(raw, "required", v.map(JsonValue.Bool(_))))
+  def withDeprecated(v: Option[Boolean]): ContentDescriptor =
+    copy(deprecated = v, raw = OpenRpc.syncOpt(raw, "deprecated", v.map(JsonValue.Bool(_))))
+  def withExtensions(v: Extensions): ContentDescriptor =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end ContentDescriptor
 
 object ContentDescriptor:
   def create(
@@ -270,7 +377,7 @@ object ContentDescriptor:
     required.foreach(v => b += ("required" -> JsonValue.Bool(v)))
     deprecated.foreach(v => b += ("deprecated" -> JsonValue.Bool(v)))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    ContentDescriptor(
+    new ContentDescriptor(
       name,
       schema,
       summary,
@@ -283,14 +390,30 @@ object ContentDescriptor:
   end create
 end ContentDescriptor
 
-final case class Example(
+final case class Example private[openrpc] (
     name: Option[String] = None,
     summary: Option[String] = None,
     description: Option[String] = None,
     payload: ExamplePayload = ExamplePayload.Absent,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: Option[String]): Example =
+    copy(name = v, raw = OpenRpc.syncOpt(raw, "name", v.map(JsonValue.Str(_))))
+  def withSummary(v: Option[String]): Example =
+    copy(summary = v, raw = OpenRpc.syncOpt(raw, "summary", v.map(JsonValue.Str(_))))
+  def withDescription(v: Option[String]): Example =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withPayload(v: ExamplePayload): Example =
+    val base = raw.removed("value").removed("externalValue")
+    val updatedRaw = v match
+      case ExamplePayload.Absent => base
+      case ExamplePayload.InlineValue(jv) => base.updated("value", jv)
+      case ExamplePayload.ExternalValue(u) => base.updated("externalValue", JsonValue.Str(u.raw))
+    copy(payload = v, raw = updatedRaw)
+  def withExtensions(v: Extensions): Example =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Example
 
 object Example:
   def create(
@@ -309,11 +432,11 @@ object Example:
       case ExamplePayload.InlineValue(v) => b += ("value" -> v)
       case ExamplePayload.ExternalValue(u) => b += ("externalValue" -> JsonValue.Str(u.raw))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Example(name, summary, description, payload, extensions, JsonValue.objUnsafe(b.result()))
+    new Example(name, summary, description, payload, extensions, JsonValue.objUnsafe(b.result()))
   end create
 end Example
 
-final case class ExamplePairing(
+final case class ExamplePairing private[openrpc] (
     name: String,
     params: Vector[InlineOrRef[Example]],
     result: Option[InlineOrRef[Example]] = None,
@@ -321,7 +444,26 @@ final case class ExamplePairing(
     description: Option[String] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: String): ExamplePairing =
+    copy(name = v, raw = raw.updated("name", JsonValue.Str(v)))
+  def withParams(v: Vector[InlineOrRef[Example]]): ExamplePairing =
+    copy(
+      params = v,
+      raw = raw.updated("params", JsonValue.Arr(v.map(OpenRpc.encodeInlineOrRef(_)(_.raw))))
+    )
+  def withResult(v: Option[InlineOrRef[Example]]): ExamplePairing =
+    copy(
+      result = v,
+      raw = OpenRpc.syncOpt(raw, "result", v.map(OpenRpc.encodeInlineOrRef(_)(_.raw)))
+    )
+  def withSummary(v: Option[String]): ExamplePairing =
+    copy(summary = v, raw = OpenRpc.syncOpt(raw, "summary", v.map(JsonValue.Str(_))))
+  def withDescription(v: Option[String]): ExamplePairing =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withExtensions(v: Extensions): ExamplePairing =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end ExamplePairing
 
 object ExamplePairing:
   def create(
@@ -339,7 +481,7 @@ object ExamplePairing:
     summary.foreach(v => b += ("summary" -> JsonValue.Str(v)))
     description.foreach(v => b += ("description" -> JsonValue.Str(v)))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    ExamplePairing(
+    new ExamplePairing(
       name,
       params,
       result,
@@ -351,7 +493,7 @@ object ExamplePairing:
   end create
 end ExamplePairing
 
-final case class Link(
+final case class Link private[openrpc] (
     name: Option[String] = None,
     summary: Option[String] = None,
     description: Option[String] = None,
@@ -360,7 +502,22 @@ final case class Link(
     server: Option[Server] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: Option[String]): Link =
+    copy(name = v, raw = OpenRpc.syncOpt(raw, "name", v.map(JsonValue.Str(_))))
+  def withSummary(v: Option[String]): Link =
+    copy(summary = v, raw = OpenRpc.syncOpt(raw, "summary", v.map(JsonValue.Str(_))))
+  def withDescription(v: Option[String]): Link =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withMethod(v: Option[MethodName]): Link =
+    copy(method = v, raw = OpenRpc.syncOpt(raw, "method", v.map(m => JsonValue.Str(m.value))))
+  def withParams(v: Option[JsonValue.Obj]): Link =
+    copy(params = v, raw = OpenRpc.syncOpt(raw, "params", v))
+  def withServer(v: Option[Server]): Link =
+    copy(server = v, raw = OpenRpc.syncOpt(raw, "server", v.map(_.raw)))
+  def withExtensions(v: Extensions): Link =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Link
 
 object Link:
   def create(
@@ -380,7 +537,7 @@ object Link:
     params.foreach(v => b += ("params" -> v))
     server.foreach(v => b += ("server" -> v.raw))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Link(
+    new Link(
       name,
       summary,
       description,
@@ -393,7 +550,7 @@ object Link:
   end create
 end Link
 
-final case class Method(
+final case class Method private[openrpc] (
     name: MethodName,
     params: Vector[InlineOrRef[ContentDescriptor]],
     result: Option[InlineOrRef[ContentDescriptor]] = None,
@@ -409,7 +566,76 @@ final case class Method(
     externalDocs: Option[ExternalDocumentation] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withName(v: MethodName): Method =
+    copy(name = v, raw = raw.updated("name", JsonValue.Str(v.value)))
+  def withParams(v: Vector[InlineOrRef[ContentDescriptor]]): Method =
+    copy(
+      params = v,
+      raw = raw.updated("params", JsonValue.Arr(v.map(OpenRpc.encodeInlineOrRef(_)(_.raw))))
+    )
+  def withResult(v: Option[InlineOrRef[ContentDescriptor]]): Method =
+    copy(
+      result = v,
+      raw = OpenRpc.syncOpt(raw, "result", v.map(OpenRpc.encodeInlineOrRef(_)(_.raw)))
+    )
+  def withSummary(v: Option[String]): Method =
+    copy(summary = v, raw = OpenRpc.syncOpt(raw, "summary", v.map(JsonValue.Str(_))))
+  def withDescription(v: Option[String]): Method =
+    copy(description = v, raw = OpenRpc.syncOpt(raw, "description", v.map(JsonValue.Str(_))))
+  def withTags(v: Option[Vector[InlineOrRef[Tag]]]): Method =
+    copy(
+      tags = v,
+      raw = OpenRpc.syncOpt(
+        raw,
+        "tags",
+        v.map(ts => JsonValue.Arr(ts.map(OpenRpc.encodeInlineOrRef(_)(_.raw))))
+      )
+    )
+  def withServers(v: Option[Vector[Server]]): Method =
+    copy(
+      servers = v,
+      raw = OpenRpc.syncOpt(raw, "servers", v.map(ss => JsonValue.Arr(ss.map(_.raw))))
+    )
+  def withDeprecated(v: Option[Boolean]): Method =
+    copy(deprecated = v, raw = OpenRpc.syncOpt(raw, "deprecated", v.map(JsonValue.Bool(_))))
+  def withParamStructure(v: Option[ParamStructure]): Method =
+    copy(
+      paramStructure = v,
+      raw = OpenRpc.syncOpt(raw, "paramStructure", v.map(ps => JsonValue.Str(ps.wire)))
+    )
+  def withErrors(v: Option[Vector[InlineOrRef[ErrorObject]]]): Method =
+    copy(
+      errors = v,
+      raw = OpenRpc.syncOpt(
+        raw,
+        "errors",
+        v.map(es => JsonValue.Arr(es.map(OpenRpc.encodeInlineOrRef(_)(_.raw))))
+      )
+    )
+  def withLinks(v: Option[Vector[InlineOrRef[Link]]]): Method =
+    copy(
+      links = v,
+      raw = OpenRpc.syncOpt(
+        raw,
+        "links",
+        v.map(ls => JsonValue.Arr(ls.map(OpenRpc.encodeInlineOrRef(_)(_.raw))))
+      )
+    )
+  def withExamples(v: Option[Vector[InlineOrRef[ExamplePairing]]]): Method =
+    copy(
+      examples = v,
+      raw = OpenRpc.syncOpt(
+        raw,
+        "examples",
+        v.map(ex => JsonValue.Arr(ex.map(OpenRpc.encodeInlineOrRef(_)(_.raw))))
+      )
+    )
+  def withExternalDocs(v: Option[ExternalDocumentation]): Method =
+    copy(externalDocs = v, raw = OpenRpc.syncOpt(raw, "externalDocs", v.map(_.raw)))
+  def withExtensions(v: Extensions): Method =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Method
 
 object Method:
   def create(
@@ -449,7 +675,7 @@ object Method:
     )
     externalDocs.foreach(v => b += ("externalDocs" -> v.raw))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Method(
+    new Method(
       name,
       params,
       result,
@@ -469,7 +695,7 @@ object Method:
   end create
 end Method
 
-final case class Components(
+final case class Components private[openrpc] (
     contentDescriptors: Option[Vector[(ComponentKey, ContentDescriptor)]] = None,
     schemas: Option[Vector[(ComponentKey, SchemaDoc)]] = None,
     examples: Option[Vector[(ComponentKey, Example)]] = None,
@@ -480,7 +706,20 @@ final case class Components(
     tags: Option[Vector[(ComponentKey, Tag)]] = None,
     extensions: Extensions = Extensions.empty,
     raw: JsonValue.Obj
-) derives CanEqual
+) derives CanEqual:
+  def withSchemas(v: Option[Vector[(ComponentKey, SchemaDoc)]]): Components =
+    val d = v.map(OpenRpc.dedupComponentPairs)
+    copy(
+      schemas = d,
+      raw = OpenRpc.syncOpt(
+        raw,
+        "schemas",
+        d.map(xs => OpenRpc.dedupObj(xs.map { case (k, s) => k.value -> s.toJson }))
+      )
+    )
+  def withExtensions(v: Extensions): Components =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
+end Components
 
 object Components:
   def create(
@@ -526,7 +765,7 @@ object Components:
     )
     dTg.foreach(xs => b += ("tags" -> OpenRpc.dedupObj(xs.map { case (k, v) => k.value -> v.raw })))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Components(
+    new Components(
       dCd,
       dSc,
       dEx,
@@ -542,7 +781,7 @@ object Components:
 end Components
 
 /** Root OpenRPC `1.3.2` or `1.4.x` document preserving all fields, extensions, and exact JSON. */
-final case class Document(
+final case class Document private[openrpc] (
     openrpc: DocumentVersion,
     info: Info,
     methods: Vector[InlineOrRef[Method]],
@@ -554,6 +793,29 @@ final case class Document(
     raw: JsonValue.Obj
 ) derives CanEqual:
   def toJson: JsonValue.Obj = raw
+
+  def withOpenRpc(v: DocumentVersion): Document =
+    copy(openrpc = v, raw = raw.updated("openrpc", JsonValue.Str(v.value)))
+  def withInfo(v: Info): Document =
+    copy(info = v, raw = raw.updated("info", v.raw))
+  def withMethods(v: Vector[InlineOrRef[Method]]): Document =
+    copy(
+      methods = v,
+      raw = raw.updated("methods", JsonValue.Arr(v.map(OpenRpc.encodeInlineOrRef(_)(_.raw))))
+    )
+  def withServers(v: Option[Vector[Server]]): Document =
+    copy(
+      servers = v,
+      raw = OpenRpc.syncOpt(raw, "servers", v.map(ss => JsonValue.Arr(ss.map(_.raw))))
+    )
+  def withComponents(v: Option[Components]): Document =
+    copy(components = v, raw = OpenRpc.syncOpt(raw, "components", v.map(_.raw)))
+  def withExternalDocs(v: Option[ExternalDocumentation]): Document =
+    copy(externalDocs = v, raw = OpenRpc.syncOpt(raw, "externalDocs", v.map(_.raw)))
+  def withSchemaUri(v: Option[String]): Document =
+    copy(schemaUri = v, raw = OpenRpc.syncOpt(raw, "$schema", v.map(JsonValue.Str(_))))
+  def withExtensions(v: Extensions): Document =
+    copy(extensions = v, raw = OpenRpc.syncExtensions(raw, v))
 
   /** All draft-07 schema root pointers known to the typed OpenRPC document model. */
   def schemaRoots: Vector[JsonPointer] =
@@ -636,7 +898,7 @@ object Document:
     components.foreach(c => b += ("components" -> c.raw))
     externalDocs.foreach(d => b += ("externalDocs" -> d.raw))
     extensions.entries.foreach { case (k, v) => b += (k.value -> v) }
-    Document(
+    new Document(
       openrpc,
       info,
       methods,
@@ -1161,6 +1423,19 @@ end OpenRpcDecoders
 /** Public entry points for reading, lowering, editing, validating, and writing OpenRPC documents.
   */
 object OpenRpc:
+  private[openrpc] def syncOpt(
+      obj: JsonValue.Obj,
+      key: String,
+      value: Option[JsonValue]
+  ): JsonValue.Obj =
+    value match
+      case Some(v) => obj.updated(key, v)
+      case None => obj.removed(key)
+
+  private[openrpc] def syncExtensions(obj: JsonValue.Obj, extensions: Extensions): JsonValue.Obj =
+    val withoutExts = obj.fields.filterNot(_._1.startsWith("x-"))
+    dedupObj(withoutExts ++ extensions.entries.map { case (k, v) => k.value -> v })
+
   private[openrpc] def dedupObj(fields: Vector[(String, JsonValue)]): JsonValue.Obj =
     var obj = JsonValue.emptyObj
     var i = 0

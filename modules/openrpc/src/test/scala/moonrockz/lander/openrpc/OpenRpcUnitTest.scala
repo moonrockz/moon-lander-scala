@@ -221,10 +221,17 @@ class OpenRpcUnitTest extends Test[Any]:
       "(?<1bad>x)",
       "(?<=a)+",
       "(?=a)*",
-      "\\c1"
+      "\\c1",
+      "(?<x>a)(?<x>b)"
     ).foreach { p =>
       assert(SchemaDoc.validateEcma262Pattern(p).isFailure, s"Expected invalid pattern: $p")
     }
+
+    // Duplicate named capture rejected through OpenRpc.validateSchema as well
+    val dupCaptureSchema = SchemaDoc.ObjectSchema(
+      ok(JsonValue.obj("pattern" -> JsonValue.Str("(?<x>a)(?<x>b)")))
+    )
+    assert(OpenRpc.validateSchema(dupCaptureSchema).schemas == Coverage.Failed)
 
     // All 4 draft-07 $schema URIs pass
     SchemaDoc.Draft07Uris.foreach { uri =>
@@ -413,5 +420,41 @@ class OpenRpcUnitTest extends Test[Any]:
     val unboundRep = OpenRpc.validate(ok(OpenRpc.read(unboundRelRaw)).document.get)
     assert(unboundRep.references == Coverage.Incomplete)
     assert(unboundRep.findings.exists(_.diagnostic.code == DiagnosticCode.MissingBaseUri))
+
+    // Standalone OpenRpc.validateSchema enforces maxFindings while preserving Failed coverage
+    val manyBadReq = SchemaDoc.ObjectSchema(
+      ok(
+        JsonValue.obj(
+          "required" -> JsonValue.Arr(
+            Vector(
+              JsonValue.Num(JsonNumber.fromLong(1)),
+              JsonValue.Num(JsonNumber.fromLong(2)),
+              JsonValue.Num(JsonNumber.fromLong(3))
+            )
+          )
+        )
+      )
+    )
+    val cappedSchemaRep = OpenRpc.validateSchema(manyBadReq, limits = JsonLimits(maxFindings = 1))
+    assert(cappedSchemaRep.schemas == Coverage.Failed)
+    assert(cappedSchemaRep.diagnostics.count(_.code == DiagnosticCode.WrongType) == 1)
+    assert(cappedSchemaRep.diagnostics.exists(_.code == DiagnosticCode.LimitExceeded))
+
+    // Immutable AST updates keep typed fields and serialized JSON strictly synchronized
+    val origDoc = ok(
+      OpenRpc.read(
+        """{"openrpc":"1.4.0","info":{"title":"Old","version":"1"},"methods":[],"x-keep":true}"""
+      )
+    ).document.get
+    val updatedDoc = origDoc
+      .withInfo(origDoc.info.withTitle("New title").withVersion("2"))
+      .withMethods(
+        Vector(InlineOrRef.Inline(Method.create(ok(MethodName.parse("ping")), Vector.empty)))
+      )
+    val emitted = ok(OpenRpc.write(updatedDoc, WriteFormat.Canonical))
+    val reparsed = ok(OpenRpc.read(emitted)).document.get
+    assert(reparsed.info.title == "New title" && reparsed.info.version == "2")
+    assert(reparsed.methods.length == 1)
+    assert(reparsed.extensions.get("x-keep").contains(JsonValue.Bool(true)))
   }
 end OpenRpcUnitTest

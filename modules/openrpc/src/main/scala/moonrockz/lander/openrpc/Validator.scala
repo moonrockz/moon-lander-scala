@@ -381,22 +381,68 @@ private[openrpc] object OpenRpcValidator:
       depth: Int
   )
 
+  final private case class SchemaWalkOutcome(
+      diagnostics: Vector[(JsonDiagnostic, Option[UriReference])],
+      schemaComplete: Boolean,
+      schemaFailed: Boolean,
+      schemaIncomplete: Boolean,
+      refFailed: Boolean,
+      refIncomplete: Boolean,
+      schemaTruncated: Boolean,
+      refTruncated: Boolean
+  )
+
+  private val SchemaRefCodes: Set[DiagnosticCode] = Set(
+    DiagnosticCode.UnresolvedReference,
+    DiagnosticCode.InvalidReference,
+    DiagnosticCode.ConflictingIdentifier,
+    DiagnosticCode.UnavailableResource,
+    DiagnosticCode.MissingBaseUri
+  )
+
+  private def isSchemaRefDiagnostic(d: JsonDiagnostic): Boolean =
+    SchemaRefCodes.contains(d.code) ||
+      (d.code == DiagnosticCode.UnsupportedCheck && d.path.lastOption.contains("$ref"))
+
   private def validateSchemaIn(
       schema: SchemaDoc,
       index: SchemaIndex,
       owner: Option[UriReference],
       rootPath: Vector[String],
       limits: JsonLimits,
-      visitedSchemas: mutable.HashMap[String, Int]
-  ): (Vector[(JsonDiagnostic, Option[UriReference])], Boolean) =
+      visitedSchemas: mutable.HashMap[String, Int],
+      findingCap: Option[Int] = None
+  ): SchemaWalkOutcome =
     val out = mutable.ArrayBuffer.empty[(JsonDiagnostic, Option[UriReference])]
     var schemaComplete = true
+    var schemaFailed = false
+    var schemaIncomplete = false
+    var refFailed = false
+    var refIncomplete = false
+    var schemaTruncated = false
+    var refTruncated = false
+    val cap = findingCap.map(math.max(0, _))
 
     def emit(d: JsonDiagnostic, res: Option[UriReference]): Unit =
-      if d.code == DiagnosticCode.UnsupportedDialect || d.code == DiagnosticCode.UnsupportedCheck ||
+      val isRef = isSchemaRefDiagnostic(d)
+      if isRef then
+        if isUnavailable(d.code) || d.code == DiagnosticCode.UnsupportedCheck ||
+          d.code == DiagnosticCode.LimitExceeded
+        then refIncomplete = true
+        else refFailed = true
+      else if d.code == DiagnosticCode.UnsupportedDialect || d.code == DiagnosticCode.UnsupportedCheck ||
         d.code == DiagnosticCode.LimitExceeded
-      then schemaComplete = false
-      out += (d -> res)
+      then
+        schemaComplete = false
+        schemaIncomplete = true
+      else schemaFailed = true
+
+      cap match
+        case Some(max) if out.length >= max =>
+          if isRef then refTruncated = true else schemaTruncated = true
+        case _ =>
+          out += (d -> res)
+    end emit
 
     val stack = mutable.Stack[SchemaCheckWork]()
     stack.push(SchemaCheckWork(schema.toJson, owner, rootPath, 0))
@@ -1151,7 +1197,16 @@ private[openrpc] object OpenRpcValidator:
         end if
       end if
     end while
-    (out.toVector, schemaComplete)
+    SchemaWalkOutcome(
+      diagnostics = out.toVector,
+      schemaComplete = schemaComplete,
+      schemaFailed = schemaFailed,
+      schemaIncomplete = schemaIncomplete,
+      refFailed = refFailed,
+      refIncomplete = refIncomplete,
+      schemaTruncated = schemaTruncated,
+      refTruncated = refTruncated
+    )
   end validateSchemaIn
 
   def validateSchema(
@@ -1161,6 +1216,7 @@ private[openrpc] object OpenRpcValidator:
       base: Option[UriReference],
       limits: JsonLimits
   ): SchemaValidationReport =
+    val max = math.max(0, limits.maxFindings)
     val baseErrs = mutable.ArrayBuffer.empty[(JsonDiagnostic, Option[UriReference])]
     val validBase: Option[UriReference] = base match
       case Some(u) if !u.isAbsolute || u.fragment.isDefined =>
@@ -1180,13 +1236,14 @@ private[openrpc] object OpenRpcValidator:
       limits = limits
     )
     // Walk relative to JsonPointer.Root so index.scopeAt matches `$id` scopes cleanly, then prefix own diagnostics with `path`.
-    val (rawDiags, _) = validateSchemaIn(
+    val walk = validateSchemaIn(
       schema,
       index,
       validBase,
       Vector.empty,
       limits,
-      mutable.HashMap.empty[String, Int]
+      mutable.HashMap.empty[String, Int],
+      findingCap = Some(max)
     )
     val ownKey = resourceKey(validBase)
     def prefixOwn(
@@ -1196,33 +1253,45 @@ private[openrpc] object OpenRpcValidator:
       if path.nonEmpty && resourceKey(res) == ownKey then (d.copy(path = path ++ d.path), res)
       else pair
 
-    val allPairs = baseErrs.toVector ++ index.diagnostics.map(prefixOwn) ++ rawDiags.map(prefixOwn)
-    val refCodes = Set(
-      DiagnosticCode.UnresolvedReference,
-      DiagnosticCode.InvalidReference,
-      DiagnosticCode.ConflictingIdentifier,
-      DiagnosticCode.UnavailableResource,
-      DiagnosticCode.MissingBaseUri
-    )
-    var schemaFailed = false
-    var schemaIncomplete = false
-    var refFailed = false
-    var refIncomplete = !index.isComplete
+    val combined =
+      baseErrs.toVector ++ index.diagnostics.map(prefixOwn) ++ walk.diagnostics.map(prefixOwn)
 
-    allPairs.foreach { case (d, _) =>
-      val isRef = refCodes.contains(
-        d.code
-      ) || (d.code == DiagnosticCode.UnsupportedCheck && d.path.lastOption.contains("$ref"))
+    var schemaFailed = walk.schemaFailed
+    var schemaIncomplete = walk.schemaIncomplete || walk.schemaTruncated
+    var refFailed = walk.refFailed
+    var refIncomplete = !index.isComplete || walk.refIncomplete || walk.refTruncated
+
+    // Account for baseErrs and index.diagnostics before applying the finding cap.
+    (baseErrs.toVector ++ index.diagnostics).foreach { case (d, _) =>
+      val isRef = isSchemaRefDiagnostic(d)
       if isRef then
-        if isUnavailable(
-            d.code
-          ) || d.code == DiagnosticCode.UnsupportedCheck || d.code == DiagnosticCode.LimitExceeded
+        if isUnavailable(d.code) || d.code == DiagnosticCode.UnsupportedCheck ||
+          d.code == DiagnosticCode.LimitExceeded
         then refIncomplete = true
         else refFailed = true
-      else if d.code == DiagnosticCode.UnsupportedDialect || d.code == DiagnosticCode.UnsupportedCheck || d.code == DiagnosticCode.LimitExceeded
+      else if d.code == DiagnosticCode.UnsupportedDialect || d.code == DiagnosticCode.UnsupportedCheck ||
+        d.code == DiagnosticCode.LimitExceeded
       then schemaIncomplete = true
       else schemaFailed = true
     }
+
+    val (kept, dropped) =
+      if combined.length > max then combined.splitAt(max) else (combined, Vector.empty)
+    val droppedSchema = walk.schemaTruncated || dropped.exists(p => !isSchemaRefDiagnostic(p._1))
+    val droppedRef = walk.refTruncated || dropped.exists(p => isSchemaRefDiagnostic(p._1))
+    if droppedSchema then schemaIncomplete = true
+    if droppedRef then refIncomplete = true
+
+    val finalBuf = mutable.ArrayBuffer.from(kept)
+    if droppedSchema || droppedRef then
+      finalBuf += (
+        JsonDiagnostic(
+          DiagnosticCode.LimitExceeded,
+          s"Finding limit maxFindings=$max exceeded; later diagnostics were omitted",
+          path
+        ) -> validBase
+      )
+    val finalPairs = finalBuf.toVector
 
     val schemaCov =
       if schemaFailed then Coverage.Failed
@@ -1236,8 +1305,8 @@ private[openrpc] object OpenRpcValidator:
     SchemaValidationReport(
       schemas = schemaCov,
       references = refCov,
-      diagnostics = allPairs.map(_._1),
-      diagnosticResources = allPairs.map(_._2)
+      diagnostics = finalPairs.map(_._1),
+      diagnosticResources = finalPairs.map(_._2)
     )
   end validateSchema
 
@@ -1539,8 +1608,9 @@ private[openrpc] object OpenRpcValidator:
     ): Unit =
       val key = "schema " + SchemaIndex.siteKey(siteOwner, path)
       if !checked.add(key) then return
-      val (rawDiags, complete) =
-        validateSchemaIn(schema, index, siteOwner, path, limits, visitedSchemas)
+      val walk = validateSchemaIn(schema, index, siteOwner, path, limits, visitedSchemas)
+      val rawDiags = walk.diagnostics
+      val complete = walk.schemaComplete
       val refCodes = Set(
         DiagnosticCode.UnresolvedReference,
         DiagnosticCode.InvalidReference,
