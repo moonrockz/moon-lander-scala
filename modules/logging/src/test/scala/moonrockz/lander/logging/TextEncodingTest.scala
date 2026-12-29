@@ -116,6 +116,34 @@ class TextEncodingTest extends Test[Any]:
     assert(LogEncoder.redacted[String].encode("secret").json == "\"[redacted]\"")
     assert(LogEncoder.redacted[String].encode("secret").text == "[redacted]")
   }
+
+  "R350 R351 the UTF-8 bytes of a text have the byte count of the plan, and half of a surrogate pair is U+FFFD (Scala only)" in {
+    def bytes(text: String): Vector[Int] = Utf8.encode(text).toVector.map(_ & 0xff)
+    // One, two, three and four bytes for a character.
+    assert(
+      bytes("a\u00e9\u754c\ud83d\ude00\n") == Vector(0x61, 0xc3, 0xa9, 0xe7, 0x95, 0x8c, 0xf0, 0x9f,
+        0x98, 0x80, 0x0a)
+    )
+    // The first half alone, the second half alone, and the two halves in the wrong order.
+    assert(bytes("a\ud800b") == Vector(0x61, 0xef, 0xbf, 0xbd, 0x62))
+    assert(bytes("\ude00") == Vector(0xef, 0xbf, 0xbd))
+    assert(bytes("\ude00\ud83d") == Vector(0xef, 0xbf, 0xbd, 0xef, 0xbf, 0xbd))
+    assert(bytes("").isEmpty)
+    Vector(
+      "",
+      "plain",
+      "a\u00e9\u754c\ud83d\ude00\n",
+      "a\ud800b",
+      "\ude00\ud83d",
+      "\u0000\u007f\u0080\u07ff\u0800\uffff"
+    )
+      .foreach { text =>
+        assert(Utf8.encode(text).length.toLong == ByteCount.ofText(text).value, text)
+      }
+    // A text with no half of a pair has the bytes of the platform encoder.
+    val whole = "\u0000\u007f\u0080\u07ff\u0800\uffff\ud83d\ude00"
+    assert(Utf8.encode(whole).toVector == whole.getBytes("UTF-8").toVector)
+  }
 end TextEncodingTest
 
 class TextEncodingLaws extends PropertyTest[Any]:

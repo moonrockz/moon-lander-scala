@@ -2,6 +2,7 @@ package moonrockz.lander.logging
 
 import java.util.concurrent.atomic.AtomicReference
 import kyo.{Abort, Async, Clock, Kyo, Result, Sync, <}
+import scala.util.control.NoStackTrace
 
 /** The operation of a destination that failed. */
 enum SinkOperation(val text: String):
@@ -74,8 +75,8 @@ trait OpenFile:
   * value is the one writer of the set.
   */
 trait Ownership:
-  /** Let the next writer own the file set. It gives the error text when this fails, and the writer
-    * still owns the set then.
+  /** Let the next writer own the file set. On failure, keep this handle for a release retry only. A
+    * failed marker deletion can leave ownership intact. A close error can leave the lock free.
     */
   def release: Result[String, Unit] < Async
 
@@ -121,6 +122,11 @@ trait FileIo[P]:
   def listDirectory(directory: P): Result[String, Seq[ListedFile]] < Async
 end FileIo
 
+/** A step that a file system adapter of this module refuses, with the reason as the error text of
+  * the step.
+  */
+final private[logging] class Refused(val text: String) extends Exception(text) with NoStackTrace
+
 /** A failed step of a file destination, as the session sees it: the session takes a failed write,
   * close or maintenance step as a failure of the destination. The message has the text of each
   * fault on its own line.
@@ -139,7 +145,7 @@ final class FileFaultException private[logging] (val target: String, val faults:
   * `write` and `close`: the session writer.
   */
 final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
-  import FileOutput.{State, Written}
+  import FileOutput.{Claim, State, Written}
 
   private val directory = settings.directory
   private val files = settings.files
@@ -163,31 +169,32 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
     */
   private def acquire: Option[FileFault] < Async =
     state.map { current =>
-      if current.ownership.isDefined then None
-      else
-        io.makeDirectory(directory).map {
-          case Result.Success(_) =>
-            io.takeOwnership(directory, files.markerName).map {
-              case Result.Success(ownership) =>
-                change(_.copy(ownership = Some(ownership))).andThen(None)
-              case failed =>
-                Some(
-                  FileFault(
-                    SinkOperation.AcquireOwnership,
-                    Some(io.path(directory, files.markerName)),
-                    FileOutput.detail(failed)
+      current.ownership match
+        case Some(claim) => claim.releaseFault
+        case None =>
+          io.makeDirectory(directory).map {
+            case Result.Success(_) =>
+              io.takeOwnership(directory, files.markerName).map {
+                case Result.Success(ownership) =>
+                  change(_.copy(ownership = Some(Claim(ownership, None)))).andThen(None)
+                case failed =>
+                  Some(
+                    FileFault(
+                      SinkOperation.AcquireOwnership,
+                      Some(io.path(directory, files.markerName)),
+                      FileOutput.detail(failed)
+                    )
                   )
+              }
+            case failed =>
+              Some(
+                FileFault(
+                  SinkOperation.CreateDirectory,
+                  Some(io.path(directory)),
+                  FileOutput.detail(failed)
                 )
-            }
-          case failed =>
-            Some(
-              FileFault(
-                SinkOperation.CreateDirectory,
-                Some(io.path(directory)),
-                FileOutput.detail(failed)
               )
-            )
-        }
+          }
     }
 
   /** Delete the old files that the retention selects, after `active` opened. A failure here is a
@@ -342,24 +349,27 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
         }
     }
 
-  /** Close the open file, then release the ownership of the file set. It gives each fault. The
-    * writer owns the file set until the release succeeds, so a later close tries the release again.
-    * A close with no open file and no ownership does nothing.
+  /** Close the open file, then release the ownership of the file set. It gives each fault. After a
+    * failed release, writes return the release fault until a later close succeeds. A close with no
+    * open file and no ownership does nothing.
     */
   def close: Vector[FileFault] < Async =
     closeHandle.map { closed =>
       state.map { current =>
         current.ownership match
           case None => closed.toVector
-          case Some(ownership) =>
-            ownership.release.map {
-              case Result.Success(_) => change(_.copy(ownership = None)).andThen(closed.toVector)
+          case Some(claim) =>
+            claim.owner.release.map {
+              case Result.Success(_) =>
+                change(_ => State(RollingState(files), None, None)).andThen(closed.toVector)
               case failed =>
-                closed.toVector :+ FileFault(
+                val fault = FileFault(
                   SinkOperation.ReleaseOwnership,
                   Some(io.path(directory, files.markerName)),
                   FileOutput.detail(failed)
                 )
+                change(_.copy(ownership = Some(claim.copy(releaseFault = Some(fault)))))
+                  .andThen(closed.toVector :+ fault)
             }
       }
     }
@@ -405,10 +415,13 @@ object FileOutput:
     */
   final case class Written(warnings: Vector[FileFault], fault: Option[FileFault])
 
+  /** A failed release leaves a handle for a retry, but no proof of exclusive access. */
+  final private case class Claim(owner: Ownership, releaseFault: Option[FileFault])
+
   /** The state of a writer: the rolling state, the ownership and the open file. */
   final private case class State(
       rolling: RollingState,
-      ownership: Option[Ownership],
+      ownership: Option[Claim],
       handle: Option[OpenFile]
   )
 

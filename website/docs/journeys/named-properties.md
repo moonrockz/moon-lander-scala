@@ -6,7 +6,7 @@ more than one time has its whole history. This is journey J1.16. For each
 scenario of the Moon-Lander `object-json-properties` specification, the
 record decodes to the same value as the record of Moon-Lander for MoonBit.
 [Parity with Moon-Lander](#parity-with-moon-lander) says what the evidence
-covers and what stays open.
+covers.
 
 [Write and route a log event](log-events.md) covers templates and context
 properties. [Configure logging settings](log-settings.md) covers the keys of
@@ -131,11 +131,18 @@ the property list by index. `ObjectJsonFilesTest` runs the upstream
 acceptance program on the rolling file destination of the JVM: two files
 that roll after each record, a drain, a restart, and each file decoded.
 
-`object-json-properties` stays `partial` in `openspec/port.yaml`.
 Moon-Lander requires the file tests on each of its targets with a file
-system. The Scala port has a rolling file destination on the JVM only.
-Scala.js and Scala Native have the formatter and no file destination. The
-status changes when `logging-sinks` adds one for each.
+system. Since J1.19 the suite `FileDeliveryContract` writes the same four
+events through a session on a real directory, and decodes each file with an
+independent JSON parser, on the JVM, on Node.js and on Scala Native. It has
+the 8 file tests of `ObjectJsonFilesTest` under the same names. Its configured-file
+leaf loads the pinned TOML with `MixedConfig.load` and binds it with
+`LoggingSettings.bind` on each target, including the environment override.
+The other leaves give the settings as values. `ObjectJsonFilesTest` keeps
+the JVM host binding path. `object-json-properties` is
+`ported` in `openspec/port.yaml`.
+[Write rolled log files](file-writer.md#write-to-a-file-set-on-nodejs-or-scala-native)
+shows the file destination of each target.
 
 The JSON text of a number differs from Moon-Lander: a `Double` that holds 3
 prints as `3.0`. The decoded value is the same. See

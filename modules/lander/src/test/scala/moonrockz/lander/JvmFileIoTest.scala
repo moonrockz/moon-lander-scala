@@ -1,46 +1,16 @@
 package moonrockz.lander
 
-import java.nio.file.{Files, LinkOption, Path}
+import java.nio.file.{Files, Path}
 import kyo.{Async, Result, Scope, Sync, <}
 import kyo.test.*
 import moonrockz.lander.logging.*
 import moonrockz.lander.logging.tck.FileIoContract
-import scala.jdk.CollectionConverters.*
-import scala.util.Using
 
 /** The JVM file system adapter under the contract of the TCK, on a temporary directory of the
   * process, and the rules that only this adapter has.
   */
-class JvmFileIoTest extends FileIoContract[Path]:
+class JvmFileIoTest extends FileIoContract[Path] with JvmRealFiles:
   import JvmFileIoTest.*
-
-  def fileIo: FileIo[Path] = JvmLogging.fileIo()
-
-  def emptyDirectory: Path < (Async & Scope) =
-    Scope.acquireRelease(Sync.defer(Files.createTempDirectory("lander-file-io")))(directory =>
-      Sync.defer(deleteTree(directory))
-    )
-
-  def child(parent: Path, name: String): Path = parent.resolve(name)
-
-  def names(directory: Path): Option[Vector[String]] < Async = Sync.defer {
-    Option.when(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))(
-      Using
-        .resource(Files.list(directory))(_.iterator.asScala.map(_.getFileName.toString).toVector)
-        .sorted
-    )
-  }
-
-  def read(directory: Path, name: String): Option[String] < Async = Sync.defer {
-    val file = directory.resolve(name)
-    Option.when(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))(Files.readString(file))
-  }
-
-  def putFile(directory: Path, name: String, text: String): Unit < Async =
-    Sync.defer(Files.writeString(directory.resolve(name), text)).unit
-
-  def putDirectory(directory: Path, name: String): Unit < Async =
-    Sync.defer(Files.createDirectory(directory.resolve(name))).unit
 
   private def textSettings(directory: Path): FileSettings[Path] =
     FileSettings(
@@ -76,6 +46,40 @@ class JvmFileIoTest extends FileIoContract[Path]:
         assert(removed == Result.fail(reason))
         assert(released.isSuccess)
         assert(entries == Some(Vector("acme.log.lock", "acme_001.log")))
+    }
+  }
+
+  "R348 the JVM adapter" - {
+    "a close retry leaves the next writer's local and operating system locks intact" in Scope.run {
+      val closes = new java.util.concurrent.atomic.AtomicInteger()
+      val failing = JvmLogging.fileIo { channel =>
+        channel.close()
+        if closes.incrementAndGet() == 1 then throw new java.io.IOException("marker close failed")
+      }
+      for
+        root <- emptyDirectory
+        first = FileOutput(textSettings(root), failing)
+        one <- first.write("one\n")
+        failed <- first.close
+        second = FileOutput(textSettings(root), fileIo)
+        two <- second.write("two\n")
+        retry <- first.close
+        third = FileOutput(textSettings(root), fileIo)
+        refused <- third.write("three\n")
+        _ <- third.close
+        held <- Sync.defer(probe(root.resolve("acme.log.lock")))
+        closed <- second.close
+        free <- Sync.defer(probe(root.resolve("acme.log.lock")))
+        contents <- read(root, "acme.log")
+      yield
+        assert(one.fault.isEmpty && two.fault.isEmpty)
+        assert(failed.map(_.operation) == Vector(SinkOperation.ReleaseOwnership))
+        assert(retry.isEmpty && closed.isEmpty)
+        assert(held == "held" && free == "free", s"$held $free")
+        assert(refused.fault.exists(_.detail == "another writer has the lock"), refused.toString)
+        assert(closes.get() == 1)
+        assert(contents.contains("one\ntwo\n"))
+      end for
     }
   }
 
@@ -233,6 +237,26 @@ class JvmFileIoTest extends FileIoContract[Path]:
 end JvmFileIoTest
 
 object JvmFileIoTest:
+  /** Probe from a second JVM. A failed launch or a timeout cannot count as a held lock. */
+  private def probe(marker: Path): String =
+    val main = classOf[MarkerLockProbe]
+    val classes = Path.of(main.getProtectionDomain.getCodeSource.getLocation.toURI)
+    val child = new ProcessBuilder(
+      Path.of(sys.props("java.home"), "bin", "java").toString,
+      "-cp",
+      classes.toString,
+      main.getName,
+      marker.toString
+    ).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+    try
+      if !child.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) || child.exitValue() != 0 then
+        sys.error("marker lock probe failed")
+      scala.util.Using.resource(child.inputReader())(_.readLine())
+    finally
+      if child.isAlive then
+        val _ = child.destroyForcibly().waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+  end probe
+
   /** Only Windows refuses a symbolic link to a process that has no right to create one. */
   val windows: Boolean = sys.props.get("os.name").exists(_.startsWith("Windows"))
 
@@ -240,12 +264,6 @@ object JvmFileIoTest:
   def release(owned: Result[String, Ownership]): Result[String, Unit] < Async = owned match
     case Result.Success(ownership) => ownership.release
     case _ => Result.fail("no ownership")
-
-  /** Delete `directory` with each entry below it, and do not follow a link. */
-  def deleteTree(directory: Path): Unit =
-    if Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) then
-      Using.resource(Files.list(directory))(_.iterator.asScala.toVector).foreach(deleteTree)
-    Files.deleteIfExists(directory): Unit
 
   /** Create the symbolic link `link` to `target`. It gives false when the platform or the rights of
     * the process do not allow a link.

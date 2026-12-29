@@ -15,7 +15,7 @@ import java.nio.file.{
   StandardOpenOption
 }
 import java.nio.{ByteBuffer, CharBuffer}
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import kyo.{Async, Result, Sync, <}
 import moonrockz.lander.config.{ConfigError, ConfigNode, DecodeError, DecodePath}
 import moonrockz.lander.core.AbsolutePath
@@ -87,6 +87,10 @@ object JvmLogging:
     */
   def fileIo(): FileIo[Path] = new JvmFileIo(None)
 
+  /** As `fileIo()`, with a replacement for the marker close in a test. */
+  private[lander] def fileIo(closeMarker: FileChannel => Unit): FileIo[Path] =
+    new JvmFileIo(None, closeMarker)
+
   /** As `file`, with `delete` in place of the deletion of an old file. */
   private[lander] def fileWithRetention(
       settings: FileSettings[Path],
@@ -126,10 +130,11 @@ private object Markers:
   private def same(held: Path, path: Path): Boolean =
     try Files.isSameFile(held, path)
     catch case _: IOException => false
-  def release(path: Path, channel: FileChannel): Unit = synchronized {
-    try channel.close()
-    finally held -= path
-  }
+  def release(path: Path, channel: FileChannel, close: FileChannel => Unit = _.close()): Unit =
+    synchronized {
+      try close(channel)
+      finally held -= path
+    }
 end Markers
 
 /** The file system steps of the file writer on the JVM, for one writer.
@@ -143,8 +148,13 @@ end Markers
   *
   * @param delete
   *   a deletion of an old file for a test, in place of the deletion of the file system
+  * @param closeMarker
+  *   closes the channel of the ownership marker
   */
-final private class JvmFileIo(delete: Option[Path => Unit]) extends FileIo[Path]:
+final private class JvmFileIo(
+    delete: Option[Path => Unit],
+    closeMarker: FileChannel => Unit = _.close()
+) extends FileIo[Path]:
   import JvmFileIo.*
   import LinkOption.NOFOLLOW_LINKS
   import StandardOpenOption.*
@@ -209,15 +219,18 @@ final private class JvmFileIo(delete: Option[Path => Unit]) extends FileIo[Path]
             throw error
         known.set(Some(seen.copy(secure = secure, owned = true)))
         new Ownership:
+          private val held = new AtomicBoolean(true)
+
           // The close of the channel releases the lock also when it reports an error. The marker
           // entry and the directory handle go in each case, and a later release succeeds.
           def release: Result[String, Unit] < Async = attempt {
-            try Markers.release(marker, channel)
-            finally
-              known
-                .getAndUpdate(_.map(_.copy(secure = None, owned = false)))
-                .flatMap(_.secure)
-                .foreach(_.close())
+            if held.compareAndSet(true, false) then
+              try Markers.release(marker, channel, closeMarker)
+              finally
+                known
+                  .getAndUpdate(_.map(_.copy(secure = None, owned = false)))
+                  .flatMap(_.secure)
+                  .foreach(_.close())
           }
       catch
         case NonFatal(error) =>

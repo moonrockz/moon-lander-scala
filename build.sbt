@@ -427,7 +427,10 @@ lazy val loggingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("modules/logging-tck"))
   .dependsOn(logging)
   .settings(sharedSettings, name := "moon-lander-logging-tck")
-  .settings(libraryDependencies ++= Seq(kyo("kyo-test-api")))
+  // `FileDeliveryContract` decodes each JSON Lines record with ujson, apart from the formatter.
+  .settings(
+    libraryDependencies ++= Seq(kyo("kyo-test-api"), "com.lihaoyi" %% "ujson" % "4.3.2")
+  )
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)

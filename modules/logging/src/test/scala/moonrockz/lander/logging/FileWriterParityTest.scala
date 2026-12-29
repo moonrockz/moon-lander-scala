@@ -1069,6 +1069,8 @@ class FileWriterParityTest extends Test[Async]:
           first <- output.close
           afterFirst <- fs.calls
           held <- fs.names("/logs")
+          refused <- output.write(line("blocked"))
+          afterWrite <- fs.calls
           _ <- fs.update(_.copy(failRemove = Map.empty))
           second <- output.close
           afterSecond <- fs.calls
@@ -1091,6 +1093,7 @@ class FileWriterParityTest extends Test[Async]:
               Vector("close acme-20261027.log", "release acme.log.lock")
           )
           assert(held == Vector("acme-20261027.log", "acme.log.lock"))
+          assert(refused.fault == first.lastOption && afterWrite == afterFirst)
           // The second close releases the ownership and does not close the file again.
           assert(second.isEmpty)
           assert(afterSecond.drop(afterFirst.size) == Vector("release acme.log.lock"))

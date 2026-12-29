@@ -4,39 +4,27 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.logging.*
 
-/** The contract of a file system adapter whose ownership is a lock of the operating system: the
-  * marker file stays after a close, and a marker with no owner does not stop the next writer.
+/** The contract of a file system adapter, for each of the two ownership rules.
   *
-  * Supply the adapter and a second way to the same directories. The contract writes only through
-  * `FileOutput` and `FileIo`, and it reads the directory only through the second way, so it does
-  * not trust the adapter about what the adapter wrote. Each leaf uses the file set `acme` in the
-  * text format with a size policy, so no file name depends on the clock.
+  * With `OwnershipRule.Lock` the marker file stays after a close, and a marker with no owner does
+  * not stop the next writer. With `OwnershipRule.Marker` the marker file is gone after a close, and
+  * a marker that exists stops the next writer. The two rules have the same number of leaves. One
+  * leaf has a name and a body for each rule.
+  *
+  * Supply the adapter, its rule and a second way to the same directories (`RealFiles`). The
+  * contract writes only through `FileOutput` and `FileIo`, and it reads the directory only through
+  * the second way, so it does not trust the adapter about what the adapter wrote. Each leaf uses
+  * the file set `acme` in the text format with a size policy, so no file name depends on the clock.
   */
-abstract class FileIoContract[P] extends Test[Async]:
+abstract class FileIoContract[P] extends Test[Async] with RealFiles[P]:
   import FileIoContract.*
 
-  /** A new adapter value. One value serves one writer. */
-  def fileIo: FileIo[P]
-
-  /** A new empty directory. The scope deletes it with its entries. */
-  def emptyDirectory: P < (Async & Scope)
-
-  /** The directory `name` in `parent`. This does not create it. */
-  def child(parent: P, name: String): P
-
-  /** The names of the entries of `directory` in the order of their characters, or none when the
-    * directory does not exist.
+  /** The entries of a directory in which no writer of `acme` is active: the files, and the marker
+    * when the marker stays after a release.
     */
-  def names(directory: P): Option[Vector[String]] < Async
-
-  /** The text of the regular file `name` of `directory`, or none when it is no regular file. */
-  def read(directory: P, name: String): Option[String] < Async
-
-  /** Create the regular file `name` of `directory` with `text`. */
-  def putFile(directory: P, name: String, text: String): Unit < Async
-
-  /** Create the directory `name` in `directory`. */
-  def putDirectory(directory: P, name: String): Unit < Async
+  private def atRest(files: String*): Option[Vector[String]] =
+    val kept = if ownership == OwnershipRule.Lock then files :+ marker else files
+    Some(kept.toVector.sorted)
 
   private def settings(
       directory: P,
@@ -59,7 +47,8 @@ abstract class FileIoContract[P] extends Test[Async]:
   ): FileOutput[P] = FileOutput(settings(directory, limit, retention), fileIo)
 
   /** The entries of `directory` with the text of each regular file, without the marker. The
-    * contract does not read the marker: an operating system can refuse to read a locked file.
+    * contract does not read a marker that a writer can hold: an operating system can refuse to read
+    * a locked file.
     */
   private def texts(directory: P): Map[String, Option[String]] < Async =
     names(directory).map { found =>
@@ -180,9 +169,11 @@ abstract class FileIoContract[P] extends Test[Async]:
           third <- writer(root).write("third\n")
           more <- first.write("more\n")
           closed <- first.close
+          released <- names(root)
           later = writer(root)
           fourth <- later.write("fourth\n")
           _ <- later.close
+          last <- names(root)
           end <- read(root, "acme.log")
         yield
           assert(one == clean)
@@ -199,29 +190,73 @@ abstract class FileIoContract[P] extends Test[Async]:
           assert(entries == Some(Vector("acme.log", marker)))
           assert(held == Map("acme.log" -> Some("first\n")))
           assert(none.isEmpty && more == clean && closed.isEmpty && fourth == clean)
+          // The marker of a lock stays after each close. A marker that is the ownership is gone.
+          assert(released == atRest("acme.log") && last == released, s"$released $last")
           assert(end == Some("first\nmore\nfourth\n"))
       }
 
-    "a lock file without an owner does not stop the next writer (adapted from ownership_wbtest.mbt)" in Scope
-      .run {
-        for
-          root <- emptyDirectory
-          _ <- putFile(root, "acme.log.lock", "left by a crash")
-          first = writer(root)
-          one <- first.write("after the crash\n")
-          closed <- first.close
-          // The marker stays after the close, and the next writer owns the set.
-          kept <- names(root)
-          second = writer(root)
-          two <- second.write("next\n")
-          again <- second.close
-          last <- names(root)
-          end <- texts(root)
-        yield
-          assert(one == clean && closed.isEmpty && two == clean && again.isEmpty)
-          assert(kept == Some(Vector("acme.log", marker)) && last == kept)
-          assert(end == Map("acme.log" -> Some("after the crash\nnext\n")))
-      }
+    ownership match
+      case OwnershipRule.Lock =>
+        "a lock file without an owner does not stop the next writer (adapted from ownership_wbtest.mbt)" in Scope
+          .run {
+            for
+              root <- emptyDirectory
+              _ <- putFile(root, "acme.log.lock", "left by a crash")
+              first = writer(root)
+              one <- first.write("after the crash\n")
+              closed <- first.close
+              // The marker stays after the close, and the next writer owns the set.
+              kept <- names(root)
+              second = writer(root)
+              two <- second.write("next\n")
+              again <- second.close
+              last <- names(root)
+              end <- texts(root)
+            yield
+              assert(one == clean && closed.isEmpty && two == clean && again.isEmpty)
+              assert(kept == Some(Vector("acme.log", marker)) && last == kept)
+              assert(end == Map("acme.log" -> Some("after the crash\nnext\n")))
+          }
+      case OwnershipRule.Marker =>
+        "a marker file that exists stops the next writer, and a close deletes the marker of its writer" in Scope
+          .run {
+            for
+              root <- emptyDirectory
+              _ <- putFile(root, "acme.log.lock", "left by a crash")
+              stale = writer(root)
+              refused <- stale.write("after the crash\n")
+              none <- stale.close
+              // The refused writer made no file, and the marker is the file that the crash left.
+              kept <- names(root)
+              left <- read(root, marker)
+              // In a directory with no marker the writer owns the set, and its close deletes the
+              // marker, so the next writer owns the set.
+              other <- emptyDirectory
+              first = writer(other)
+              one <- first.write("one\n")
+              held <- names(other)
+              closed <- first.close
+              released <- names(other)
+              second = writer(other)
+              two <- second.write("two\n")
+              again <- second.close
+              last <- names(other)
+              end <- texts(other)
+            yield
+              assert(refused.warnings.isEmpty)
+              assert(refused.fault.map(_.operation) == Some(SinkOperation.AcquireOwnership))
+              assert(
+                refused.fault.flatMap(_.subject) == Some(stale.target.stripPrefix("files "))
+              )
+              assert(refused.fault.exists(_.detail.nonEmpty))
+              assert(none.isEmpty)
+              assert(kept == Some(Vector(marker)) && left == Some("left by a crash"))
+              assert(one == clean && closed.isEmpty && two == clean && again.isEmpty)
+              assert(held == Some(Vector("acme.log", marker)))
+              assert(released == Some(Vector("acme.log")) && last == released)
+              assert(end == Map("acme.log" -> Some("one\ntwo\n")))
+          }
+    end match
   }
 
   "R346 rolling" - {
