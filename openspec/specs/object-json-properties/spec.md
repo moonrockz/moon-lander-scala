@@ -127,7 +127,7 @@ The object format SHALL keep the JSON type of each value: null, array and nested
 
 ### Requirement: R336 Public rolling sink selection
 
-A file destination SHALL have a typed JSON property policy with the default `OrderedArray`. WHEN the format is JSON Lines and the policy is `NamedObject`, each record of the file SHALL use the object format across a roll, a drain and a restart. The policy SHALL NOT change text rendering, file names, ownership or retention. Tests SHALL decode the files of a rolling file destination with an independent JSON parser.
+A file destination SHALL have a typed JSON property policy with the default `OrderedArray`. WHEN the format is JSON Lines and the policy is `NamedObject`, each record of the file SHALL use the object format across a roll, a drain and a restart. The policy SHALL NOT change text rendering, file names, ownership or retention. Tests SHALL decode the files of a rolling file destination with an independent JSON parser on the JVM, on Node.js and on Scala Native.
 
 #### Scenario: @j1.named-roll @R336 Object records across file rolls
 
@@ -172,7 +172,7 @@ A file destination SHALL have a typed JSON property policy with the default `Ord
 #### Scenario: @j1.named-roll @R336 The policy does not change file names, ownership or retention (Scala only)
 
 - **WHEN** two JSON Lines files with size rolling at 1 byte and 2 files kept differ only in stem and policy, and a session writes 4 events and closes
-- **THEN** the file names of the two sets are equal after the stem is replaced, each set has 2 record files and one ownership marker, and the kept records are the last two events
+- **THEN** the file names of the two sets are equal after the stem is replaced, each set has 2 record files, and one ownership marker where the marker stays after a close, and the kept records are the last two events
 
 #### Scenario: @j1.named-roll @R336 JSON policies share file ownership and default to the ordered array (pinned test)
 
@@ -183,6 +183,11 @@ A file destination SHALL have a typed JSON property policy with the default `Ord
 
 - **WHEN** a text file has the policy `NamedObject`
 - **THEN** `FileSettings.render` gives the text line that the same file gives with the policy `OrderedArray`, and a JSON Lines file gives the record of its own policy
+
+#### Scenario: @j1.files-deliver @R336 Rolling files are decoded on each target
+
+- **WHEN** `FileDeliveryContract` runs the eight file scenarios of this requirement on the JVM adapter, on the Node.js adapter and on the Scala Native adapter, each in a temporary directory, with the configured-file leaf loading the pinned TOML through `MixedConfig.load` and `LoggingSettings.bind`
+- **THEN** each target passes the eight leaves with the expected values of `ObjectJsonFilesTest`, and each record is decoded with `ujson`
 
 ### Requirement: R337 Context property precedence in named JSON
 

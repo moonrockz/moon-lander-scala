@@ -24,7 +24,7 @@
 
 - [x] 5.1 Run `mise run format` and the local gate (`mise run lint`, `mise run validate`, `mise run build`, `mise run test:jvm`, `mise run test:js`, `mise run test:native`, `mise run test:browser:full`, `mise run check:docs`). Verify that each command exits 0.
 - [x] 5.2 Run an independent code review of the diff and fix each confirmed finding.
-- [ ] 5.3 Push the branch, open the pull request with the `ci:js`, `ci:native`, `ci:windows` and `ci:tck` labels, and wait for the slices. Verify that `loggingNative` and `loggingTckNative` report the leaf counts of the local macOS run with 0 failed in the CI log.
+- [x] 5.3 Push the branch, open the pull request with the `ci:js`, `ci:native`, `ci:windows` and `ci:tck` labels, and wait for the slices. Verify that `loggingNative` and `loggingTckNative` report the leaf counts of the local macOS run with 0 failed in the CI log.
 
 ## Workflow follow-up
 

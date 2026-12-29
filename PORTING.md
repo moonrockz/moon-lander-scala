@@ -1379,21 +1379,37 @@ passed 307 logging tests and 66 logging TCK tests. The [Native job](https://gith
 passed 305 in `loggingNative` and 66 in `loggingTckNative`, with 0 failed and 0 skipped.
 The job reached its 30-minute limit after 21 project counts.
 
-The review-correction tree `b027e3c` passed `mise run check` on macOS 27.2.1 ARM64,
-with Node.js 24.14.1. All 72 project count lines report nonzero tests, 0 failed and
+[CI run 52600166805](https://github.com/moonrockz/moon-lander-scala/actions/runs/52600166805)
+passed on `0771fc0`. All 97 project counts across the four test jobs had 0 failed and
+0 skipped. Ten checks passed. The macOS job was not selected.
+
+| Job | Logging | Logging TCK | Other checks |
+| --- | ---: | ---: | --- |
+| [Linux JVM](https://github.com/moonrockz/moon-lander-scala/actions/runs/52600166805/job/162764083922) | 297 | 23 | `lander` 69, acceptance 35 including six Linux signal tests |
+| [Windows JVM](https://github.com/moonrockz/moon-lander-scala/actions/runs/52600166805/job/162764084082) | 297 | 23 | `lander` 69, acceptance 29 |
+| [Scala.js on Node.js, Ubuntu 26.04 x64](https://github.com/moonrockz/moon-lander-scala/actions/runs/52600166805/job/162764084110) | 308 | 66 | `browser` 5 |
+| [Scala Native, Ubuntu 26.04 x64](https://github.com/moonrockz/moon-lander-scala/actions/runs/52600166805/job/162764083958) | 307 | 66 | All 23 Native projects finished |
+
+The Native log reports 307 tests in `loggingNative` and 66 in `loggingTckNative`.
+Both match the local run. Both JVM jobs passed all 27 hubs and 93 SignalR server tests.
+[Browser CI](https://github.com/moonrockz/moon-lander-scala/actions/runs/52600166805/job/162764084171)
+passed 12 tests each in Chromium and Firefox.
+
+The final adapter code at `0771fc0` passed `mise run check` on macOS 27.2.1 ARM64,
+with Node.js 24.14.1. The 72 project counts total 3,100 tests, with 0 failed and
 0 skipped. The full JVM, Scala.js and Native runs include the projects below. The browser
-qualification ran Chromium, Firefox and WebKit. The docs type check and build passed.
+qualification passed 12 tests each in Chromium, Firefox and WebKit. The docs type check and build passed.
 `mise exec -- openspec validate port-file-adapters --strict` passed too.
 
 | Project | Tests, all passed |
 | --- | --- |
 | `loggingJVM` | 297 |
-| `loggingJS` | 307 |
-| `loggingNative` | 305 |
+| `loggingJS` | 308 |
+| `loggingNative` | 307 |
 | `loggingTckJVM` | 23 |
 | `loggingTckJS` | 66 |
 | `loggingTckNative` | 66 |
-| `lander` | 68 |
+| `lander` | 69 |
 | `acceptance` | 29 |
 | `browser` | 5 |
 
