@@ -351,6 +351,11 @@ final class HubEndpoint private (
       now <- nowMillis
       current <- negotiationsRef.updateAndGet(_.expire(now))
     yield current.pending
+
+  /** Invocations whose handlers have not finished. A call is counted until just after its answer
+    * was queued, so a contract that saw the answer waits for this before it moves a virtual clock.
+    */
+  private[signalr] def openInvocations: Int < Sync = runtime.openInvocations
 end HubEndpoint
 
 object HubEndpoint:

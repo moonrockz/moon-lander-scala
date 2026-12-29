@@ -10,6 +10,7 @@ final class ChatProbe private (
     private val logRef: AtomicRef[Vector[String]],
     private val connectedRef: AtomicRef[Vector[(ConnectionId, Option[UserId])]],
     private val disconnectedRef: AtomicRef[Vector[(ConnectionId, DisconnectCause)]],
+    private val disconnectSignal: AtomicRef[Fiber.Promise[Unit, Any]],
     private val heldRef: AtomicRef[Int],
     private val heldSignal: AtomicRef[Fiber.Promise[Unit, Any]],
     private val releasePromise: Fiber.Promise[Unit, Any],
@@ -24,6 +25,15 @@ final class ChatProbe private (
 
   /** Connections the hub saw disconnect, with the cause. */
   def disconnected: Vector[(ConnectionId, DisconnectCause)] < Sync = disconnectedRef.get
+
+  /** Wait until the hub saw at least `count` connections disconnect, and give them all. */
+  def awaitDisconnected(count: Int): Vector[(ConnectionId, DisconnectCause)] < Async =
+    // The signal is read before the record, so a disconnect between the two reads is not missed.
+    disconnectSignal.get.map { signal =>
+      disconnectedRef.get.map { seen =>
+        if seen.length >= count then seen else signal.get.andThen(awaitDisconnected(count))
+      }
+    }
 
   /** Number of `hold`, `holdResult`, and `ticks` handlers that started and wait for the release. */
   def held: Int < Sync = heldRef.get
@@ -51,7 +61,12 @@ final class ChatProbe private (
     connectedRef.updateAndGet(_ :+ (context.connectionId -> context.userId)).unit
 
   private[tck] def sawDisconnect(context: HubContext, cause: DisconnectCause): Unit < Sync =
-    disconnectedRef.updateAndGet(_ :+ (context.connectionId -> cause)).unit
+    for
+      fresh <- Fiber.Promise.init[Unit, Any]
+      _ <- disconnectedRef.updateAndGet(_ :+ (context.connectionId -> cause))
+      previous <- disconnectSignal.getAndSet(fresh)
+      _ <- previous.completeUnitDiscard
+    yield ()
 
   private[tck] def greeting: Option[(String, String)] < Sync = greetingRef.get
 
@@ -79,6 +94,8 @@ object ChatProbe:
       log <- AtomicRef.init(Vector.empty[String])
       connected <- AtomicRef.init(Vector.empty[(ConnectionId, Option[UserId])])
       disconnected <- AtomicRef.init(Vector.empty[(ConnectionId, DisconnectCause)])
+      disconnect <- Fiber.Promise.init[Unit, Any]
+      disconnectSignal <- AtomicRef.init(disconnect)
       held <- AtomicRef.init(0)
       signal <- Fiber.Promise.init[Unit, Any]
       heldSignal <- AtomicRef.init(signal)
@@ -89,6 +106,7 @@ object ChatProbe:
       log,
       connected,
       disconnected,
+      disconnectSignal,
       held,
       heldSignal,
       release,

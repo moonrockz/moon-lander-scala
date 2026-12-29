@@ -36,30 +36,15 @@ object KeepAliveSignal:
 
 /** Kyo `Clock` driver for pure `KeepAlive` timer decisions.
   *
-  * Reads the current instant from `Clock.now`, sleeps via `Async.sleep` until the exact next
-  * boundary, and yields the resulting `KeepAliveEvent` without wall-clock dependencies — compatible
-  * with `Clock.withTimeControl`.
+  * Reads the current instant from `Clock.now`, sleeps until the exact next boundary, and yields the
+  * resulting `KeepAliveEvent` without wall-clock dependencies — compatible with
+  * `Clock.withTimeControl`.
   */
 object KeepAliveLoop:
   /** Wait on Kyo `Clock` until `readState` reaches `SendPing`, `TimedOut`, or `HandshakeTimedOut`.
     */
   def awaitNext(readState: => KeepAlive < Sync): KeepAliveEvent < Async =
-    def loop: KeepAliveEvent < Async =
-      for
-        now <- Clock.now
-        nowMs = now.toJava.toEpochMilli
-        state <- readState
-        event <- (state.action(nowMs) match
-          case TimerAction.SendPing => KeepAliveEvent.SendPing
-          case TimerAction.TimedOut => KeepAliveEvent.TimedOut
-          case TimerAction.HandshakeTimedOut => KeepAliveEvent.HandshakeTimedOut
-          case TimerAction.WaitUntil(untilMillis) =>
-            val waitMillis = math.max(1L, untilMillis - nowMs)
-            Async.sleep(waitMillis.millis).andThen(loop)
-        ): KeepAliveEvent < Async
-      yield event
-    loop
-  end awaitNext
+    KeepAliveSignal.init.map(signal => awaitNext(readState, signal))
 
   /** Wait on Kyo `Clock` until `readState` reaches a terminal timer event, waking and recomputing
     * the wait deadline whenever `signal.notifyChanged` fires.
@@ -80,23 +65,41 @@ object KeepAliveLoop:
           case TimerAction.TimedOut => KeepAliveEvent.TimedOut
           case TimerAction.HandshakeTimedOut => KeepAliveEvent.HandshakeTimedOut
           case TimerAction.WaitUntil(untilMillis) =>
-            val waitMillis = math.max(1L, untilMillis - nowMs)
-            Scope
-              .run {
-                for
-                  sleepFiber <- Fiber.init(Async.sleep(waitMillis.millis))
-                  done <- Fiber.Promise.init[Unit, Any]
-                  _ <- sleepFiber.onComplete(_ => done.completeUnitDiscard)
-                  _ <- wake.onComplete(_ => done.completeUnitDiscard)
-                  _ <- done.get
-                  _ <- sleepFiber.interruptAwait
-                yield ()
-              }
-              .andThen(loop)
+            pauseFor(math.max(1L, untilMillis - nowMs), nowMs, wake).andThen(loop)
         ): KeepAliveEvent < Async
       yield event
     loop
   end awaitNext
+
+  /** Sleep for `waitMillis`, or return early when `wake` completes or when the clock already moved
+    * past `readAtMillis`, the time that `waitMillis` was computed from.
+    *
+    * `Async.timeout` arms the timer before it runs its body. So a clock that moves before the timer
+    * is armed is seen by the body, and a clock that moves after that fires the timer. Without the
+    * check, the timer would be late by the time that passed between the read and the sleep.
+    */
+  private def pauseFor(
+      waitMillis: Long,
+      readAtMillis: Long,
+      wake: Fiber.Promise[Unit, Any]
+  ): Unit < Async =
+    Abort
+      .run[Timeout](
+        Async.timeout(waitMillis.millis)(
+          Clock.now.map { armedAt =>
+            if armedAt.toJava.toEpochMilli > readAtMillis then ()
+            else
+              for
+                // The end of the timeout interrupts the wait, and an interrupt completes the
+                // promise that is waited on. `wake` is shared, so the wait is on its own promise.
+                woken <- Fiber.Promise.init[Unit, Any]
+                _ <- wake.onComplete(_ => woken.completeUnitDiscard)
+                _ <- woken.get
+              yield ()
+          }
+        )
+      )
+      .unit
 
   private[hubs] def modifyRef[A, B](ref: AtomicRef[A])(f: A => (A, B)): B < Sync =
     def loop: B < Sync =

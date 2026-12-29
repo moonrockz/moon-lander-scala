@@ -575,12 +575,16 @@ abstract class SignalRServerContract extends Test[Async]:
       Scope.run {
         for
           probe <- ChatProbe.init
-          // The clock moves in steps of one second here, so a long grace keeps the two limits
-          // far apart.
+          // The clock moves in steps of one second to the end of the grace, so a long grace keeps
+          // the two limits far apart.
           served <- serve(probe, _.copy(closeGrace = twoMinutes))
           silent <- connect(served)
+          // The handshake answer goes out before the hub counts the client as connected. One call
+          // and its answer show that the client gets each message that follows.
+          _ <- silent.invoke("0", "add", int(1), int(2))
+          _ <- silent.message
           active <- connect(served)
-          // The silent client reads nothing. Twenty messages and the Close message do not fit
+          // The silent client reads nothing more. Twenty messages and the Close message do not fit
           // the sixteen places of its link, so its session cannot finish.
           _ <- Kyo.foreachDiscard(1 to shouts) { round =>
             active
@@ -588,10 +592,14 @@ abstract class SignalRServerContract extends Test[Async]:
               .andThen(active.message)
               .andThen(active.message)
           }
+          // An answer goes out before its call stops counting as open.
+          _ <- eventually(served.endpoint.openInvocations, tries = Int.MaxValue)(_ == 0)
           stop <- Fiber.init(served.endpoint.stop(fiveSeconds))
-          _ <- eventually(served.endpoint.draining)(identity)
-          _ <- advanceUntil(control, probe.disconnected.map(_.length == 2), seconds = 60)
-          atLimit <- probe.disconnected
+          // The keep-alive timers of the two sessions and the drain limit sleep. The clock moves
+          // once to the limit, so it cannot run on to a client timeout.
+          _ <- control.awaitPendingSleepers(3)
+          _ <- control.advance(5.seconds, Duration.Zero)
+          atLimit <- probe.awaitDisconnected(2)
           _ <- settle()
           early <- stop.poll
           _ <- advanceUntil(control, stop.done, seconds = 300)
