@@ -80,10 +80,11 @@ browser job without reuse. A manual browser run always starts fresh and
 cannot consume a two-engine PR pass.
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
-all three Scala targets. Manual runs start fresh. Main pushes and merge groups
-default to Linux. A verified PR or push diff confined to `openspec/specs/`,
-`openspec/changes/` and `openspec/ears.yaml` skips all code slices. Changes to
-the upstream pin, schemas, build or CI configuration still trigger code checks.
+all three Scala targets. Manual runs start fresh. Main pushes run Linux and
+Scala Native, and merge groups run Linux. A verified PR or push diff confined to
+`openspec/specs/`, `openspec/changes/` and `openspec/ears.yaml` skips all code
+slices. Changes to the upstream pin, schemas, build or CI configuration still
+trigger code checks.
 
 **ci-ok** is the only check to require on
 `main`. It fails if any required job fails, is cancelled or unexpectedly skips.
@@ -91,6 +92,12 @@ On a same-repository PR, each successful slice gets a separate pass record even
 when another slice fails. A rerun reuses exact matches for the PR number and Git
 tree hash excluding requirements. Forks always run selected slices without pass
 reuse. A failed live label lookup fails the gate.
+
+Linking takes most of the time of a Scala Native run. Each push to `main` links
+every native test program from scratch and saves the programs. A PR restores the
+newest save and links only the projects whose classes, dependencies or settings
+differ from it, then runs every test. PRs and manual runs never save programs, and
+manual runs never restore them.
 
 Run `mise run lint:ci` for workflow syntax, [Scala CLI fixtures](scripts/ci/README.md)
 and Kyo property tests. Run `mise run test:acceptance` for the Cucumber-Scala

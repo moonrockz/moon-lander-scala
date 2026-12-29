@@ -31,6 +31,8 @@ object Policy:
       case "workflow_dispatch" if trimToken(input).nonEmpty =>
         input.split(",", -1).toList.map(trimToken)
       case "pull_request" => labels.filter(_.startsWith("ci:")).map(_.drop(3))
+      // Main links the native test programs from scratch and keeps them for later PRs.
+      case "push" => List("native")
       case _ => Nil
     if event == "workflow_dispatch" && tokens.exists(t => t != "full" && !names.contains(t)) then
       Result.fail(CiError("Unknown CI slice. Choose " + (names :+ "full").mkString(", ")))

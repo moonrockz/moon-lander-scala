@@ -34,11 +34,10 @@ object Ci:
             case None => Result.fail(CiError("Missing pull request base"))
         yield checkout.compare(selected, base.sha.getOrElse(""), Some(pr), repo)
       case "push" =>
-        Wire
-          .decode[Wire.Push](payload)
-          .map(push =>
-            checkout.compare(Selection(Set(Slice.Linux)), push.before.getOrElse(""), None, repo)
-          )
+        for
+          push <- Wire.decode[Wire.Push](payload)
+          selected <- Policy.select(event, Nil, input)
+        yield checkout.compare(selected, push.before.getOrElse(""), None, repo)
       case _ => Wire.decode[Wire.Push](payload).flatMap(_ => Policy.select(event, Nil, input))
 
   private def run(command: String, env: Map[String, String]): Unit < (Sync & Abort[CiError]) =
