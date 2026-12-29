@@ -1371,6 +1371,44 @@ directory that holds an open file can move. `FileIoContract` reports 9 leaves an
 `FileDeliveryContract` 18 for each adapter: in `lander` for the JVM, in `loggingTckJS` for
 Node.js and in `loggingTckNative` for Scala Native. No CI run has this slice yet.
 
+The review-correction tree `b027e3c` passed `mise run check` on macOS 27.2.1 ARM64,
+with Node.js 24.14.1. All 72 project count lines report nonzero tests, 0 failed and
+0 skipped. The full JVM, Scala.js and Native runs include the projects below. The browser
+qualification ran Chromium, Firefox and WebKit. The docs type check and build passed.
+`mise exec -- openspec validate port-file-adapters --strict` passed too.
+
+| Project | Tests, all passed |
+| --- | --- |
+| `loggingJVM` | 297 |
+| `loggingJS` | 307 |
+| `loggingNative` | 305 |
+| `loggingTckJVM` | 23 |
+| `loggingTckJS` | 66 |
+| `loggingTckNative` | 66 |
+| `lander` | 68 |
+| `acceptance` | 29 |
+| `browser` | 5 |
+
+The aggregate compiler first exhausted a 4 GB heap. Later attempts found missing classes
+in cached test outputs. The passing clean run used an 8 GB heap, four processors and the
+local setting `Global / cacheStores := Nil`. The temporary verification file was removed.
+No source or CI setting changed for that recovery. One earlier full run timed out in the
+unrelated Native SignalR R124 virtual-time leaf. Its full 112-test TCK passed on retry,
+and the final continuous full gate passed too.
+
+Independent reviews closed all findings. The code review found three P3 issues: direct
+missing-runtime steps, stale adapter/TOML guidance and a JSON leaf with no independent
+count. The separate adversarial review found one P2: a regular replacement could approve
+a truncated Node.js output. The corrected tail compares descriptor identities. Its
+regression passed, and fault D30 failed it. Fault D31 failed the direct missing-runtime
+assertions. No review finding remains open.
+
+Delivery checkpoint: `continue`. At the review-corrected/pre-PR checkpoint, convergence
+reported 1 commit, 978 requirement lines and 4445 delivery lines, with no budget exceeded.
+The next task is the owner-review PR after Strict, then CI counts and archive. The change
+must not merge without the owner's approval.
+
+
 Code changes:
 
 - **The Node.js adapter.** `NodeFiles.scala` is in `modules/logging/.js/src/main`, a platform
