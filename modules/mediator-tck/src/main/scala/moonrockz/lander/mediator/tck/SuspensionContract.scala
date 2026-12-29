@@ -9,6 +9,7 @@ import moonrockz.lander.mediator.*
   * time.
   */
 abstract class SuspensionContract extends Test[Async]:
+  /** Factory for the implementation under test. */
   def mediator: Mediator
 
   private type Trace = AtomicRef[Vector[String]]
@@ -18,6 +19,12 @@ abstract class SuspensionContract extends Test[Async]:
   final private case class Ping(text: String)
   final private case class Closed(text: String)
   final private case class Services(greeting: String, events: Trace)
+
+  // Give a follow-up dispatch its own clock. The previous timeout may still be
+  // retiring when that dispatch starts and must not count as its pending sleep.
+  // Nested withTimeControl reuses the active clock, so reset the binding first.
+  private def isolatedClock[A, S](f: Clock.TimeControl => A < S): A < (Sync & S) =
+    Clock.let(Clock.live)(Clock.withTimeControl(f))
 
   private def ping(wait: Duration) = mediator.sender[Services, Ping, String, Closed] { (ctx, q) =>
     note(ctx.events, "ping start")
@@ -44,10 +51,14 @@ abstract class SuspensionContract extends Test[Async]:
           _ <- time.advance(10.millis, Duration.Zero)
           answer <- call.getResult
           done <- t.get
-          ann <- Fiber.init(ping(1.millis).send(Services("Hello", t), Ping("Ann")))
-          _ <- time.awaitPendingSleepers(1)
-          _ <- time.advance(1.millis, Duration.Zero)
-          greeting <- ann.getResult
+          greeting <- isolatedClock { fresh =>
+            for
+              ann <- Fiber.init(ping(1.millis).send(Services("Hello", t), Ping("Ann")))
+              _ <- fresh.awaitPendingSleepers(1)
+              _ <- fresh.advance(1.millis, Duration.Zero)
+              greeting <- ann.getResult
+            yield greeting
+          }
         yield
           assert(before == Vector("A in", "B in", "ping start"))
           assert(answer == Result.succeed("Pong: Hello"))
@@ -62,13 +73,18 @@ abstract class SuspensionContract extends Test[Async]:
       Clock.withTimeControl { time =>
         Scope.run {
           val limit = budget(ms)
-          val slow = ping(1000.millis)
-            .use(Middleware.ensuring((ctx, _) => note(ctx.events, "finally")))
-            .use(Middleware.after((ctx, _, _) => note(ctx.events, "unexpected")))
-            .use(Middleware.timeout(limit))
-            .use(Middleware.ensuring((ctx, _) => note(ctx.events, "ping stopped")))
           for
             t <- trace
+            released <- Fiber.Promise.init[Unit, Any]
+            slow = ping(1000.millis)
+              .use(Middleware.timeout(limit))
+              .use(
+                Middleware.ensuring((ctx, _) =>
+                  note(ctx.events, "finally").andThen(released.completeUnitDiscard)
+                )
+              )
+              .use(Middleware.after((ctx, _, _) => note(ctx.events, "unexpected")))
+              .use(Middleware.ensuring((ctx, _) => note(ctx.events, "ping stopped")))
             start <- Clock.now
             call <- Fiber.init(slow.send(Services("Pong", t), Ping("Hello")))
             _ <- time.awaitPendingSleepers(2)
@@ -77,6 +93,7 @@ abstract class SuspensionContract extends Test[Async]:
             _ <- time.advance(1.millis, Duration.Zero)
             out <- call.getResult
             end <- Clock.now
+            _ <- released.get
             _ <- time.advance(1000.millis, Duration.Zero)
             seen <- t.get
           yield
@@ -108,10 +125,14 @@ abstract class SuspensionContract extends Test[Async]:
           _ <- time.awaitPendingSleepers(3)
           _ <- time.advance(10.millis, Duration.Zero)
           local <- send.getResult
-          call <- Fiber.init(topic.publish(t, "Ann"))
-          _ <- time.awaitPendingSleepers(3)
-          _ <- time.advance(10.millis, Duration.Zero)
-          result <- call.getResult
+          result <- isolatedClock { fresh =>
+            for
+              call <- Fiber.init(topic.publish(t, "Ann"))
+              _ <- fresh.awaitPendingSleepers(3)
+              _ <- fresh.advance(10.millis, Duration.Zero)
+              result <- call.getResult
+            yield result
+          }
           log <- t.get
         yield
           assert(local == Result.fail(closed))
@@ -262,10 +283,14 @@ abstract class SuspensionContract extends Test[Async]:
           _ <- time.advance(10.millis, Duration.Zero)
           result <- call.getResult
           seen <- t.get
-          valid <- Fiber.init(ping(10.millis).send(Services("Pong", t), Ping("typed")))
-          _ <- time.awaitPendingSleepers(1)
-          _ <- time.advance(10.millis, Duration.Zero)
-          typed <- valid.getResult
+          typed <- isolatedClock { fresh =>
+            for
+              valid <- Fiber.init(ping(10.millis).send(Services("Pong", t), Ping("typed")))
+              _ <- fresh.awaitPendingSleepers(1)
+              _ <- fresh.advance(10.millis, Duration.Zero)
+              typed <- valid.getResult
+            yield typed
+          }
         yield
           assert(result.failure.exists { case e: Closed => e eq closed; case _ => false })
           assert(seen == Vector("handler failed", "finally"))

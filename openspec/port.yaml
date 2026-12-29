@@ -170,13 +170,12 @@ capabilities:
   # Journey 2: In-process messaging, actors, and eventing bridges
   - source: mediator
     target: mediator
-    status: partial
+    status: ported
     note: >-
-      Typed send, middleware and ordered failure reports tested on JVM, JS and Native.
-      Scala uses immutable vectors.
+      R500-R513 and R532 cover 23 pinned scenarios, compiler boundaries, middleware
+      and immutable ordered reports on JVM, Scala.js and Scala Native.
       MoonBit JS and Scala JVM share @case.j2.reply, @case.j2.reject,
-      @case.j2.nested and @case.j2.immediate. Public enum construction differs.
-      See the J2.6 requirement map in website/docs/journeys/mediator-parity.md.
+      @case.j2.nested and @case.j2.immediate. See PORTING.md J2.7.
     wave: J2
     modules:
       - moon-lander-mediator
@@ -185,8 +184,9 @@ capabilities:
     target: mediator-async
     status: partial
     note: >-
-      Kyo overlap, cancellation, cleanup and virtual deadlines on JVM, JS and Native.
-      Explicit topic grouping replaces implicit wrapping. No Wasm or embedded driver evidence.
+      R514-R531 cover public wrapping, overlap, cancellation and virtual time on
+      JVM, Scala.js and Native. External interruption wins over cleanup failure.
+      See PORTING.md J2.7 for that difference and MoonBit-only host cases.
       MoonBit JS and Scala JVM share @case.j2.publish, @case.j2.concurrent,
       @case.j2.local-limit, @case.j2.call-limit, @case.j2.cancel-send and
       @case.j2.cancel-publish. Concurrent cancellation has local Scala evidence.

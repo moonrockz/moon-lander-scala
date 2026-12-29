@@ -7,6 +7,7 @@ type Dispatch[E, A] = A < (Async & Abort[E | MediatorError])
 
 /** A contextual request handler. Provide a given instance to bind a sender by signature. */
 trait Handler[C, Q, R, E]:
+  /** Process one request using the context supplied to send. */
   def handle(context: C, request: Q): Dispatch[E, R]
 
 /** One handler selected at construction. */

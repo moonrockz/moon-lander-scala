@@ -6,6 +6,7 @@ import moonrockz.lander.mediator.*
 
 /** Exercise composition through a supplied implementation without inspecting its pipeline. */
 abstract class CompositionContract extends Test[Async]:
+  /** Factory for the implementation under test. */
   def mediator: Mediator
 
   final private case class Order(id: String)
@@ -85,6 +86,45 @@ abstract class CompositionContract extends Test[Async]:
       }
     end for
   }
+
+  "j27.wrap R517 R527 audit overlaps the sequential group and both must finish" in Clock
+    .withTimeControl { time =>
+      Scope.run {
+        for
+          t <- trace
+          started <- Fiber.Promise.init[Unit, Any]
+          release <- Fiber.Promise.init[Unit, Any]
+          audited <- Fiber.Promise.init[Unit, Any]
+          core = mediator
+            .topic[Trace, Order, Refused]((ctx, _) =>
+              note(ctx, "one")
+                .andThen(started.completeUnitDiscard)
+                .andThen(release.get)
+                .andThen(note(ctx, "one done"))
+            )
+            .add((ctx, _) => note(ctx, "two"))
+          group = mediator
+            .wrapTopic(core)
+            .add((ctx, _) =>
+              started.get
+                .andThen(Async.sleep(1.millis))
+                .andThen(note(ctx, "audit"))
+                .andThen(audited.completeUnitDiscard)
+            )
+          call <- Fiber.init(group.publishConcurrent(t, Order("a")))
+          _ <- time.awaitPendingSleepers(1)
+          _ <- time.advance(1.millis, Duration.Zero)
+          _ <- audited.get
+          pending <- call.poll
+          early <- t.get
+          _ <- release.completeUnitDiscard
+          outcome <- call.getResult
+          seen <- t.get
+        yield
+          assert(pending.isEmpty && early == Vector("one", "audit"))
+          assert(outcome.isSuccess && seen == Vector("one", "audit", "one done", "two"))
+      }
+    }
 
   "j27.wrap R525 R527 unextended success and short circuit preserve the inner pipeline" in {
     val core = mediator

@@ -6,6 +6,7 @@ import moonrockz.lander.mediator.*
 
 /** Source examples exercised with the same public sender and topic API on every target. */
 abstract class DispatchContract extends Test[Async]:
+  /** Factory for the implementation under test. */
   def mediator: Mediator
 
   final private case class Ping(text: String)

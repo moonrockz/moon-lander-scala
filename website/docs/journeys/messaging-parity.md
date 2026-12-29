@@ -67,7 +67,8 @@ See [the J2.6 requirement map](mediator-parity.md) for the precise limits of the
 
 ## Decide whether to promote a capability
 
-All eleven capabilities remain **partial**. Before marking one `ported`,
+[J2.7](mediator-composition.md) extends the Scala evidence for both mediators.
+Before marking a capability `ported`,
 map every pinned requirement to its applicable scenarios and targets,
 link passing evidence for each, justify any target exclusions and resolve
 every unexplained behavioral difference. Recheck after a pin change.

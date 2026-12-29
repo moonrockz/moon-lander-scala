@@ -74,7 +74,7 @@ Until then it stays `partial`.
    or test row covers is a Scala addition: this file lists it with its reason, the local
    specification states it, and a test asserts it.
 5. **Shared kit apart.** The shared cases (33 for J1) are upstream evidence with their own score.
-   Moon-Lander owns them. A capability can be `ported` with no shared case, and a shared
+   Moon-Lander Suite owns them. A capability can be `ported` with no shared case, and a shared
    case does not make it `ported`.
 
 ## J0.1 — Run repository automation with Scala CLI
@@ -106,7 +106,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md) and [J2.6 mediator parity](website/docs/journeys/mediator-parity.md) available. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md) and [J2.7 composition](website/docs/journeys/mediator-composition.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). The peer matrix remains planned for J3.3. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc`, `notebooks`, `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md) available; Plugins, OpenRPC, Notebooks, Sigstore planned |
 
@@ -1317,7 +1317,7 @@ specs, package and acceptance fixtures. J2.5 adds four paired cases alongside th
 | `tests/mediator-async-acceptance` overlap, failure order, interruption and deadlines | `MediatorContract` R73–75 uses promises, cancellation of send and both publish modes, and Kyo virtual time at 49 and 50 ms. |
 | `tests/mediator-composition-acceptance/runtime_wbtest.mbt` and `pkgs/mediator/async/interop_test.mbt` | Suspended reply, success-only after, cleanup and explicit nested publish tests exercise composition on the Scala targets. |
 
-Both capabilities remain partial. The Scala API uses immutable vectors and
+At J2.1 both capabilities were partial. The Scala API uses immutable vectors and
 a shared Kyo dispatch type. Immediate and suspended subscriptions have flat
 positions by default. Explicitly registering an existing publish reproduces
 grouping without a separate MoonBit wrapped-topic alternative. JVM, Scala.js
@@ -1399,9 +1399,118 @@ The [requirement map](website/docs/journeys/mediator-parity.md) accounts for
 from the MoonBit runner and framework. R255 pairs nested middleware and immediate
 recovery. R256 distinguishes subscriber and call deadlines from cancellation
 using entry signals and Kyo virtual time. R257 retains the previous 44 IDs and
-adds six, giving 33 J1 and 17 J2 examples. Both mediator capabilities remain
-partial. Scala uses one dispatch effect and explicit grouping. Wasm drivers
+adds six, giving 33 J1 and 17 J2 examples. At J2.6 both mediator capabilities were
+partial. J2.7 adds typed wrappers and scenario-level proof. Wasm drivers
 and exact representation equivalence remain outside the evidence.
+
+## J2.7 — Mediator composition and parity
+
+[Add audit to a shipment](website/docs/journeys/mediator-composition.md) uses
+the [Suite ML-2 contract](https://github.com/moonrockz/moon-lander-suite/blob/d55936432beeacdf5d67e75aaa917d6f35f085a6/kb/contracts.md).
+The comparison below uses [MoonBit at the framework pin](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator).
+The immediate mediator is **ported**. The async mediator is **partial** for the
+cancellation difference below. The ten shared mediator examples remain separate
+evidence from MoonBit JS and Scala JVM. J2.7 does not change any fixture or lock.
+
+### Targets and scenario index
+
+On macOS, `testFull` ran 42 public contract checks per target on JVM, Scala.js
+under Node and Scala Native, plus 9 mediator tests on JVM and Native and 10 on JS.
+The extra JS test waits for a real Promise. The JVM Cucumber scenario
+“Add audit without losing the original shipment failure” also checks both shapes.
+No run here qualifies a Wasm host, GraalVM Native Image or performance.
+
+Rows give the source scenario names and a searchable fragment of the Scala
+test name. `DispatchContract`, `CompositionContract`, `SuspensionContract` and
+`MediatorContract` live in [the public TCK](modules/mediator-tck/src/main/scala/moonrockz/lander/mediator/tck).
+Compiler checks, adapter fixtures and laws live in [the unit suites](modules/mediator/src/test/scala/moonrockz/lander/mediator).
+The first 14 requirements cover 23 scenarios. The next 18 cover 37.
+
+| ID | Source scenarios | Scala proof or host boundary |
+| --- | --- | --- |
+| R500 | Build a sender from a handler · No sender without a handler | BindingTest “missing, ambiguous” and MediatorUnitTest “construction and request boundaries” |
+| R501 | Send a ping · Two senders stay separate | DispatchContract “ping and stop” |
+| R502 | Handler raises | DispatchContract “immediate services” and “echo calls once” |
+| R503 | Publish to three handlers · Publish does not give a reply | DispatchContract “ordered delivery” checks Unit and all three calls |
+| R504 | Log middleware around a send · Middleware ends the call · Middleware changes the reply | DispatchContract “ping and stop” and “successful, bypassed” |
+| R505 | Two middleware on one sender | DispatchContract “ping and stop” checks A and B |
+| R506 | Handler reads the services from the context | DispatchContract “service reads” and “immediate services” |
+| R507 | The ping example on each target | DispatchContract “ping and stop” and the nonzero counts above |
+| R508 | No registry in the public API | BindingTest “missing, ambiguous” rejects text dispatch. Mediator.Direct stores the bound function |
+| R509 | Second of three handlers raises · Two handlers raise · No handler raises | DispatchContract “ordered delivery” checks each row and original causes |
+| R510 | Event and handler error hold a secret | DispatchContract “middleware cannot clear” checks exact redacted text |
+| R511 | Middleware catches the combined error | DispatchContract “topic layers” |
+| R512 | Construct a rejection or a timeout · Derive a publish error | BindingTest “only supported factories” and “snapshots keep counts”, DispatchContract “login distinguishes”, AdapterLaws |
+| R513 | A caller changes arrays · An index is outside the report | BindingTest “snapshots keep counts”, DispatchContract “middleware cannot clear” and PublishLaws |
+| R514 | Send a ping through an async sender · A request of the wrong type | SuspensionContract “suspended ping” and “suspended application errors”, BindingTest “missing, ambiguous” |
+| R515 | Async handler raises | SuspensionContract “suspended application errors” |
+| R516 | Second of three async handlers raises · No async handler raises | DispatchContract “sequential delivery completes” |
+| R517 | Handlers overlap · Failures in add order | SuspensionContract “overlapping subscribers” and “third failure arrives first” |
+| R518 | Return after the last handler | DispatchContract “sequential delivery completes”, SuspensionContract “overlapping subscribers” and MediatorContract “wait for the last success” |
+| R519 | Cancel a send · Cancel a sequential publish · Cancel a concurrent publish | MediatorContract “interrupted send”, “cancellation takes precedence”, “cancellation stops both” and SuspensionContract “sequential cancellation” |
+| R520 | One handler times out | SuspensionContract “own deadline” and MediatorContract “real subscriber deadline” |
+| R521 | The handler is too slow · The handler ends in time | SuspensionContract “a 1000 ms wait” and “suspended ping” |
+| R522 | Two middleware on one async sender · Middleware ends the call | SuspensionContract “suspended ping” and DispatchContract “successful, bypassed” |
+| R523 | Finally after a cancellation | SuspensionContract “cancellation bypasses” |
+| R524 | Handler reads services from the context | SuspensionContract “suspended ping” and DispatchContract “service reads” |
+| R525 | Wrap a core sender | CompositionContract “outer middleware” and DispatchContract “immediate services” |
+| R526 | The acceptance suite on each target · A four-target package imports public async composition · A four-target package uses each public operation | All four public contracts compile and run as a separate consumer on all three Scala targets. Four-target MoonBit package planning has no Scala equivalent |
+| R527 | Middleware on a wrapped core topic · Add after wrapping | CompositionContract “a wrapped topic”, “audit overlaps”, “unextended success” and “an inner error” |
+| R528 | Embedded send completes · Embedded send fails or suspends | MoonBit-only embedded driver. MediatorContract “context and middleware” checks pending versus complete on Kyo |
+| R529 | JavaScript Promise completes later · Runtime failure, cancellation and timeout | PromiseDispatchTest “JavaScript Promise completes later” on JS, SuspensionContract “suspended application errors”, “cancellation bypasses” and “a 1000 ms wait” on all three |
+| R530 | Sequential publish on wasm-gc · Concurrent publish on wasm-gc · Topic middleware and a wrapped core topic on wasm-gc · Timeout middleware on wasm-gc · A handler waits on wasm-gc | MoonBit-only event-loop-free WasmGC. DispatchContract “ordered delivery”, CompositionContract “a wrapped topic” and MediatorContract “fast reply” prove only the portable outcomes |
+| R531 | Handlers overlap on wasm-gc · Failures in add order on wasm-gc · The handler is too slow on wasm-gc · A handler waits with no driver | MoonBit-only runtime driver and missing-driver suspension. SuspensionContract “overlapping subscribers”, “third failure arrives first” and “a 1000 ms wait” assert the timed outcomes under Kyo |
+
+### Pinned tests and representation choices
+
+The rows below group the package tests by file. Counts are source test declarations.
+A white-box check of the length of each handler list becomes a public check of
+the deliveries from each successive immutable topic.
+
+| Under `pkgs/mediator/` | Tests | Evidence |
+| --- | ---: | --- |
+| `mediator_test.mbt`, `mediator_wbtest.mbt` | 2 + 1 | R501–502 Ping, Echo, Stop(3), exact replies, isolated counters and unchanged errors |
+| `context_test.mbt` | 3 | R506 changed service values, caller identity and both topic observations |
+| `middleware_test.mbt` | 10 | R504–505 original and decorated values, helpers, success-only after, cleanup, bypass, uppercasing, suffix, order, recovery and rethrow |
+| `error_test.mbt` | 12 | R510–513 login, redaction, exact singular and plural text, empty and successful input, first/last and only failure, copies, rethrow and both timer extrema |
+| `topic_test.mbt`, `topic_wbtest.mbt` | 7 + 1 | R503, R509, R511 ordered success, single and multiple failures, catch, nesting, bypass and 1/2/3 deliveries |
+| `async/mediator_test.mbt`, `async/context_test.mbt` | 2 + 2 | R514–515 and R524 Echo, service update after suspension and reversed completion |
+| `async/middleware_test.mbt` | 9 | R522–523 decorated and original senders, hooks, bypass, transform, recovery and propagation |
+| `async/topic_test.mbt`, `async/topic_wbtest.mbt` | 8 + 1 | R516–518 and R522 sequential traces, overlap, out-of-order errors, both recovery paths, ordered layers and immutable add |
+| `async/interop_test.mbt` | 7 | R525 and R527 sender and topic success and failure, outer middleware, nested mixed delivery and original reuse |
+| `async/cancel_test.mbt` | 13 | R519–521, R523, R529 interrupted send, catch, both publish modes, own and outer deadlines, early reply, finally and failing cleanup. See the cleanup distinction below. |
+
+The four groups in `tests/mediator-acceptance` run eleven examples covered by
+R500–511. The 19 cases in `tests/mediator-async-acceptance` correspond to
+R514–525. In `tests/mediator-composition-acceptance`, the four runtime cases map
+to R529. The three embedded, ten embedded-operation and three driver tests
+are host-specific (R528, R530 and R531). Kyo has no MoonBit embedded command,
+event-loop-free suspension error, four-target package planner or WasmGC
+driver. The scenario index identifies these exclusions individually.
+
+- **Binding.** R532 adds a Scala contextual Handler and inline bind. The compiler
+  chooses a single given, or rejects a missing or ambiguous one. Explicit
+  function binding is unchanged. No runtime handler lookup or scanning.
+- **Effects.** One Kyo Dispatch type represents both kinds of work. Middleware
+  receives a continuation bound to the original context. New layers on a
+  wrapped sender are outside the original. A wrapped topic delegates both
+  modes to sequential publish until add. Only then is the original group one
+  slot. Ordinary topics still append flat slots. Concurrent scheduling may vary.
+  The assertions force overlap and completion order with signals or controlled
+  time and check report order independently of scheduling.
+- **Construction.** Scala callers match enum cases and keep the familiar
+  factory syntax. Direct `new` is private. Timeout requires a validated
+  TimeLimit. PublishFailed takes only a derived report. Optional errors use
+  Kyo Maybe. Slots retain Result errors including defects, and immutable
+  Vector supplies size, lift and copies. Raw enum construction is a source
+  change for callers that used `new` instead of the factories.
+- **Cleanup.** The MoonBit case “send gives the cleanup error of a cancelled
+  handler, as a direct call does” lets protected handler cleanup replace caller
+  cancellation. In Kyo, external interruption wins even if cleanup fails.
+  R519 “interrupting the sending fiber” checks this. R515 “send preserves”
+  separately interrupts a child wait and proves that a handler returning its
+  own cleanup error behaves like a direct invocation. That second check does
+  not establish the first behavior. No owner exception is assumed.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

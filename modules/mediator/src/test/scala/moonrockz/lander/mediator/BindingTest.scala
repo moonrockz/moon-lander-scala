@@ -7,6 +7,7 @@ import scala.compiletime.testing.typeChecks
 
 class BindingTest extends Test[Any]:
   final case class Ping(text: String)
+  final case class Locked(user: String)
   final case class Stop(code: Int)
 
   "j27.bind R500 R508 R514 R532 missing, ambiguous and mismatched bindings fail at compile time" in {
@@ -50,10 +51,23 @@ class BindingTest extends Test[Any]:
     }
     assert(MediatorError.fromPublishErrors(Vector.empty).isEmpty)
     assert(MediatorError.fromPublishErrors(Vector(Absent)).isEmpty)
+    assert(MediatorError.fromPublishErrors(Vector(Absent, Absent)).isEmpty)
+    val ann = Locked("ann")
+    val bo = Locked("bo")
+    val single = MediatorError.fromPublishErrors(Vector(Absent, Present(ann), Absent)).get
+    assert(single.report.handlers == 3)
+    assert(single.report.failures.map(_.position) == Vector(2))
+    assert(single.report.failures.map(_.cause) == Vector(Result.fail(ann)))
+    assert(single.message == "Publish failed: 1 of 3 handlers raised an error (position 2)")
+    val pair = MediatorError.fromPublishErrors(Vector(Absent, Present(ann), Present(bo))).get
+    assert(pair.report.handlers == 3)
+    assert(pair.report.failures.map(_.position) == Vector(2, 3))
+    assert(pair.report.failures.map(_.cause) == Vector(Result.fail(ann), Result.fail(bo)))
+    assert(pair.message == "Publish failed: 2 of 3 handlers raised an error (positions 2, 3)")
   }
 
   "j27.publish R510 R512 R513 snapshots keep counts, causes and display after both arrays change" in {
-    val slots = Array[Maybe[String]](Present("first"), Absent, Present("last"))
+    val slots = Array[Maybe[Locked]](Present(Locked("first")), Absent, Present(Locked("last")))
     val error = MediatorError.fromPublishErrors(slots.toVector).get
     val report = error.report
     slots(0) = Absent
@@ -61,12 +75,18 @@ class BindingTest extends Test[Any]:
     copy(0) = copy(1)
     assert(report.handlers == 3 && report.failures.length == 2)
     assert(report.failures.map(_.position) == Vector(1, 3))
-    assert(report.failures.map(_.cause.failureOrPanic) == Vector("first", "last"))
+    assert(report.failures.map(_.cause.failureOrPanic) == Vector(Locked("first"), Locked("last")))
     assert(report.failures.lift(-1).isEmpty && report.failures.lift(2).isEmpty)
     assert(error.message == "Publish failed: 2 of 3 handlers raised an error (positions 1, 3)")
-    val only = MediatorError.fromPublishErrors(Vector(Present("only"))).get
+    val input = Array[Maybe[Locked]](Present(Locked("only")))
+    val only = MediatorError.fromPublishErrors(input.toVector).get
+    val before = only.message
+    input(0) = Absent
+    val independent = only.report.failures.toArray
+    independent(0) = copy(0)
+    assert(only.message == before && only.report.failures.size == 1)
     assert(only.report.handlers == 1 && only.report.failures.head.position == 1)
-    assert(only.report.failures.head.cause == Result.fail("only"))
+    assert(only.report.failures.head.cause == Result.fail(Locked("only")))
     assert(only.message == "Publish failed: 1 of 1 handlers raised an error (position 1)")
   }
 end BindingTest

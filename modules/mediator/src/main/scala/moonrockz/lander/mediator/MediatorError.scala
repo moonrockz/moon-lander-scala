@@ -26,15 +26,19 @@ end MediatorError
 object MediatorError:
   // Keep the original factory spelling and extractors while hiding raw enum construction.
   object Rejected:
+    /** Reject a call with a reason safe to display. */
     def apply(reason: String): Rejected = new Rejected(reason)
   object TimedOut:
+    /** Report that a call exceeded its validated deadline. */
     def apply(after: TimeLimit): TimedOut = new TimedOut(after)
   object PublishFailed:
+    /** Preserve an existing nonempty failure report. */
     def apply(report: PublishReport): PublishFailed = new PublishFailed(report)
 
   /** One slot per subscriber, in registration order. Absent denotes successful delivery. */
   def fromPublishErrors[E](errors: Seq[Maybe[E]]): Maybe[PublishFailed] =
     PublishReport.derive(errors.iterator.map(_.map(Result.Failure(_)))).map(PublishFailed(_))
+end MediatorError
 
 /** An immutable snapshot with one-based positions in registration order. */
 final class PublishReport private (

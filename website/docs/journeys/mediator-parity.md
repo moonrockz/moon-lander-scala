@@ -62,7 +62,7 @@ and `PublishLaws` test generated layer orders and failure positions.
 | A publish runs every handler and reports every failure | Shared `immediate` checks both failures. Local R71–72 check original causes. |
 | The publish failure text holds no event values | Shared `immediate` checks the entire message. Local R72 also checks generated failures. |
 | Topic middleware gets the combined publish error | Shared `immediate` checks one middleware recovery. R70 checks whole-topic wrapping. |
-| Mediator errors are valid by construction | Scala exposes enum constructors. A timeout requires a validated TimeLimit and an aggregate requires a derived report. The upstream constructor restriction differs. |
+| Mediator errors are valid by construction | R512 uses private enum constructors and public factories. A timeout requires a validated TimeLimit and an aggregate requires a derived report. BindingTest checks raw construction fails. |
 | Publish failure reports cannot change | Local R72 checks immutable Vector positions and safe indexed access. The upstream array-copy interface differs. |
 
 ### [mediator-async](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/mediator-async/spec.md)
@@ -70,7 +70,7 @@ and `PublishLaws` test generated layer orders and failure positions.
 | Pinned requirement | Evidence and limits |
 | --- | --- |
 | Typed async sender registration | Scala binds suspended and immediate handlers with one typed sender. Local R69 and R73 exercise both. |
-| Async send passes a handler error out unchanged | Local R69 and R74 preserve the failure object through a deadline and cleanup. The failing handler itself returns immediately. |
+| Async send passes a handler error out unchanged | Local R69 and R74 preserve the failure object through a deadline and cleanup. R515 also waits before raising the original error. |
 | Sequential publish runs every handler and reports every failure | Shared `publish` checks delivery and failure order. R73 waits for the previous subscriber. |
 | Concurrent publish runs every handler at the same time | Shared `concurrent` forces overlap and checks registration order independently of completion order. |
 | No publish returns before its handlers end | Local R73 holds the last successful handler behind a gate. Cancellation tests await cleanup separately. |
@@ -82,13 +82,13 @@ and `PublishLaws` test generated layer orders and failure positions.
 | The context value passes unchanged | Local R69–70 observe one shared trace before and after suspension. Retention after return is unmeasured. |
 | Core senders and topics work as async ones | Local R71 and R73 compose an existing publish as one slot. A single Scala dispatch type serves both modes. |
 | Same async behavior on wasm, js and native | Local JVM, JS and Native tests do not establish Wasm or WasmGC behavior. |
-| Core wrapping uses a typed alternative | Scala uses explicit nested publication to group failures at position one. It has no separate wrapped-core alternative. |
+| Core wrapping uses a typed alternative | R527 preserves the original failure until add and then nests it at position one. |
 | Event-loop-free embedded async composition | Open. There is no equivalent embedded Wasm host test. |
-| Real asynchronous completion remains enclosed | Local R69, R73–75 exercise suspension, cancellation, typed deadlines and cleanup on all three Scala targets. |
+| Real asynchronous completion remains enclosed | R529 checks a real JavaScript Promise on Scala.js and suspended failure, cancellation and expiry on all three targets. |
 | Timeout and topic operations run on wasm-gc without an event loop | Open. No Scala WasmGC event-loop-free execution evidence. |
 | Timeout and topic operations wait under a driver on wasm-gc | Open. No Scala WasmGC driver-backed execution evidence. |
 
-Both capabilities remain **partial**. Explicit wiring in MoonBit and typed
+[J2.7](mediator-composition.md) covers the full immediate contract and records the async cancellation boundary. Explicit wiring in MoonBit and typed
 composition in Scala are implementation choices. The portable rule is to
 resolve a typed handler before dispatch. Compile-time generation can preserve
 that rule. These checks provide no GraalVM Native Image or performance result.
