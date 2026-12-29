@@ -86,8 +86,9 @@ Use `publishConcurrent` when subscribers may overlap. It allows one concurrent
 operation per subscriber and waits for all results. The report keeps registration
 order even when completions arrive out of order. Keep the default `publish`
 when a subscriber depends on the previous one. Immediate and suspended handlers
-share a flat list. Register `original.publish` as a new topic's first handler to
-group the original subscribers and keep their failures nested at position one.
+share a flat list. Use [`Mediator.wrapTopic(original)`](mediator-composition.md)
+to pass through the original report until the first `add`. That addition makes
+the original group slot one.
 
 ## Stop the work
 

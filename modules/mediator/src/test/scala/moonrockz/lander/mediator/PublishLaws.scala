@@ -38,3 +38,17 @@ class MiddlewareLaws extends PropertyTest[Async]:
       assert(observed == Result.succeed(ids ++ Vector(0) ++ ids.reverse.map(i => -i)))
       assert(original == Result.succeed(Vector(0)))
   }
+
+class AdapterLaws extends PropertyTest[Any]:
+  "j27.publish R512 R513 optional failures agree with delivery outcomes" - forAll(Gen.int) { mask =>
+    val slots = Vector.tabulate[Maybe[Int]]((mask >>> 24) % 25) { index =>
+      if (mask & (1 << index)) == 0 then Absent else Present(index)
+    }
+    val error = MediatorError.fromPublishErrors(slots)
+    val expected = slots.zipWithIndex.collect { case (Present(value), i) => (i + 1, value) }
+    assert(error.isEmpty == expected.isEmpty)
+    error.foreach { e =>
+      assert(e.report.handlers == slots.size)
+      assert(e.report.failures.map(f => f.position -> f.cause.failureOrPanic) == expected)
+    }
+  }
