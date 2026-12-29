@@ -1508,9 +1508,19 @@ driver. The scenario index identifies these exclusions individually.
   handler, as a direct call does” lets protected handler cleanup replace caller
   cancellation. In Kyo, external interruption wins even if cleanup fails.
   R519 “interrupting the sending fiber” checks this. R515 “send preserves”
-  separately interrupts a child wait and proves that a handler returning its
-  own cleanup error behaves like a direct invocation. That second check does
-  not establish the first behavior. No owner exception is assumed.
+  separately passes a caller-controlled signal in the typed context. The
+  handler observes its interruption and returns the same cleanup error through
+  send as through a direct invocation. That does not establish the first
+  behavior. No owner exception is assumed.
+
+The original [Foundatio.Mediator generator](https://github.com/FoundatioFx/Foundatio.Mediator/blob/d5db4775332bf50ec066d8e46ea9f98ff4cd8982/src/Foundatio.Mediator/HandlerGenerator.cs#L1030-L1090)
+passes a cooperative CancellationToken and rethrows handler exceptions. In a
+local .NET 11 probe at that revision, cancellation alone cancelled InvokeAsync.
+A handler that caught cancellation and threw a cleanup exception faulted both
+the direct call and InvokeAsync with that exception. A throwing Finally middleware
+also faulted InvokeAsync. Kyo's ensuring hook preserves the original outcome.
+Use the context for cooperative cancellation when cleanup must return a typed
+failure. The parity baseline remains the pinned MoonBit revision.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

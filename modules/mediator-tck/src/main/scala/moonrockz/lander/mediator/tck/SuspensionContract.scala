@@ -343,20 +343,22 @@ abstract class SuspensionContract extends Test[Async]:
   "j27.exit R515 R519 send preserves the handler's own cleanup error just like direct invocation" in Scope
     .run {
       val cleanup = Closed("cleanup")
-      // The caller interrupts the handler's wait. The handler resumes in its own fiber to clean up.
+      // Like a cooperative cancellation token, the context lets the handler
+      // observe cancellation without interrupting the dispatch fiber itself.
       def observe(send: Boolean) = Scope.run {
         for
           entered <- Fiber.Promise.init[Unit, Any]
-          waiting <- Fiber.init(entered.completeUnitDiscard.andThen(Async.never[Unit]))
-          handler = (_: Unit, _: String) =>
-            waiting.getResult.map { exit =>
+          cancellation <- Fiber.Promise.init[Unit, Any]
+          handler = (signal: Fiber[Unit, Any], _: String) =>
+            entered.completeUnitDiscard.andThen(signal.getResult).map { exit =>
               if exit.panic.exists(_.isInstanceOf[Interrupted]) then Abort.fail(cleanup)
               else ()
             }
-          sender = mediator.sender[Unit, String, Unit, Closed](handler)
-          running <- Fiber.init(if send then sender.send((), "a") else handler((), "a"))
+          sender = mediator.sender[Fiber[Unit, Any], String, Unit, Closed](handler)
+          running <- Fiber.init(if send then sender.send(cancellation, "a")
+          else handler(cancellation, "a"))
           _ <- entered.get
-          _ <- waiting.interruptAwait
+          _ <- cancellation.interruptAwait
           result <- running.getResult
         yield result
       }

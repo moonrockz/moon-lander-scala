@@ -78,8 +78,11 @@ all-success vector yields no error.
 
 Interrupting the dispatch fiber stops active work and skips pending sequential
 subscribers. An entered `Middleware.ensuring` hook runs once. Its defect cannot
-replace the interruption. If the handler itself observes an interrupted child
-and returns a cleanup error, send preserves that error like a direct call.
+replace the interruption. For cooperative cancellation, pass a signal in
+the typed context. R515 uses a caller-owned Kyo promise. The handler observes
+the signal with `getResult` and can return a typed cleanup error. Both direct
+invocation and send preserve it. Interrupting the dispatch fiber instead takes
+away that opportunity.
 See [the exit examples](mediator-parity.md) for subscriber and whole-call limits.
 
 ## Verify an implementation
