@@ -18,3 +18,5 @@ Expect `selected=["linux","js"]` and an empty `suffix`. Actions passes the
 selection and cache lookups as `STEPS` to `plan`, then job results as
 `NEEDS` to `evaluate`. The final workflow step enforces `ok=true` after
 saving the passes listed in `passed`.
+
+Rehearsal.
