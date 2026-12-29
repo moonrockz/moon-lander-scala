@@ -51,10 +51,10 @@
 - **WHEN** a real FIFO takes the log name just before append or tail read on POSIX
 - **THEN** O_NONBLOCK prevents a wait, append fails with ENXIO, and the tail read refuses a nonregular descriptor
 
-#### Scenario: @j1.files-node @R350 EMLINK refuses a log link
+#### Scenario: @j1.files-node @R350 EMLINK and ELOOP refuse a log link
 
-- **WHEN** open reports EMLINK after the kind check
-- **THEN** append fails with `not a regular log file`
+- **WHEN** append or the read-only tail open reports EMLINK or ELOOP after the kind check
+- **THEN** the step fails with `not a regular log file`
 
 #### Scenario: @j1.files-node @R350 a second release deletes nothing, and the marker of the next writer stays
 
@@ -65,6 +65,11 @@
 
 - **WHEN** a new adapter lists an existing directory, takes the ownership there, opens `acme.log` and removes `acme.log`, with no `makeDirectory` before
 - **THEN** each step fails with `the log directory was not created through this adapter`, and the directory stays empty
+
+#### Scenario: @j1.files-node @R350 a foreign path is refused before mkdir
+
+- **WHEN** a test replaces mkdir with a failing call and supplies an absolute path of another platform
+- **THEN** the adapter gives `the log directory is not an absolute path of this platform` before mkdir
 
 #### Scenario: @j1.files-node @R350 a log directory that is not an absolute path of the platform is refused
 
@@ -79,7 +84,7 @@
 #### Scenario: @j1.files-node @R350 a write to a file below a log directory that was replaced is refused
 
 - **WHEN** an adapter has `acme.log` open in `logs` and wrote `one`, the directory `logs` moves to `moved`, a new directory takes the path `logs`, and the open file takes the write `two` and the question about whole lines
-- **THEN** the two steps fail with `logging directory changed`, `moved/acme.log` holds only `one`, and the new `logs` stays empty. On Windows, which does not move a directory with an open file, the write succeeds and `logs/acme.log` holds the two lines
+- **THEN** the two steps fail with `logging directory changed`, `moved/acme.log` holds only `one`, and the new `logs` stays empty. After close, a write and a tail read both fail with `the log file is closed`. On Windows, which does not move a directory with an open file, the write succeeds and `logs/acme.log` holds the two lines
 
 #### Scenario: @j1.files-node @R350 a log directory that was replaced is refused at each step
 
@@ -170,6 +175,11 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 - **WHEN** a new adapter lists an existing directory, takes the ownership there, opens `acme.log` and removes `acme.log`, with no `makeDirectory` before
 - **THEN** each step fails with `the log directory was not created through this adapter`, and the directory stays empty
 
+#### Scenario: @j1.files-native @R351 a foreign path is refused before mkdir
+
+- **WHEN** a test replaces mkdir with a failing call and supplies an absolute path of another platform
+- **THEN** the adapter gives `the log directory is not an absolute path of this platform` before mkdir
+
 #### Scenario: @j1.files-native @R351 a log directory that is not an absolute path of the platform is refused
 
 - **WHEN** an adapter makes the log directory `C:/lander-drive/logs`, and a writer writes one record there
@@ -188,7 +198,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 #### Scenario: @j1.files-native @R351 a write to a file below a log directory that was replaced is refused
 
 - **WHEN** an adapter has `acme.log` open in `logs` and wrote `one`, the directory `logs` moves to `moved`, a new directory takes the path `logs`, and the open file takes the write `two` and the question about whole lines
-- **THEN** the two steps fail with `logging directory changed`, `moved/acme.log` holds only `one`, and the new `logs` stays empty
+- **THEN** the two steps fail with `logging directory changed`, `moved/acme.log` holds only `one`, and the new `logs` stays empty. After close, a write and a tail read both fail with `the log file is closed`
 
 #### Scenario: @j1.files-native @R351 a log directory that was replaced is refused at each step
 
@@ -248,7 +258,12 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 #### Scenario: @j1.files-native @R351 no descriptor of the adapter stays open in a program that the process starts
 
 - **WHEN** an adapter takes the ownership and opens `acme.log`, and the test reads the flags of each descriptor that an open gave
-- **THEN** the adapter opened 2 descriptors, and each one has `FD_CLOEXEC`
+- **THEN** the adapter opened 2 descriptors, and each open requested `O_NONBLOCK`, and each descriptor has `FD_CLOEXEC`
+
+#### Scenario: @j1.files-native @R351 a failed marker close cannot authorize a roll
+
+- **WHEN** closing the marker releases the lock and reports EIO, another writer takes the lock and the first writer tries to roll
+- **THEN** the first writer reports the release fault and creates no file. After a close retry it must acquire the lock again. The other writer creates `acme_001.log` and releases. The next record goes there and `acme.log` stays unchanged.
 
 #### Scenario: @j1.files-native @R351 a competing mkdir succeeds
 
@@ -347,3 +362,64 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 
 - **WHEN** `JvmFileDeliveryContractTest`, `NodeFileDeliveryTest` and `NativeFileDeliveryTest` run `FileDeliveryContract` in a temporary directory
 - **THEN** each one passes 18 leaves: the 8 file leaves of R336 and 10 leaves of R353
+
+## MODIFIED Requirements
+
+### Requirement: R348 Failures of a file set
+
+IF a write step fails, THEN the writer SHALL stop with one fault and keep only successful changes. A failed open SHALL keep the active name. A failed write SHALL count no bytes and replay none. A failed close SHALL drop the file. Close SHALL release ownership and report each fault. IF release fails, THEN the writer SHALL keep the handle for retry and refuse writes with that fault until close succeeds. The next write SHALL acquire ownership and plan from disk.
+
+#### Scenario: @j1.file-fail @R348 a full disk stops the file and a partial write is not replayed (pinned test)
+
+- **WHEN** the disk takes 10 more characters, and a session with the file set `acme` takes two events
+- **THEN** the writer calls one write, `acme-20261027.log` holds `2026-10-27`, the fault is `Write` with `ENOSPC: no space left on device (after 10 bytes)`, the two records are lost, and the close releases the marker
+
+#### Scenario: @j1.file-fail @R348 a directory that cannot be created is a create directory failure (pinned test)
+
+- **WHEN** the creation of `/logs` fails with `EACCES: permission denied`, and a session takes one event
+- **THEN** the fault is `CreateDirectory` with the subject `/logs`, its message is `logging: create directory failed for files /logs/acme.log.lock (/logs): EACCES: permission denied`, and the writer called only `mkdir /logs`
+
+#### Scenario: @j1.file-fail @R348 A listing failure before the plan is a list directory fault, and the next record lists again (pinned source)
+
+- **WHEN** the first listing fails with `EIO: listing failed`, and a writer writes the records `lost` and `kept`
+- **THEN** the first write fails with `ListDirectory` and the subject `/logs`, `/logs` holds only the marker, the second write lists again and succeeds, and `acme-20261027.log` holds only `kept`
+
+#### Scenario: @j1.file-fail @R348 A failed open does not move the state (pinned source)
+
+- **WHEN** a writer with `Size` at 40 bytes writes while the open of `acme.log` fails with `EACCES`, writes again, writes while the open of `acme_001.log` fails with `EMFILE`, and writes again
+- **THEN** the first and the third write fail with `OpenFile` and the name of the file, the second and the fourth succeed, and the opens and closes are `open acme.log`, `open acme.log`, `close acme.log`, `open acme_001.log` and `open acme_001.log`
+
+#### Scenario: @j1.file-fail @R348 A failed write does not count its bytes (pinned source)
+
+- **WHEN** a writer with `Size` at 68 bytes writes a record of 34 bytes, a record that fails with a full disk, a record of 34 bytes and a record of 33 bytes
+- **THEN** `acme.log` holds the first and the third record, which is an exact fit, and the fourth record is in `acme_001.log`
+
+#### Scenario: @j1.file-fail @R348 A failed close at a roll drops the file, and a record with no open file is a write fault (pinned source)
+
+- **WHEN** the close of `acme.log` fails with `EIO: close failed`, and a writer with `Size` at 40 bytes writes a record of 35 bytes, a second one, a record of 2 bytes and a fourth record
+- **THEN** the second write fails with `CloseFile`, the third fails with `Write` and `no file is open`, the fourth opens `acme_001.log` and succeeds, and `acme.log` is closed one time
+
+#### Scenario: @j1.file-fail @R348 Close gives each fault, keeps the ownership after a failed release, and a later close is safe (pinned source)
+
+- **WHEN** the close of `acme-20261027.log` fails with `EIO: close failed` and the release fails with `EPERM: not permitted`, and a writer with one record closes three times with a write between the first two closes, and release succeeds on the second close
+- **THEN** the first close gives `CloseFile` and `ReleaseOwnership` with the subject `/logs/acme.log.lock` and the marker stays, an intervening write gives the release fault without a file system call, the second close calls only the release and gives no fault, and the third close calls no step
+
+#### Scenario: @j1.file-fail @R348 A JVM release retry protects the next writer
+
+- **WHEN** a marker close releases its lock and reports an error, another writer acquires the marker, the first writer retries close and a third local writer tries to write
+- **THEN** the first handle closes once. The local writer and a probe in a second JVM cannot take the lock. The probe can take it after the second writer closes.
+
+#### Scenario: @j1.file-fail @R348 A failed step of the acquisition is tried again at the next record (pinned source)
+
+- **WHEN** a writer writes while the creation of `/logs` fails with `EACCES`, writes while `acme.log.lock` exists, and writes two times after the marker is gone
+- **THEN** the first write fails with `CreateDirectory`, the second with `AcquireOwnership` and `EEXIST: file already exists`, the others succeed, and the writer called `mkdir` 3 times and `take` 2 times
+
+#### Scenario: @j1.file-fail @R348 a failed open stops the write, deletes nothing and leaves the earlier file
+
+- **WHEN** a writer on an adapter under `FileIoContract` with a limit of 4 bytes and `KeepNewest(1)` writes `aaaa`, a directory takes the name `acme_001.log`, and the writer writes `bbbb` and `cccc`
+- **THEN** each of the two writes fails with `OpenFile` and the subject `acme_001.log`, `acme.log` holds `aaaa`, and nothing is deleted
+
+#### Scenario: @j1.file-fail @R348 Report a failed open with its file and delete nothing
+
+- **WHEN** a JVM writer with a limit of 4 bytes and `KeepNewest(1)` writes `aaaa`, a directory takes the name `acme_001.log`, and the writer writes `bbbb`
+- **THEN** the write fails with `logging: open file failed for files <marker> (acme_001.log): not a regular log file`, where `<marker>` is the path of `acme.log.lock`, and `acme.log` holds `aaaa`

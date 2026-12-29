@@ -283,11 +283,15 @@ class NodeFileIoTest extends FileIoContract[LogDirectory] with NodeRealFiles:
         two <- file.write("two\n")
         whole <- file.wholeLines
         closed <- file.close
+        afterClose <- file.write("")
+        lateRead <- file.wholeLines
         _ <- release(owned)
         kept <- read(child(parent, if moved then "moved" else "logs"), "acme.log")
         entries <- names(root)
       yield
         assert(one.isSuccess && closed.isSuccess)
+        assert(afterClose.failure.contains("the log file is closed"))
+        assert(lateRead.failure.contains("the log file is closed"))
         assert(moved || windows, "the platform did not move the directory")
         if moved then
           val reason = "logging directory changed"

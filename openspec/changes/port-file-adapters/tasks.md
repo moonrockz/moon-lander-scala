@@ -2,7 +2,7 @@
 
 ## 1. Tracer: one record through the Node.js adapter
 
-- [x] 1.1 Add `RealFiles.scala` in `modules/logging-tck/src/main/scala/moonrockz/lander/logging/tck/` with `OwnershipRule` and `RealFiles[P]`, and give `FileIoContract` the two rules of TCK-1. Move the second way of `JvmFileIoTest` to `JvmRealFiles.scala` in `modules/lander/src/test/scala/moonrockz/lander/`. Verify with `sbt "lander/testFull"` and check that `JvmFileIoTest` still reports 17 leaves.
+- [x] 1.1 Add `RealFiles.scala` in `modules/logging-tck/src/main/scala/moonrockz/lander/logging/tck/` with `OwnershipRule` and `RealFiles[P]`, and give `FileIoContract` the two rules of TCK-1. Move the second way of `JvmFileIoTest` to `JvmRealFiles.scala` in `modules/lander/src/test/scala/moonrockz/lander/`. Verify with `sbt "lander/testFull"` and check that `JvmFileIoTest` reports its original 17 leaves and the release retry regression.
 - [x] 1.2 Add `NodeRealFiles.scala` and `NodeFileIoTest.scala` in `modules/logging-tck/.js/src/test/scala/moonrockz/lander/logging/tck/` and `NodeFilesTest.scala` in `modules/logging/.js/src/test/scala/moonrockz/lander/logging/`. Add `NodeFiles.scala` in `modules/logging/.js/src/main/scala/moonrockz/lander/logging/` (NOD-1, NOD-2, HRD-1) and `Utf8` in `TextEncoding.scala`. Verify with `sbt "loggingJS/testFull; loggingTckJS/testFull"`.
 
 ## 2. The delivery suite and the Scala Native adapter

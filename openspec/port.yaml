@@ -118,8 +118,9 @@ capabilities:
       Node.js and Scala Native each have a file system adapter (R350, R351) with the ownership
       rule of the pinned adapter of that target. One contract with the two ownership rules
       (R352) and one suite of the rolling file scenarios (R353) run for the JVM, the Node.js
-      and the Scala Native adapter in real directories. Native ran on Linux AArch64 and macOS
-      ARM64; no BSD test has run, and no test starts a second process. Shared-kit overload cases, the console sink,
+      and the Scala Native adapter in real directories. Native ran on Linux AArch64, Linux x64 and macOS
+      ARM64. No BSD test has run. A second JVM probes the marker lock after a failed release.
+      The Node.js and Native tests run one writer process. Shared-kit overload cases, the console sink,
       the text formats and the typed session failure remain open.
     wave: J1
     modules:
@@ -141,7 +142,7 @@ capabilities:
       Each pinned scenario has a test with the upstream values (R333 to R337). The formatter
       suite runs on JVM, JS and Native. Since J1.19 the rolling file scenario and the file
       tests of the pinned acceptance program run through a session on a real directory on the
-      JVM, on Node.js and on Scala Native (Linux AArch64 and macOS ARM64), each with its
+      JVM, on Node.js and on Scala Native (Linux AArch64, Linux x64 and macOS ARM64), each with its
       adapter. The configured-file leaf loads the pinned TOML through MixedConfig.load and
       LoggingSettings.bind on every target, including the environment override.
       PORTING.md lists the differences.

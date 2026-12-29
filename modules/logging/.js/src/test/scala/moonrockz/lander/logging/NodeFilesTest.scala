@@ -50,18 +50,23 @@ class NodeFilesTest extends Test[Async]:
         val bare = sjs.Dynamic.literal(platform = sjs.Dynamic.global.process.platform)
         for
           root <- emptyDirectory
-          builtin <- FileOutput(
+          first = FileOutput(
             settings(child(root, "builtin")),
             NodeFiles.fileIo(sjs.Dynamic.global.process, sjs.undefined)
-          ).write("one\n")
-          required <- FileOutput(
+          )
+          builtin <- first.write("one\n")
+          firstClosed <- first.close
+          second = FileOutput(
             settings(child(root, "required")),
             NodeFiles.fileIo(bare, sjs.Dynamic.global.require)
-          ).write("two\n")
+          )
+          required <- second.write("two\n")
+          secondClosed <- second.close
           one <- Sync.defer(text(child(root, "builtin"), "acme.log"))
           two <- Sync.defer(text(child(root, "required"), "acme.log"))
         yield
           assert(builtin.fault.isEmpty && required.fault.isEmpty, s"$builtin $required")
+          assert(firstClosed.isEmpty && secondClosed.isEmpty)
           assert(one == "one\n" && two == "two\n")
         end for
       }
@@ -127,12 +132,25 @@ class NodeFilesTest extends Test[Async]:
       end for
     }
 
-    "EMLINK at append is a nonregular file refusal" in Scope.run {
+    "a foreign path is refused before mkdir" in Scope.run {
+      val module = sjs.Object.create(real.asInstanceOf[sjs.Object])
+      val mkdir: sjs.Function2[String, sjs.Any, sjs.Any] =
+        (_, _) => throw sjs.JavaScriptException(new sjs.Error("mkdir called on a foreign path"))
+      module.asInstanceOf[sjs.Dynamic].updateDynamic("mkdirSync")(mkdir)
+      val path = directory(if windows then "/lander-no-drive/logs" else "C:/lander-drive/logs")
+      NodeFiles.fileIo(module.asInstanceOf[NodeFs]).makeDirectory(path).map { made =>
+        assert(made.failure.contains("the log directory is not an absolute path of this platform"))
+      }
+    }
+
+    "EMLINK and ELOOP at append or tail reopen are nonregular file refusals" in Scope.run {
       val module = sjs.Object.create(real.asInstanceOf[sjs.Object])
       val open: sjs.Function2[String, sjs.Any, sjs.Any] = (path, flags) =>
-        if path.endsWith("/acme.log") then
+        val readOnly = (flags.asInstanceOf[Int] & real.constants.O_WRONLY.asInstanceOf[Int]) == 0
+        if path.endsWith("/acme.log") || readOnly then
           val error = new sjs.Error("too many links")
-          error.asInstanceOf[sjs.Dynamic].updateDynamic("code")("EMLINK")
+          val code = if path.endsWith("/acme_002.log") then "ELOOP" else "EMLINK"
+          error.asInstanceOf[sjs.Dynamic].updateDynamic("code")(code)
           throw sjs.JavaScriptException(error)
         real.openSync(path, flags)
       module.asInstanceOf[sjs.Dynamic].updateDynamic("openSync")(open)
@@ -141,7 +159,23 @@ class NodeFilesTest extends Test[Async]:
         io = NodeFiles.fileIo(module.asInstanceOf[NodeFs])
         _ <- io.makeDirectory(root)
         opened <- io.openAppend(root, fileName(root, "acme.log"))
-      yield assert(opened.failure.contains("not a regular log file"), opened.toString)
+        first <- io.openAppend(root, fileName(root, "acme_001.log"))
+        second <- io.openAppend(root, fileName(root, "acme_002.log"))
+        one = first.getOrElse(fail(first.toString)).file
+        two = second.getOrElse(fail(second.toString)).file
+        _ <- one.write("x")
+        _ <- two.write("y")
+        many <- one.wholeLines
+        loop <- two.wholeLines
+        closed <- one.close
+        alsoClosed <- two.close
+      yield
+        val refusal = "not a regular log file"
+        assert(opened.failure.contains(refusal), opened.toString)
+        assert(many.failure.contains(refusal), many.toString)
+        assert(loop.failure.contains(refusal), loop.toString)
+        assert(closed.isSuccess && alsoClosed.isSuccess)
+      end for
     }
 
     "a FIFO substituted at append or tail read cannot block the event loop" in Scope.run {
@@ -395,6 +429,11 @@ object NodeFilesTest:
     withWrite { (fd, bytes, offset, length) =>
       val count = math.min(left, length)
       left -= count
-      if count == 0 then 0 else real.writeSync(fd, bytes, offset, count).asInstanceOf[Int]
+      if count == 0 then
+        // A retry after zero progress must fail this test without blocking the event loop.
+        left = -1
+        0
+      else if count < 0 then throw sjs.JavaScriptException(new sjs.Error("retried stalled write"))
+      else real.writeSync(fd, bytes, offset, count).asInstanceOf[Int]
     }
 end NodeFilesTest

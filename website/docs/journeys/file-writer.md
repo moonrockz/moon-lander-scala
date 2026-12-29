@@ -94,8 +94,8 @@ loads. Each write then fails with this text:
 logging: create directory failed for files /logs/audit.log.lock (/logs): the Node.js file system is not available: this runtime has no process.getBuiltinModule and no require
 ```
 
-`NativeFiles` calls POSIX. Earlier adapter tests ran on Linux AArch64.
-The J1.19 record gives the macOS results. No BSD test has run. On Windows
+`NativeFiles` calls POSIX. Adapter tests ran on Linux AArch64, Linux x64
+and macOS ARM64. No BSD test has run. On Windows
 each step fails with one error text; that branch has not been linked or run.
 
 ## One writer for a file set
@@ -117,7 +117,8 @@ new marker at the same path. The Native adapter does not detect that.
 On Node.js the marker file is the ownership. The adapter creates it only
 when no entry has its name. Close deletes only a marker with the same
 device and nonzero inode as the exclusive create. A missing or foreign
-marker is left alone. On a volume that reports inode 0, close leaves the
+marker is left alone. The check and the deletion are separate calls.
+Keep other processes from replacing the marker during release. On a volume that reports inode 0, close leaves the
 marker because ownership cannot be proved. Node.js has no lock
 of the operating system for a file, so a marker that a crash left stops the
 next writer. Delete the marker after a crash, when no other process writes
@@ -129,6 +130,11 @@ logging: acquire ownership failed for files /var/log/acme/audit.log.lock (/var/l
 
 Two file sets with different stems or formats in one directory have their
 own markers.
+
+If you use `FileOutput` directly and release fails, retry `close`. A marker
+close can release a lock even when it reports an error. Until close succeeds,
+each write returns the release fault. The next write after a successful close
+acquires ownership again and reads the current files.
 
 ## Rolls and restarts
 
@@ -322,5 +328,6 @@ reads no text file.
 
 `logging-sinks` stays `partial` in `openspec/port.yaml`. The session report
 has no typed failure yet, and the console sink and the text formats are
-open. The J1.19 record names each tested system. No test starts a second
-process against one file set.
+open. The J1.19 record names each tested system. A second JVM checks the marker lock
+after a failed release. No test starts competing Node.js or Native writers
+in different processes.

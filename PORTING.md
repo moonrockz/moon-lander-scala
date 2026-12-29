@@ -1249,13 +1249,13 @@ with
 for the JavaScript target. It is the third part of `logging-sinks`. Scala.js on Node.js and
 Scala Native each get an adapter for the port `FileIo` of J1.18, the file system contract
 runs for each of the three adapters, and the scenarios about written files run on each target
-from one source. Local requirements R350 to R353 hold 66 scenarios, and R336 of
+from one source. Local requirements R350 to R353 hold 69 scenarios, and R336 of
 `object-json-properties` gains one.
 
 | Local requirement | Scenarios | Pinned source | Scala evidence |
 | --- | --- | --- | --- |
-| R350 A file system adapter for Node.js | 26 | `files.js.mbt`, `adapters/node/index.ts` | 16 leaves of `NodeFileIoTest`, 10 leaves of `NodeFilesTest` |
-| R351 A file system adapter for Scala Native | 24 | `files.native.mbt` | 16 leaves of `NativeFileIoTest`, 8 leaves of `NativeFilesTest` |
+| R350 A file system adapter for Node.js | 27 | `files.js.mbt`, `adapters/node/index.ts` | 16 leaves of `NodeFileIoTest`, 11 leaves of `NodeFilesTest` |
+| R351 A file system adapter for Scala Native | 26 | `files.native.mbt` | 16 leaves of `NativeFileIoTest`, 10 leaves of `NativeFilesTest` |
 | R352 One contract for the two ownership rules | 4 | The 3 tests of `ownership_wbtest.mbt` | The 9 leaves of `FileIoContract` in `JvmFileIoTest`, `NodeFileIoTest` and `NativeFileIoTest` |
 | R353 The rolling file scenarios on each target | 12 | The pinned `logging-sinks` scenarios about written files | The 18 leaves of `FileDeliveryContract` in `JvmFileDeliveryContractTest`, `NodeFileDeliveryTest` and `NativeFileDeliveryTest` |
 
@@ -1267,7 +1267,7 @@ Each pinned function of the Node.js adapter, and the Scala step for it:
 | `makeDirectory`: `mkdir` with `recursive` | `makeDirectory`: `mkdirSync` with `recursive`, and then the checks below |
 | `createExclusive`: `open(path, "wx")`, then a close whose error is ignored | `takeOwnership`: `openSync(marker, "wx")`, bigint `fstat`, and the descriptor kept until release |
 | `removeFile`: `unlink` | The release unlinks only a marker with the same device and nonzero inode. `removeFile` checks the kind before `unlinkSync` |
-| `openAppend`: `open(path, "a")` and the size of `handle.stat()` | `openAppend`: `openSync` with `O_WRONLY`, `O_APPEND`, `O_CREAT` and `O_NOFOLLOW`, and the size of `fstatSync` |
+| `openAppend`: `open(path, "a")` and the size of `handle.stat()` | `openAppend`: `openSync` with `O_WRONLY`, `O_APPEND`, `O_CREAT` and the available flags `O_NOFOLLOW` and `O_NONBLOCK`, with the size from `fstatSync` |
 | `writeFile`: a loop that counts the written bytes, and `<error> (after <n> bytes)` when the count is above 0 | `write`: the byte loop and partial error text; zero bytes fails with `short log write`, where upstream keeps looping |
 | `listDirectory`: a sorted `readdir` and `lstat`. `ENOENT` leaves the entry out, and a different error gives size 0 and not regular | `listDirectory`: the same disappearance/error rules, but size 0 for every nonregular entry; upstream returns its `stat.size` |
 
@@ -1369,7 +1369,15 @@ in `loggingTckNative`, all passed. The same run reports 302 tests in `loggingJS`
 `loggingTckJS` under Node.js 26.15.0 on Linux, where `fs.constants` has `O_NOFOLLOW` and a
 directory that holds an open file can move. `FileIoContract` reports 9 leaves and
 `FileDeliveryContract` 18 for each adapter: in `lander` for the JVM, in `loggingTckJS` for
-Node.js and in `loggingTckNative` for Scala Native. No CI run has this slice yet.
+Node.js and in `loggingTckNative` for Scala Native. The first CI run on `84ae809` failed in the
+[Linux JVM hubs R125 drain test](https://github.com/moonrockz/moon-lander-scala/actions/runs/52592745748/job/162738574680).
+The [Windows job](https://github.com/moonrockz/moon-lander-scala/actions/runs/52592745748/job/162738574446)
+reported success, but `signalrServerJVM` reported two R129 failures out of 93 tests.
+It stopped before acceptance. Both jobs passed 297 logging and 23 logging TCK tests.
+On Ubuntu 26.04 x64 the [Scala.js job](https://github.com/moonrockz/moon-lander-scala/actions/runs/52592745748/job/162738574801)
+passed 307 logging tests and 66 logging TCK tests. The [Native job](https://github.com/moonrockz/moon-lander-scala/actions/runs/52592745748/job/162738574672)
+passed 305 in `loggingNative` and 66 in `loggingTckNative`, with 0 failed and 0 skipped.
+The job reached its 30-minute limit after 21 project counts.
 
 The review-correction tree `b027e3c` passed `mise run check` on macOS 27.2.1 ARM64,
 with Node.js 24.14.1. All 72 project count lines report nonzero tests, 0 failed and
@@ -1401,12 +1409,20 @@ missing-runtime steps, stale adapter/TOML guidance and a JSON leaf with no indep
 count. The separate adversarial review found one P2: a regular replacement could approve
 a truncated Node.js output. The corrected tail compares descriptor identities. Its
 regression passed, and fault D30 failed it. Fault D31 failed the direct missing-runtime
-assertions. No review finding remains open.
+assertions. Those four findings are closed.
+
+The owner requested another review of `84ae809`. The Node.js tail now maps both link
+errors like append. Closed handles reject calls before looking up the directory. The
+shared writer refuses writes after a release error. Each regression failed before its fix.
+An independent review of these corrections found two more issues. The JVM release retry
+could remove the next writer's local registration. A second JVM took the lock too early
+before the fix. It now gets the lock only after the new writer releases. The Native
+regression now checks the new file created under the other writer's lock.
 
 Delivery checkpoint: `continue`. At the review-corrected/pre-PR checkpoint, convergence
 reported 1 commit, 978 requirement lines and 4445 delivery lines, with no budget exceeded.
-The next task is the owner-review PR after Strict, then CI counts and archive. The change
-must not merge without the owner's approval.
+[PR #30](https://github.com/moonrockz/moon-lander-scala/pull/30) is open for owner review.
+The change must not merge without the owner's approval.
 
 
 Code changes:
@@ -1427,8 +1443,9 @@ Code changes:
 - **The contract.** `FileIoContract` takes an `OwnershipRule`. `RealFiles[P]` holds the
   adapter, its rule and the second way. `FileDeliveryContract` is new. `moon-lander-logging-tck`
   names `ujson` as a dependency.
-- **The JVM.** `JvmLogging.scala` has no change. `JvmFileIoTest` reads its second way from
-  `JvmRealFiles`, and its 8 leaves for the JVM adapter have no change.
+- **The JVM.** `JvmLogging.scala` releases a handle only once. A retry cannot clear the
+  next writer's registration. `JvmFileIoTest` uses `JvmRealFiles` and adds a ninth adapter
+  test. It checks both a local claimant and a marker probe in a second JVM.
   `JvmFileDeliveryContractTest` is new. `FileDeliveryTest` and `ObjectJsonFilesTest` have no
   change.
 
@@ -1466,6 +1483,10 @@ gives such an input:
 - **The reopened Node.js tail.** Its bigint device and nonzero inode must match the output
   descriptor. A replacement regular file cannot approve a truncated output. If identity
   cannot be proved, the tail read fails with `logging file changed`.
+- **Retry after a release error.** A failed close can free a lock. The shared writer keeps
+  its handle for a release retry. A write returns the release fault until close succeeds.
+  The next write acquires the set and plans from the current files. The Native regression
+  checks that it sees a new roll made under another lock.
 - **A release that fails on Node.js.** The writer still owns the file set, and the adapter
   refuses a second ownership.
 - **A second release on Node.js.** It deletes nothing. The pinned release deletes the path of
@@ -1494,9 +1515,9 @@ Differences from the pinned adapters that remain (rule 4):
 
 Not covered by a test:
 
-- **Two processes.** No test starts a second process for a file set, and no test kills a
-  writer. The Scala Native leaf takes the lock from a second open file of the test process.
-- **Other Native systems.** Tests ran on Linux AArch64 and macOS ARM64. No BSD test has
+- **Two processes.** No test runs competing Node.js or Native writers in different
+  processes. No test kills a writer. The Scala Native leaf takes the lock from a second open file of the test process.
+- **Other Native systems.** Tests ran on Linux AArch64, Linux x64 and macOS ARM64. No BSD test has
   run. The Windows branch was never linked or run.
 - **A network file system.** On NFS, Linux turns a `flock` lock into an `fcntl` lock, which
   belongs to the process. No test ran on NFS.
@@ -1505,8 +1526,8 @@ Not covered by a test:
 - **Node.js on Windows.** It has no `O_NOFOLLOW`. The leaf "a log file that becomes a
   symbolic link after the check of its kind is not followed, where the platform has
   O_NOFOLLOW" asserts the refusal only on a platform with the flag, and it ran there on
-  Linux. Windows does not move a directory that holds an open file, so the refusal of "a write
-  to a file below a log directory that was replaced is refused" ran on Linux only.
+  Linux and macOS. Both systems also ran the refusal after a log directory moved.
+  On Windows the move can fail while a file is open.
 - **An unlinked Native marker.** A lock stays on inode X after someone deletes its name.
   A second writer can create and lock inode Y. The adapter does not detect this, including
   after acquisition. Never delete a lock-rule marker while a writer runs. The pinned Native
@@ -1552,7 +1573,7 @@ only in some runs, so the last column is empty for most faults.
 
 The earlier tables omit planned faults, not survivors. The follow-up table below records
 each omitted identifier and the new faults of the review corrections. Sources are restored
-after each fault. Dangerous hang and out-of-directory mutations are not run.
+after each fault. Later tests use guarded calls for the faults that could hang or create a foreign path.
 
 | Fault | Change in `NodeFiles.scala` | Ran on | Failed tests | First failed test |
 | --- | --- | --- | --- | --- |
@@ -1624,17 +1645,23 @@ without blocking the process. These are additional runs, separate from the earli
 | D30 | Skip the identity comparison of the reopened tail | 1 | a regular replacement cannot approve the truncated file receiving writes |
 | D31 | Do not load fs before direct-step verification | 1 | a runtime with no Node.js module fails each write with one error text |
 
-| Planned fault not run | Reason |
-| --- | --- |
-| D15 | No definition was found in the earlier work. No behavior is invented for this identifier. |
-| D16: remove the Node.js absolute-path check | The existing leaf can create a path outside its temporary directory. |
-| D20: loop on a stalled Node.js write | The synchronous loop can block the event loop forever. |
-| N20: remove the Native absolute-path check | The existing leaf can create a path outside its temporary directory. |
-| N25 | No definition was found in the earlier work. No behavior is invented for this identifier. |
-| Native O_NONBLOCK removal (no prior identifier) | The marker FIFO leaf can wait forever for a reader. |
+The next seven faults ran on the same Mac. Each failed at least one test. D16 and N20
+replace mkdir so the test cannot create a foreign path. D20 stops a second stalled call.
+N29 removes the marker flag only. It runs against the flag check in `loggingNative`,
+without the blocking marker FIFO in `loggingTckNative`. Each source was restored.
 
-The omitted D18, N16, N19, N22, N23 and N24 now have measured results above. The identifiers
-that stay unrun are not known survivors.
+| Fault | Change | Failed tests | First failed leaf |
+| --- | --- | --- | --- |
+| D16 | Drop the Node.js absolute path check | 1 | a foreign path is refused before mkdir |
+| D20 | Retry a stalled write | 1 | a write that takes no byte is a short write |
+| D32 | Bypass the link error mapping at tail reopen | 1 | EMLINK and ELOOP at append or tail reopen are nonregular file refusals |
+| N20 | Drop the Native absolute path check | 1 | a foreign path is refused before mkdir |
+| N29 | Remove O_NONBLOCK at the marker open | 1 | no descriptor of the adapter stays open in a program that the process starts |
+| N30 | Allow writes after a failed release | 2 | a failed marker close cannot authorize a roll under another writer's lock |
+| N31 | Keep the old rolling state after release | 1 | a failed marker close cannot authorize a roll under another writer's lock |
+
+D15 and N25 remain unrun. No definition was found for either identifier. No defined fault
+is known to have survived.
 
 Differences in API shape that remain:
 

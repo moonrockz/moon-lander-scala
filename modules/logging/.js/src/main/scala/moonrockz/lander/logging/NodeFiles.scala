@@ -13,8 +13,8 @@ object NodeFiles:
     * `/` separators, which `LoggingSettings.bind` gives on each target.
     *
     * The ownership of a file set is its marker file. The adapter creates the marker only when no
-    * entry has its name, and deletes it at the release. Node.js has no lock of the operating
-    * system, so a marker that a crash left stops the next writer until a person deletes it.
+    * entry has its name. Release deletes it only if its device and nonzero inode still match. A
+    * crash or an unprovable identity can leave a marker that blocks the next writer.
     *
     * The value remembers the directory that it verified, so one value serves one writer: it refuses
     * a second log directory, and a second ownership while it has one.
@@ -267,10 +267,17 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
   private def regularOrMissing(file: String): Unit =
     if entry(file).exists(!_.isFile()) then throw new Refused("not a regular log file")
 
+  /** A link can take the name between the kind check and either open. */
+  private def openLog(file: String, flags: Int): Int =
+    regularOrMissing(file)
+    try fs.openSync(file, flags | noFollow | nonBlock)
+    catch
+      case js.JavaScriptException(error) if code(error) == "ELOOP" || code(error) == "EMLINK" =>
+        throw new Refused("not a regular log file")
+
   /** True when the last byte of the `size` bytes of `file` is a line feed. */
   private def endsWithLineFeed(file: String, size: Double, output: Int): Boolean =
-    regularOrMissing(file)
-    val input = fs.openSync(file, fs.constants.O_RDONLY | noFollow | nonBlock)
+    val input = openLog(file, fs.constants.O_RDONLY)
     try
       val stats = fs.fstatSync(input, js.Dynamic.literal(bigint = true))
       if !stats.isFile() then throw new Refused("not a regular log file")
@@ -287,15 +294,7 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
   ): Result[String, OpenedFile] < Async = attempt {
     val _ = verified(directory)
     val file = path(directory, name.value)
-    regularOrMissing(file)
-    val flags =
-      fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | noFollow | nonBlock
-    val output =
-      try fs.openSync(file, flags)
-      catch
-        // A link took the name after the check of the kind.
-        case js.JavaScriptException(error) if code(error) == "ELOOP" || code(error) == "EMLINK" =>
-          throw new Refused("not a regular log file")
+    val output = openLog(file, fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT)
     try
       val stats = fs.fstatSync(output)
       if !stats.isFile() then throw new Refused("not a regular log file")
@@ -320,8 +319,8 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
       if !open.get() then throw new Refused("the log file is closed")
 
     def wholeLines: Result[String, Boolean] < Async = attempt {
-      val _ = verified(directory)
       usable()
+      val _ = verified(directory)
       val size = fs.fstatSync(output).size
       size == 0.0 || endsWithLineFeed(file, size, output)
     }
@@ -344,8 +343,8 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
             case Right(count) => send(done + count)
             case Left(reason) => failed(reason, done)
       try
-        val _ = verified(directory)
         usable()
+        val _ = verified(directory)
         send(0)
       catch case NonFatal(error) => failed(describe(error), 0)
     }

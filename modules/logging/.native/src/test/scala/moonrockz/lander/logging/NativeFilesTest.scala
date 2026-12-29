@@ -19,6 +19,48 @@ class NativeFilesTest extends Test[Async]:
   import NativeFilesTest.*
 
   "R351 the Scala Native adapter" - {
+    "a failed marker close cannot authorize a roll under another writer's lock" in Scope.run {
+      val calls = new NativeCalls:
+        private var failNext = true
+        override def closeMarker(fd: Int): Int =
+          val result = super.closeMarker(fd)
+          if result == 0 && failNext then
+            failNext = false
+            -scala.scalanative.posix.errno.EIO
+          else result
+        def open(path: String, flags: Int): Int = NativeCalls.system.open(path, flags)
+        def write(fd: Int, bytes: Array[Byte], offset: Int, length: Int): Int =
+          NativeCalls.system.write(fd, bytes, offset, length)
+      for
+        root <- emptyDirectory
+        first = FileOutput(settings(root), NativeFiles.fileIo(calls))
+        written <- first.write("one\n")
+        failed <- first.close
+        other = NativeFiles.fileIo()
+        _ <- other.makeDirectory(root)
+        owned <- other.takeOwnership(root, "acme.log.lock")
+        owner = owned.getOrElse(fail(owned.toString))
+        rolled <- first.write("x" * 1024 + "\n")
+        retried <- first.close
+        blocked <- first.write("two\n")
+        exists <- Sync.defer(new File(s"${root.value}/acme_001.log").exists())
+        _ <- Sync.defer(put(root, "acme_001.log", "other\n"))
+        released <- owner.release
+        resumed <- first.write("three\n")
+        last <- first.close
+        kept <- Sync.defer(text(root, "acme.log"))
+        newest <- Sync.defer(text(root, "acme_001.log"))
+      yield
+        assert(written.fault.isEmpty)
+        assert(failed.map(_.operation) == Vector(SinkOperation.ReleaseOwnership))
+        assert(rolled.fault == failed.headOption, rolled.toString)
+        assert(!exists && retried.isEmpty && released.isSuccess)
+        assert(blocked.fault.exists(_.operation == SinkOperation.AcquireOwnership))
+        assert(last.isEmpty && resumed.fault.isEmpty)
+        assert(kept == "one\n" && newest == "other\nthree\n")
+      end for
+    }
+
     "a directory created by another process during mkdir is accepted" in Scope.run {
       def raced(asLink: Boolean, target: LogDirectory): NativeCalls = new NativeCalls:
         override def mkdir(path: String): Int =
@@ -41,6 +83,17 @@ class NativeFilesTest extends Test[Async]:
       yield
         assert(accepted.isSuccess, accepted.toString)
         assert(rejected.isFailure, rejected.toString)
+    }
+
+    "a foreign path is refused before mkdir" in Scope.run {
+      val calls = new NativeCalls:
+        override def mkdir(path: String): Int = -scala.scalanative.posix.errno.EACCES
+        def open(path: String, flags: Int): Int = -scala.scalanative.posix.errno.EACCES
+        def write(fd: Int, bytes: Array[Byte], offset: Int, length: Int): Int =
+          -scala.scalanative.posix.errno.EACCES
+      NativeFiles.fileIo(calls).makeDirectory(directory("C:/lander-drive/logs")).map { made =>
+        assert(made.failure.contains("the log directory is not an absolute path of this platform"))
+      }
     }
 
     "EMLINK at append is a nonregular file refusal" in Scope.run {
@@ -132,13 +185,14 @@ class NativeFilesTest extends Test[Async]:
           made <- io.makeDirectory(root)
           owned <- io.takeOwnership(root, "acme.log.lock")
           opened <- io.openAppend(root, fileName(root, "acme.log"))
+          released <- owned.getOrElse(fail(owned.toString)).release
           kept <- Sync.defer(text(target, "other.txt"))
           link <- Sync.defer(Files.isSymbolicLink(Paths.get(s"${root.value}/acme.log")))
         yield
           assert(made.isSuccess && owned.isSuccess, s"$made $owned")
           assert(link, "the platform made no symbolic link")
           assert(opened.failure.contains("not a regular log file"), opened.toString)
-          assert(kept == "keep")
+          assert(released.isSuccess && kept == "keep")
       }
 
     "a log file that becomes a FIFO after the check of its kind is not written" in Scope.run {
@@ -149,11 +203,12 @@ class NativeFilesTest extends Test[Async]:
         owned <- io.takeOwnership(root, "acme.log.lock")
         // The open of a FIFO for a read and a write succeeds, so the descriptor says the kind.
         opened <- io.openAppend(root, fileName(root, "acme.log"))
+        released <- owned.getOrElse(fail(owned.toString)).release
         regular <- Sync.defer(Files.isRegularFile(Paths.get(s"${root.value}/acme.log")))
         present <- Sync.defer(new File(s"${root.value}/acme.log").exists())
       yield
         assert(made.isSuccess && owned.isSuccess, s"$made $owned")
-        assert(present && !regular, "the platform made no FIFO")
+        assert(released.isSuccess && present && !regular, "the platform made no FIFO")
         assert(opened.failure.contains("not a regular log file"), opened.toString)
     }
 
@@ -299,6 +354,7 @@ object NativeFilesTest:
     private var found = Vector.empty[Int]
     def opened: Vector[Int] = found
     def open(path: String, flags: Int): Int =
+      if (flags & fcntl.O_NONBLOCK) == 0 then sys.error("missing O_NONBLOCK")
       val descriptor = NativeCalls.system.open(path, flags)
       if descriptor >= 0 then found = found :+ descriptor
       descriptor

@@ -33,7 +33,7 @@ one of them for each target.
 **Non-Goals:**
 
 - No `kyo-system` dependency. The TCK adds `ujson` 4.3.2 at compile scope.
-- No change to `JvmLogging.scala`, `FileDeliveryTest` or `ObjectJsonFilesTest`.
+- No change to `FileDeliveryTest` or `ObjectJsonFilesTest`.
 - No file destination that a host on Node.js or Scala Native binds from a configuration file.
 - No Scala Native adapter for Windows.
 
@@ -56,7 +56,7 @@ uses such a directory.
 | `NativeFiles.scala` | `modules/logging/.native/src/main/scala/moonrockz/lander/logging/` | `NativeFiles.fileIo()` |
 | `moonrockz_lander_files.c` | `modules/logging/.native/src/main/resources/scala-native/` | Functions of `NativeGlue` |
 
-The additions use no `java.io` or `java.nio`. The older shared `Session.scala` has a
+The shared additions use no `java.io` or `java.nio`. The older shared `Session.scala` has a
 `java.nio.charset.StandardCharsets` call. The JVM adapter stays in
 `moon-lander`, as `JvmLogging.fileIo()`.
 
@@ -138,7 +138,7 @@ choose.
 | `makeDirectory`: `mkdir` with `recursive` | `makeDirectory`: `mkdirSync` with `recursive`, then the checks of HRD-1 |
 | `createExclusive`: `open(path, "wx")`, then a close whose error is ignored | `takeOwnership`: exclusive create, bigint descriptor identity, descriptor kept until release |
 | `removeFile`: `unlink` | The release of the ownership: `unlinkSync(marker)`. `removeFile`: `unlinkSync` after the check of the kind |
-| `openAppend`: `open(path, "a")` and the size of `handle.stat()` | `openAppend`: `openSync` with `O_WRONLY`, `O_APPEND`, `O_CREAT` and `O_NOFOLLOW`, and the size of `fstatSync` |
+| `openAppend`: `open(path, "a")` and the size of `handle.stat()` | `openAppend`: `openSync` with `O_WRONLY`, `O_APPEND`, `O_CREAT` and the available flags `O_NOFOLLOW` and `O_NONBLOCK`, with the size from `fstatSync` |
 | `writeFile`: a loop that counts the written bytes, and `<error> (after <n> bytes)` when the count is above 0 | `write`: the byte loop and partial error text. Zero bytes fails with `short log write`; upstream keeps looping |
 | `listDirectory`: a sorted `readdir` and `lstat`. `ENOENT` leaves the entry out, and a different error gives size 0 and not regular | `listDirectory`: the same rules except nonregular entries have size 0, where the pin gives stat.size |
 
@@ -223,6 +223,15 @@ The operating system ends the lock when the last descriptor of the open file clo
 when the process dies. The marker file stays, and a marker with no lock does not stop the
 next writer. Each descriptor of the adapter has `O_CLOEXEC`, so a program that the process
 starts does not keep the lock alive.
+
+A marker close can release the lock and return an error. The writer keeps the handle
+only for a release retry. A write before that retry succeeds returns the release fault.
+After a successful release the next write must acquire ownership and plan from disk.
+The same rule applies when a Node.js unlink fails and the marker stays.
+
+The JVM ownership handle closes its marker channel and directory stream only once.
+This keeps a retry from deleting a later writer's entry in the process registry. A test
+checks that a second JVM cannot lock the marker until that writer releases it.
 
 On NFS, Linux turns a `flock` lock into an `fcntl` lock of the whole file, which belongs to
 the process. No test runs on NFS. `PORTING.md` lists this.
@@ -338,24 +347,24 @@ need `JvmLogging.bind` or a failed deletion.
 
 | Class | Project | Leaves |
 | --- | --- | --- |
-| `JvmFileIoTest` | `lander` | 9 of the contract and 8 of the JVM adapter |
+| `JvmFileIoTest` | `lander` | 9 of the contract and 9 of the JVM adapter |
 | `JvmFileDeliveryContractTest` | `lander` | 18 |
 | `NodeFileIoTest` | `loggingTckJS` | 9 of the contract and 16 of the Node.js adapter |
 | `NodeFileDeliveryTest` | `loggingTckJS` | 18 |
-| `NodeFilesTest` | `loggingJS` | 10 that need a module in place of `fs` |
+| `NodeFilesTest` | `loggingJS` | 11 that need a module in place of `fs` |
 | `NativeFileIoTest` | `loggingTckNative` | 9 of the contract and 16 of the Scala Native adapter |
 | `NativeFileDeliveryTest` | `loggingTckNative` | 18 |
-| `NativeFilesTest` | `loggingNative` | 8 that need a call in place of `open`, `write` or `mkdir` |
+| `NativeFilesTest` | `loggingNative` | 10 that replace or inspect system calls |
 
 The leaves that replace a call are in the logging module, because the entry points for a
-replaced call are private to the logging package. So `loggingJS` has 10 leaves more than
-`loggingJVM`, and `loggingNative` has 8 more.
+replaced call are private to the logging package. So `loggingJS` has 11 leaves more than
+`loggingJVM`, and `loggingNative` has 10 more.
 
 ### EVD-2. Seeded faults
 
 At least 12 single faults go into each new adapter, one at a time. Each one must fail at
 least one test. The faults of the Node.js adapter run against the Scala.js tests, and the
-faults of the Scala Native adapter run against the Scala Native tests under Linux.
+faults of the Scala Native adapter run against the Scala Native tests on Linux or macOS.
 `PORTING.md` lists each fault with the test that fails.
 
 ## Risks / Trade-offs
@@ -368,8 +377,7 @@ faults of the Scala Native adapter run against the Scala Native tests under Linu
   with `SecureDirectoryStream`. The two new adapters do not.
 - **Windows has no `O_NOFOLLOW` in Node.js.** A process that can replace a log file by a link
   between the check of its kind and the open can redirect that open.
-- **Tested systems.** Earlier Native tests ran on Linux AArch64. J1.19 records the macOS
-  results. No BSD test has run.
+- **Tested systems.** Native tests ran on Linux AArch64, Linux x64 and macOS ARM64. No BSD test has run.
 - **An unlinked Native marker.** The lock stays on the old inode and another writer can
   lock a new marker. No later check detects this. Never delete a lock-rule marker while
   a writer runs. Stale marker removal applies to Node.js only.

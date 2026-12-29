@@ -55,15 +55,16 @@ Stable step keys: `@j1.files-node`, `@j1.files-native`, `@j1.files-contract`,
   `FileIo[LogDirectory]` on POSIX calls. The source is in the platform directory `.native`,
   with one C source for `O_NOFOLLOW`, `flock(2)` and `readdir(3)`.
 - **`moon-lander-logging`** (shared): `Utf8.encode` writes UTF-8 with U+FFFD for half of a
-  surrogate pair, for the two new adapters. These additions use no `java.io` or `java.nio`; the older shared `Session.scala` has
+  surrogate pair, for the two new adapters. A failed release leaves a handle for a close
+  retry. It cannot authorize writes. These additions use no `java.io` or `java.nio`; the older shared `Session.scala` has
   a `java.nio.charset.StandardCharsets` call.
 - **`moon-lander-logging-tck`:** `FileIoContract[P]` takes the ownership rule of its adapter,
   `OwnershipRule.Lock` or `OwnershipRule.Marker`. No leaf of the lock rule is weaker than
   before. `RealFiles[P]` holds the adapter and the second way to its directories.
 - **`moon-lander-logging-tck`:** `FileDeliveryContract[P]` is a second reusable suite. It
   writes through `Session` and `FileOutput.destination` on a real directory with a controlled
-  clock, and covers the written-file scenarios listed in `PORTING.md`. Process death and
-  injected session failures stay in other suites.
+  clock, and covers the written-file scenarios listed in `PORTING.md`. Other suites cover injected
+  session failures. No test kills a process.
 - **Tests:** the JVM adapter (`moon-lander`), the Node.js adapter and the Scala Native adapter
   each run the two suites in a temporary directory, and each has leaves for its own rules.
 - **Records:** the local specification gains R350 to R353. `PORTING.md` lists each pinned
@@ -73,8 +74,8 @@ Stable step keys: `@j1.files-node`, `@j1.files-native`, `@j1.files-contract`,
   `object-json-properties` to `ported` when the rolling file scenarios have passed on each
   target, and the design states the check of each rule.
 
-No Cucumber feature is added. Cucumber-Scala runs only on the JVM, and the JVM adapter gains
-no behavior in this change. `file_writer.feature` of J1.18 states the operator's view there.
+The JVM adapter releases each handle once, even after a close error. A second JVM probes
+the lock in the regression test. The existing `file_writer.feature` covers the operator's view.
 The view of an operator on Node.js or Scala Native is the two suites of the TCK, which run on
 each target.
 
@@ -86,8 +87,8 @@ each target.
 - Scala Native on Windows. The adapter refuses each step there with one error text.
 - A file system port for a browser. A browser has no file system, and each step of the Node.js
   adapter fails there with one error text.
-- Two processes that compete for one file set, and a writer that the operating system kills.
-  The tests take the lock from a second open file of the test process.
+- Competing Node.js or Native processes and a writer that the operating system kills.
+  The Native tests take the lock from a second open file of the test process.
 - The typed failure of the session report, the console sink and the text formats.
 - `scripts/qualification/`, which stays manual-only.
 
@@ -101,7 +102,7 @@ each target.
 
 - `logging-sinks`: adds R350 for the Node.js adapter, R351 for the Scala Native adapter, R352
   for the contract with the two ownership rules and R353 for the rolling file scenarios on
-  each target. R344 to R349 stay.
+  each target. R348 clarifies retries after a release error.
 - `object-json-properties`: R336 gains one scenario for the run of its file scenarios on each
   target.
 

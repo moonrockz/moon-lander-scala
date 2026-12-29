@@ -230,11 +230,15 @@ class NativeFileIoTest extends FileIoContract[LogDirectory] with NativeRealFiles
         two <- file.write("two\n")
         whole <- file.wholeLines
         closed <- file.close
+        afterClose <- file.write("")
+        lateRead <- file.wholeLines
         _ <- release(owned)
         kept <- read(child(parent, "moved"), "acme.log")
         entries <- names(root)
       yield
         assert(one.isSuccess && closed.isSuccess)
+        assert(afterClose.failure.contains("the log file is closed"))
+        assert(lateRead.failure.contains("the log file is closed"))
         assert(moved, "the platform did not move the directory")
         val reason = "logging directory changed"
         assert(two == Result.fail(reason) && whole == Result.fail(reason), s"$two $whole")

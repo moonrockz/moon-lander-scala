@@ -71,6 +71,10 @@ private[logging] trait NativeCalls:
     if stat.mkdir(toCString(path), 0x1ff.toUInt) == 0 then 0 else -codes.errno
   }
 
+  /** Close the marker once. A failed close returns the negative error number. */
+  def closeMarker(descriptor: Int): Int =
+    if unistd.close(descriptor) == 0 then 0 else -codes.errno
+
   /** Open `path` with `flags`, and create a missing file for the owner, the group and the others as
     * the mask of the process allows: the descriptor.
     */
@@ -107,7 +111,7 @@ private[logging] object NativeCalls:
   * returns.
   *
   * @param calls
-  *   the calls `open` and `write`
+  *   the replaceable file system calls
   */
 final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory]:
   import NativeFileIo.*
@@ -185,7 +189,8 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
       def release: Result[String, Unit] < Async = attempt {
         if held.compareAndSet(true, false) then
           val _ = known.getAndUpdate(_.map(_.copy(owned = false)))
-          if unistd.close(marker) != 0 then throw failure("close", codes.errno)
+          val result = calls.closeMarker(marker)
+          if result < 0 then throw failure("close", -result)
       }
   }
 
@@ -229,8 +234,8 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
       if !open.get() then throw new Refused("the log file is closed")
 
     def wholeLines: Result[String, Boolean] < Async = attempt {
-      val _ = verified(directory)
       usable()
+      val _ = verified(directory)
       val size = status(output).size
       size == 0L || lastByte(output, size) == '\n'.toByte
     }
@@ -251,8 +256,8 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
           else if count == -codes.EINTR then send(done)
           else failed(reason("write", -count), done)
       try
-        val _ = verified(directory)
         usable()
+        val _ = verified(directory)
         send(0)
       catch case NonFatal(error) => failed(describe(error), 0)
     }
