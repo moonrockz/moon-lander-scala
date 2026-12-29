@@ -15,3 +15,9 @@ Feature: Route a greeting through the mediator
   Scenario: The greeting service stops responding
     When the greeting service waits past a 50 millisecond limit
     Then the sender reports that limit and releases the service once
+
+  @j27.bind @j27.wrap @j27.publish @R527 @R532
+  Scenario: Add audit without losing the original shipment failure
+    When I extend the shipment notifications for "a" with a failing audit subscriber
+    Then the original notification still reports subscriber two of three
+    And the extended report groups that failure before the audit failure
