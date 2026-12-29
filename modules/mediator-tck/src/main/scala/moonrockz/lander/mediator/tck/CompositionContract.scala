@@ -103,4 +103,29 @@ abstract class CompositionContract extends Test[Async]:
       assert(Vector(a, b, c, d).forall(_.isSuccess))
       assert(events == Vector("core", "one", "core", "two"))
   }
+
+  "j27.wrap R527 an inner error passes unchanged and further adds keep one group" in {
+    val error = Refused("inner")
+    val core = orders.use((_, _, _) => Abort.fail(error))
+    val wrapped = mediator.wrapTopic(core)
+    val group = wrapped.add((t, _) => note(t, "second")).add((t, _) => note(t, "third"))
+    for
+      t <- trace
+      a <- Abort.run[Refused | MediatorError](wrapped.publish(t, Order("a")))
+      b <- Abort.run[Refused | MediatorError](wrapped.publishConcurrent(t, Order("a")))
+      out <- Abort.run[Refused | MediatorError](group.publish(t, Order("a")))
+      seen <- t.get
+    yield
+      Vector(a, b).foreach(result =>
+        assert(result.failure.exists {
+          case e: Refused => e eq error
+          case _ => false
+        })
+      )
+      val r = report(out.failure.get)
+      assert(r.handlers == 3 && r.failures.map(_.position) == Vector(1))
+      assert(r.failures.head.cause == Result.fail(error))
+      assert(seen == Vector("second", "third"))
+    end for
+  }
 end CompositionContract

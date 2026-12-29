@@ -7,3 +7,9 @@ class MediatorTest extends MediatorContract:
 
 class CompositionTest extends CompositionContract:
   def mediator: Mediator = Mediator
+
+class DispatchTest extends DispatchContract:
+  def mediator: Mediator = Mediator
+
+class SuspensionTest extends SuspensionContract:
+  def mediator: Mediator = Mediator
