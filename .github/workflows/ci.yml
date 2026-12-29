@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [rehearsal/native-reuse]
   pull_request:
-    branches: [main]
+    branches: [rehearsal/native-reuse]
   merge_group:
   workflow_dispatch:
     inputs:
