@@ -38,4 +38,29 @@ class WorkflowTest extends Test[Any]:
       assert(gate.indexOf(command + "evaluate") < gate.indexOf(key))
       assert(gate.indexOf(key) < gate.indexOf("steps.evaluate.outputs.ok"))
   }
+  "every Scala Native project runs in exactly one half of the native slice" in {
+    def read(path: String) = Files.readString(Path.of(path)).replace("\r\n", "\n")
+    val project = """(?m)^lazy val (\w+) = crossProject\([^)]*\bNativePlatform\b[^)]*\)""".r
+    val projects = project.findAllMatchIn(read("build.sbt")).map(_.group(1)).toList
+    val tasks = read(".config/mise/config.toml").split("(?m)^(?=\\[)").toList
+    def task(name: String) = tasks.filter(_.startsWith("[tasks.\"" + name + "\"]\n"))
+    val half = """^\[tasks\."test:native:(\w+)"\]""".r
+    val halves = tasks.flatMap(half.findFirstMatchIn(_)).map(_.group(1))
+    val tested = halves.flatMap { name =>
+      """(\w+)Native/testFull""".r
+        .findAllMatchIn(task("test:native:" + name).mkString)
+        .map(_.group(1))
+    }
+    assert(projects.nonEmpty && halves.size == 2)
+    assert(projects.diff(tested) == Nil, "not tested on Scala Native")
+    assert(tested.diff(projects) == Nil, "tested twice, or not a Scala Native project")
+    // The local command and the CI matrix must both run every half.
+    val local = """mise run test:native:(\w+)""".r.findAllMatchIn(task("test:native").mkString)
+    assert(local.map(_.group(1)).toList == halves)
+    val workflow = read(".github/workflows/ci.yml")
+    val native = workflow.substring(workflow.indexOf("\n  native:"), workflow.indexOf("\n  tck:"))
+    assert(native.contains("half: [" + halves.mkString(", ") + "]"))
+    assert(native.contains("fail-fast: false"))
+    assert(native.contains("run: mise run test:native:${{ matrix.half }}"))
+  }
 end WorkflowTest
