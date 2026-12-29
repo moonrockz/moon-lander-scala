@@ -63,4 +63,35 @@ class WorkflowTest extends Test[Any]:
     assert(native.contains("fail-fast: false"))
     assert(native.contains("run: mise run test:native:${{ matrix.half }}"))
   }
+  "only main saves linked native programs, and only PRs restore them" in {
+    val workflow = Files.readString(Path.of(".github/workflows/ci.yml")).replace("\r\n", "\n")
+    def job(name: String) =
+      workflow.substring(workflow.indexOf("\n  " + name + ":\n")).split("\n\n").head
+    val native = job("native")
+    val steps = native.split("\n      - ").toList.drop(1)
+    def index(text: String) =
+      val found = steps.zipWithIndex.filter(_._1.contains(text)).map(_._2)
+      assert(found.size == 1, text)
+      found.head
+    val restore = index("uses: actions/cache/restore@")
+    val test = index("run: mise run test:native:")
+    val trim = index("name: Drop intermediate native code")
+    val save = index("uses: actions/cache/save@")
+    assert(restore < test && test < trim && trim < save)
+    assert(steps(restore).contains("if: github.event_name == 'pull_request'"))
+    List(trim, save).foreach(i => assert(steps(i).contains("if: github.event_name == 'push'")))
+    // A step that both restores and saves would let a PR save, or main start from old programs.
+    assert(!native.contains("uses: actions/cache@"))
+    // GitHub finds a cache only by the same paths in the same order.
+    def paths(step: Int) =
+      steps(step).substring(steps(step).indexOf("path: |"), steps(step).indexOf(" key: "))
+    assert(paths(restore) == paths(save))
+    val key = "key: native-programs-v1-${{ matrix.half }}-${{ github.sha }}"
+    assert(steps(restore).contains(key) && steps(save).contains(key))
+    val prefix = "restore-keys: native-programs-v1-${{ matrix.half }}-"
+    assert(steps(restore).linesIterator.exists(_.trim == prefix))
+    val prune = job("native-programs")
+    assert(prune.contains("needs: native\n") && prune.contains("if: github.event_name == 'push'"))
+    assert(prune.contains("actions: write") && !native.contains("actions: write"))
+  }
 end WorkflowTest

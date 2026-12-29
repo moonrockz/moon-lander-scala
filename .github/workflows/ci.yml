@@ -131,7 +131,56 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
+      # Scala Native skips linking when a test program's classes, dependencies and settings are
+      # unchanged. It compares file dates, so main always links from scratch as the full check.
+      - name: Restore linked test programs from main
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cache/sbt
+            target/out/native0.5
+          key: native-programs-v1-${{ matrix.half }}-${{ github.sha }}
+          restore-keys: native-programs-v1-${{ matrix.half }}-
       - run: mise run test:native:${{ matrix.half }}
+      # Keep the programs and the records that Scala Native compares. The rest is about 90% of the
+      # size and does not make a changed project link faster.
+      - name: Drop intermediate native code
+        if: github.event_name == 'push'
+        run: |
+          mapfile -t work < <(find target/out/native0.5 -type d -name native-test)
+          test "${#work[@]}" -gt 0
+          for dir in "${work[@]}"; do
+            find "$dir" -mindepth 1 -maxdepth 1 \
+              ! -name build-checksum ! -name userConfigHash -exec rm -rf {} +
+          done
+          du -sh ~/.cache/sbt target/out/native0.5
+      - name: Save linked test programs for PRs
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cache/sbt
+            target/out/native0.5
+          key: native-programs-v1-${{ matrix.half }}-${{ github.sha }}
+
+  # Each save is about 270 MB of the 10 GB that all caches share, so keep only the newest per half.
+  native-programs:
+    name: Remove older native test programs
+    needs: native
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" \
+            --key native-programs-v1- --limit 100 --json id,key,createdAt --jq '
+              group_by(.key | split("-")[3])[] | sort_by(.createdAt) | reverse | .[1:][].id' |
+            while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
 
   tck:
     name: Compare pinned MoonSpec evidence

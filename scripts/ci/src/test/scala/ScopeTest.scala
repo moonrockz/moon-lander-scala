@@ -9,6 +9,7 @@ import Slice.*
 
 class ScopeTest extends Test[Any]:
   private val linux = Selection(Set(Linux))
+  private val withNative = Selection(Set(Linux, Native))
   private val withBrowser = Selection(Set(Linux, Browser))
   private val all = Selection(Slice.values.toSet)
 
@@ -36,10 +37,27 @@ class ScopeTest extends Test[Any]:
       List("full,typo", "full,", "js,,macos", "\u001cwindows", "js,\u00A0").foreach { input =>
         assert(Policy.select("workflow_dispatch", Nil, input).isFailure)
       }
-      List("push", "merge_group").foreach { event =>
-        assert(Policy.select(event, List("ci:full"), "full") == Result.succeed(linux))
-      }
+      assert(Policy.select("merge_group", List("ci:full"), "full") == Result.succeed(linux))
+      assert(Policy.select("push", List("ci:full"), "full") == Result.succeed(withNative))
     }
+
+    "adds Scala Native to code pushes, which keep the linked test programs for PRs" in
+      GitFixture.use { f =>
+        def push() = Ci.select(
+          "push",
+          s"""{"before":"${f.base}"}""",
+          f.repo,
+          "",
+          f.checkout,
+          (_, _) => Result.fail(CiError("A push has no labels"))
+        )
+        f.write("openspec/specs/x/spec.md", "rule")
+        val _ = f.merge()
+        assert(push() == Result.succeed(Selection(Set.empty)))
+        f.write("core.scala", "changed")
+        val _ = f.merge()
+        assert(push() == Result.succeed(withNative))
+      }
 
     "uses live labels before checking the diff and fails on API errors" in GitFixture.use { f =>
       val event = f.merge()
