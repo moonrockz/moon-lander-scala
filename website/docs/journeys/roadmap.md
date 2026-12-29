@@ -66,6 +66,7 @@ released binaries while that work proceeds.
 | J1.16 | [Read named log properties](named-properties.md) |
 | J1.17 | [Plan the next log file](rolling-plan.md) |
 | J1.18 | [Write rolled log files](file-writer.md) |
+| J1.19 | [Write rolled files on Node.js and Scala Native](file-writer.md#write-to-a-file-set-on-nodejs-or-scala-native) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -88,17 +89,21 @@ with one rule on each target. A logging failure now has the diagnostic code
 `config.decode` or `config.validation`, where it had `config.control`.
 `logging-configuration` is `ported`. J1.16
 gives each scenario of `object-json-properties` a test with the upstream
-values. That capability stays `partial`: the rolling file destination runs on
-the JVM only, and Moon-Lander requires the file tests on each target with a
-file system. J1.17 is the first slice of `logging-sinks`: the file names,
+values. That capability stayed `partial` until J1.19: the rolling file
+destination ran on the JVM only, and Moon-Lander requires the file tests on
+each target with a file system. J1.17 is the first slice of
+`logging-sinks`: the file names,
 the next file action and the retention selection are pure values with a
 test for each test of the upstream `rolling` package. J1.18 is the second
 slice: one file writer for each target follows the plan through a file
 system port, with a test for each of the 17 upstream file tests, and the JVM
-file destination is that writer over a JVM adapter. `logging-sinks` stays
-`partial`: Scala.js and Scala Native have no adapter for a real file system.
-The rest of `logging-sinks`, `enclosing-host-controls` and `host-lifecycle`
-follow.
+file destination is that writer over a JVM adapter. J1.19 is the third
+slice: Node.js and Scala Native each have an adapter for a real directory,
+and one suite writes rolled files through a session on the JVM, on Node.js
+and on Scala Native. With it `object-json-properties` is `ported`.
+`logging-sinks` stays `partial`: the console sink, the text formats and the
+failure type of a session are open. The rest of `logging-sinks`,
+`enclosing-host-controls` and `host-lifecycle` follow.
 
 ## J2 — Compose in-process messaging
 

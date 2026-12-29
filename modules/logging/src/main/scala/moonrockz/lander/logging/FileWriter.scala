@@ -2,6 +2,7 @@ package moonrockz.lander.logging
 
 import java.util.concurrent.atomic.AtomicReference
 import kyo.{Abort, Async, Clock, Kyo, Result, Sync, <}
+import scala.util.control.NoStackTrace
 
 /** The operation of a destination that failed. */
 enum SinkOperation(val text: String):
@@ -120,6 +121,11 @@ trait FileIo[P]:
     */
   def listDirectory(directory: P): Result[String, Seq[ListedFile]] < Async
 end FileIo
+
+/** A step that a file system adapter of this module refuses, with the reason as the error text of
+  * the step.
+  */
+final private[logging] class Refused(val text: String) extends Exception(text) with NoStackTrace
 
 /** A failed step of a file destination, as the session sees it: the session takes a failed write,
   * close or maintenance step as a failure of the destination. The message has the text of each

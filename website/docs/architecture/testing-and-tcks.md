@@ -186,9 +186,10 @@ that need no file under their upstream names, and rows of the upstream
 formatter tests. `ObjectJsonLaws` holds two generated laws that compare the
 formatter with a model. `ObjectJsonFilesTest` asserts the tenth scenario and
 the upstream acceptance program on the rolling file destination of the JVM,
-and six scenarios in `named_properties.feature` run on the JVM. No file
-destination exists for Scala.js or Scala Native, so the capability stays
-`partial`. See [Read named log properties](../journeys/named-properties.md).
+and six scenarios in `named_properties.feature` run on the JVM. The group
+R336 of `FileDeliveryContract` asserts the tenth scenario on the JVM, on
+Node.js and on Scala Native, and the capability is `ported`. See
+[Read named log properties](../journeys/named-properties.md).
 
 The upstream `rolling` package of `logging-sinks` has local evidence under
 requirements R338 to R343. `RollingParityTest` asserts its 37 tests and the
@@ -208,9 +209,24 @@ to `MemoryFiles`, an in-memory file system with failures on request, so the
 suite is the same source on the JVM, Scala.js and Scala Native.
 `FileWriterLaws` holds one generated law that compares runs with rolls,
 restarts and a clock that moves back with a model directory. The
-`logging-tck` module exposes `FileIoContract` for a file system adapter
-whose ownership is a lock of the operating system. `JvmFileIoTest` runs it
-for the JVM adapter with real directories, and six scenarios in
-`file_writer.feature` run on the JVM. Scala.js and Scala Native have no
-adapter for a real file system, so `logging-sinks` stays `partial`. See
+`logging-tck` module exposes two suites for a file system adapter.
+`FileIoContract` has 9 tests of the port and the writer in a real directory.
+An adapter states its ownership rule with `OwnershipRule`: `Lock` for a lock
+of the operating system, or `Marker` for a marker file that the close
+deletes. `FileDeliveryContract` has 18 tests that write rolled files through
+a session with a controlled clock, with the rolling scenarios of
+`object-json-properties` among them. The two suites run for the JVM adapter
+(`JvmFileIoTest`, `JvmFileDeliveryContractTest`), for the Node.js adapter
+(`NodeFileIoTest`, `NodeFileDeliveryTest`) and for the Scala Native adapter
+(`NativeFileIoTest`, `NativeFileDeliveryTest`). Each test reads and fills the
+directory through a second way that does not use the adapter. The configured-file
+leaf loads the pinned TOML through `MixedConfig.load` and `LoggingSettings.bind`
+on all three targets, with the environment override.
+`NodeFilesTest` and `NativeFilesTest` replace one call of an adapter to
+assert partial writes, interrupted writes, marker identity, competing directory
+creation, and files that change kind between the check and the open. The FIFO
+seam checks the nonblocking flag before opening a real FIFO, so a seeded
+missing flag fails without hanging the process. Six scenarios in
+`file_writer.feature` run on the JVM. `logging-sinks` stays `partial` for
+the console sink, the text formats and the failure type of a session. See
 [Write rolled log files](../journeys/file-writer.md).

@@ -209,8 +209,9 @@ J1.17.
 `FileOutput` writes the files. It calls the plan for each record and
 `FileSet.retention` after each open, and it is the same source on each
 target. On the JVM, `JvmLogging.file` is that writer over a JVM file system
-adapter. Scala.js and Scala Native have the writer and no adapter for a real
-file system.
+adapter. On Node.js, `NodeFiles.fileIo()` gives the file system adapter;
+on Scala Native, `NativeFiles.fileIo()` gives the POSIX adapter. A caller
+combines either port with `FileOutput.destination`.
 
 The writer adds one rule that the plan has no input for: a JSON Lines file
 whose last line has no line feed is not continued. `FileSet.after(name)`
@@ -235,6 +236,6 @@ nearest day, the size of the open file stops at the largest `Long`, and a
 stem is counted in Unicode code points.
 
 `logging-sinks` stays `partial` in `openspec/port.yaml`. This slice is its
-pure part. J1.18 puts the writer on the plan. A file system adapter for
-Scala.js and Scala Native, the console sink and the failure type of a
-session are open.
+pure part. J1.18 puts the writer on the plan, and J1.19 adds a file system
+adapter for Node.js and for Scala Native. The console sink and the failure
+type of a session are open.

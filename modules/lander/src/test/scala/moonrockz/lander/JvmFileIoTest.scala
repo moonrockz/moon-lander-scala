@@ -1,46 +1,16 @@
 package moonrockz.lander
 
-import java.nio.file.{Files, LinkOption, Path}
+import java.nio.file.{Files, Path}
 import kyo.{Async, Result, Scope, Sync, <}
 import kyo.test.*
 import moonrockz.lander.logging.*
 import moonrockz.lander.logging.tck.FileIoContract
-import scala.jdk.CollectionConverters.*
-import scala.util.Using
 
 /** The JVM file system adapter under the contract of the TCK, on a temporary directory of the
   * process, and the rules that only this adapter has.
   */
-class JvmFileIoTest extends FileIoContract[Path]:
+class JvmFileIoTest extends FileIoContract[Path] with JvmRealFiles:
   import JvmFileIoTest.*
-
-  def fileIo: FileIo[Path] = JvmLogging.fileIo()
-
-  def emptyDirectory: Path < (Async & Scope) =
-    Scope.acquireRelease(Sync.defer(Files.createTempDirectory("lander-file-io")))(directory =>
-      Sync.defer(deleteTree(directory))
-    )
-
-  def child(parent: Path, name: String): Path = parent.resolve(name)
-
-  def names(directory: Path): Option[Vector[String]] < Async = Sync.defer {
-    Option.when(Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))(
-      Using
-        .resource(Files.list(directory))(_.iterator.asScala.map(_.getFileName.toString).toVector)
-        .sorted
-    )
-  }
-
-  def read(directory: Path, name: String): Option[String] < Async = Sync.defer {
-    val file = directory.resolve(name)
-    Option.when(Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))(Files.readString(file))
-  }
-
-  def putFile(directory: Path, name: String, text: String): Unit < Async =
-    Sync.defer(Files.writeString(directory.resolve(name), text)).unit
-
-  def putDirectory(directory: Path, name: String): Unit < Async =
-    Sync.defer(Files.createDirectory(directory.resolve(name))).unit
 
   private def textSettings(directory: Path): FileSettings[Path] =
     FileSettings(
@@ -240,12 +210,6 @@ object JvmFileIoTest:
   def release(owned: Result[String, Ownership]): Result[String, Unit] < Async = owned match
     case Result.Success(ownership) => ownership.release
     case _ => Result.fail("no ownership")
-
-  /** Delete `directory` with each entry below it, and do not follow a link. */
-  def deleteTree(directory: Path): Unit =
-    if Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) then
-      Using.resource(Files.list(directory))(_.iterator.asScala.toVector).foreach(deleteTree)
-    Files.deleteIfExists(directory): Unit
 
   /** Create the symbolic link `link` to `target`. It gives false when the platform or the rights of
     * the process do not allow a link.

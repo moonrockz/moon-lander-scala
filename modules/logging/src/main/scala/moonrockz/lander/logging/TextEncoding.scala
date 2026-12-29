@@ -1,6 +1,7 @@
 package moonrockz.lander.logging
 
 import kyo.Instant
+import scala.annotation.tailrec
 
 /** Pure integer UTC ISO-8601 millisecond formatter avoiding `DateTimeFormatter` and `Locale`. */
 private[logging] object UtcFormat:
@@ -200,3 +201,40 @@ private[logging] object JsonString:
     end if
   end formatDouble
 end JsonString
+
+/** The UTF-8 bytes of a text, the same on JVM, Scala.js and Scala Native. */
+private[logging] object Utf8:
+  /** The UTF-8 bytes of `text`. Half of a surrogate pair is written as U+FFFD, which has three
+    * bytes, so the array has the number of bytes that `ByteCount.ofText` counts. An encoder of the
+    * platform library writes one byte for it on some targets.
+    */
+  def encode(text: String): Array[Byte] =
+    val bytes = new Array[Byte](ByteCount.ofText(text).value.toInt)
+    @tailrec def fill(index: Int, at: Int): Unit =
+      if index < text.length then
+        val read = text.codePointAt(index)
+        val codePoint = if read >= 0xd800 && read <= 0xdfff then 0xfffd else read
+        val next = index + Character.charCount(read)
+        if codePoint < 0x80 then
+          bytes(at) = codePoint.toByte
+          fill(next, at + 1)
+        else if codePoint < 0x800 then
+          bytes(at) = (0xc0 | (codePoint >> 6)).toByte
+          bytes(at + 1) = (0x80 | (codePoint & 0x3f)).toByte
+          fill(next, at + 2)
+        else if codePoint < 0x10000 then
+          bytes(at) = (0xe0 | (codePoint >> 12)).toByte
+          bytes(at + 1) = (0x80 | ((codePoint >> 6) & 0x3f)).toByte
+          bytes(at + 2) = (0x80 | (codePoint & 0x3f)).toByte
+          fill(next, at + 3)
+        else
+          bytes(at) = (0xf0 | (codePoint >> 18)).toByte
+          bytes(at + 1) = (0x80 | ((codePoint >> 12) & 0x3f)).toByte
+          bytes(at + 2) = (0x80 | ((codePoint >> 6) & 0x3f)).toByte
+          bytes(at + 3) = (0x80 | (codePoint & 0x3f)).toByte
+          fill(next, at + 4)
+        end if
+    fill(0, 0)
+    bytes
+  end encode
+end Utf8
