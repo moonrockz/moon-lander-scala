@@ -68,7 +68,7 @@ selection. Changing a label alone does not start another run.
 | `ci:windows` | `windows` | Windows JVM and acceptance suites |
 | `ci:macos` | `macos` | macOS JVM and acceptance suites |
 | `ci:js` | `js` | Scala.js on Linux |
-| `ci:native` | `native` | Scala Native on Linux |
+| `ci:native` | `native` | Scala Native on Linux, as two parallel jobs that must both pass |
 | `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
 | `ci:browser` | `browser` | Chromium and Firefox on PRs. Manual runs also require WebKit. |
 | `ci:full` | `full` | All seven slices |

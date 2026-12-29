@@ -124,10 +124,14 @@ jobs:
     if: fromJSON(needs.scope.outputs.plan || '{}').native == 'run'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [hosting, protocols]
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
-      - run: mise run test:native
+      - run: mise run test:native:${{ matrix.half }}
 
   tck:
     name: Compare pinned MoonSpec evidence
