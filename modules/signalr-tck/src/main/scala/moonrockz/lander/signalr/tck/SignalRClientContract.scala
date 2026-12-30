@@ -160,16 +160,49 @@ abstract class SignalRClientContract extends Test[Async]:
       link.serverSide.send(HandshakeResponse.Refused(text).toFrame.text).andThen(link)
     }
 
-  /** Invoke `add(1, 2)` and answer it by hand: proof that the connection still works. */
-  private def answered(scripted: Scripted)(using AssertScope): Int < (Scope & Async) =
+  /** A call of the client that the test, as the server, has read and can answer. */
+  final private class OpenCall[A](
+      val id: InvocationId,
+      val request: HubMessage,
+      server: RawPeer,
+      caller: Fiber[Result[ClientError, A], Any]
+  ):
+    def sendItems(items: Int*): Unit < Async =
+      Kyo.foreachDiscard(items)(item => server.send(HubMessage.StreamItem(id, int(item))))
+
+    def complete(outcome: Outcome): Unit < Async =
+      server.send(HubMessage.Completion(id, outcome)).unit
+
+    /** Cancel the task of the program that waits for this call. */
+    def cancelCaller: Unit < Async = caller.interrupt.unit
+
+    def result: Result[ClientError, A] < Async = caller.get
+  end OpenCall
+
+  /** Start a call on a fiber of its own, and read its request. */
+  private def opened[A](client: Scripted)(
+      call: HubConnection => A < (Async & Abort[ClientError])
+  )(using AssertScope): OpenCall[A] < (Scope & Async) =
     for
-      pending <- Fiber.init(
-        Abort.run[ClientError](scripted.connection.invoke(ChatSample.add, (1, 2)))
-      )
-      request <- scripted.server.message
-      _ <- scripted.server.send(HubMessage.Completion(idOf(request), Outcome.Result(int(3))))
-      result <- pending.get
+      caller <- Fiber.init(Abort.run[ClientError](call(client.connection)))
+      request <- client.server.message
+    yield new OpenCall(idOf(request), request, client.server, caller)
+
+  /** Invoke `add(1, 2)` and answer it by hand: proof that the connection still works. */
+  private def answered(client: Scripted)(using AssertScope): Int < (Scope & Async) =
+    for
+      sum <- opened(client)(_.invoke(ChatSample.add, (1, 2)))
+      _ <- sum.complete(Outcome.Result(int(3)))
+      result <- sum.result
     yield value[Int](result)
+
+  /** Stop the client. Gives the messages that it wrote and the test did not read, without its Close
+    * message.
+    */
+  private def unread(client: Scripted): Vector[HubMessage] < Async =
+    client.connection.stop.andThen(client.server.drain).map { (messages, _) =>
+      messages.filterNot(_ == HubMessage.Close(None, allowReconnect = false))
+    }
 
   /** A transport whose requests never get an answer. */
   private def silentTransport: ClientTransport < Sync =
@@ -579,103 +612,91 @@ abstract class SignalRClientContract extends Test[Async]:
       for
         client <- scripted()
         seen <- AtomicRef.init(Vector.empty[Int])
-        reader <- Fiber.init(
-          Abort.run[ClientError](
-            client.connection
-              .stream(ChatSample.ticks, 5)
-              .foreach(item => seen.updateAndGet(_ :+ item).unit)
-          )
+        ticks <- opened(client)(
+          _.stream(ChatSample.ticks, 5).foreach(item => seen.updateAndGet(_ :+ item).unit)
         )
-        request <- client.server.message
-        streamId = idOf(request)
-        _ <- client.server.send(HubMessage.StreamItem(streamId, int(1)))
-        _ <- client.server.send(HubMessage.StreamItem(streamId, int(2)))
+        _ <- ticks.sendItems(1, 2)
         _ <- eventually(seen.get)(_.length == 2)
-        _ <- reader.interrupt
+        _ <- ticks.cancelCaller
         cancel <- client.server.message
-        _ <- client.server.send(HubMessage.StreamItem(streamId, int(3)))
-        _ <- client.server.send(HubMessage.Completion(streamId, Outcome.NoResult))
+        _ <- ticks.sendItems(3)
+        _ <- ticks.complete(Outcome.NoResult)
         sum <- answered(client)
         after <- seen.get
+        rest <- unread(client)
       yield
         assert(
-          request == HubMessage.StreamInvocation(streamId, ChatSample.ticks.name, Vector(int(5)))
+          ticks.request ==
+            HubMessage.StreamInvocation(ticks.id, ChatSample.ticks.name, Vector(int(5)))
         )
-        assert(cancel == HubMessage.CancelInvocation(streamId))
+        assert(cancel == HubMessage.CancelInvocation(ticks.id))
         assert(after == Vector(1, 2))
         assert(sum == 3)
+        assert(rest.isEmpty)
     }
 
-  "R140 a stream whose reader takes two items and stops sends a CancelInvocation for the stream ID" in
+  "R140 a stream whose reader takes two items and stops sends one CancelInvocation for the stream ID" in
     Scope.run {
       for
         client <- scripted()
-        reader <- Fiber.init(
-          Abort.run[ClientError](client.connection.stream(ChatSample.ticks, 5).take(2).run)
-        )
-        request <- client.server.message
-        streamId = idOf(request)
-        _ <- client.server.send(HubMessage.StreamItem(streamId, int(1)))
-        _ <- client.server.send(HubMessage.StreamItem(streamId, int(2)))
-        taken <- reader.get
-        next <- Fiber.init(Abort.run[ClientError](client.connection.invoke(ChatSample.add, (1, 2))))
-        // The next message of the client is the cancel of the stream, before the next call.
+        ticks <- opened(client)(_.stream(ChatSample.ticks, 5).take(2).run)
+        _ <- ticks.sendItems(1, 2)
+        taken <- ticks.result
+        _ <- Fiber.init(Abort.run[ClientError](client.connection.invoke(ChatSample.add, (1, 2))))
+        // The cancel does not hold back the program, so the next call can be written before it.
+        first <- client.server.message
         second <- client.server.message
+        rest <- unread(client)
       yield
+        val (cancels, others) = Vector(first, second).partition {
+          case _: HubMessage.CancelInvocation => true
+          case _ => false
+        }
         assert(taken == Result.succeed(Chunk(1, 2)))
-        assert(second == HubMessage.CancelInvocation(streamId))
-        val _ = next
+        assert(cancels == Vector(HubMessage.CancelInvocation(ticks.id)))
+        assert(others.map(idOf).forall(_ != ticks.id))
+        assert(rest.isEmpty)
     }
 
   "R140 a cancelled invocation at a .NET 10 server sends no CancelInvocation, and its late Completion is ignored" in
     Scope.run {
       for
         client <- scripted(options = ClientOptions(server = PeerProfile.DotNet10))
-        pending <- Fiber.init(
-          Abort.run[ClientError](client.connection.invoke(ChatSample.echo, "late"))
-        )
-        first <- client.server.message
-        _ <- pending.interrupt
+        late <- opened(client)(_.invoke(ChatSample.echo, "late"))
+        _ <- late.cancelCaller
         _ <- settle()
-        _ <- client.server.send(HubMessage.Completion(idOf(first), Outcome.Result(str("late"))))
-        next <- Fiber.init(Abort.run[ClientError](client.connection.invoke(ChatSample.add, (1, 2))))
-        // The next message of the client is the next call: no CancelInvocation came before it.
-        second <- client.server.message
-        _ <- client.server.send(HubMessage.Completion(idOf(second), Outcome.Result(int(3))))
-        sum <- next.get
+        _ <- late.complete(Outcome.Result(str("late")))
+        next <- opened(client)(_.invoke(ChatSample.add, (1, 2)))
+        _ <- next.complete(Outcome.Result(int(3)))
+        sum <- next.result
+        rest <- unread(client)
       yield
+        // The next message of the client is the next call: no CancelInvocation came before it.
         assert(
-          second == HubMessage.Invocation(
-            Some(idOf(second)),
-            ChatSample.add.name,
-            Vector(int(1), int(2))
-          )
+          next.request ==
+            HubMessage.Invocation(Some(next.id), ChatSample.add.name, Vector(int(1), int(2)))
         )
-        assert(idOf(second) != idOf(first))
+        assert(next.id != late.id)
         assert(value(sum) == 3)
+        assert(rest.isEmpty)
     }
 
   "R140 a cancelled invocation at a Moon-Lander or a .NET 11 server sends a CancelInvocation for its ID" in
-    Scope.run {
-      def cancelled(profile: PeerProfile): (HubMessage, HubMessage, Int) < (Scope & Async) =
+    Kyo.foreachDiscard(Seq(PeerProfile.MoonLander, PeerProfile.DotNet11)) { profile =>
+      Scope.run {
         for
           client <- scripted(options = ClientOptions(server = profile))
-          pending <- Fiber.init(
-            Abort.run[ClientError](client.connection.invoke(ChatSample.echo, "late"))
-          )
-          first <- client.server.message
-          _ <- pending.interrupt
+          late <- opened(client)(_.invoke(ChatSample.echo, "late"))
+          _ <- late.cancelCaller
           cancel <- client.server.message
-          _ <- client.server.send(HubMessage.Completion(idOf(first), Outcome.Result(str("late"))))
+          _ <- late.complete(Outcome.Result(str("late")))
           sum <- answered(client)
-        yield (first, cancel, sum)
-      for
-        moonLander <- cancelled(PeerProfile.MoonLander)
-        dotNet11 <- cancelled(PeerProfile.DotNet11)
-      yield
-        assert(moonLander._2 == HubMessage.CancelInvocation(idOf(moonLander._1)))
-        assert(dotNet11._2 == HubMessage.CancelInvocation(idOf(dotNet11._1)))
-        assert(moonLander._3 == 3 && dotNet11._3 == 3)
+          rest <- unread(client)
+        yield
+          assert(cancel == HubMessage.CancelInvocation(late.id))
+          assert(sum == 3)
+          assert(rest.isEmpty)
+      }
     }
 
   // ---- R141 -----------------------------------------------------------------------------------
