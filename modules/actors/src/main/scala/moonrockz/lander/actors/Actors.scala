@@ -3,7 +3,8 @@ package moonrockz.lander.actors
 import kyo.*
 
 /** One scoped consumer per anonymous actor. */
-object Actors extends ActorPlatform with LocalCoordinator:
+object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
+  private[actors] def observation = None
   def events: RuntimeEvents < (Scope & Sync) =
     Scope.acquireRelease(Sync.defer(new EventHub))(_.close)
 
@@ -13,9 +14,10 @@ object Actors extends ActorPlatform with LocalCoordinator:
   def startTimed[S, M, K](initial: S, mailbox: MailboxPolicy)(
       handle: (ActorTimers[K, M], S, M) => Next[S] < (Async & Abort[Throwable])
   ): Actor[M] < (Sync & Scope) =
-    spawn[S, M](initial, mailbox, () => (), None) { inbox =>
-      val timers = inbox.timers[K]
-      (s, m) => handle(timers, s, m)
+    spawn[S, M, Any](initial, mailbox, () => (), None, PayloadPolicy.omit, ActorTask.single) {
+      inbox =>
+        val timers = inbox.timers[K]
+        (s, m) => handle(timers, s, m)
     }
 
   def router[M](members: Vector[ActorRef[M]], routing: Routing[M]) =
@@ -31,23 +33,20 @@ object Actors extends ActorPlatform with LocalCoordinator:
   ) =
     AvailableWorkers.scoped(size, limits, create)
 
-  def start[S, M](initial: S, mailbox: MailboxPolicy, onStop: () => Unit < Sync)(
-      handle: (S, M) => Next[S] < (Async & Abort[Throwable])
-  ): Actor[M] < (Scope & Sync) =
-    spawn[S, M](initial, mailbox, onStop, None)(_ => handle)
-
-  private[actors] def spawn[S, M](
+  private[actors] def spawn[S, M, E](
       initial: S,
       mailbox: MailboxPolicy,
       onStop: () => Unit < Sync,
-      hub: Option[EventHub]
+      hub: Option[EventHub],
+      payload: PayloadPolicy[M],
+      launch: ActorTask.Loop[E] => ActorTask < Sync
   )(
-      make: Mailbox[M] => ((S, M) => Next[S] < (Async & Abort[Throwable]))
+      make: Mailbox[M] => ((S, M) => Next[S] < (Async & Abort[Throwable] & E))
   ): Actor[M] < (Scope & Sync) =
     Fiber.Promise.init[ActorEnd, Any].map { ended =>
-      val inbox = new Mailbox[M](mailbox, ended, hub)
+      val inbox = new Mailbox[M](mailbox, ended, hub, payload)
       val handle = make(inbox)
-      def loop(state: S, remaining: Int): Unit < (Async & Abort[Throwable]) =
+      def loop(state: S, remaining: Int): Unit < (Async & Abort[Throwable] & E) =
         inbox.take.map {
           case Absent => ()
           case Present(message) =>
@@ -72,18 +71,23 @@ object Actors extends ActorPlatform with LocalCoordinator:
       // Register ownership before publishing the handle. A scope can close even between
       // acquisition and installation of the completion hook, so release also calls finish.
       Scope
-        .acquireRelease(Fiber.initUnscoped(loop(initial, 64))) { worker =>
-          inbox.cancel(worker).andThen(worker.getResult).map(finish).andThen(inbox.join)
+        .acquireRelease(Sync.Unsafe.defer {
+          launch(Sync.ensure(inbox.seal)(loop(initial, 64))).ensureMap { task =>
+            inbox.started()
+            task
+          }
+        }) { task =>
+          inbox.cancel(task).andThen(task.worker.getResult).map(finish).andThen(inbox.join)
         }
-        .map { worker =>
-          worker.onComplete(result => finish(result.unit)).andThen(inbox.started).andThen {
+        .map { task =>
+          task.worker.onComplete(result => finish(result.unit)).andThen {
             new Actor[M]:
               def ref: ActorRef[M] = inbox
               def status = inbox.status
               def join = inbox.join
               def close = inbox.close
               def drain = inbox.seal.andThen(join)
-              def cancel = inbox.cancel(worker).andThen(join)
+              def cancel = inbox.cancel(task).andThen(join)
           }
         }
     }

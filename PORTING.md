@@ -106,7 +106,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md) and [J2.9 coordination](website/docs/journeys/coordination.md) available. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md), [J2.9 coordination](website/docs/journeys/coordination.md) and [J2.10 runtime events](website/docs/journeys/runtime-events.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). The peer matrix remains planned for J3.3. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc`, `notebooks`, `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md) available; Plugins, OpenRPC, Notebooks, Sigstore planned |
 
@@ -1829,7 +1829,7 @@ process transport or GraalVM Native Image qualification is claimed.
 | Source capability and pinned examples | Local evidence and limits |
 | --- | --- |
 | `actor-coordination`, `tests/actors-acceptance/coordination.mbt` | R90–93 cover checked IDs, bounded fan-out, all four policies, shared monotonic deadlines, cancellation and ordered map-reduce. J2.9 proves cancellation at the owning scope boundary and adds the pure state machine. |
-| `actor-runtime-events`, `tests/actors-acceptance/events.mbt` | R94–96 cover opt-in observation, lifecycle order, rejected and discarded work, subscriber loss and scope exit. Read-only queues replace arbitrary destinations. No implicit child inheritance or Ion/JSON payloads. |
+| `actor-runtime-events`, `tests/actors-acceptance/events.mbt` | R94–96 cover opt-in observation, lifecycle order, rejected and discarded work, subscriber loss and scope exit. J2.10 adds typed actor destinations, child ownership and optional Ion or JSON disclosure. |
 | `actor-scheduling`, `pkgs/actors/runtime/timer_test.mbt` and `keyed_timer_test.mbt` | R97–99 cover fixed and capped doubling delays, counts, backpressure, cancellation and stale keyed ticks with virtual time. No receive runner, global timer tie ordering or general destinations. |
 | `actor-workers`, `tests/actors-acceptance/workers.mbt` | R100–103 cover fixed routes, bounded rejection, priority, cancellation, local session isolation, expiry and shutdown. J2.8 extends these with first-available dispatch and bounded producer waiting. |
 
@@ -2106,6 +2106,93 @@ The existing MoonBit JS and Scala JVM `@case.j2.gather` is independent evidence.
   beating a reply (R92). See `WorkPolicyTest`, `GatherStateTest` and
   `CoordinationCases`. They keep malformed JVM strings out of IDs, preserve
   causes and make the deadline inclusive across schedulers.
+
+## J2.10 — Actor runtime events
+
+[Trace missing orders](website/docs/journeys/runtime-events.md) compares
+[the pinned runtime](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/actors/runtime)
+and [acceptance examples](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/actors-acceptance)
+by inspection. The public `ActorPlatformContract` includes `RuntimeEventCases`,
+`UndeliveredCases`, `EventPayloadCases` and the earlier `ObservationCases`.
+The rows below map `events_test.mbt`, `undelivered_test.mbt` and
+`pkgs/actors/payload_test.mbt` to the Scala tests.
+
+| Pinned scenario | Public evidence |
+| --- | --- |
+| Scope without a channel | R560 completes a silent actor and rejects another message without invoking the JSON encoder. |
+| One channel for two scopes | R560 observes both starts at distinct addresses. |
+| Child actor events | R561 receives the child's start and completed end between the parent's events. R571 covers a live child at shutdown. |
+| Separate top-level scope | R561 starts a silent nested worker alongside an observed child and checks the exact event sequence. |
+| Lifecycle order | R562 sends 1 then 0 and waits for Ended, then reads status. R94 checks cleanup and interrupted ownership. |
+| Failed actor | R562 preserves the same boom exception in status and Ended. |
+| Failed initialization | R562 returns the init error without either event. |
+| Full mailbox | R563 rejects 3 and 4 and reenqueue of 99 behind queued 2. |
+| Closed mailbox | R563 checks trySend 2 and send 3 while closing and trySend 4 after join. A Kyo virtual clock separates an expired waiter from a live rejected ask. |
+| Discarded on cancellation | R563 discards 2 then 3 before Cancelled. |
+| Close returns pending messages | R563 returns 2 and 3 without a discard. |
+| Discards before the end | R564 checks stop with 2 and 3 queued, failure with 2 queued and cancellation. |
+| Send after the end | R564 checks late 1 and 2, and a separate closing rejection with JSON 7. |
+| Slow subscriber | R565 blocks a capacity-one actor and observes zero then two drops while a probe receives both lifetimes. |
+| No feedback events | R565 checks the exact trace through overflow and cancellation of the subscriber with a queued event. |
+| Ended subscriber | R565 removes the subscriber on its own end and detaches an already ended destination on the next publication. |
+| Subscription ends with its scope | R566 exits the inner scope, verifies a single delivery, unsubscribes twice and checks the borrowed actor survives hub close. |
+| Subscribe after close | R566 and R96 reject actor and queue registration with EventError.Closed and fail reads after close. |
+| No application publish | R566 negative compilation in PayloadPolicyTest. |
+| Default omits payload | R567 rejects 5 without a body. A service closure stays private and a responder reports only request 21. |
+| Ion payload | R567 retains 12.340 and 2026-10-31T12:34:56.789Z in a list and in the policy test's struct. |
+| JSON bridge payload | R567 encodes Add(3) and Increment(3) with derived schemas. |
+| Redacted payload | R567 maps reader and do-not-log to reader and [redacted] and checks invocation count. |
+| Wrong payload policy | R567 rejects missing Ion or JSON evidence and service policy arguments at compile time. |
+| No subscriber | R568 checks ten rejections per silent path, a successful delivery, one encode for two readers, and no encoding after close. |
+| Independent payloads | R568 adds changed and 99 to a local copy while the other reader retains sample and items [1]. |
+| Event acceptance matrix | R569 runs actor tests and the TCK on each supported Scala target. |
+
+### Target and API boundaries
+
+On macOS, `testFull` passed 33 actor tests and 86 actor TCK checks per
+target on JVM, Scala.js under Node and Scala Native. The source Wasm and
+WasmGC drivers have no Scala equivalent. No GraalVM Native Image claim follows.
+JVM Cucumber in `actor_events.feature` exercises a counter with totals (1, 2, 1),
+a supervised child and the logger bridge from `dead_letters.mbt`. It checks the
+warning properties for Place("tea", 2) and the Ion symbol $10 after a flush reply.
+The independent shared MoonBit JS and Scala JVM case `@case.j2.events` covers
+only start and completed end.
+
+- Kyo Scope owns a subscription, so callers supply no reusable scope handle.
+  The channel exposes queue readers and quiet actor destinations. Map an event
+  to a protocol case with `ref.eventTarget`. Application code has no publish
+  method. Existing Undelivered extractors need a third field. Constructors
+  default it to None.
+- Use `startWith` for effectful initialization and scoped child creation.
+  Failures use Kyo Abort and the actor handle reports the exact terminal
+  outcome. The handler's scope owns child cleanup. The local R571 test checks
+  that cleanup and child Ended precede parent Ended even on cancellation.
+- Scala uses immutable Ion values for event data, with ordered Vector fields,
+  BigDecimal and Kyo Instant. The API covers the event fixtures and does not
+  implement an Ion wire codec. Shared immutable values prevent subscriber
+  mutation. Kyo Schema supplies the protocol's JSON shape. Service actions
+  transform state and ActorRequest pairs the request with its reply port.
+- Scala addition R570 isolates non-fatal exceptions because Scala functions
+  can throw. The faulty encoder discloses nothing and a faulty destination
+  mapping detaches. Other deliveries still succeed. R572 preserves rejected
+  symbol IDs as typed diagnostics, since a negative index has no Ion symbol.
+
+### Owner decision under rule 4 — uncontrolled close and send timing
+
+On 2026-12-29 the owner approved either order **only when a send races
+completion after close**. The capability is ported with this one difference.
+The [pinned immediate close rows](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/actors/runtime/undelivered_test.mbt#L259-L275)
+for JSON 7, the reading, Add(3), the redacted credential, the service closure
+and the annotated list expect Closed before Ended. The same source permits
+either order for the yielding responder request 21.
+
+Close stops admission immediately. A rejection reports Closed for that
+attempt. Ended records the completion of cleanup, which can run on another
+thread before the caller sends again. Delaying the end event until another
+send would leave observers waiting on idle actors. R564 requires both events
+exactly once for the ungated send of 7. With a handler held open, it requires
+Started, Closed(7), Ended in order. After join, only Closed can follow Ended.
+The decision preserves the order of all discards and the final status.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

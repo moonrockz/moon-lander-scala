@@ -229,10 +229,11 @@ capabilities:
       - moon-lander-actors-tck
   - source: actor-runtime-events
     target: actor-runtime-events
-    status: partial
+    status: ported
     note: >-
-      Opt-in lifecycle, missed delivery, observer isolation and drops on JVM, JS and Native.
-      Scoped read-only queues. No child-scope inheritance or Ion payloads.
+      R94–96 and R560–572 cover scoped actor and queue subscribers, child ownership,
+      dead letters and opt-in payloads on JVM, Scala.js and Scala Native. The owner accepts
+      either Closed/Ended order only when a send races cleanup after close. See PORTING.md.
       MoonBit JS and Scala JVM share @case.j2.events.
     wave: J2
     modules:

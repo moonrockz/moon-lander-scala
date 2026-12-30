@@ -11,6 +11,9 @@ abstract class ActorPlatformContract
     with CoordinationCases
     with CoordinationParityCases
     with ObservationCases
+    with RuntimeEventCases
+    with UndeliveredCases
+    with EventPayloadCases
     with SchedulingCases
     with WorkerCases
     with AvailableCases:

@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
         'journeys/mediator-composition',
         'journeys/available-workers',
         'journeys/coordination',
+        'journeys/runtime-events',
         'journeys/signalr',
         'journeys/signalr-network',
         'journeys/authorization',

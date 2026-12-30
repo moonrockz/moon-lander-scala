@@ -114,13 +114,20 @@ private[tck] trait ObservationCases:
     for
       events <- platform.events
       probe <- events.subscribe(capacity(128))
+      cleaned <- AtomicInt.init(0)
+      handles <- AtomicInt.init(0)
       _ <- Kyo.foreachDiscard((1 to 32).toVector) { _ =>
         Scope.run {
           for
             entered <- gate
             task <- Fiber.init(
               entered.completeUnitDiscard
-                .andThen(events.runtime.start[Unit, Unit](())((_, _) => Next.Stop))
+                .andThen(
+                  events.runtime.start[Unit, Unit]((), onStop = () => cleaned.incrementAndGet.unit)(
+                    (_, _) => Next.Stop
+                  )
+                )
+                .andThen(handles.incrementAndGet)
                 .andThen(Async.never[Unit])
             )
             _ <- entered.get
@@ -128,12 +135,19 @@ private[tck] trait ObservationCases:
           yield ()
         }
       }
-      _ <- Scope.run(events.runtime.start[Unit, Unit](())((_, _) => Next.Stop).unit)
+      _ <- Scope.run(
+        events.runtime
+          .start[Unit, Unit]((), onStop = () => cleaned.incrementAndGet.unit)((_, _) => Next.Stop)
+          .andThen(handles.incrementAndGet)
+      )
+      acquired <- handles.get
+      releases <- cleaned.get
       observed <- Kyo.foreach((1 to 128).toVector)(_ => probe.poll)
     yield
       val all = observed.flatMap(_.toOption)
       val starts = all.collect { case ActorEvent.Started(id) => id }
       val ends = all.collect { case ActorEvent.Ended(id, _) => id }
+      assert(acquired > 0 && releases == starts.size && acquired <= releases)
       assert(starts.nonEmpty && starts.size == ends.size && starts.toSet == ends.toSet)
   }
 end ObservationCases

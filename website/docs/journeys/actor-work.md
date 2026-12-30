@@ -88,7 +88,8 @@ or `probe.poll` for an immediate snapshot. Match addresses to the actor handle.
 
 - `Started` precedes delivery. `Ended` follows cleanup and includes the terminal outcome.
 - `Undelivered` distinguishes a full mailbox, a closed target and discarded work.
-  Messages returned by explicit close stay with the owner. Events omit message bodies.
+  Messages returned by explicit close stay with the owner. Events omit message bodies by default.
+  See [Trace missing orders](runtime-events.md) for payloads and actor subscribers.
 - A full subscription increments its own `dropped` count. Other subscribers keep
   receiving events. Call `unsubscribe` or leave the subscriber scope to detach it.
 
@@ -115,5 +116,5 @@ Extend `moonrockz.lander.actors.tck.ActorPlatformContract` with
 `def platform: ActorPlatform` and run the J2.2 `ActorContract` for the base API.
 Use `sbt "actorsTckJVM/testFull; actorsTckJS/testFull; actorsTckNative/testFull"`
 for the supplied implementation. Virtual clock tests use explicit gates before
-advancing time. No remote worker driver, elastic membership, Ion payloads,
+advancing time. No remote worker driver, elastic membership,
 Wasm or GraalVM Native Image runtime is qualified by these tests.

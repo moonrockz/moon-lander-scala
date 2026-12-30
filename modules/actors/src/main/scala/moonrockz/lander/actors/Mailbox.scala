@@ -9,7 +9,8 @@ import scala.collection.immutable.Queue
 final private class Mailbox[M](
     policy: MailboxPolicy,
     ended: Fiber.Promise[ActorEnd, Any],
-    hub: Option[EventHub]
+    hub: Option[EventHub],
+    payload: PayloadPolicy[M]
 ) extends ActorRef[M]:
   val address = new ActorAddress
 
@@ -42,12 +43,21 @@ final private class Mailbox[M](
       }
       task = None
 
-  final private case class Entry(
-      message: M,
-      request: Option[Request],
-      timer: Option[Generation] = None,
-      marker: Option[AdmissionMarker] = None
-  )
+  private enum Origin:
+    case Application, Observation
+    case Asked(port: Request)
+    case Tick(generation: Generation)
+    case LastTick(marker: AdmissionMarker)
+
+  final private case class Entry(message: M, origin: Origin = Origin.Application):
+    def request: Option[Request] = origin match
+      case Origin.Asked(port) => Some(port)
+      case _ => None
+    def timer: Option[Generation] = origin match
+      case Origin.Tick(generation) => Some(generation)
+      case _ => None
+    def expired(using AllowUnsafe): Boolean = timer.exists(_.stale) || request.exists(_.abandoned)
+
   private var stopTimers: AllowUnsafe ?=> Unit = ()
   def timers[K]: ActorTimers[K, M] = new ActorTimers[K, M]:
     private var table = Map.empty[K, Generation]
@@ -63,7 +73,7 @@ final private class Mailbox[M](
     def cancel(key: K) = atomic(replace(key))
     def startRepeated(key: K, schedule: ActorSchedule, message: M) = Sync.defer {
       val generation = new Generation(g => if table.get(key).contains(g) then table -= key)
-      Scheduled.prepare(schedule)(_ => admit(Entry(message, None, Some(generation)))).map { run =>
+      Scheduled.prepare(schedule)(_ => admit(Entry(message, Origin.Tick(generation)))).map { run =>
         Fiber.Promise.init[Unit, Any].map { ready =>
           // Installing ownership must run inside ensureMap itself. Returning a deferred
           // registration here would allow interruption to strand a task on ready.
@@ -114,20 +124,44 @@ final private class Mailbox[M](
   private def atomic[A](op: AllowUnsafe ?=> A): A < Sync =
     Sync.Unsafe.defer(synchronized(op))
 
-  // A cancelled acquisition can reach scope release before the handle was published.
-  private var announced = false
-  def started: Unit < Sync = atomic {
-    if phase == Phase.Open then
-      hub.foreach(_.publish(ActorEvent.Started(address)))
-      announced = true
-  }
-  private def missed(reason: Undelivered)(using AllowUnsafe): Unit =
-    hub.foreach(_.publish(ActorEvent.Undelivered(address, reason)))
-  private def discardQueue()(using AllowUnsafe): Unit =
-    if hub.isDefined then queue.foreach(_ => missed(Undelivered.Discarded))
+  // A publishing transition takes the channel first. Release this mailbox before offering
+  // to a destination, even when two observed actors subscribe to one another.
+  private def observed[A](
+      change: AllowUnsafe ?=> A
+  )(report: AllowUnsafe ?=> (EventHub, A) => Unit): A < Sync =
+    Sync.Unsafe.defer {
+      hub match
+        case None => synchronized(change)
+        case Some(events) =>
+          events.synchronized {
+            val result = synchronized(change)
+            report(events, result)
+            result
+          }
+    }
+
+  def started()(using AllowUnsafe): Unit =
+    hub.foreach(_.publish(ActorEvent.Started(address)))
+
+  def eventTarget(wrap: ActorEvent => M): EventTarget = new EventTarget:
+    private[actors] def offer(event: ActorEvent)(using AllowUnsafe): Admission =
+      val entry = Entry(wrap(event), Origin.Observation)
+      Mailbox.this.synchronized(Mailbox.this.offer(entry))
+
+  private def discarded(events: EventHub, removed: Queue[Entry])(using AllowUnsafe): Unit =
+    removed.foreach { entry =>
+      if entry.origin != Origin.Observation then
+        events.publish(
+          ActorEvent.Undelivered(address, Undelivered.Discarded, payload(entry.message))
+        )
+    }
+
+  private def discardQueue()(using AllowUnsafe): Queue[Entry] =
+    val removed = queue
     queue = Queue.empty
     size = 0
     stopTimers
+    removed
 
   def queuedCount = atomic(size)
   def waitingSenders = atomic(producers.size)
@@ -148,33 +182,60 @@ final private class Mailbox[M](
     producers = Set.empty
 
   private def offer(entry: Entry)(using AllowUnsafe): Admission =
-    if entry.timer.exists(_.stale) || entry.request.exists(_.abandoned) then Admission.Closed
-    else if phase != Phase.Open then
-      missed(Undelivered.Closed)
-      Admission.Closed
+    if phase != Phase.Open then Admission.Closed
     else
       policy match
         case MailboxPolicy.Bounded(bound) if size >= bound.value => Admission.Full
         case _ =>
           queue = queue.enqueue(entry)
           size += 1
-          entry.marker.foreach(_.record())
+          entry.origin match
+            case Origin.LastTick(marker) => marker.record()
+            case _ => ()
           entry.timer.foreach(_.queued += 1)
           entry.request.foreach(r => requests += r)
           wakeConsumer()
           Admission.Accepted
 
-  def trySend(message: M) = atomic {
-    val result = offer(Entry(message, None))
-    if result == Admission.Full then missed(Undelivered.Full)
-    result
+  def trySend(message: M) = observed(offer(Entry(message))) { (events, result) =>
+    result match
+      case Admission.Accepted => ()
+      case Admission.Full =>
+        events.publish(ActorEvent.Undelivered(address, Undelivered.Full, payload(message)))
+      case Admission.Closed =>
+        events.publish(ActorEvent.Undelivered(address, Undelivered.Closed, payload(message)))
   }
-  def send(message: M) = admit(Entry(message, None))
+
+  private enum Attempt:
+    case Expired, Enqueued, Waiting, Rejected
+
+  // Decide once under the mailbox lock. Abandonment after this point cannot
+  // erase a rejection that has already occurred.
+  private def attempt(entry: Entry, gate: Option[Wake]): Admission < Sync =
+    observed {
+      if entry.expired then Attempt.Expired
+      else
+        offer(entry) match
+          case Admission.Accepted => Attempt.Enqueued
+          case Admission.Closed => Attempt.Rejected
+          case Admission.Full =>
+            gate.foreach(g => producers += g)
+            Attempt.Waiting
+    } { (events, result) =>
+      if result == Attempt.Rejected then
+        events.publish(ActorEvent.Undelivered(address, Undelivered.Closed, payload(entry.message)))
+    }.map {
+      case Attempt.Expired | Attempt.Rejected => Admission.Closed
+      case Attempt.Enqueued => Admission.Accepted
+      case Attempt.Waiting => Admission.Full
+    }
+
+  def send(message: M) = admit(Entry(message))
   override private[actors] def sendFinal(message: M, marker: AdmissionMarker) =
-    admit(Entry(message, None, marker = Some(marker)))
+    admit(Entry(message, Origin.LastTick(marker)))
 
   private def admit(entry: Entry): Unit < (Async & Abort[ActorError]) =
-    atomic(offer(entry)).map {
+    attempt(entry, None).map {
       case Admission.Accepted => ()
       case Admission.Closed => Abort.fail(ActorError.Closed)
       case Admission.Full =>
@@ -182,13 +243,7 @@ final private class Mailbox[M](
           Sync
             .ensure(atomic(producers -= gate)) {
               // Check again under the lock to avoid missing space freed before registration.
-              atomic {
-                offer(entry) match
-                  case Admission.Full =>
-                    producers += gate
-                    Admission.Full
-                  case result => result
-              }.map {
+              attempt(entry, Some(gate)).map {
                 case Admission.Accepted => false
                 case Admission.Closed => Abort.fail(ActorError.Closed)
                 case Admission.Full => gate.get.andThen(true)
@@ -224,7 +279,10 @@ final private class Mailbox[M](
     Fiber.Promise.init[Result[ActorError, A], Any].map { answer =>
       val port = new Port(answer)
       def request =
-        Sync.defer(admit(Entry(build(port), Some(port)))).andThen(answer.get).map(r => Abort.get(r))
+        Sync
+          .defer(admit(Entry(build(port), Origin.Asked(port))))
+          .andThen(answer.get)
+          .map(r => Abort.get(r))
       // The caller owns abandonment even if the timeout child has yet to unwind.
       Sync.ensure(atomic {
         requests -= port
@@ -264,30 +322,30 @@ final private class Mailbox[M](
 
   // Mark cancellation before waking an idle consumer. It can exit normally between
   // the wakeup and the interrupt, but its observable outcome must still be Cancelled.
-  def cancel(worker: Fiber[Unit, Abort[Throwable]]): Unit < Sync = Sync.Unsafe.defer {
-    val interrupt = synchronized {
+  def cancel(task: ActorTask): Unit < Sync =
+    observed {
       phase match
-        case Phase.Finishing | Phase.Ended(_) | Phase.Cancelling => false
+        case Phase.Finishing | Phase.Ended(_) | Phase.Cancelling => None
         case _ =>
           phase = Phase.Cancelling
-          discardQueue()
+          val removed = discardQueue()
           requests.foreach(_.reject(ActorError.Closed))
           wakeProducers()
           wakeConsumer()
-          true
-    }
-    if interrupt then
-      val _ = worker.unsafe.interrupt()
-  }
+          Some(removed)
+    }((events, removed) => removed.foreach(discarded(events, _))).ensureMap { removed =>
+      import kyo.AllowUnsafe.embrace.danger
+      if removed.isDefined then task.stop
+    }.unit
 
   def finish(outcome: ActorEnd, onStop: () => Unit < Sync): Unit < Sync =
-    atomic {
+    observed {
       phase match
         case Phase.Finishing | Phase.Ended(_) => None
         case _ =>
           val primary = if phase == Phase.Cancelling then ActorEnd.Cancelled else outcome
           phase = Phase.Finishing
-          discardQueue()
+          val removed = discardQueue()
           val error = primary match
             case ActorEnd.Failed(cause) => ActorError.Failed(cause)
             case _ => ActorError.Closed
@@ -295,17 +353,16 @@ final private class Mailbox[M](
           requests = Set.empty
           wakeProducers()
           wakeConsumer()
-          Some(primary)
-    }.map {
+          Some((primary, removed))
+    }((events, completion) => completion.foreach(pair => discarded(events, pair._2))).map {
       case None => ()
-      case Some(primary) =>
+      case Some((primary, _)) =>
         Abort.run[Throwable](Sync.defer(onStop())).map { cleanup =>
           val end = primary match
             case ActorEnd.Failed(_) => primary
             case _ => cleanup.foldError(_ => primary, e => ActorEnd.Failed(e.failureOrPanic))
-          atomic {
-            phase = Phase.Ended(end)
-            if announced then hub.foreach(_.publish(ActorEvent.Ended(address, end)))
+          observed { phase = Phase.Ended(end) } { (events, _) =>
+            events.publish(ActorEvent.Ended(address, end))
           }.andThen(ended.completeDiscard(Result.succeed(end)))
         }
     }
