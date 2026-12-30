@@ -3,9 +3,9 @@ package moonrockz.lander.hubs
 import kyo.{Hub as _, *}
 import kyo.test.*
 import moonrockz.lander.signalr.*
-import moonrockz.lander.signalr.testkit.{Contracts, Limits, Messages, Names}
+import moonrockz.lander.signalr.testkit.{Contracts, FrameBatch, Limits, Messages, Names}
 import moonrockz.lander.testkit.must
-import moonrockz.lander.testkit.Waits.{eventually, settle}
+import moonrockz.lander.testkit.Waits.{ends, eventually, settle}
 import moonrockz.lander.hubs.Pipes.*
 
 /** A connected client is a resource: `onConnected` acquires it and `onDisconnected` releases it
@@ -104,6 +104,40 @@ class HubSessionLifecycleTest extends Test[Async]:
         _ <- rt.stop
         seen <- log.get
       yield assert(seen == Vector("connected", "disconnected"))
+    }
+
+  "R114 a hub sends no ping for a connection whose client already closed while onConnected runs" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          started <- signal
+          finish <- signal
+          hub = hubOf(
+            onConnected = _ => started.completeUnitDiscard.andThen(await(finish)),
+            onDisconnected = (_, _) => ()
+          )
+          rt <- HubRuntime.start(
+            hub,
+            HubOptions(keepAliveInterval = Limits.seconds(15), clientTimeout = Limits.seconds(30))
+          )
+          pipe <- rt.connect(Names.connection("c"))
+          // The handshake and the Close message come in one text, so the protocol has ended before
+          // the connect handler starts.
+          _ <- pipe.sendChunk(
+            HandshakeRequest.JsonV1.toFrame.text + FrameBatch.of(Messages.close).text
+          )
+          _ <- await(started)
+          _ <- control.awaitPendingSleepers(1)
+          _ <- control.advance(15.seconds, Duration.Zero)
+          // The time of a ping has passed. The timer sleeps again, and does not ask for the ping
+          // over and over.
+          asleep <- Fiber.init(control.awaitPendingSleepers(1)).map(ends(_))
+          _ <- finish.completeUnitDiscard
+          cause <- pipe.awaitClosed
+        yield
+          assert(asleep)
+          assert(cause == DisconnectCause.ClientClosed(None))
+      }
     }
 
   /** Different times for the two handlers, so a test sees which one a handler got. */

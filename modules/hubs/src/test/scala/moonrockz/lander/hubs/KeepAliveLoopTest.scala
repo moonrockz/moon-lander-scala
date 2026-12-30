@@ -2,8 +2,8 @@ package moonrockz.lander.hubs
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.signalr.KeepAlive
-import moonrockz.lander.signalr.testkit.Limits
+import moonrockz.lander.signalr.{ConnectionTimes, KeepAlive}
+import moonrockz.lander.signalr.testkit.{Limits, Protocols}
 import moonrockz.lander.testkit.Waits.ends
 
 /** Unit tests for the clock wait of `KeepAliveLoop` (`R114`). */
@@ -21,10 +21,10 @@ class KeepAliveLoopTest extends Test[Async]:
       Scope.run {
         def round: Boolean < (Scope & Async) =
           for
-            opened <- Clock.now.map(_.toJava.toEpochMilli)
-            state = KeepAlive
-              .create(opened, interval = Limits.millis(150), timeout = Limits.millis(300))
-              .handshakeCompleted(opened)
+            opened <- Clock.now
+            state = ConnectionTimes
+              .opened(opened, interval = Limits.millis(150), timeout = Limits.millis(300))
+              .keepAlive(Protocols.open)
             read <- Fiber.Promise.init[Unit, Any]
             loop <- Fiber.init(awaitNext(read.completeUnitDiscard.andThen(state)))
             _ <- read.get

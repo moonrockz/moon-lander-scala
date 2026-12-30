@@ -115,9 +115,10 @@ group changes.
   Broadcast sends use a bounded queue (`CountLimit.DefaultOutgoingMessages = 128`)
   that closes stalled peers with `DisconnectCause.SlowClient` without delaying
   healthy peers, while `onStream` applies bounded backpressure.
-- **Keep-alive:** `KeepAlive` + `KeepAliveLoop` enforce handshake timeout (15s),
+- **Keep-alive:** `ConnectionTimes` + `KeepAliveLoop` enforce handshake timeout (15s),
   keep-alive ping interval (15s), and peer timeout (30s) against Kyo `Clock`,
-  verified deterministically via `Clock.withTimeControl`.
+  verified deterministically via `Clock.withTimeControl`. The timer reads the state of
+  the connection from `ProtocolState`, so a connection that ended gets no ping.
 
 ### Set the time of the connect and disconnect handlers
 
