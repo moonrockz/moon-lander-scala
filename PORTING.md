@@ -1864,8 +1864,8 @@ observations. A refreshed export cannot silently replace either set.
 R250 covers four dispatch cases. R251 adds five actor cases. R252 checks
 retry delays and one correlated shipment across three bridges. R253 checks
 inventory integrity. The guide maps these observations to the 11 capabilities
-and lists gaps. All remain partial pending evidence for each applicable
-requirement and target. No paired difference surfaced in these examples.
+and lists gaps. All 11 were partial at J2.5. No paired difference surfaced
+in these examples.
 
 ## J2.6 — Distinguish mediator exits
 
@@ -1883,8 +1883,9 @@ and exact representation equivalence remain outside the evidence.
 [Add audit to a shipment](website/docs/journeys/mediator-composition.md) uses
 the [Suite ML-2 contract](https://github.com/moonrockz/moon-lander-suite/blob/d55936432beeacdf5d67e75aaa917d6f35f085a6/kb/contracts.md).
 The comparison below uses [MoonBit at the framework pin](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator).
-The immediate mediator is **ported**. The async mediator is **partial** for the
-cancellation difference below. The ten shared mediator examples remain separate
+Both `mediator` and `mediator-async` are **ported**. The two owner decisions
+below cover external interruption and concurrent subscriber start order under
+rule 4. The ten shared mediator examples remain separate
 evidence from MoonBit JS and Scala JVM. J2.7 does not change any fixture or lock.
 
 ### Targets and scenario index
@@ -1979,14 +1980,25 @@ driver. The scenario index identifies these exclusions individually.
   Kyo Maybe. Slots retain Result errors including defects, and immutable
   Vector supplies size, lift and copies. Raw enum construction is a source
   change for callers that used `new` instead of the factories.
-- **Cleanup.** The MoonBit case “send gives the cleanup error of a cancelled
-  handler, as a direct call does” lets protected handler cleanup replace caller
-  cancellation. In Kyo, external interruption wins even if cleanup fails.
-  R519 “interrupting the sending fiber” checks this. R515 “send preserves”
-  separately passes a caller-controlled signal in the typed context. The
-  handler observes its interruption and returns the same cleanup error through
-  send as through a direct invocation. That does not establish the first
-  behavior. No owner exception is assumed.
+
+### Owner decision under rule 4 — External interruption (2026-12-29)
+
+The owner accepts Kyo's external fiber interruption semantics for `mediator-async`.
+In the pinned [MoonBit cleanup test](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator/async/cancel_test.mbt#L222-L244),
+protected handler cleanup can replace cancellation with an error. In Scala,
+interrupting the dispatch fiber leaves the caller with `Interrupted` even if
+cleanup fails. This lets a caller stop work reliably during shutdown. Each
+entered cleanup hook still runs once.
+
+The exception applies only to external interruption. With cooperative
+cancellation the caller signals the handler through its typed context and
+keeps the dispatch fiber alive. A handler can then return a typed cleanup
+error. `send` must preserve that error just as a direct call does.
+
+[SuspensionContract](modules/mediator-tck/src/main/scala/moonrockz/lander/mediator/tck/SuspensionContract.scala)
+checks both paths on JVM, Scala.js and Scala Native. R519/R523 “interrupting
+the sending fiber” checks interruption and cleanup. R515/R519 “send preserves”
+compares the cooperative result with direct invocation.
 
 The original [Foundatio.Mediator generator](https://github.com/FoundatioFx/Foundatio.Mediator/blob/d5db4775332bf50ec066d8e46ea9f98ff4cd8982/src/Foundatio.Mediator/HandlerGenerator.cs#L1030-L1090)
 passes a cooperative CancellationToken and rethrows handler exceptions. In a
@@ -1996,6 +2008,24 @@ the direct call and InvokeAsync with that exception. A throwing Finally middlewa
 also faulted InvokeAsync. Kyo's ensuring hook preserves the original outcome.
 Use the context for cooperative cancellation when cleanup must return a typed
 failure. The parity baseline remains the pinned MoonBit revision.
+
+### Owner decision under rule 4 — Concurrent subscriber starts (2026-12-29)
+
+The owner accepts variable subscriber start order **only for concurrent
+delivery**. Kyo schedules these subscribers independently, so a later
+subscriber can start first.
+The pinned [topic tests](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator/async/topic_test.mbt#L93-L120)
+and [cancellation test](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator/async/cancel_test.mbt#L89-L104)
+observe subscribers starting in registration order, as do the MoonBit
+acceptance cases [Handlers overlap](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/mediator-async-acceptance/acceptance_wbtest.mbt#L178-L187)
+and [Cancel a concurrent publish](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/mediator-async-acceptance/acceptance_wbtest.mbt#L251-L263).
+
+Sequential `publish` must still run each subscriber to completion in
+registration order (R516). Both modes must report failures in registration
+order, retaining their original positions regardless of start or completion
+order (Suite ML-2b). R517 and R518 check overlap, out-of-order completion
+and waiting for all subscribers. R519 checks that cancellation stops both
+active subscribers.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

@@ -54,10 +54,13 @@ def notifyShipment(id: String): Dispatch[String, Unit] =
 | `extended.publish` or `extended.publishConcurrent` | 2 | 1 for the group, 2 for audit |
 | `core.add(audit)` directly | 4 | 2 and 4 |
 
-The wrapper always runs the original group sequentially. Concurrent delivery
-lets audit overlap that group. With sequential delivery, audit waits for all
-three original subscribers. Both operations wait for every admitted subscriber
-on ordinary completion. The original middleware stays inside the group.
+The wrapper always runs the original group sequentially. With
+`publishConcurrent`, audit can start before the first original subscriber
+and finish before the group. Its failure still appears at position 2, after
+the group's failure. Both modes report failures in registration order.
+Use `publish` when audit must wait for all three original subscribers.
+Both operations wait for every admitted subscriber on ordinary completion.
+The original middleware stays inside the group.
 Middleware attached to the wrapper surrounds the whole extended publication.
 
 ## Inspect a failure
@@ -76,13 +79,17 @@ all-success vector yields no error.
 
 ## Distinguish cleanup from recovery
 
-Interrupting the dispatch fiber stops active work and skips pending sequential
-subscribers. An entered `Middleware.ensuring` hook runs once. Its defect cannot
-replace the interruption. For cooperative cancellation, pass a signal in
-the typed context. R515 uses a caller-owned Kyo promise. The handler observes
-the signal with `getResult` and can return a typed cleanup error. Both direct
-invocation and send preserve it. Interrupting the dispatch fiber instead takes
-away that opportunity.
+**To stop work during shutdown**, interrupt the dispatch fiber. Active work
+stops and pending sequential subscribers are skipped. Each entered
+`Middleware.ensuring` hook runs once. The caller observes `Interrupted` even
+if cleanup fails. This is an accepted difference from MoonBit, where protected
+handler cleanup can replace cancellation with an error.
+
+**To receive a cleanup error**, pass a cancellation signal in the typed context
+and keep awaiting the send. In the R515 test the caller interrupts a Kyo promise.
+The handler observes the signal with `getResult` and returns a typed error.
+Both direct invocation and `send` preserve that error.
+
 See [the exit examples](mediator-parity.md) for subscriber and whole-call limits.
 
 ## Verify an implementation
