@@ -36,6 +36,7 @@ const sidebars: SidebarsConfig = {
         'journeys/messaging-parity',
         'journeys/mediator-parity',
         'journeys/mediator-composition',
+        'journeys/available-workers',
         'journeys/signalr',
         'journeys/signalr-network',
         'journeys/authorization',

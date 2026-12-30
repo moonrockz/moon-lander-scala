@@ -120,9 +120,15 @@ introduced 11 examples on MoonBit JS and Scala JVM.
 [J2.6 — Distinguish mediator exits](mediator-parity.md) adds six more,
 including cancellation after a subscriber failure.
 [J2.7 — Add audit to shipment notifications](mediator-composition.md) covers
-compile-time handler selection and grouping. The immediate mediator is ported.
-The async mediator retains a cancellation difference. The actor and eventing
-capabilities remain partial. The suite owns portable rules and the implementations own their bindings.
+compile-time handler selection and grouping. Both mediator capabilities are
+ported with two accepted differences for the async mediator. Concurrent
+subscribers can start in any order, and external interruption takes precedence
+over cleanup errors. Sequential delivery and all failure reports retain
+registration order.
+
+[J2.8 — Run independent exports on available workers](available-workers.md)
+adds fixed first-available dispatch, bounded producer waiting and separate
+admission and request deadlines. Actor and eventing capabilities remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

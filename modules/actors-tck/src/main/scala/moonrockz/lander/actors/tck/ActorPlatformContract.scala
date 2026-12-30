@@ -11,7 +11,8 @@ abstract class ActorPlatformContract
     with CoordinationCases
     with ObservationCases
     with SchedulingCases
-    with WorkerCases:
+    with WorkerCases
+    with AvailableCases:
   def platform: ActorPlatform
 
   private[tck] def check(body: Unit < (Async & Scope & Abort[Any]))(using
