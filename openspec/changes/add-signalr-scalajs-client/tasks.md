@@ -20,8 +20,8 @@
 
 ## 5. The silent server leg
 
-- [ ] 5.1 Add `Check`, `SilentCheck` and `Run`, and make `ReportLine`, `Judge` and the report take them, with `CompatLaws` and `ReportTest` (SILENT-1); verify with `sbt "signalrCompatJVM/testFull; signalrCompatJS/testFull"`.
-- [ ] 5.2 Add `Driver.runSilent`, the `silent` arguments of both client programs, `SilentProgram`, and the three silent runs of the runner with `RunnerTest` (R158); verify with `sbt "signalrCompatJVM/testFull"` and `sbt "signalrCompatJVM/run --pair silent-jvm --pair silent-node --pair silent-bun"`.
+- [x] 5.1 Add `RunCheck`, `SilentCheck` and `Run`, and make `ReportLine`, `Judge` and the report take them, with `CompatLaws` and `ReportTest` (SILENT-1); verify with `sbt "signalrCompatJVM/testFull; signalrCompatJS/testFull"`.
+- [x] 5.2 Add `Driver.runSilent`, the `silent` arguments of both client programs, `SilentProgram`, and the three silent runs of the runner with `RunnerTest` (R158); verify with `sbt "signalrCompatJVM/testFull"` and `sbt "signalrCompatJVM/run --pair silent-jvm --pair silent-node --pair silent-bun"`.
 
 ## 6. Task, CI and the feature
 

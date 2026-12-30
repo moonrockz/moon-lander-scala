@@ -141,4 +141,37 @@ class CompatLaws extends PropertyTest[Any]:
       val lines = asked.tail.map(ReportLine.Passed(_))
       assert(Judge.scenarios(asked, lines) == Vector(Failure.NoResult(missing)))
     }
+
+  "R158 the silent leg has three checks and three runs, and no check or run shares a name with another" in {
+    assert(
+      SilentCheck.values.toVector.map(_.id.text) ==
+        Vector("silent-mute-start", "silent-quiet-timeout", "silent-quiet-cancel")
+    )
+    val ids = (Scenario.values.toVector ++ SilentCheck.values.toVector).map(_.id.text)
+    assert(ids.distinct.length == ids.length)
+    assert(Run.silent.map(_.name) == Vector("silent-jvm", "silent-node", "silent-bun"))
+    assert(Run.all.length == 19 && Run.all.map(_.name).distinct.length == 19)
+    assert(Run.pairs.map(_.name) == Pair.all.map(_.name))
+    assert(Run.all.forall(run => Run.named(run.name) == Some(run)))
+    assert(Run.named("silent-chromium").isEmpty)
+  }
+
+  "R158 a silent run asks for the three checks and skips nothing, and a pair asks for no silent check" in {
+    assert(Run.silent.forall(_.expected == SilentCheck.values.toVector))
+    assert(Run.silent.forall(_.skipped.isEmpty))
+    val silent: Set[RunCheck] = SilentCheck.values.toSet
+    assert(Run.pairs.forall(run => run.expected.forall(check => !silent.contains(check))))
+  }
+
+  "R158 a result line of a silent check reads back as the same line" in {
+    SilentCheck.values.foreach { check =>
+      val passed = ReportLine.Passed(check)
+      val failed = ReportLine.Failed(check, "the start ended after 9 seconds")
+      assert(ReportLine.parse(ReportLine.render(passed)) == passed)
+      assert(ReportLine.parse(ReportLine.render(failed)) == failed)
+    }
+    assert(RunCheck.named("silent-quiet-cancel") == Some(SilentCheck.QuietCancel))
+    assert(RunCheck.named("invoke") == Some(Scenario.Invoke))
+    assert(RunCheck.named("silent").isEmpty)
+  }
 end CompatLaws

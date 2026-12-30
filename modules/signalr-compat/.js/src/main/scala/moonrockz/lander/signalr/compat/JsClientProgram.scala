@@ -88,17 +88,21 @@ object JsClientProgram:
       case Left(problem) =>
         host.write(problem)
         host.end(2)
-      case Right((target, scenarios)) =>
+      case Right(task) =>
         given ClientTransport = new FetchTransport()
-        val program = Driver
-          .runAll(scenarios, target)(line => Sync.defer(host.write(ReportLine.render(line))))
-          .map { lines =>
-            val failed = lines.exists {
-              case _: ReportLine.Failed => true
-              case _ => false
-            }
-            Sync.defer(host.end(if failed then 1 else 0))
+        val write: ReportLine => Unit < Sync = line =>
+          Sync.defer(host.write(ReportLine.render(line)))
+        val lines = task match
+          case ClientTask.Scenarios(target, scenarios) => Driver.runAll(scenarios, target)(write)
+          case ClientTask.Silent(mute, quiet, checks) =>
+            Driver.runSilent(checks, mute, quiet)(write)
+        val program = lines.map { written =>
+          val failed = written.exists {
+            case _: ReportLine.Failed => true
+            case _ => false
           }
+          Sync.defer(host.end(if failed then 1 else 0))
+        }
         import AllowUnsafe.embrace.danger
         val _ = Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(program))
     end match

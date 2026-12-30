@@ -14,7 +14,9 @@ class PagesTest extends Test[Any]:
   private val pages = Pages.of(Chunk.from(script.getBytes(StandardCharsets.UTF_8)))
 
   private def get(target: String): HttpRequest =
-    HttpRequest.parse(HttpMethod.Get, target).getOrElse(sys.error(s"'$target' is no request target"))
+    HttpRequest
+      .parse(HttpMethod.Get, target)
+      .getOrElse(sys.error(s"'$target' is no request target"))
 
   private def text(body: Chunk[Byte]): String = new String(body.toArray, StandardCharsets.UTF_8)
 

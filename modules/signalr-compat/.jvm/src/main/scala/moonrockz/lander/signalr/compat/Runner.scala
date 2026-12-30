@@ -119,7 +119,7 @@ object Launches:
       pair: Pair,
       ready: ReportLine.Ready,
       runKey: RunKey,
-      scenarios: Vector[Scenario]
+      scenarios: Vector[RunCheck]
   ): Vector[String] =
     val peer = pair match
       case Pair.OurClientWith(_, hub) => s"net${hub.major}"
@@ -132,11 +132,9 @@ object Launches:
     ) ++ scenarios.map(_.id.text)
   end clientArguments
 
-  /** The client of `pair`. `limit` is the time that the runner gives it; the program that runs the
-    * page gets it, so it can say what the page did before the runner ends it.
-    */
-  def client(pair: Pair, layout: Layout, arguments: Vector[String], limit: Duration): Launch =
-    def scala(client: OurClient): Launch = client match
+  /** A client of this port as a process. */
+  def ourClient(client: OurClient, layout: Layout, arguments: Vector[String]): Launch =
+    client match
       case OurClient.Jvm => ours(layout, "moonrockz.lander.signalr.compat.ClientProgram", arguments)
       // The linked script of Scala.js, the same file for each host.
       case OurClient.Js(host) =>
@@ -146,6 +144,27 @@ object Launches:
           layout.root,
           Map.empty
         )
+
+  /** The server of a silent run. */
+  def silentServer(layout: Layout): Launch =
+    ours(layout, "moonrockz.lander.signalr.compat.SilentProgram", Vector.empty)
+
+  /** The arguments of a client of this port for a silent run. The silent server says its two ports
+    * in the line that a hub program writes: first the one that sends nothing, and then the one that
+    * answers the handshake.
+    */
+  def silentArguments(ready: ReportLine.Ready, checks: Vector[RunCheck]): Vector[String] =
+    Vector(
+      ClientArguments.SilentWord,
+      s"http://127.0.0.1:${ready.port.number}/silent",
+      s"http://127.0.0.1:${ready.shortPort.number}/silent"
+    ) ++ checks.map(_.id.text)
+
+  /** The client of `pair`. `limit` is the time that the runner gives it; the program that runs the
+    * page gets it, so it can say what the page did before the runner ends it.
+    */
+  def client(pair: Pair, layout: Layout, arguments: Vector[String], limit: Duration): Launch =
+    def scala(client: OurClient): Launch = ourClient(client, layout, arguments)
     pair match
       case Pair.Ours(client) => scala(client)
       case Pair.OurClientWith(client, _) => scala(client)
@@ -176,7 +195,7 @@ object Launches:
   /** The two processes of `pair` for a client that is asked for `asked`. */
   def of(
       pair: Pair,
-      asked: Vector[Scenario],
+      asked: Vector[RunCheck],
       layout: Layout,
       runKey: RunKey,
       limit: Duration
@@ -185,6 +204,22 @@ object Launches:
       server(pair, layout),
       ready => client(pair, layout, clientArguments(pair, ready, runKey, asked), limit)
     )
+
+  /** The two processes of `run` for a client that is asked for `asked`. */
+  def of(
+      run: Run,
+      asked: Vector[RunCheck],
+      layout: Layout,
+      runKey: RunKey,
+      limit: Duration
+  ): PairLaunch =
+    run match
+      case Run.OfPair(pair) => of(pair, asked, layout, runKey, limit)
+      case Run.Silent(client) =>
+        PairLaunch(
+          silentServer(layout),
+          ready => ourClient(client, layout, silentArguments(ready, asked))
+        )
 end Launches
 
 /** Starts each pair, reads its lines, and gives its verdict. */
@@ -199,7 +234,7 @@ object Runner extends KyoApp:
   val ServerStopLimit: Duration = 10.seconds
 
   /** The limits of a run that asks its client for `asked`. */
-  def limits(asked: Vector[Scenario]): RunLimits =
+  def limits(asked: Vector[RunCheck]): RunLimits =
     RunLimits(
       ServerStartLimit,
       ClientStartLimit + Driver.ScenarioLimit * asked.length,
@@ -235,21 +270,21 @@ object Runner extends KyoApp:
         readClient(client, until, seen :+ ReportLine.parse(text))
     }
 
-  /** Run `asked` on `pair`, with the fixtures of `layout`. */
-  def run(pair: Pair, asked: Vector[Scenario], layout: Layout, runKey: RunKey): Verdict < Async =
+  /** Run `asked` on `run`, with the fixtures of `layout`. */
+  def run(run: Run, asked: Vector[RunCheck], layout: Layout, runKey: RunKey): Verdict < Async =
     val within = limits(asked)
-    run(pair, asked, Launches.of(pair, asked, layout, runKey, within.clientRun), within)
+    this.run(run, asked, Launches.of(run, asked, layout, runKey, within.clientRun), within)
 
-  /** Run `asked` on `pair` with the processes of `launch`. Each process ends with the scope,
+  /** Run `asked` on `run` with the processes of `launch`. Each process ends with the scope,
     * whatever a step met.
     */
   def run(
-      pair: Pair,
-      asked: Vector[Scenario],
+      run: Run,
+      asked: Vector[RunCheck],
       launch: PairLaunch,
       limits: RunLimits
   ): Verdict < Async =
-    def failed(failure: Failure): Verdict = Verdict.of(pair, Vector(failure))
+    def failed(failure: Failure): Verdict = Verdict.of(run, Vector(failure))
     def notStarted(side: Side, fault: NotStarted): Verdict =
       failed(Failure.NotStarted(side, fault.program, fault.reason))
 
@@ -281,8 +316,8 @@ object Runner extends KyoApp:
                     }
                   else Vector.empty): Vector[Failure] < Sync
       yield Verdict.of(
-        pair,
-        exit ++ Judge.verdict(pair, asked, serverLines, read.lines).failures ++ ended
+        run,
+        exit ++ Judge.verdict(run, asked, serverLines, read.lines).failures ++ ended
       )
       end for
     end withClient
@@ -308,16 +343,18 @@ object Runner extends KyoApp:
     /** Compare the SDK pins and run nothing. The task asks for this before it builds a fixture. */
     case Pins
 
-    /** Run the pairs, with the scenarios when the run is limited to some. */
-    case Pairs(pairs: Vector[Pair], scenarios: Option[Vector[Scenario]])
+    /** Run the pairs and the silent runs of `runs`. `scenarios` limits the pairs to some scenarios.
+      */
+    case Runs(runs: Vector[Run], scenarios: Option[Vector[Scenario]])
 
-  /** Read `--pair <name>` and `--scenario <name>`, each any number of times. No `--pair` means
-    * every pair that this stage can run. `--pins` stands alone.
+  /** Read `--pair <name>` and `--scenario <name>`, each any number of times. `--pair` names a pair
+    * or a silent run. No `--pair` means every pair and every silent run, and with `--scenario`
+    * every pair. `--pins` stands alone.
     */
   def parse(arguments: Vector[String]): Either[String, Request] =
     def loop(
         rest: List[String],
-        pairs: Vector[Pair],
+        pairs: Vector[Run],
         scenarios: Vector[Scenario]
     ): Either[String, Request] =
       rest match
@@ -325,10 +362,10 @@ object Runner extends KyoApp:
           if tail.isEmpty && pairs.isEmpty && scenarios.isEmpty then Right(Request.Pins)
           else Left("The argument --pins stands alone.")
         case "--pair" :: name :: tail =>
-          Pair.all.find(_.name == name) match
-            case Some(pair) => loop(tail, pairs :+ pair, scenarios)
+          Run.named(name) match
+            case Some(run) => loop(tail, pairs :+ run, scenarios)
             case None =>
-              Left(s"The pair '$name' is not one of ${Pair.all.map(_.name).mkString(", ")}.")
+              Left(s"The pair '$name' is not one of ${Run.all.map(_.name).mkString(", ")}.")
         case "--scenario" :: name :: tail =>
           Scenario.named(name) match
             case Some(scenario) => loop(tail, pairs, scenarios :+ scenario)
@@ -337,12 +374,16 @@ object Runner extends KyoApp:
                 s"The scenario '$name' is not one of ${Scenario.values.map(_.id.text).mkString(", ")}."
               )
         case Nil =>
-          Right(
-            Request.Pairs(
-              if pairs.isEmpty then Pair.all else pairs.distinct,
-              if scenarios.isEmpty then None else Some(scenarios.distinct)
-            )
-          )
+          val only = if scenarios.isEmpty then None else Some(scenarios.distinct)
+          val silentNamed = pairs.exists {
+            case Run.Silent(_) => true
+            case Run.OfPair(_) => false
+          }
+          // A scenario is of the list of the pairs, so it limits no silent run.
+          if only.nonEmpty && silentNamed then
+            Left("A silent run takes no --scenario: it runs its own checks.")
+          else if pairs.nonEmpty then Right(Request.Runs(pairs.distinct, only))
+          else Right(Request.Runs(if only.isEmpty then Run.all else Run.pairs, only))
         case other :: _ =>
           Left(s"The argument '$other' is not known. Use --pair, --scenario, or --pins alone.")
     loop(arguments.toList, Vector.empty, Vector.empty)
@@ -395,20 +436,23 @@ object Runner extends KyoApp:
                     "package files pin one Playwright"
                 )
                   .andThen(exit(0))
-              case Request.Pairs(pairs, scenarios) =>
+              case Request.Runs(runs, scenarios) =>
                 val stamp = java.lang.System.currentTimeMillis()
                 Kyo
-                  .foreach(pairs.zipWithIndex) { case (pair, index) =>
-                    val expected = Support.expected(pair)
+                  .foreach(runs.zipWithIndex) { case (each, index) =>
+                    val expected = each.expected
                     val asked = scenarios.fold(expected)(only => expected.filter(only.contains))
                     val key = RunKey.parse(s"run-$stamp-$index").getOrElse(sys.error("run key"))
-                    run(pair, asked, layout, key).map { verdict =>
-                      Kyo.foreachDiscard(Judge.report(pair, asked, verdict))(say).andThen(verdict)
+                    run(each, asked, layout, key).map { verdict =>
+                      Kyo
+                        .foreachDiscard(Judge.report(each, asked, verdict))(say)
+                        .andThen(each -> verdict)
                     }
                   }
-                  .map { verdicts =>
-                    say(Judge.summary(verdicts.toVector, scenarios))
-                      .andThen(exit(Judge.exitCode(verdicts.toVector)))
+                  .map { results =>
+                    val verdicts = results.toVector.map(_._2)
+                    say(Judge.summaryOf(results.toVector, scenarios))
+                      .andThen(exit(Judge.exitCode(verdicts)))
                   }
         }
     end match

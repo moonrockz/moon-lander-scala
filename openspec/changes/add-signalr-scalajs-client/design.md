@@ -195,16 +195,16 @@ Alternatives: CORS in `moon-lander-signalr-server` (a new feature of the server 
 - `mute` accepts the WebSocket upgrade and sends nothing.
 - `quiet` accepts the upgrade, answers the handshake request with `{}` and the record separator, and sends nothing more. It reads and drops what the client sends.
 
-Both answer `POST …/negotiate` with a connection of WebSocket and text. The program is a plain socket server of the JDK with the upgrade of RFC 6455; it uses no module of this port for the server side, so a fault of our server cannot hide a fault of the client.
+Neither answers a negotiate request: a client of a silent run skips negotiation, because the checks are about the WebSocket. The program is a plain socket server of the JDK with the upgrade of RFC 6455; it uses no module of this port for the server side, so a fault of our server cannot hide a fault of the client. `SilentServerTest` runs the three checks of the JVM client against it without a second process.
 
 A silent run is no pair, and a silent check is no scenario of the list, so both get a type:
 
 ```scala
 /** What a client program is asked to do and reports with one line. */
-sealed trait Check:
+sealed trait RunCheck:
   def id: ScenarioId
-enum Scenario(...) extends Check   // the nineteen of the list
-enum SilentCheck(val id: ScenarioId) extends Check derives CanEqual:
+enum Scenario(...) extends RunCheck   // the nineteen of the list
+enum SilentCheck(val id: ScenarioId) extends RunCheck derives CanEqual:
   case MuteStart    // the start fails at the handshake timeout
   case QuietTimeout // the connection ends at the server timeout
   case QuietCancel  // a cancelled invocation ends, and the stop works
@@ -216,7 +216,7 @@ enum Run derives CanEqual:
   case Silent(client: OurClient)
 ```
 
-`ReportLine.Passed` and `Failed` hold a `Check`, and a law says that no two checks share an ID. `Judge` and the report take a `Run`. `Driver.runSilent` runs the checks for any `ClientTransport` with a handshake timeout and a server timeout of two seconds each, and measures on the Kyo clock: not before the timeout, and within six seconds. Each client program takes `silent <mute URL> <quiet URL> <check>…` in place of the scenario arguments. The runner has three silent runs after the pairs, `silent-jvm`, `silent-node` and `silent-bun`, and `--pair silent-node` selects one. A run with no result line for a check fails, as a pair does (R146, R158).
+`ReportLine.Passed` and `Failed` hold a `RunCheck`, and a law says that no two checks share an ID. A `--scenario` limits the pairs only, so a run that names one runs no silent run. `Judge` and the report take a `Run`. `Driver.runSilent` runs the checks for any `ClientTransport` with a handshake timeout and a server timeout of two seconds each, and measures on the Kyo clock: not before the timeout, and within six seconds. Each client program takes `silent <mute URL> <quiet URL> <check>…` in place of the scenario arguments. The runner has three silent runs after the pairs, `silent-jvm`, `silent-node` and `silent-bun`, and `--pair silent-node` selects one. A run with no result line for a check fails, as a pair does (R146, R158).
 
 The JVM socket waits for the Close frame of the server before it ends, five seconds by default, and the silent server sends none. The JVM client program of a silent run sets that wait to half a second, so its checks end at about two and a half seconds.
 

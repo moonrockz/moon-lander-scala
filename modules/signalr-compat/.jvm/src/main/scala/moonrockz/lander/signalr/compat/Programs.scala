@@ -129,18 +129,28 @@ end HubProgram
   * scenario.
   */
 object ClientProgram extends KyoApp:
+  /** The socket of the JVM waits for the Close frame of the server before it ends. The silent
+    * server sends none, so a silent run waits only this long.
+    */
+  private val SilentCloseWait: TimeLimit =
+    TimeLimit.ofMillis(500).getOrElse(sys.error("The close wait is no time limit."))
+
+  private def ended(lines: Vector[ReportLine]): Unit < Sync =
+    val failed = lines.exists {
+      case _: ReportLine.Failed => true
+      case _ => false
+    }
+    Lines.exit(if failed then 1 else 0)
+
   run {
     ClientArguments.parse(args.toVector) match
       case Left(problem) =>
         Sync.defer(java.lang.System.err.println(problem)).andThen(Lines.exit(2))
-      case Right((target, scenarios)) =>
+      case Right(ClientTask.Scenarios(target, scenarios)) =>
         given ClientTransport = new KyoNetTransport()
-        Driver.runAll(scenarios, target)(Lines.write).map { lines =>
-          val failed = lines.exists {
-            case _: ReportLine.Failed => true
-            case _ => false
-          }
-          Lines.exit(if failed then 1 else 0)
-        }
+        Driver.runAll(scenarios, target)(Lines.write).map(ended)
+      case Right(ClientTask.Silent(mute, quiet, checks)) =>
+        given ClientTransport = new KyoNetTransport(closeWait = SilentCloseWait)
+        Driver.runSilent(checks, mute, quiet)(Lines.write).map(ended)
   }
 end ClientProgram

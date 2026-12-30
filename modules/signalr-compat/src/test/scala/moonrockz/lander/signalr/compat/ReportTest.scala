@@ -216,4 +216,41 @@ class ReportTest extends Test[Any]:
         Some("the server ended with the exit code 7 after it was stopped")
     )
   }
+
+  "R158 the report of a silent run names its checks, and the last line counts pairs and silent runs each by itself" in {
+    val silent = Run.Silent(OurClient.Js(JsHost.Node))
+    val checks: Vector[RunCheck] = SilentCheck.values.toVector
+    val lines = checks.map(ReportLine.Passed(_))
+    val passedRun = Judge.verdict(silent, checks, Vector.empty, lines)
+    val late = Judge.verdict(
+      silent,
+      checks,
+      Vector.empty,
+      lines.init :+ ReportLine.Failed(SilentCheck.QuietCancel, "the cancel took 4000 milliseconds")
+    )
+    assert(Judge.report(silent, checks, passedRun) == Vector("pass silent-node: 3 silent checks"))
+    assert(
+      Judge.report(silent, checks, late) ==
+        Vector("FAIL silent-node: silent-quiet-cancel: the cancel took 4000 milliseconds")
+    )
+    assert(
+      Judge.verdict(silent, Vector.empty, Vector.empty, Vector.empty).failures == Vector(
+        Failure.NoScenario
+      )
+    )
+    // A scenario of the list is nothing that a silent run was asked for.
+    assert(
+      Judge
+        .verdict(silent, checks, Vector.empty, lines :+ ReportLine.Passed(Scenario.Invoke))
+        .failures ==
+        Vector(Failure.NotExpected(Scenario.Invoke))
+    )
+    val pair = Run.OfPair(ours) -> Verdict.Passed(Vector.empty)
+    assert(Judge.summaryOf(Vector(pair), None) == "1 of 1 pairs passed")
+    assert(
+      Judge.summaryOf(Vector(pair, silent -> passedRun, silent -> late), None) ==
+        "1 of 1 pairs passed, 1 of 2 silent runs passed"
+    )
+    assert(Judge.summaryOf(Vector(silent -> passedRun), None) == "1 of 1 silent runs passed")
+  }
 end ReportTest

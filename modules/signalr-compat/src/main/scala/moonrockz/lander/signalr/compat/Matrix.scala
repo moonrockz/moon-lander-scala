@@ -124,8 +124,22 @@ object ScenarioId:
   extension (id: ScenarioId) def text: String = id
   given CanEqual[ScenarioId, ScenarioId] = CanEqual.derived
 
+/** What a client program is asked to do, and reports with one line: a scenario of the list, or a
+  * check of the silent leg.
+  */
+sealed trait RunCheck:
+  /** The name that a client program gets and reports. */
+  def id: ScenarioId
+
+object RunCheck:
+  given CanEqual[RunCheck, RunCheck] = CanEqual.derived
+
+  /** The check with this name in a report. */
+  def named(text: String): Option[RunCheck] =
+    Scenario.named(text).orElse(SilentCheck.named(text))
+
 /** One scenario of the list, described one time. The order is the order of a run. */
-enum Scenario(name: String, val needs: Needs) derives CanEqual:
+enum Scenario(name: String, val needs: Needs) extends RunCheck derives CanEqual:
   case Invoke extends Scenario("invoke", Needs.Baseline)
   case Send extends Scenario("send", Needs.Baseline)
   case ServerStream extends Scenario("server-stream", Needs.Baseline)
@@ -155,6 +169,30 @@ end Scenario
 object Scenario:
   /** The scenario with this name in a report. */
   def named(text: String): Option[Scenario] = Scenario.values.find(_.id.text == text)
+
+/** One check of the silent leg: what a client of this port does toward a server that stays silent.
+  * The order is the order of a run.
+  */
+enum SilentCheck(name: String) extends RunCheck derives CanEqual:
+  /** The server sends nothing after the WebSocket opened: the start fails at the handshake timeout.
+    */
+  case MuteStart extends SilentCheck("silent-mute-start")
+
+  /** The server sends nothing after its handshake response: the connection ends at the server
+    * timeout.
+    */
+  case QuietTimeout extends SilentCheck("silent-quiet-timeout")
+
+  /** An invocation that gets no answer ends when the program cancels it, and the connection stops.
+    */
+  case QuietCancel extends SilentCheck("silent-quiet-cancel")
+
+  val id: ScenarioId = ScenarioId.of(name)
+end SilentCheck
+
+object SilentCheck:
+  /** The check with this name in a report. */
+  def named(text: String): Option[SilentCheck] = SilentCheck.values.find(_.id.text == text)
 
 /** Why a pair does not run a scenario. */
 enum SkipReason(val text: String) derives CanEqual:
@@ -199,3 +237,46 @@ object Support:
         case Runs => None
     }
 end Support
+
+/** One run of the suite: two processes, and what the client is asked for. */
+enum Run derives CanEqual:
+  /** A pair of the matrix, which runs the scenario list. */
+  case OfPair(pair: Pair)
+
+  /** The silent server and a client of this port that is a process. It runs the silent checks. */
+  case Silent(client: OurClient)
+
+  /** The name that the report and `--pair` use. */
+  def name: String = this match
+    case OfPair(pair) => pair.name
+    case Silent(client) => s"silent-${Run.clientName(client)}"
+
+  /** What the client of the run is asked for when the program names nothing. */
+  def expected: Vector[RunCheck] = this match
+    case OfPair(pair) => Support.expected(pair)
+    case Silent(_) => SilentCheck.values.toVector
+
+  /** The scenarios that the run does not run, each with its reason. A silent run skips none. */
+  def skipped: Vector[(Scenario, SkipReason)] = this match
+    case OfPair(pair) => Support.skipped(pair)
+    case Silent(_) => Vector.empty
+end Run
+
+object Run:
+  private def clientName(client: OurClient): String = client match
+    case OurClient.Jvm => "jvm"
+    case OurClient.Js(host) => host.command
+
+  /** The runs of the pairs: sixteen. */
+  val pairs: Vector[Run] = Pair.all.map(OfPair(_))
+
+  /** The silent runs, one for each client of this port that is a process: three. */
+  val silent: Vector[Run] =
+    (OurClient.Jvm +: JsHost.values.toVector.map(OurClient.Js(_))).map(Silent(_))
+
+  /** Every run, the pairs first. */
+  val all: Vector[Run] = pairs ++ silent
+
+  /** The run with this name. */
+  def named(name: String): Option[Run] = all.find(_.name == name)
+end Run

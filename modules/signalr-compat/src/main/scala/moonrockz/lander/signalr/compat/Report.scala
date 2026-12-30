@@ -47,11 +47,11 @@ enum ReportLine derives CanEqual:
   /** The official JavaScript client says which version of its package it loaded. */
   case Package(version: RuntimeVersion)
 
-  /** A client says that a scenario passed. */
-  case Passed(scenario: Scenario)
+  /** A client says that a check passed. */
+  case Passed(check: RunCheck)
 
-  /** A client says that a scenario failed, and why. */
-  case Failed(scenario: Scenario, reason: String)
+  /** A client says that a check failed, and why. */
+  case Failed(check: RunCheck, reason: String)
 
   /** A line that is none of these, such as a log line of the runtime. */
   case Other(text: String)
@@ -75,11 +75,11 @@ object ReportLine:
           case _ => other
       case Array("runtime", rest) => RuntimeVersion.parse(rest).fold(other)(Runtime(_))
       case Array("package", rest) => RuntimeVersion.parse(rest).fold(other)(Package(_))
-      case Array("pass", rest) => Scenario.named(rest).fold(other)(Passed(_))
+      case Array("pass", rest) => RunCheck.named(rest).fold(other)(Passed(_))
       case Array("fail", rest) =>
         val colon = rest.indexOf(": ")
         if colon <= 0 then other
-        else Scenario.named(rest.take(colon)).fold(other)(Failed(_, rest.drop(colon + 2)))
+        else RunCheck.named(rest.take(colon)).fold(other)(Failed(_, rest.drop(colon + 2)))
       case _ => other
     end match
   end parse
@@ -119,13 +119,13 @@ object FaultCode:
 /** Why the run of a pair is not a pass. */
 enum Failure derives CanEqual:
   /** The client said that the scenario failed. */
-  case ScenarioFailed(scenario: Scenario, reason: String)
+  case ScenarioFailed(scenario: RunCheck, reason: String)
 
   /** The client gave no result line for a scenario that the pair runs. */
-  case NoResult(scenario: Scenario)
+  case NoResult(scenario: RunCheck)
 
   /** The client gave a result for a scenario that the pair does not run. */
-  case NotExpected(scenario: Scenario)
+  case NotExpected(scenario: RunCheck)
 
   /** The pair runs no scenario at all. */
   case NoScenario
@@ -204,10 +204,12 @@ object Verdict:
   /** `Failed` when there is a failure, and `Passed` with the skipped scenarios of the pair when
     * there is none.
     */
-  def of(pair: Pair, failures: Vector[Failure]): Verdict =
+  def of(run: Run, failures: Vector[Failure]): Verdict =
     failures match
       case first +: rest => Failed(first, rest)
-      case _ => Passed(Support.skipped(pair))
+      case _ => Passed(run.skipped)
+
+  def of(pair: Pair, failures: Vector[Failure]): Verdict = of(Run.OfPair(pair), failures)
 
 /** The rules that turn the lines of a pair into its verdict. Pure. */
 object Judge:
@@ -229,7 +231,7 @@ object Judge:
     * failed, one with no result, and a result for a scenario that was not asked for. A scenario
     * that failed one time failed, also when another line says that it passed.
     */
-  def scenarios(expected: Vector[Scenario], lines: Vector[ReportLine]): Vector[Failure] =
+  def scenarios(expected: Vector[RunCheck], lines: Vector[ReportLine]): Vector[Failure] =
     val failed = lines.collect { case ReportLine.Failed(scenario, reason) => scenario -> reason }
     val passed = lines.collect { case ReportLine.Passed(scenario) => scenario }.toSet
     val asked = expected.flatMap { scenario =>
@@ -264,7 +266,7 @@ object Judge:
     */
   def verdict(
       pair: Pair,
-      asked: Vector[Scenario],
+      asked: Vector[RunCheck],
       serverLines: Vector[ReportLine],
       clientLines: Vector[ReportLine]
   ): Verdict =
@@ -280,19 +282,40 @@ object Judge:
     Verdict.of(pair, none ++ partner ++ scenarios(asked, clientLines))
   end verdict
 
+  /** The verdict of `run`. A silent run has no partner that says what it is: both of its programs
+    * are of this port.
+    */
+  def verdict(
+      run: Run,
+      asked: Vector[RunCheck],
+      serverLines: Vector[ReportLine],
+      clientLines: Vector[ReportLine]
+  ): Verdict =
+    run match
+      case Run.OfPair(pair) => verdict(pair, asked, serverLines, clientLines)
+      case Run.Silent(_) =>
+        val none = if asked.isEmpty then Vector(Failure.NoScenario) else Vector.empty
+        Verdict.of(run, none ++ scenarios(asked, clientLines))
+
   /** The report lines for the result of one pair that was asked for `asked`. A pass of a part of
     * the scenarios of the pair says so.
     */
-  def report(pair: Pair, asked: Vector[Scenario], verdict: Verdict): Vector[String] =
+  def report(run: Run, asked: Vector[RunCheck], verdict: Verdict): Vector[String] =
     verdict match
       case Verdict.Passed(skipped) =>
-        val all = Support.expected(pair).length
+        val all = run.expected.length
         val count = if asked.length == all then s"$all" else s"${asked.length} of $all"
-        s"pass ${pair.name}: $count scenarios" +: skipped.map { case (scenario, reason) =>
+        val noun = run match
+          case Run.OfPair(_) => "scenarios"
+          case Run.Silent(_) => "silent checks"
+        s"pass ${run.name}: $count $noun" +: skipped.map { case (scenario, reason) =>
           s"  not run ${scenario.id.text}: ${reason.text}"
         }
       case failed: Verdict.Failed =>
-        failed.failures.map(failure => s"FAIL ${pair.name}: ${failure.text}")
+        failed.failures.map(failure => s"FAIL ${run.name}: ${failure.text}")
+
+  def report(pair: Pair, asked: Vector[RunCheck], verdict: Verdict): Vector[String] =
+    report(Run.OfPair(pair), asked, verdict)
 
   /** The last line of a report. A run that `only` limited to some scenarios names them, so its line
     * is not taken for the line of a whole run.
@@ -303,6 +326,18 @@ object Judge:
       s", with only the scenarios ${scenarios.map(_.id.text).mkString(", ")}"
     )
     s"$passed of ${verdicts.length} pairs passed$limit"
+
+  /** The last line of a report with the pairs and the silent runs of `results`, each kind counted
+    * by itself.
+    */
+  def summaryOf(results: Vector[(Run, Verdict)], only: Option[Vector[Scenario]]): String =
+    val ofPairs = results.collect { case (Run.OfPair(_), verdict) => verdict }
+    val ofSilent = results.collect { case (Run.Silent(_), verdict) => verdict }
+    val silent =
+      s"${ofSilent.count(_.failures.isEmpty)} of ${ofSilent.length} silent runs passed"
+    if ofSilent.isEmpty then summary(ofPairs, only)
+    else if ofPairs.isEmpty then silent
+    else s"${summary(ofPairs, only)}, $silent"
 
   /** The exit code of the task for the verdicts of a run. */
   def exitCode(verdicts: Vector[Verdict]): Int =
