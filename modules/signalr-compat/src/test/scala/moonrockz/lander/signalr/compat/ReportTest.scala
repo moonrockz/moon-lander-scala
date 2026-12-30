@@ -187,14 +187,34 @@ class ReportTest extends Test[Any]:
   }
 
   "R149 a program that did not start, and a pair with no client, say so in the report" in {
-    val missing = Failure.NotStarted(Side.Client, "bun", "the system cannot find the file")
+    val missing =
+      Failure.NotStarted(Side.Client, Program("bun"), "the system cannot find the file")
     assert(
       missing.text == "the client program 'bun' did not start: the system cannot find the file"
     )
     assert(
-      Failure.NotStarted(Side.Server, "dotnet", "no").text ==
+      Failure.NotStarted(Side.Server, Program("dotnet"), "no").text ==
         "the server program 'dotnet' did not start: no"
     )
     assert(Failure.NoClient("not yet").text == "the client cannot run: not yet")
+  }
+
+  "R149 the exit code of a client is a failure only when it is not 0 and no line names a scenario that failed" in {
+    val passed = Vector(ReportLine.Passed(Scenario.Invoke))
+    val failed = passed :+ ReportLine.Failed(Scenario.Send, "no answer")
+    assert(Judge.clientExit(passed, 0).isEmpty)
+    assert(Judge.clientExit(failed, 1).isEmpty)
+    assert(
+      Judge.clientExit(passed, 3).map(_.text) ==
+        Some("the client ended with the exit code 3 and reported no scenario that failed")
+    )
+    assert(Judge.clientExit(Vector.empty, 2) == FaultCode.of(2).map(Failure.ClientExit(_)))
+    // No value says that a process failed with the exit code 0.
+    assert(FaultCode.of(0).isEmpty && FaultCode.of(-1).map(_.value) == Some(-1))
+    assert(Judge.serverExit(0).isEmpty)
+    assert(
+      Judge.serverExit(7).map(_.text) ==
+        Some("the server ended with the exit code 7 after it was stopped")
+    )
   }
 end ReportTest

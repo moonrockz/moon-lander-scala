@@ -106,6 +106,16 @@ enum Step derives CanEqual:
 enum Side derives CanEqual:
   case Server, Client
 
+/** The program of a process: its name on the search path of the system, or its path. */
+final case class Program(name: String) derives CanEqual
+
+/** The exit code of a process that did not end well: each code but 0. */
+final case class FaultCode private (value: Int) derives CanEqual
+
+object FaultCode:
+  /** The fault of an exit code, and none for the code 0. */
+  def of(code: Int): Option[FaultCode] = if code == 0 then None else Some(new FaultCode(code))
+
 /** Why the run of a pair is not a pass. */
 enum Failure derives CanEqual:
   /** The client said that the scenario failed. */
@@ -133,7 +143,7 @@ enum Failure derives CanEqual:
   case NoPackage(expected: DotNet)
 
   /** The program of a side could not be started, such as a runtime that is not installed. */
-  case NotStarted(side: Side, program: String, reason: String)
+  case NotStarted(side: Side, program: Program, reason: String)
 
   /** This stage has no client for the pair. */
   case NoClient(reason: String)
@@ -142,7 +152,10 @@ enum Failure derives CanEqual:
   case ServerNotReady(detail: String)
 
   /** The server ended with another exit code than 0 after the scenario that stops it passed. */
-  case ServerExit(code: Int)
+  case ServerExit(code: FaultCode)
+
+  /** The client ended with another exit code than 0 and said of no scenario that it failed. */
+  case ClientExit(code: FaultCode)
 
   /** A step did not end within its time limit. */
   case TimedOut(step: Step)
@@ -164,10 +177,13 @@ enum Failure derives CanEqual:
       val name = side match
         case Side.Server => "server"
         case Side.Client => "client"
-      s"the $name program '$program' did not start: $reason"
+      s"the $name program '${program.name}' did not start: $reason"
     case NoClient(reason) => s"the client cannot run: $reason"
     case ServerNotReady(detail) => s"the server did not start: $detail"
-    case ServerExit(code) => s"the server ended with the exit code $code after it was stopped"
+    case ServerExit(code) =>
+      s"the server ended with the exit code ${code.value} after it was stopped"
+    case ClientExit(code) =>
+      s"the client ended with the exit code ${code.value} and reported no scenario that failed"
     case TimedOut(step) =>
       step match
         case Step.ServerStart => "the server did not start within its time limit"
@@ -199,6 +215,20 @@ object Verdict:
 
 /** The rules that turn the lines of a pair into its verdict. Pure. */
 object Judge:
+  /** The failure of a client that wrote `lines` and ended with the exit code `code`. A client ends
+    * with 0 when each scenario passed and with another code when one failed. Another code with no
+    * scenario that failed is a fault that no line names, such as one after the last scenario.
+    */
+  def clientExit(lines: Vector[ReportLine], code: Int): Option[Failure] =
+    val saidSo = lines.exists {
+      case ReportLine.Failed(_, _) => true
+      case _ => false
+    }
+    if saidSo then None else FaultCode.of(code).map(Failure.ClientExit(_))
+
+  /** The failure of a server that a scenario stopped and that ended with `code`. */
+  def serverExit(code: Int): Option[Failure] = FaultCode.of(code).map(Failure.ServerExit(_))
+
   /** The failures in the result lines of a client that was asked for `expected`: a scenario that
     * failed, one with no result, and a result for a scenario that was not asked for. A scenario
     * that failed one time failed, also when another line says that it passed.

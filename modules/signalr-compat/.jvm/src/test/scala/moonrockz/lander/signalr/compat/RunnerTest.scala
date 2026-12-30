@@ -40,7 +40,8 @@ class RunnerTest extends Test[Async]:
 
   /** A program that plays one side of a pair. As `hub <code>` it says a log line and that it
     * listens, waits for the end of its input, and ends with `code`. As `broken-hub` it ends before
-    * it listens. As `client` it says each further argument as a line. As `hang` it says nothing.
+    * it listens. As `client` it says each further argument as a line. As `client-exit <code>` it
+    * does the same and ends with `code`. As `hang` it says nothing.
     */
   private val fixture: String =
     """public class Fixture {
@@ -62,6 +63,11 @@ class RunnerTest extends Test[Async]:
       |        for (int i = 1; i < args.length; i++) System.out.println(args[i]);
       |        System.out.flush();
       |        break;
+      |      case "client-exit":
+      |        for (int i = 2; i < args.length; i++) System.out.println(args[i]);
+      |        System.out.flush();
+      |        System.exit(Integer.parseInt(args[1]));
+      |        break;
       |      default:
       |        Thread.sleep(600000);
       |    }
@@ -75,7 +81,7 @@ class RunnerTest extends Test[Async]:
     val file = Files.writeString(directory.resolve("Fixture.java"), fixture)
     directory.toFile.deleteOnExit()
     file.toFile.deleteOnExit()
-    Launch(java, file.toString +: arguments.toVector, directory, noEnv)
+    Launch(Program(java), file.toString +: arguments.toVector, directory, noEnv)
 
   private val ourPair: Pair = Pair.Ours(OurClient.Jvm)
   private val quick: RunLimits = RunLimits(60.seconds, 60.seconds, 30.seconds)
@@ -130,12 +136,29 @@ class RunnerTest extends Test[Async]:
       broken <- failuresOf(playing("hub", "7"), Right(playing("client", "pass server-stop")), stop)
     yield
       assert(clean.isEmpty)
-      assert(broken == Vector(Failure.ServerExit(7)))
+      assert(broken == Judge.serverExit(7).toVector && broken.nonEmpty)
+  }
+
+  "R149 a client that ends with another exit code than 0 fails the pair, also when each of its lines is a pass" in {
+    for
+      crashed <- failuresOf(
+        playing("hub", "0"),
+        Right(playing("client-exit", "3", "pass invoke"))
+      )
+      // A client that says which scenario failed ends with another code by design.
+      said <- failuresOf(
+        playing("hub", "0"),
+        Right(playing("client-exit", "1", "fail invoke: no answer"))
+      )
+    yield
+      assert(crashed == Judge.clientExit(Vector.empty, 3).toVector && crashed.nonEmpty)
+      assert(said == Vector(Failure.ScenarioFailed(Scenario.Invoke, "no answer")))
   }
 
   "R149 a program that the system cannot start fails its pair and names the side and the program" in {
-    val missing = Launch("no-such-program-of-the-suite", Vector.empty, Path.of("."), noEnv)
-    def named(failures: Vector[Failure]): Vector[(Side, String)] =
+    val missing =
+      Launch(Program("no-such-program-of-the-suite"), Vector.empty, Path.of("."), noEnv)
+    def named(failures: Vector[Failure]): Vector[(Side, Program)] =
       failures.collect { case Failure.NotStarted(side, program, _) => side -> program }
     for
       server <- failuresOf(missing, Right(playing("client", "pass invoke")))
@@ -143,8 +166,8 @@ class RunnerTest extends Test[Async]:
       none <- failuresOf(playing("hub", "0"), Left("no transport yet"))
     yield
       assert(server.length == 1 && client.length == 1)
-      assert(named(server) == Vector(Side.Server -> "no-such-program-of-the-suite"))
-      assert(named(client) == Vector(Side.Client -> "no-such-program-of-the-suite"))
+      assert(named(server) == Vector(Side.Server -> missing.program))
+      assert(named(client) == Vector(Side.Client -> missing.program))
       assert(none == Vector(Failure.NoClient("no transport yet")))
   }
 
@@ -175,7 +198,12 @@ class RunnerTest extends Test[Async]:
       .run {
         for
           started <- Child.start(
-            Launch(java, Vector(parentFile.toString, java, waitingFile.toString), directory, noEnv)
+            Launch(
+              Program(java),
+              Vector(parentFile.toString, java, waitingFile.toString),
+              directory,
+              noEnv
+            )
           )
           child = started.getOrElse(sys.error("The parent did not start."))
           below <- lineWith(child, "child ")
@@ -199,7 +227,7 @@ class RunnerTest extends Test[Async]:
     val (directory, _, _) = sources
     Scope.run {
       for
-        started <- Child.start(Launch(java, Vector("-version"), directory, noEnv))
+        started <- Child.start(Launch(Program(java), Vector("-version"), directory, noEnv))
         child = started.getOrElse(sys.error("java did not start."))
         code <- child.exitCode(60.seconds)
         last <- child.next(10.seconds)

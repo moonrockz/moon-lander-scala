@@ -72,7 +72,7 @@ object Launches:
 
   private def ours(layout: Layout, mainClass: String, arguments: Vector[String]): Launch =
     Launch(
-      layout.java.toString,
+      Program(layout.java.toString),
       mainClass +: arguments,
       layout.root,
       // The class path can pass the length that a command line may have on Windows.
@@ -91,7 +91,7 @@ object Launches:
       .resolve("Release")
       .resolve(s"net${version.major}.0")
       .resolve(s"$project.dll")
-    Launch("dotnet", assembly.toString +: arguments, layout.dotnet, dotnetEnvironment)
+    Launch(Program("dotnet"), assembly.toString +: arguments, layout.dotnet, dotnetEnvironment)
 
   /** The server of `pair`. */
   def server(pair: Pair, layout: Layout): Launch =
@@ -136,7 +136,7 @@ object Launches:
       case Pair.OurServerWith(Partner.OfficialJs(version, host)) =>
         Right(
           Launch(
-            host.command,
+            Program(host.command),
             Vector("client.mjs", s"signalr-${version.major}") ++ arguments,
             layout.js,
             Map.empty
@@ -223,26 +223,33 @@ object Runner extends KyoApp:
         serverLines: Vector[ReportLine],
         client: Child
     ): Verdict < Sync =
+      val until = Until.after(limits.clientRun)
       for
-        read <- readClient(client, Until.after(limits.clientRun), Vector.empty)
+        read <- readClient(client, until, Vector.empty)
+        // A client that closed its output ends at once. Its exit code is part of its result.
+        exit <- (read match
+          case ClientRead.Ended(lines) =>
+            client.exitCode(until.remaining).map {
+              case Present(code) => Judge.clientExit(lines, code).toVector
+              case Absent => Vector(Failure.TimedOut(Step.ClientRun))
+            }
+          case ClientRead.TimedOut(_) => Vector(Failure.TimedOut(Step.ClientRun))
+        ): Vector[Failure] < Sync
         stopped = read.lines.contains(ReportLine.Passed(Scenario.ServerStop))
         _ <- server.closeInput
         // A server that a scenario stopped ends by itself, with the exit code 0.
         ended <- (if stopped then
                     server.exitCode(limits.serverStop).map {
-                      case Present(0) => Vector.empty
-                      case Present(code) => Vector(Failure.ServerExit(code))
+                      case Present(code) => Judge.serverExit(code).toVector
                       case Absent => Vector(Failure.TimedOut(Step.ServerStop))
                     }
                   else Vector.empty): Vector[Failure] < Sync
-      yield
-        val late = read match
-          case ClientRead.Ended(_) => Vector.empty
-          case ClientRead.TimedOut(_) => Vector(Failure.TimedOut(Step.ClientRun))
-        Verdict.of(
-          pair,
-          late ++ Judge.verdict(pair, asked, serverLines, read.lines).failures ++ ended
-        )
+      yield Verdict.of(
+        pair,
+        exit ++ Judge.verdict(pair, asked, serverLines, read.lines).failures ++ ended
+      )
+      end for
+    end withClient
 
     Scope.run {
       Child.start(launch.server).map {

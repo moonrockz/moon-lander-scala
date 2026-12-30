@@ -15,15 +15,17 @@ enum Output derives CanEqual:
 
 /** One process to start: a program, which every launch has, and its arguments. */
 final case class Launch(
-    program: String,
+    program: Program,
     arguments: Vector[String],
     directory: Path,
     environment: Map[String, String]
 ):
-  def command: Vector[String] = program +: arguments
+  def command: Vector[String] = program.name +: arguments
 
-/** A program that the system did not start, such as a runtime that is not installed. */
-final case class NotStarted(program: String, reason: String) derives CanEqual
+/** A program that the system did not start, such as a runtime that is not installed. `reason` is
+  * the text of the system.
+  */
+final case class NotStarted(program: Program, reason: String) derives CanEqual
 
 /** A fixture process that the runner started. Its release ends the process and every process it
   * started, whatever the run met, so a failed pair leaves nothing behind.
@@ -33,6 +35,11 @@ final class Child private (
     output: LinkedBlockingQueue[Output],
     recent: ConcurrentLinkedDeque[String]
 ):
+  /** Ends the process when the JVM of the runner ends before the scope does, such as after an
+    * interrupt from the keyboard.
+    */
+  private val atExit: Thread = new Thread(() => end(), s"end-${process.pid()}")
+
   /** The process ID. */
   def pid: Long = process.pid()
 
@@ -68,6 +75,21 @@ final class Child private (
     }
     val _ = process.destroyForcibly()
     val _ = process.waitFor(Child.EndWaitSeconds, TimeUnit.SECONDS)
+
+  private def watched(): Child =
+    // The JVM takes no hook while it ends, and nothing would end the process then. So it ends
+    // now, and the step that waits for it fails.
+    try Runtime.getRuntime.addShutdownHook(atExit)
+    catch case _: IllegalStateException => end()
+    this
+
+  /** The release of the scope: end the process, and forget the hook of the JVM. */
+  private def release(): Unit =
+    end()
+    // The JVM refuses the change while it ends. The hook runs then, and ends the process again.
+    try
+      val _ = Runtime.getRuntime.removeShutdownHook(atExit)
+    catch case _: IllegalStateException => ()
 end Child
 
 object Child:
@@ -110,22 +132,22 @@ object Child:
             recent.addLast(line)
             while recent.size() > RecentLines do
               val _ = recent.pollFirst()
-          pump(s"${launch.program}-out", process.getInputStream) {
+          pump(s"${launch.program.name}-out", process.getInputStream) {
             case Present(line) =>
               remember(line)
               output.put(Output.Line(line))
             case Absent => output.put(Output.End)
           }
-          pump(s"${launch.program}-err", process.getErrorStream) {
+          pump(s"${launch.program.name}-err", process.getErrorStream) {
             case Present(line) => remember(line)
             case Absent => ()
           }
-          Right(new Child(process, output, recent))
+          Right(new Child(process, output, recent).watched())
         catch
           case error: java.io.IOException =>
             val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
             Left(NotStarted(launch.program, reason))
         end try
       }
-    }(started => Sync.defer(started.foreach(_.end())))
+    }(started => Sync.defer(started.foreach(_.release())))
 end Child
