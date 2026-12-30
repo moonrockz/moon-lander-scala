@@ -307,6 +307,15 @@ object Toolchain:
     else if args.contains("--plain") then Output.Plain
     else Output.Auto
     val color = if args.contains("--no-color") then Color.Never else Color.Auto
+    if args.contains("--tree") then
+      val allowed = Set("--tree", "--ascii", "--plain", "--machine", "--no-color")
+      if !args.forall(allowed) then
+        if output != Output.Machine then
+          System.err.println("Use --tree with --ascii, --no-color, --plain or --machine.")
+        sys.exit(2)
+      val connectors = if args.contains("--ascii") then TreeTheme.ascii else TreeTheme.unicode
+      Sync.Unsafe.evalOrThrow(Tui.printReport(output, color)(FactoryPlan.render(_, connectors)))
+      return
     DemoThemes.load(args.toVector) match
       case Left(error) =>
         if output != Output.Machine then System.err.println(Line.plain("Theme: " + error).text)

@@ -65,7 +65,8 @@ final case class Theme(
     success: Style = Style.fg(Ink.Green),
     failure: Style = Style.bold.fg(Ink.Red),
     hint: Style = Style.dim,
-    table: TableTheme = TableTheme.minimal
+    table: TableTheme = TableTheme.minimal,
+    tree: TreeTheme = TreeTheme.unicode
 ):
   def apply(tone: Tone): Style = tone match
     case Tone.Normal => normal

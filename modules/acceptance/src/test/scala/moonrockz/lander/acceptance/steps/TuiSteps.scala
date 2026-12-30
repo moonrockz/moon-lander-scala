@@ -36,6 +36,39 @@ final class TuiSteps extends ScalaDsl with EN:
   Then("the fixture emits no UI output") { () =>
     assert(result.contains(Output(0, "", "")), result)
   }
+
+  When("I print the example tree in plain mode")(() => capture(Vector("--tree", "--plain")))
+  When("I print the example tree with ASCII connectors")(() => capture(Vector("--tree", "--ascii")))
+  When("I capture the example tree in machine mode")(() => capture(Vector("--tree", "--machine")))
+
+  Then("stderr shows the package plan with target details and aligned branches") { () =>
+    val expected = Vector(
+      "server:package [linux, x64]",
+      "└── server:compile [native, release]",
+      "    ├── web:bundle",
+      "    │   ├── web:compile [js, release]",
+      "    │   ├── web:assets",
+      "    │   └── project:version",
+      "    └── server:sources"
+    )
+    assert(
+      result.exists(r =>
+        r.status == 0 && r.out.isEmpty && r.err.linesIterator.toVector == expected
+      ),
+      result
+    )
+  }
+  Then("the plan uses only printable ASCII cells and line breaks") { () =>
+    assert(
+      result.exists { r =>
+        val lines = r.err.linesIterator.toVector
+        r.status == 0 && r.out.isEmpty && lines.size == 7 &&
+        lines.forall(_.forall(c => c >= ' ' && c <= '~')) &&
+        lines.contains("    |   \\-- project:version") && lines.last == "    \\-- server:sources"
+      },
+      result
+    )
+  }
 end TuiSteps
 
 final class TerminalAppSteps extends ScalaDsl with EN:

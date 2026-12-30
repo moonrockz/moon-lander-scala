@@ -84,6 +84,9 @@ messages, and returns the final state on exit.
 [Style a table](terminal-themes.md) with a shared application theme,
 a panel override or a style computed from each row.
 
+[Render a tree](terminal-trees.md) to show dependencies with styled
+details, custom connectors and optional keyboard navigation.
+
 ## Choose a control
 
 For a list of build steps, a table can send selection and activation messages

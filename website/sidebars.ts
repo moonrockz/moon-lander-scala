@@ -26,6 +26,7 @@ const sidebars: SidebarsConfig = {
             'journeys/terminal-apps',
             'journeys/terminal-grids',
             'journeys/terminal-themes',
+            'journeys/terminal-trees',
           ],
         },
         'journeys/observe',
