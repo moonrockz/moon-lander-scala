@@ -39,7 +39,7 @@ final case class DrainReport(connections: Int, cancelled: Int) derives CanEqual
 final class FramePipe private[hubs] (
     val connectionId: ConnectionId,
     private val clientToServer: Channel[String],
-    private val dequeueFrame: () => Option[String] < Async,
+    private val dequeueFrame: () => Option[HubFrame] < Async,
     private val closedPromise: Fiber.Promise[DisconnectCause, Any],
     private val violate: String => Unit < Async
 ):
@@ -47,10 +47,10 @@ final class FramePipe private[hubs] (
   def sendChunk(chunk: String): Unit < Async =
     Abort.run[Closed](clientToServer.put(chunk)).unit
 
-  /** Receive the next raw text frame written by the server, draining queued control/Close frames
-    * before returning `None`.
+  /** Receive the next frame written by the server, draining queued control/Close frames before
+    * returning `None`.
     */
-  def receiveFrame: Option[String] < Async =
+  def receiveFrame: Option[HubFrame] < Async =
     dequeueFrame()
 
   /** Close the client side of the transport pipe. */
@@ -319,36 +319,61 @@ object HubRuntime:
     /** Nothing. The frames that are queued can still be read. */
     case Closed
 
+  /** What a read of an outgoing queue found. */
+  private[hubs] enum Taken derives CanEqual:
+    /** A reply, a `Close`, a Ping or a message from the hub. */
+    case Message(frame: HubFrame)
+
+    /** A stream item or the end of a stream. It made room for the next item. */
+    case OfStream(frame: HubFrame)
+
+    /** Nothing yet. */
+    case Empty
+
+    /** Nothing, and nothing more comes. */
+    case Ended
+
   /** What became of a frame that was offered to an outgoing queue. */
   private[hubs] enum Offer derives CanEqual:
     case Queued, Full, Refused
 
   final private[hubs] case class QueueState(
-      protocolFrames: Vector[String],
-      streamFrames: Vector[String],
-      hubSends: Vector[String],
+      protocolFrames: Vector[HubFrame],
+      streamFrames: Vector[HubFrame],
+      hubSends: Vector[HubFrame],
       intake: Intake
   ):
     /** Add a reply, a Ping or a `Close`. */
-    def reply(frame: String): QueueState =
+    def reply(frame: HubFrame): QueueState =
       if intake == Intake.Closed then this else copy(protocolFrames = protocolFrames :+ frame)
 
     /** Add the `Completion` of a stream behind its items. */
-    def endStream(frame: String): QueueState =
+    def endStream(frame: HubFrame): QueueState =
       if intake == Intake.Closed then this else copy(streamFrames = streamFrames :+ frame)
 
     /** Add a stream item when there is room for it. */
-    def offerItem(frame: String): (QueueState, Offer) =
+    def offerItem(frame: HubFrame): (QueueState, Offer) =
       if intake == Intake.Closed then (this, Offer.Refused)
       else if streamFrames.length < QueueState.StreamBackpressureLimit then
         (copy(streamFrames = streamFrames :+ frame), Offer.Queued)
       else (this, Offer.Full)
 
     /** Add messages from the hub to the client, all of them or none. */
-    def offerSends(frames: Vector[String], limit: Int): (QueueState, Offer) =
+    def offerSends(frames: Vector[HubFrame], limit: Int): (QueueState, Offer) =
       if intake != Intake.Open then (this, Offer.Refused)
       else if hubSends.length + frames.length > limit then (this, Offer.Full)
       else (copy(hubSends = hubSends ++ frames), Offer.Queued)
+
+    /** Take out the next frame: replies first, then stream items, then messages from the hub. The
+      * frames that were queued before the close still come out after it.
+      */
+    def take: (QueueState, Taken) =
+      if protocolFrames.nonEmpty then
+        (copy(protocolFrames = protocolFrames.tail), Taken.Message(protocolFrames.head))
+      else if streamFrames.nonEmpty then
+        (copy(streamFrames = streamFrames.tail), Taken.OfStream(streamFrames.head))
+      else if hubSends.nonEmpty then (copy(hubSends = hubSends.tail), Taken.Message(hubSends.head))
+      else (this, if intake == Intake.Closed then Taken.Ended else Taken.Empty)
 
     /** Drop the hub messages of a client that is too slow, and take no more of them. */
     def evict: QueueState =
@@ -490,46 +515,25 @@ object HubRuntime:
     /** Dequeue the next outgoing frame directly from `sendQueueRef` with exact queue bounds and
       * lossless draining of queued handshake refusal / `Close` frames after session close.
       */
-    def receiveOutgoingFrame: Option[String] < Async =
+    def receiveOutgoingFrame: Option[HubFrame] < Async =
       // One read gives the next frame, or says whether the queue is closed. A check for a frame
       // and a later check for the close could miss a frame that the session queued between them,
       // such as a handshake refusal that comes just before the close.
-      def pollNext: Maybe[Option[(String, Boolean)]] < Sync =
-        modifyRef(sendQueueRef) { q =>
-          if q.protocolFrames.nonEmpty then
-            (
-              q.copy(protocolFrames = q.protocolFrames.tail),
-              Present(Some((q.protocolFrames.head, false)))
-            )
-          else if q.streamFrames.nonEmpty then
-            (q.copy(streamFrames = q.streamFrames.tail), Present(Some((q.streamFrames.head, true))))
-          else if q.hubSends.nonEmpty then
-            (q.copy(hubSends = q.hubSends.tail), Present(Some((q.hubSends.head, false))))
-          else if q.intake == Intake.Closed then (q, Present(None))
-          else (q, Absent)
+      def next(whenEmpty: => Option[HubFrame] < Async): Option[HubFrame] < Async =
+        modifyRef(sendQueueRef)(_.take).map {
+          case Taken.Message(frame) => notifyDrain.andThen(Some(frame))
+          case Taken.OfStream(frame) =>
+            wakeStreamProducer.andThen(notifyDrain).andThen(Some(frame))
+          case Taken.Ended => None
+          case Taken.Empty => whenEmpty
         }
 
-      def taken(frame: String, wasStream: Boolean): Option[String] < Sync =
-        (if wasStream then wakeStreamProducer else (): Unit < Sync)
-          .andThen(notifyDrain)
-          .andThen(Some(frame))
-
-      def settled(polled: Option[(String, Boolean)]): Option[String] < Sync =
-        polled match
-          case Some((frame, wasStream)) => taken(frame, wasStream)
-          case None => None
-
-      def loop: Option[String] < Async =
-        pollNext.map {
-          case Present(polled) => settled(polled)
-          case Absent =>
-            Fiber.Promise.init[Unit, Any].map { fresh =>
-              // The wake promise is in place before the second read, so no frame is missed.
-              sendSignalRef.set(fresh).andThen(pollNext).map {
-                case Present(polled) => settled(polled)
-                case Absent => fresh.get.andThen(loop)
-              }
-            }
+      def loop: Option[HubFrame] < Async =
+        next {
+          Fiber.Promise.init[Unit, Any].map { fresh =>
+            // The wake promise is in place before the second read, so no frame is missed.
+            sendSignalRef.set(fresh).andThen(next(fresh.get.andThen(loop)))
+          }
         }
       loop
     end receiveOutgoingFrame
@@ -537,7 +541,7 @@ object HubRuntime:
     /** Enqueue a `StreamItem` frame with bounded backpressure (suspends producer if >= 16 queued,
       * never triggers `SlowClient` eviction, and preserves strict FIFO ordering before Completion).
       */
-    private def enqueueStreamItemFrame(frame: String): Unit < Async =
+    private def enqueueStreamItemFrame(frame: HubFrame): Unit < Async =
       def attempt: Unit < Async =
         modifyRef(sendQueueRef)(_.offerItem(frame)).map {
           case Offer.Queued =>
@@ -563,7 +567,7 @@ object HubRuntime:
     end enqueueStreamItemFrame
 
     /** Enqueue a stream's terminal `Completion` directly behind any queued `StreamItem`s. */
-    private def enqueueStreamCompletionFrame(frame: String): Unit < Sync =
+    private def enqueueStreamCompletionFrame(frame: HubFrame): Unit < Sync =
       for
         now <- Clock.now
         _ <- updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli))
@@ -571,7 +575,7 @@ object HubRuntime:
         _ <- wakeReceiver
       yield ()
 
-    private def enqueueProtocolFrame(frame: String): Unit < Sync =
+    private def enqueueProtocolFrame(frame: HubFrame): Unit < Sync =
       for
         now <- Clock.now
         _ <- updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli))

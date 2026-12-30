@@ -172,7 +172,7 @@ enum HubMessage derives CanEqual:
   end toJsonText
 
   /** Framed wire text: `toJsonText` terminated by `0x1E`. */
-  def toFrame: String = Framing.frame(toJsonText)
+  def toFrame: HubFrame = HubFrame.encoded(toJsonText)
 end HubMessage
 
 object HubMessage:
@@ -375,14 +375,14 @@ end HubMessage
 /** First message sent by a SignalR client to negotiate the hub protocol (always JSON). */
 final case class HandshakeRequest(protocol: String, version: Int) derives CanEqual:
   /** Framed JSON handshake request terminated by `0x1E`. */
-  def toFrame: String =
+  def toFrame: HubFrame =
     val sb = new StringBuilder
     sb.append("{\"protocol\":")
     JsonWire.writeJsonStringInto(protocol, sb)
     sb.append(",\"version\":")
     sb.append(version)
     sb.append('}')
-    Framing.frame(sb.toString)
+    HubFrame.encoded(sb.toString)
 
 object HandshakeRequest:
   /** Standard JSON protocol version 1 handshake request. */
@@ -427,14 +427,14 @@ enum HandshakeResponse derives CanEqual:
   case Refused(error: String)
 
   /** Framed JSON handshake response terminated by `0x1E`. */
-  def toFrame: String = this match
-    case Accepted => Framing.frame("{}")
+  def toFrame: HubFrame = this match
+    case Accepted => HubFrame.encoded("{}")
     case Refused(error) =>
       val sb = new StringBuilder
       sb.append("{\"error\":")
       JsonWire.writeJsonStringInto(error, sb)
       sb.append('}')
-      Framing.frame(sb.toString)
+      HubFrame.encoded(sb.toString)
 
 object HandshakeResponse:
   /** Compute the server handshake response for a server supporting only JSON v1. */

@@ -36,7 +36,7 @@ final case class Invoked(
 
 /** Pure step output emitted by `ProtocolState`. */
 enum Output derives CanEqual:
-  case Send(frame: String)
+  case Send(frame: HubFrame)
   case HandshakeCompleted
   case HandshakeFailed(error: String)
   case Dispatch(call: Call)
@@ -595,7 +595,7 @@ object MemoryPair:
       initialOutputs: Vector[Output]
   ): (MemoryPair, Vector[PairEvent]) =
     val events = Vector.newBuilder[PairEvent]
-    val queue = scala.collection.mutable.Queue.empty[(Role, String)]
+    val queue = scala.collection.mutable.Queue.empty[(Role, HubFrame)]
     var pair = initial
 
     def enqueueOutputs(from: Role, outs: Vector[Output]): Unit =
@@ -611,11 +611,11 @@ object MemoryPair:
       val (from, frame) = queue.dequeue()
       from match
         case Role.Client =>
-          val (nextS, sOut) = pair.serverState.receive(frame)
+          val (nextS, sOut) = pair.serverState.receive(frame.text)
           pair = pair.copy(serverState = nextS)
           enqueueOutputs(Role.Server, sOut)
         case Role.Server =>
-          val (nextC, cOut) = pair.clientState.receive(frame)
+          val (nextC, cOut) = pair.clientState.receive(frame.text)
           pair = pair.copy(clientState = nextC)
           enqueueOutputs(Role.Client, cOut)
     (pair, events.result())

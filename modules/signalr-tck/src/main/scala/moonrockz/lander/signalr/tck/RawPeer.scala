@@ -56,7 +56,7 @@ final class RawPeer private (
   def sendText(text: String): Boolean < Async = socket.send(text)
 
   /** Send one hub message with its record separator. */
-  def send(message: HubMessage): Boolean < Async = socket.send(message.toFrame)
+  def send(message: HubMessage): Boolean < Async = socket.send(message.toFrame.text)
 
   /** Invoke `target` with an invocation ID, so the server answers with a Completion. */
   def invoke(id: String, target: String, arguments: HubValue*): Boolean < Async =
@@ -112,7 +112,7 @@ final class RawPeer private (
 
   /** Complete the JSON handshake. The test fails when the server does not accept it. */
   def handshake: Unit < Async =
-    socket.send(HandshakeRequest.JsonV1.toFrame).andThen(nextText).map {
+    socket.send(HandshakeRequest.JsonV1.toFrame.text).andThen(nextText).map {
       case Right("{}") => ()
       case other => RawPeer.broken(s"The handshake was not accepted: $other")
     }

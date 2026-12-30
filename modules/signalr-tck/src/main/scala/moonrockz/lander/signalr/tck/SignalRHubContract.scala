@@ -37,7 +37,7 @@ abstract class SignalRHubContract extends Test[Async]:
 
   private def handshake(pipe: FramePipe)(using AssertScope): Unit < Async =
     for
-      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
       reply <- pipe.receiveFrame
       _ = assert(reply.contains(HandshakeResponse.Accepted.toFrame))
     yield ()
@@ -46,7 +46,7 @@ abstract class SignalRHubContract extends Test[Async]:
     pipe.receiveFrame.map {
       case None => fail("unexpected closed pipe")
       case Some(frame) =>
-        val (_, msgs) = FrameBuffer.Empty.push(frame)
+        val (_, msgs) = FrameBuffer.Empty.push(frame.text)
         assert(msgs.nonEmpty, s"expected framed message, got $frame")
         HubMessage.parse(msgs.head).getOrElse(sys.error(s"invalid message ${msgs.head}"))
     }
@@ -94,27 +94,30 @@ abstract class SignalRHubContract extends Test[Async]:
         _ <- handshake(pipe)
         // Wrong argument type keeps connection open and names method + argument 0.
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("1")), method("send"), Vector(HubValue.Int64(42L))).toFrame
+          HubMessage
+            .Invocation(Some(inv("1")), method("send"), Vector(HubValue.Int64(42L)))
+            .toFrame
+            .text
         )
         m1 <- nextMessage(pipe)
         // Unknown method keeps connection open.
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("2")), method("doesNotExist"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("2")), method("doesNotExist"), Vector.empty).toFrame.text
         )
         m2 <- nextMessage(pipe)
         // Policy refusal returns unauthorized error and keeps connection open.
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("3")), method("adminOnly"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("3")), method("adminOnly"), Vector.empty).toFrame.text
         )
         m3 <- nextMessage(pipe)
         // Explicit HubError text passes through even with detailedErrors = false.
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("4")), method("refused"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("4")), method("refused"), Vector.empty).toFrame.text
         )
         m4 <- nextMessage(pipe)
         // Unexpected failure is redacted when detailedErrors = false.
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("5")), method("boom"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("5")), method("boom"), Vector.empty).toFrame.text
         )
         m5 <- nextMessage(pipe)
         count <- rt.connectionCount
@@ -214,9 +217,10 @@ abstract class SignalRHubContract extends Test[Async]:
           HubMessage
             .Invocation(Some(inv("1")), method("join"), Vector(HubValue.Str("room1")))
             .toFrame
+            .text
         )
         _ <- nextMessage(bob)
-        _ <- bob.sendChunk(HubMessage.Close().toFrame)
+        _ <- bob.sendChunk(HubMessage.Close().toFrame.text)
         _ <- bob.awaitClosed
 
         // Ana1 calls post -> receives ClientCall `confirm`, replies with Error -> ClientFailed.
@@ -228,6 +232,7 @@ abstract class SignalRHubContract extends Test[Async]:
               Vector(HubValue.Str("room1"), HubValue.Str("hello"))
             )
             .toFrame
+            .text
         )
         confirmReq <- nextMessage(ana1)
         confirmId = confirmReq match
@@ -236,7 +241,7 @@ abstract class SignalRHubContract extends Test[Async]:
             id
           case other => fail(s"expected confirm call, got $other")
         _ <- ana1.sendChunk(
-          HubMessage.Completion(confirmId, Outcome.Error("user cancelled")).toFrame
+          HubMessage.Completion(confirmId, Outcome.Error("user cancelled")).toFrame.text
         )
         postRes <- nextMessage(ana1)
 
@@ -249,6 +254,7 @@ abstract class SignalRHubContract extends Test[Async]:
               Vector(HubValue.Str("room1"), HubValue.Str("drop"))
             )
             .toFrame
+            .text
         )
         _ <- nextMessage(ana2)
         _ <- ana2.closeTransport
@@ -356,12 +362,12 @@ abstract class SignalRHubContract extends Test[Async]:
         // 1. Handshake refusal & onConnected failure must deliver wire refusal/Close frames cleanly
         // without calling onDisconnected and leave connectionCount == 0.
         badProto <- rt.connect(cid("badProto"))
-        _ <- badProto.sendChunk(HandshakeRequest("messagepack", 1).toFrame)
+        _ <- badProto.sendChunk(HandshakeRequest("messagepack", 1).toFrame.text)
         badProtoFrame <- badProto.receiveFrame
         _ <- badProto.awaitClosed
 
         rejected <- rt.connect(cid("reject"))
-        _ <- rejected.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- rejected.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         rejectHs <- rejected.receiveFrame
         rejectClose <- nextMessage(rejected)
         _ <- rejected.awaitClosed
@@ -371,10 +377,10 @@ abstract class SignalRHubContract extends Test[Async]:
         pipeA <- rt.connect(cid("a"))
         _ <- handshake(pipeA)
         _ <- pipeA.sendChunk(
-          HubMessage.Invocation(Some(inv("1")), method("first"), Vector.empty).toFrame +
-            HubMessage.Invocation(Some(inv("2")), method("second"), Vector.empty).toFrame +
-            HubMessage.CancelInvocation(inv("2")).toFrame +
-            HubMessage.Invocation(Some(inv("2b")), method("second"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("1")), method("first"), Vector.empty).toFrame.text +
+            HubMessage.Invocation(Some(inv("2")), method("second"), Vector.empty).toFrame.text +
+            HubMessage.CancelInvocation(inv("2")).toFrame.text +
+            HubMessage.Invocation(Some(inv("2b")), method("second"), Vector.empty).toFrame.text
         )
         _ <- gate1Entered.get
         beforeRelease <- events.get
@@ -388,6 +394,7 @@ abstract class SignalRHubContract extends Test[Async]:
           HubMessage
             .StreamInvocation(inv("3"), method("ticks"), Vector(HubValue.Int64(20L)))
             .toFrame
+            .text
         )
         streamed <- Kyo.foreach((1 to 20).toList)(_ => nextMessage(pipeA))
         streamDone <- nextMessage(pipeA)
@@ -409,7 +416,7 @@ abstract class SignalRHubContract extends Test[Async]:
         aStopClose <- nextMessage(pipeA)
         finalEvents <- events.get
       yield
-        assert(badProtoFrame.exists(_.contains("messagepack")))
+        assert(badProtoFrame.exists(_.text.contains("messagepack")))
         assert(rejectHs.contains(HandshakeResponse.Accepted.toFrame))
         assert(rejectClose == HubMessage.Close(Some("denied on connect"), allowReconnect = false))
         assert(afterRejectCount == 0)
@@ -480,7 +487,7 @@ abstract class SignalRHubContract extends Test[Async]:
         pipe <- rt.connect(cid("a"))
         _ <- handshake(pipe)
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame.text
         )
         _ <- running.get
         // The client leaves first, so the stop finds a close that another path began.

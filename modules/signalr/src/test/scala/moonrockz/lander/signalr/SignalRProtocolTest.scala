@@ -2,6 +2,7 @@ package moonrockz.lander.signalr
 
 import kyo.Chunk
 import kyo.Result
+import scala.compiletime.testing.typeChecks
 import kyo.test.*
 
 /** Unit and boundary tests for SignalR protocol parsing, depth/size limits, state machine, and
@@ -44,6 +45,7 @@ class SignalRProtocolTest extends Test[Any]:
         Vector(HubValue.Str(payload20k))
       )
       .toFrame
+      .text
     val batched = msg1 + msg1
     // Combined chunk is > 40,000 bytes (> 32,768), but each message is ~20,040 bytes <= 32,768.
     val (server1, outs1) = pair0.serverState.receive(batched)
@@ -67,15 +69,15 @@ class SignalRProtocolTest extends Test[Any]:
 
   "R111 Handshake, negotiate v0/v1/redirect/refused, and secret redaction on invalid JSON" in {
     val s0 = ProtocolState.server()
-    val (sBadProto, badOuts) = s0.receive(HandshakeRequest("messagepack", 1).toFrame)
+    val (sBadProto, badOuts) = s0.receive(HandshakeRequest("messagepack", 1).toFrame.text)
     assert(sBadProto.isClosed)
     assert(badOuts.exists {
-      case Output.Send(f) => f.contains("messagepack")
+      case Output.Send(f) => f.text.contains("messagepack")
       case _ => false
     })
 
     // Hub message before handshake closes with MessageBeforeHandshake and sends no handshake reply.
-    val (sEarly, earlyOuts) = s0.receive(HubMessage.Ping.toFrame)
+    val (sEarly, earlyOuts) = s0.receive(HubMessage.Ping.toFrame.text)
     assert(sEarly.isClosed)
     assert(earlyOuts.contains(Output.Violation(ProtocolError.MessageBeforeHandshake)))
     assert(!earlyOuts.exists(_.isInstanceOf[Output.Send]))
@@ -215,7 +217,7 @@ class SignalRProtocolTest extends Test[Any]:
       Vector.empty,
       Vector(collidingStream)
     )
-    val (server2, outs) = server1.receive(hostile.toFrame)
+    val (server2, outs) = server1.receive(hostile.toFrame.text)
     assert(server2.isClosed)
     assert(outs.contains(Output.Violation(ProtocolError.StreamIdInUse(collidingStream))))
   }
@@ -244,5 +246,13 @@ class SignalRProtocolTest extends Test[Any]:
 
     val bytesJson = Codec.bytes.encode(Chunk[Byte](1, 2)).getOrElse(sys.error("bytes")).toJsonText
     assert(bytesJson == "\"AQI=\"")
+  }
+
+  "R110 a text cannot take the place of a frame" in {
+    assert(typeChecks("Output.Send(HubMessage.Ping.toFrame)"))
+    assert(!typeChecks("Output.Send(HubMessage.Ping.toJsonText)"))
+    assert(!typeChecks("""Output.Send(Framing.frame("{}"))"""))
+    assert(typeChecks("HubMessage.parse(HubMessage.Ping.toJsonText)"))
+    assert(!typeChecks("HubMessage.parse(HubMessage.Ping.toFrame)"))
   }
 end SignalRProtocolTest

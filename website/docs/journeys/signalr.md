@@ -93,7 +93,8 @@ group changes.
 
 ## Protocol bounds, streaming, and virtual-time keep-alive
 
-- **Framing and depth/size bounds:** `FrameBuffer` splits `0x1E`-terminated
+- **Framing and depth/size bounds:** `toFrame` gives a `HubFrame`, one encoded message
+  with its separator. Use `.text` to write it to a transport. `FrameBuffer` splits `0x1E`-terminated
   messages across arbitrary chunks (including split UTF-16 surrogate pairs).
   `SizeLimit` (default 32,768 UTF-8 bytes) bounds each unframed message and any
   incomplete trailing fragment. `DepthLimit` (default 64 levels) rejects hostile

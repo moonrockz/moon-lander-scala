@@ -5,9 +5,30 @@ object Framing:
   /** ASCII Record Separator (`0x1E`) terminating every SignalR JSON protocol message. */
   val RecordSeparator: Char = '\u001e'
 
-  /** Append the record separator `0x1E` to an unframed JSON message text. */
-  def frame(messageJson: String): String =
-    messageJson + RecordSeparator
+  /** Append the record separator `0x1E` to a text. The result is text that a peer could send, and
+    * nothing says that the text is a message. The encoders of the messages give a `HubFrame`.
+    */
+  def frame(text: String): String =
+    text + RecordSeparator
+
+/** One encoded message of the hub protocol, as it goes on the wire: its JSON text and the record
+  * separator `0x1E` at its end.
+  *
+  * Only `HubMessage`, `HandshakeRequest` and `HandshakeResponse` make one, with `toFrame`. So a
+  * text without its separator, or a text that no encoder wrote, cannot take the place of a frame.
+  * Text that a peer sent is no frame, because it can hold a part of a message or more than one.
+  */
+opaque type HubFrame = String
+
+object HubFrame:
+  given CanEqual[HubFrame, HubFrame] = CanEqual.derived
+
+  /** Frame the text that an encoder wrote. JSON escapes `0x1E`, so the only one is at the end. */
+  private[signalr] def encoded(messageJson: String): HubFrame = Framing.frame(messageJson)
+
+  extension (frame: HubFrame)
+    /** The text to write to a transport, with its separator. */
+    def text: String = frame
 
 /** Immutable incremental accumulator for `0x1E`-delimited SignalR JSON frames.
   *

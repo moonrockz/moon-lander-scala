@@ -133,7 +133,7 @@ final class HubConnection private (
       else
         outputs(index) match
           case Output.Send(frame) =>
-            socket.send(frame).map {
+            socket.send(frame.text).map {
               case true =>
                 nowMillis
                   .map(now => keepAliveRef.updateAndGet(_.sent(now)))

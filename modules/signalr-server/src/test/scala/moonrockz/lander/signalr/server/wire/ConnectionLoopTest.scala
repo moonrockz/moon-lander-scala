@@ -111,6 +111,7 @@ class ConnectionLoopTest extends Test[Async]:
         Vector(HubValue.Int64(a), HubValue.Int64(b))
       )
       .toFrame
+      .text
 
   /** The frames the listener wrote after the `101` response. */
   private def frames(output: Chunk[Byte]): Vector[Decoded.Frame] =
@@ -139,7 +140,7 @@ class ConnectionLoopTest extends Test[Async]:
   private def attach(served: Served): Unit < Async =
     for
       _ <- served.link.send(Upgrade)
-      _ <- served.link.send(clientText(HandshakeRequest.JsonV1.toFrame))
+      _ <- served.link.send(clientText(HandshakeRequest.JsonV1.toFrame.text))
       _ <- eventually(served.link.output)(output => hubTexts(output).contains("{}"))
     yield ()
 

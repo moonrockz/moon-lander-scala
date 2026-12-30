@@ -157,4 +157,20 @@ class SignalRLaws extends PropertyTest[Any]:
       val decoded = HubMessage.parse(encoded)
       assert(decoded == Result.succeed(msg))
     }
+
+  "R110 a frame holds one whole message, and its only separator is at the end" -
+    forAll(genHubMessage) { msg =>
+      val text = msg.toFrame.text
+      assert(FrameBuffer.Empty.push(text) == (FrameBuffer.Empty, Vector(msg.toJsonText)))
+      assert(text.indexOf(Framing.RecordSeparator.toInt) == text.length - 1)
+    }
+
+  "R110 a separator inside a text of a message is escaped, so the frame stays one message" -
+    forAll(Gen.list(Gen.oneOf("a", "🚀", Framing.RecordSeparator.toString))) { parts =>
+      val refused = HandshakeResponse.Refused(parts.mkString)
+      val close = HubMessage.Close(Some(parts.mkString), allowReconnect = false)
+      Vector(refused.toFrame, close.toFrame).foreach(frame =>
+        assert(FrameBuffer.Empty.push(frame.text)._2.size == 1)
+      )
+    }
 end SignalRLaws
