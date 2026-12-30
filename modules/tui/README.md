@@ -36,6 +36,11 @@ output. Redirection and CI select plain output automatically. When a
 caller owns both streams, select `Output.Machine` explicitly. Use
 `--no-color` or set `NO_COLOR=1` to disable color.
 
+For a one-shot report run `mise exec -- java @target/tui.args --table`.
+Use `--theme rounded` or `--theme-file modules/tui-demo/moonrockz.toml` with
+the dashboard or report. See [Style terminal tables](../../website/docs/journeys/terminal-themes.md)
+for custom borders, semantic colors, typed cell styles and named presets.
+
 ## Build a workflow
 
 - [Track progress](../../website/docs/journeys/terminal-progress.md) with

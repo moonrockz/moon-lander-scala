@@ -409,7 +409,7 @@ lazy val tuiTerminal = (project in file("modules/tui-terminal"))
 
 lazy val prepareTui = taskKey[Unit]("Write an argument file to run the terminal demo outside sbt")
 lazy val tuiDemo = (project in file("modules/tui-demo"))
-  .dependsOn(tuiTerminal)
+  .dependsOn(tuiTerminal, config.jvm)
   .settings(
     sharedSettings,
     publish / skip := true,

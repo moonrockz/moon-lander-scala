@@ -97,7 +97,9 @@ object Toolchain:
     case Show(overlay: Overlay)
     case Quit
 
-  private def status(event: Update[Tool]): String = event.status match
+  private def status(event: Update[Tool]): String = describe(event.status)
+
+  private def describe(value: Status): String = value match
     case Status.Done => "done"
     case Status.Queued => "queued"
     case Status.Running(activity) => s"running - $activity"
@@ -135,18 +137,33 @@ object Toolchain:
     Kit.Command("Quit demo", Msg.Show(Overlay.Confirm))
   )
 
-  private def tools(board: Board[Tool]): View[Msg] = View.responsive { size =>
-    val fields = Vector(
-      Kit.Column[Update[Tool]]("Tool", _.key.label, Some(Columns(7))),
-      Kit.Column[Update[Tool]]("Version", _.key.version, Some(Columns(9))),
-      Kit.Column[Update[Tool]]("Provider", _.key.provider.label, Some(Columns(10))),
-      Kit.Column[Update[Tool]]("Status", status)
-    )
-    val visible = if size.columns.count >= 40 then fields else Vector(fields.head, fields.last)
-    Kit.table(Id("tools"), board.entries, board.selected, visible)(
-      item => Msg.Select(item.key),
-      _ => inspect
-    )
+  private val fields = Vector(
+    Table.Column[Update[Tool]]("Tool", _.key.label),
+    Table.Column[Update[Tool]]("Version", _.key.version),
+    Table.Column[Update[Tool]]("Provider", _.key.provider.label),
+    Table.column[Update[Tool], Status]("Status", _.status)(describe).style {
+      case Status.Done => Style.fg(Ink.Green)
+      case Status.Failed(_) => Style.bold.fg(Ink.Red)
+      case Status.Running(_) => Style.fg(Ink.Cyan)
+      case Status.Queued => Style.dim
+    }
+  )
+
+  private def tools(board: Board[Tool]): View[Msg] = View.themed { theme =>
+    View.responsive { size =>
+      val padding = 2 * theme.table.padding.count
+      val decoration = 4 * padding + (if theme.table.borders.isDefined then 5 else 0) +
+        (if theme.table.showIndex == RowIndex.Visible then padding + 2 else 0)
+      val full = size.columns.count >= 40 + decoration
+      val widths = if full then Vector(7, 9, 10) else Vector(7)
+      val visible = (if full then fields.take(3) else fields.take(1))
+        .zip(widths)
+        .map((f, w) => f.copy(width = Some(Columns(w)))) :+ fields.last
+      Kit.table(Id("tools"), Table(board.entries, visible), board.selected)(
+        item => Msg.Select(item.key),
+        _ => inspect
+      )
+    }
   }
 
   private def details(board: Board[Tool]): View[Msg] =
@@ -269,19 +286,20 @@ object Toolchain:
         case _ => None
   )
 
-  private def demo(output: Output, color: Color): Unit < Async = Scope.run {
-    for
-      inbox <- Channel.init[Msg](script.size)
-      _ <- Fiber.init(
-        Kyo.foreachDiscard(script)(event =>
-          Async.sleep(350.millis).andThen(inbox.offerDiscard(Msg.Report(event)))
+  private def demo(program: App[State, Msg], output: Output, color: Color): Unit < Async =
+    Scope.run {
+      for
+        inbox <- Channel.init[Msg](script.size)
+        _ <- Fiber.init(
+          Kyo.foreachDiscard(script)(event =>
+            Async.sleep(350.millis).andThen(inbox.offerDiscard(Msg.Report(event)))
+          )
         )
-      )
-      _ <- Tui.runApp(app, output, color) {
-        Abort.run[Closed](inbox.poll).map(_.getOrElse(Absent).toOption)
-      }
-    yield ()
-  }
+        _ <- Tui.runApp(program, output, color) {
+          Abort.run[Closed](inbox.poll).map(_.getOrElse(Absent).toOption)
+        }
+      yield ()
+    }
 
   def main(args: Array[String]): Unit =
     import kyo.AllowUnsafe.embrace.danger
@@ -289,7 +307,26 @@ object Toolchain:
     else if args.contains("--plain") then Output.Plain
     else Output.Auto
     val color = if args.contains("--no-color") then Color.Never else Color.Auto
-    Sync.Unsafe
-      .evalOrThrow(Fiber.initUnscoped(demo(output, color)).map(_.block(Duration.Infinity)))
-      .getOrElse(sys.error("terminal demo failed"))
+    DemoThemes.load(args.toVector) match
+      case Left(error) =>
+        if output != Output.Machine then System.err.println(Line.plain("Theme: " + error).text)
+        sys.exit(2)
+      case Right(table) =>
+        val theme = Theme.dark.copy(table = table)
+        if args.contains("--table") then
+          val finalBoard = script.foldLeft(app.initial.board)(_.update(_))
+          val report = Table(finalBoard.entries, fields)
+          Sync.Unsafe.evalOrThrow(Tui.printReport(output, color) { width =>
+            report.render(Viewport(width, Rows(20)), theme)
+          })
+        else
+          Sync.Unsafe
+            .evalOrThrow(
+              Fiber
+                .initUnscoped(demo(app.copy(theme = theme), output, color))
+                .map(_.block(Duration.Infinity))
+            )
+            .getOrElse(sys.error("terminal demo failed"))
+    end match
+  end main
 end Toolchain

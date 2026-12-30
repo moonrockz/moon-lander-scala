@@ -16,30 +16,24 @@ object Kit:
       .height(Rows(1))
 
   /** A fixed-width field, or share remaining space with other flexible fields. */
-  final case class Column[A](heading: String, value: A => String, width: Option[Columns] = None)
+  type Column[A] = Table.Column[A]
+  val Column: Table.Column.type = Table.Column
 
-  /** The focused row stays in the visible window. A missing selection defaults to the first row. */
   def table[A, M](id: Id, items: Vector[A], selected: A, columns: Vector[Column[A]])(
       select: A => M,
       activate: A => M
-  ): View[M] =
-    def cells(item: Option[A], tone: Tone, size: Viewport): Line =
-      val fields = columns.map { field =>
-        val text = View.text(item.fold(field.heading)(field.value), tone)
-        field.width.fold(text)(text.width)
-      }
-      View.row(fields*).layout(size).draw(None).lines.headOption.getOrElse(Line.plain(""))
-    val cursor = Rows(items.indexOf(selected))
-    View.control(id)(key => navigate(items, cursor, key, select, activate)) { (size, focus) =>
-      val width = Viewport(Columns(size.columns.count - 2), Rows(1))
-      val heading = if size.rows.count < 2 then Vector.empty
-      else Vector(Line.plain("  ") ++ cells(None, Tone.Heading, width))
-      val body = window(items, cursor, Rows(size.rows.count - heading.size), focus) { (item, tone) =>
-        cells(Some(item), tone, width)
-      }
-      Block(heading ++ body)
+  ): View[M] = table(id, Table(items, columns), selected)(select, activate)
+
+  /** A missing selection defaults to the first row. */
+  def table[A, M](id: Id, report: Table[A], selected: A)(
+      select: A => M,
+      activate: A => M
+  ): View[M] = View.themed { theme =>
+    val cursor = Rows(report.rows.indexOf(selected))
+    View.control(id)(key => navigate(report.rows, cursor, key, select, activate)) { (size, focus) =>
+      report.draw(size, theme, Some(cursor -> focus))
     }
-  end table
+  }
 
   /** Emit a new model on interaction and activate the current row with Enter. An editor owns the
     * routing scope until submission or cancellation.
@@ -48,8 +42,10 @@ object Kit:
       change: Grid[A, K] => M,
       activate: A => M
   ): View[M] =
-    val control = View.control(id)(key => model.handle(key, change, activate)) { (size, focus) =>
-      GridView.draw(model, size, focus)
+    val control = View.themed { theme =>
+      View.control(id)(key => model.handle(key, change, activate)) { (size, focus) =>
+        GridView.draw(model, size, focus, theme)
+      }
     }
     if model.draft.isDefined then control.modal else control
 

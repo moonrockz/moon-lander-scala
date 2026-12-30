@@ -1,0 +1,19 @@
+[tui.table]
+preset = "moonrockz"
+show_index = true
+padding = 1
+separators = "header"
+
+[tui.table.header]
+foreground = "#00D7FF"
+bold = true
+
+[tui.table.border]
+foreground = "#6B7280"
+dim = false
+
+[tui.table.alternate_row]
+background = "#161B22"
+
+[tui.table.selected_row]
+background = "#25415D"

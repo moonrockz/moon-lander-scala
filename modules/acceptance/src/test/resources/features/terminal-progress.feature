@@ -19,3 +19,13 @@ Feature: Watch work without interfering with scripts
     When I mark two tasks and sort their priorities
     And I edit the selected priority in a narrow dashboard
     Then the selected task moves first and both marks remain
+
+  @JT.read @JT.adjust @R13 @R14
+  Scenario: Customize the standalone report
+    When I capture the table with a custom TOML theme
+    Then the indexed report uses the requested frame without terminal escapes
+
+  @JT.choose @JT.adjust @R12 @R14
+  Scenario: Reject unsafe theme settings before terminal startup
+    When I supply a hostile theme key and an unknown preset
+    Then the demo fails safely and machine mode stays silent
