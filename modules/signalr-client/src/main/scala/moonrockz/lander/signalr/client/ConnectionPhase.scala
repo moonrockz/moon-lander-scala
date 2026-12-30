@@ -74,6 +74,13 @@ private[client] enum ConnectionPhase:
       case Ended(_, pending) => pending.get(id)
       case Closing => None
 
+  /** Number of calls that wait for an answer. */
+  def openCalls: Int =
+    this match
+      case Live(_, pending) => pending.size
+      case Ended(_, pending) => pending.size
+      case Closing => 0
+
   /** Take out what waits for the answer to the call `id`. */
   def settle(id: InvocationId): (ConnectionPhase, Option[Pending]) =
     this match

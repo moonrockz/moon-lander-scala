@@ -15,34 +15,41 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
     case Settle(id: Int)
     case Ping
     case Cancel(id: Int)
-    case Receive(text: Int)
+    case Receive(message: ServerText)
+
+  /** What a server can send: two texts that keep the protocol open, and two that end it. */
+  private enum ServerText derives CanEqual:
+    case Ping, Invocation, Close, NotAMessage
+
+    def text: String = this match
+      case Ping => HubMessage.Ping.toFrame.text
+      case Invocation => HubMessage.Invocation(None, target, Vector.empty).toFrame.text
+      case Close => HubMessage.Close(None, allowReconnect = false).toFrame.text
+      case NotAMessage => Framing.frame("not a hub message")
+
+    def ends: Boolean = this match
+      case Ping | Invocation => false
+      case Close | NotAMessage => true
 
   private val target = MethodName.parse("m").getOrElse(sys.error("name"))
   private def id(index: Int): InvocationId =
     InvocationId.parse(index.toString).getOrElse(sys.error("id"))
 
-  /** Texts of a server: two that keep the protocol open, one Close, and one that breaks it. */
-  private val texts: Vector[String] = Vector(
-    HubMessage.Ping.toFrame.text,
-    HubMessage.Invocation(None, target, Vector.empty).toFrame.text,
-    HubMessage.Close(None, allowReconnect = false).toFrame.text,
-    Framing.frame("not a hub message")
-  )
-  private val Breaks = 3
-
   private val genIndex: Gen[Int] = Gen.oneOf(0, 1, 2, 3)
+  private val genText: Gen[ServerText] = Gen.oneOf(ServerText.values.toSeq*)
   private val genStep: Gen[Step] =
     for
       kind <- Gen.oneOf(0, 0, 0, 1, 1, 2, 3, 4)
       index <- genIndex
+      message <- genText
     yield kind match
       case 0 => Step.Call
       case 1 => Step.Settle(index)
       case 2 => Step.Ping
       case 3 => Step.Cancel(index)
-      case _ => Step.Receive(index)
+      case _ => Step.Receive(message)
 
-  private val causes: Vector[CloseCause] = Vector(
+  private val genCause: Gen[CloseCause] = Gen.oneOf(
     CloseCause.Stopped,
     CloseCause.ServerClosed,
     CloseCause.TimedOut,
@@ -76,7 +83,7 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
       case Step.Settle(index) => (phase.settle(id(index))._1, open - id(index))
       case Step.Ping => (phase.advance(_.ping)._1, open)
       case Step.Cancel(index) => (phase.advance(_.cancel(id(index)))._1, open)
-      case Step.Receive(index) => (phase.receive(texts(index))._1, open)
+      case Step.Receive(message) => (phase.receive(message.text)._1, open)
   end run
 
   private def after(steps: Seq[Step]): (ConnectionPhase, Map[InvocationId, Pending]) =
@@ -91,17 +98,18 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
         case ConnectionPhase.Live(protocol, _) => assert(protocol.isOpen)
         case ConnectionPhase.Ended(_, _) =>
           assert(steps.exists {
-            case Step.Receive(index) => index >= 2
+            case Step.Receive(message) => message.ends
             case _ => false
           })
         case ConnectionPhase.Closing => fail("Only a close begins the close.")
     }
 
   "R141 a close gives back each open call once" -
-    forAll(Gen.list(genStep), genIndex) { (steps, index) =>
+    forAll(Gen.list(genStep), genCause) { (steps, cause) =>
       val (phase, open) = after(steps)
+      assert(phase.openCalls == open.size)
       open.foreach((id, waits) => assert(phase.waiting(id).exists(_ eq waits)))
-      val (closing, held) = phase.close(causes(index))
+      val (closing, held) = phase.close(cause)
       assert(same(held.calls, open.values.toVector))
       val (_, again) = closing.close(CloseCause.Stopped)
       assert(again.calls.isEmpty && again.farewell.isEmpty)
@@ -109,7 +117,7 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
 
   "R141 a stop writes one Close message, unless the server sent its own" -
     forAll(Gen.list(genStep)) { steps =>
-      val firstEnd = steps.collectFirst { case Step.Receive(index) if index >= 2 => index }
+      val firstEnd = steps.collectFirst { case Step.Receive(message) if message.ends => message }
       val (phase, _) = after(steps)
       val farewell = phase.close(CloseCause.Stopped)._2.farewell
       val messages = farewell.map(frame =>
@@ -118,7 +126,7 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
       firstEnd match
         case None =>
           assert(messages == Vector(Present(HubMessage.Close(None, allowReconnect = false))))
-        case Some(Breaks) =>
+        case Some(ServerText.NotAMessage) =>
           assert(messages.size == 1)
           assert(messages.forall {
             case Present(HubMessage.Close(error, _, _)) => error.nonEmpty
@@ -135,11 +143,11 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
     }
 
   "R141 a closing connection takes no call and no text and writes nothing, whatever steps follow" -
-    forAll(Gen.list(genStep), genIndex) { (steps, index) =>
+    forAll(Gen.list(genStep), genIndex, genText) { (steps, index, message) =>
       val closing = connected.close(CloseCause.Stopped)._1
       val phase = steps.foldLeft((closing, Map.empty[InvocationId, Pending]))(run)._1
       assert(phase.call(CallMode.Blocking, target, Vector.empty, Present(entry))._2 == Absent)
-      assert(phase.receive(texts(index))._2.isEmpty)
+      assert(phase.receive(message.text)._2.isEmpty)
       assert(phase.advance(_.ping)._2.isEmpty)
       assert(phase.settle(id(index))._2.isEmpty)
     }

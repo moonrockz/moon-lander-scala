@@ -22,6 +22,8 @@ class HubConnectionTest extends Test[Async]:
     HubMethod.call(method("echo"), Arguments.args1(Codec.string), Codec.string)
   private val measure: HubMethod[Double, Double] =
     HubMethod.call(method("measure"), Arguments.args1(Codec.double), Codec.double)
+  private val count: HubMethod[Int, Int] =
+    HubMethod.stream(method("count"), Arguments.args1(Codec.int), Codec.int)
   private val note: ClientMethod[String] =
     ClientMethod(method("note"), Arguments.args1(Codec.string))
   private val confirm: ClientCall[String, Boolean] =
@@ -126,6 +128,29 @@ class HubConnectionTest extends Test[Async]:
       yield outcome match
         case Result.Failure(ClientError.EncodeFailed(_)) => assert(written.isEmpty)
         case other => fail(s"The call did not fail with an encode failure: $other")
+    }
+
+  "R140 a call that is interrupted at any moment leaves nothing in the connection" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        // The interrupt comes from another fiber after a number of steps that differs, so it hits
+        // the calls at each point between their start and their wait.
+        _ <- Async.foreachDiscard(1 to 20000, 32) { round =>
+          for
+            call <- Fiber.initUnscoped(
+              Abort.run[ClientError](
+                if round % 2 == 0 then connection.invoke(echo, "open").unit
+                else connection.stream(count, 1).run.unit
+              )
+            )
+            _ <- Kyo.foreachDiscard(1 to round % 7)(_ => Sync.defer(()))
+            _ <- call.interruptAwait
+          yield ()
+        }
+        left <- connection.openCalls
+      yield assert(left == 0)
     }
 
   "R141 leaving the scope of a connection sends a Close message and ends the WebSocket" in {

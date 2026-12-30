@@ -348,40 +348,59 @@ final class HubConnection private (
 
   // ---- calls ----------------------------------------------------------------------------------
 
+  /** Number of calls that wait for an answer. */
+  private[client] def openCalls: Int < Sync = phaseRef.get.map(_.openCalls)
+
   private def disconnected: Nothing < (Async & Abort[ClientError]) =
     awaitClosed.map(info => Abort.fail(ClientError.Disconnected(info)))
 
-  /** Start a call: reserve its invocation ID together with the place for its answer, and then write
-    * the message.
+  /** Reserve the invocation ID of a call together with the place for its answer. Gives `Absent`
+    * when the connection takes no call any more.
+    *
+    * This is one step of the fiber. Kyo can interrupt a fiber between two steps, so with a second
+    * step after the exchange, a call could be registered with nobody who knows its ID.
     */
-  private def begin(
+  private def reserve(
       mode: CallMode,
       name: MethodName,
       arguments: Vector[HubValue],
-      entry: Maybe[Pending],
-      idRef: AtomicRef[Maybe[InvocationId]]
-  ): Unit < (Async & Abort[ClientError]) =
-    modify(phaseRef)(_.call(mode, name, arguments, entry)).map {
+      entry: Maybe[Pending]
+  ): Maybe[Started] < Sync =
+    Sync.Unsafe.defer {
+      @scala.annotation.tailrec
+      def loop(): Maybe[Started] =
+        val current = phaseRef.unsafe.get()
+        val (next, started) = current.call(mode, name, arguments, entry)
+        if phaseRef.unsafe.compareAndSet(current, next) then started else loop()
+      loop()
+    }
+
+  /** Write the message of a call. */
+  private def begin(started: Maybe[Started]): Unit < (Async & Abort[ClientError]) =
+    started match
       case Absent => disconnected
-      case Present((invoked, outputs)) =>
-        idRef.set(Maybe.fromOption(invoked.invocationId)).andThen(transmit(outputs)).map {
+      case Present((_, outputs)) =>
+        transmit(outputs).map {
           case true => ()
           case false => disconnected
         }
-    }
 
-  /** Run a call with the cleanup that an interrupt of the calling fiber needs: the entry of the
-    * call is removed, and the hub is told to cancel where the declared server accepts that.
+  /** Hold a call with an answer while `body` waits for it. However the wait ends, the call is
+    * released: its place is free, and the hub is told to cancel where the declared server accepts
+    * that.
     */
-  private def tracked[A, S](kind: CallKind)(
-      body: AtomicRef[Maybe[InvocationId]] => A < S
-  ): A < (S & Sync) =
-    AtomicRef.init(Maybe.empty[InvocationId]).map { idRef =>
-      Sync.ensure(idRef.get.map {
-        case Present(id) => abandon(id, kind)
-        case Absent => ()
-      })(body(idRef))
-    }
+  private def tracked[A, S](
+      kind: CallKind,
+      name: MethodName,
+      arguments: Vector[HubValue],
+      entry: Pending
+  )(body: => A < (Async & Abort[ClientError] & S)): A < (Async & Abort[ClientError] & S) =
+    val mode = kind match
+      case CallKind.Single => CallMode.Blocking
+      case CallKind.Stream => CallMode.Streaming
+    Sync.acquireReleaseWith(reserve(mode, name, arguments, Present(entry)))(started =>
+      Kyo.foreachDiscard(started.toList.flatMap(_._1.invocationId))(abandon(_, kind))
+    )(started => begin(started).andThen(body))
 
   /** Drop the entry of a call that nobody waits for any more. An entry that is still present means
     * the call did not complete, so the hub gets a CancelInvocation where it accepts one.
@@ -401,15 +420,13 @@ final class HubConnection private (
   def invoke[A, R](method: HubMethod[A, R], arguments: A): R < (Async & Abort[ClientError]) =
     encode(method.arguments, arguments).map { values =>
       Fiber.Promise.init[Either[ClientError, Outcome], Any].map { promise =>
-        tracked(CallKind.Single) { idRef =>
-          begin(CallMode.Blocking, method.name, values, Present(Pending.Single(promise)), idRef)
-            .andThen(promise.get)
-            .map {
-              case Left(error) => Abort.fail(error)
-              case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
-              case Right(Outcome.NoResult) => decodeValue(method.result, HubValue.Null, "result")
-              case Right(Outcome.Result(value)) => decodeValue(method.result, value, "result")
-            }
+        tracked(CallKind.Single, method.name, values, Pending.Single(promise)) {
+          promise.get.map {
+            case Left(error) => Abort.fail(error)
+            case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
+            case Right(Outcome.NoResult) => decodeValue(method.result, HubValue.Null, "result")
+            case Right(Outcome.Result(value)) => decodeValue(method.result, value, "result")
+          }
         }
       }
     }
@@ -419,9 +436,7 @@ final class HubConnection private (
     */
   def send[A, R](method: HubMethod[A, R], arguments: A): Unit < (Async & Abort[ClientError]) =
     encode(method.arguments, arguments).map { values =>
-      AtomicRef.init(Maybe.empty[InvocationId]).map { idRef =>
-        begin(CallMode.NonBlocking, method.name, values, Absent, idRef)
-      }
+      reserve(CallMode.NonBlocking, method.name, values, Absent).map(begin)
     }
 
   /** Start a stream of a hub method. The invocation is sent when the stream is run.
@@ -436,7 +451,7 @@ final class HubConnection private (
     Stream {
       encode(method.arguments, arguments).map { values =>
         Mailbox.init[StreamEvent].map { mailbox =>
-          tracked(CallKind.Stream) { idRef =>
+          tracked(CallKind.Stream, method.name, values, Pending.Items(mailbox)) {
             def pull: Unit < (Emit[Chunk[R]] & Async & Abort[ClientError]) =
               mailbox.take.map {
                 case StreamEvent.Item(value) =>
@@ -446,8 +461,7 @@ final class HubConnection private (
                 case StreamEvent.End(Right(())) => ()
                 case StreamEvent.End(Left(error)) => Abort.fail(error)
               }
-            begin(CallMode.Streaming, method.name, values, Present(Pending.Items(mailbox)), idRef)
-              .andThen(pull)
+            pull
           }
         }
       }
@@ -455,6 +469,9 @@ final class HubConnection private (
 end HubConnection
 
 object HubConnection:
+  /** A call that has its invocation ID, and the messages that start it. */
+  private type Started = (Invoked, Vector[Output])
+
   /** The most negotiate redirects a start follows. */
   val MaxRedirects: Int = 100
 
