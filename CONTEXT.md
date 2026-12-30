@@ -27,7 +27,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Reply port** | Typed destination for the first answer to one request. The port expires on reply, abandonment or actor termination. |
 | **Branch** | A typed input with a stable identity in a single scatter-gather operation. |
 | **Fan-out limit** | Maximum concurrent branches for one coordination run. |
-| **Worker slot** | One fixed position with two FIFO priority tiers and at most one active session call. |
+| **Worker slot** | One fixed position with at most one active session call. Routed pools queue by slot. First-available pools share the two FIFO priority tiers. |
+| **First-available dispatch** | Assignment of the next independent job to the session that has been ready longest. |
+| **Queue limits** | Separate pool-wide bounds for pending calls awaiting dispatch and blocked producers awaiting admission. |
 | **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
 | **Decider actor** | A mailbox that serializes commands for one event stream and owns its hydrated state and version. |
 | **Reactor** | A pure mapping from an event to zero or more commands, in emission order. |

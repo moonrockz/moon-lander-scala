@@ -124,7 +124,11 @@ compile-time handler selection and grouping. Both mediator capabilities are
 ported with two accepted differences for the async mediator. Concurrent
 subscribers can start in any order, and external interruption takes precedence
 over cleanup errors. Sequential delivery and all failure reports retain
-registration order. Actor and eventing capabilities remain partial.
+registration order.
+
+[J2.8 — Run independent exports on available workers](available-workers.md)
+adds fixed first-available dispatch, bounded producer waiting and separate
+admission and request deadlines. Actor and eventing capabilities remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

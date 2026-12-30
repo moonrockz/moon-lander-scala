@@ -106,7 +106,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md) and [J2.7 composition](website/docs/journeys/mediator-composition.md) available. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md) and [J2.8 first-available workers](website/docs/journeys/available-workers.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). The peer matrix remains planned for J3.3. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc`, `notebooks`, `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md) available; Plugins, OpenRPC, Notebooks, Sigstore planned |
 
@@ -1831,7 +1831,7 @@ process transport or GraalVM Native Image qualification is claimed.
 | `actor-coordination`, `tests/actors-acceptance/coordination.mbt` | R90–93 cover checked IDs, bounded fan-out, all four policies, shared monotonic deadlines, cancellation and ordered map-reduce. External cancellation can return before the Kyo scope finishes draining. Tests await individual releases. |
 | `actor-runtime-events`, `tests/actors-acceptance/events.mbt` | R94–96 cover opt-in observation, lifecycle order, rejected and discarded work, subscriber loss and scope exit. Read-only queues replace arbitrary destinations. No implicit child inheritance or Ion/JSON payloads. |
 | `actor-scheduling`, `pkgs/actors/runtime/timer_test.mbt` and `keyed_timer_test.mbt` | R97–99 cover fixed and capped doubling delays, counts, backpressure, cancellation and stale keyed ticks with virtual time. No receive runner, global timer tie ordering or general destinations. |
-| `actor-workers`, `tests/actors-acceptance/workers.mbt` | R100–103 cover fixed routes, bounded rejection, priority, cancellation, local session isolation, expiry and shutdown. No elastic or first-available dispatch, remote supervision, kill/exit protocol, backoff budgets, idle retirement, blocked admission, coalescing, named pools, progress, retries or heartbeat. |
+| `actor-workers`, `tests/actors-acceptance/workers.mbt` | R100–103 cover fixed routes, bounded rejection, priority, cancellation, local session isolation, expiry and shutdown. J2.8 extends these with first-available dispatch and bounded producer waiting. |
 
 Run `ActorPlatformContract` alongside `ActorContract` on each target. The new
 `actor_work.feature` exercises the combined board on JVM. `WorkPolicyTest`
@@ -2026,6 +2026,26 @@ order, retaining their original positions regardless of start or completion
 order (Suite ML-2b). R517 and R518 check overlap, out-of-order completion
 and waiting for all subscribers. R519 checks that cancellation stops both
 active subscribers.
+
+## J2.8 — First-available worker dispatch and bounded admission
+
+[Run independent exports](website/docs/journeys/available-workers.md) covers a fixed
+local subset of [actor-workers at the pin](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actor-workers/spec.md).
+The comparison is by inspection against the pinned MoonBit tests. The Scala
+evidence is the public `ActorPlatformContract` on JVM, JS and Native and
+`available_workers.feature` on JVM. The shared J2.5 fixture and locks are unchanged.
+
+| Pinned case | Scala behavior and evidence |
+| --- | --- |
+| `tests/actors-acceptance/managed.mbt` — `managed_first_available` | R550 and R553 in `AvailableCases` hold jobs 1 and 2, detach caller 1 and observe 5, 3, 4 on the available worker. One local atomic claim avoids a fallible reservation transfer. Keyed routing remains a separate factory option. |
+| `managed_admission`, `managed_resume` and `pkgs/actors/workers/admission{_wbtest,_test}.mbt` | R551–553 check FIFO producer promotion, cancellation, positive bounds, overload (Busy), admission expiry and shutdown. `QueueLimitsTest` and `QueueLimitsLaws` cover the constructor. |
+| `managed_slow_start`, `managed_at_dispatch` and deadline phases | R552 checks reusable late startup, pending expiry and execution timeout with virtual time. AdmissionTimedOut, Expired and TimedOut correspond to admission, queued and execution expiry. R553 exercises failed startup and retirement. |
+
+Implementers of `ActorPlatform` add `firstAvailable` and exhaustive WorkerError
+matches must handle `AdmissionTimedOut`. Worker parity remains **partial**.
+Elastic growth, remote supervision and kill/exit protocol, restart budgets,
+idle retirement, metrics, coalescing, named pools, progress, retries and heartbeat
+remain outside this slice.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

@@ -26,6 +26,11 @@ object Actors extends ActorPlatform with LocalCoordinator:
   ) =
     LocalWorkers.pool(size, pending, routing)(create)
 
+  def firstAvailable[Q, A](size: PoolSize, limits: QueueLimits)(
+      create: Int => WorkerSession[Q, A]
+  ) =
+    AvailableWorkers.scoped(size, limits, create)
+
   def start[S, M](initial: S, mailbox: MailboxPolicy, onStop: () => Unit < Sync)(
       handle: (S, M) => Next[S] < (Async & Abort[Throwable])
   ): Actor[M] < (Scope & Sync) =

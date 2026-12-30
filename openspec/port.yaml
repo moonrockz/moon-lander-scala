@@ -252,8 +252,9 @@ capabilities:
     target: actor-workers
     status: partial
     note: >-
-      Fixed routing, bounded priority queues and isolated local sessions on JVM, JS and Native.
-      No elastic pools, remote supervision, advanced admission or worker extensions.
+      Fixed routing and local first-available dispatch with shared priority, bounded pending
+      and producer queues, rejection, suspension and deadlines on JVM, JS and Native.
+      No elastic pools, remote supervision, coalescing or advanced worker extensions.
       MoonBit JS and Scala JVM share @case.j2.workers.
     wave: J2
     modules:
