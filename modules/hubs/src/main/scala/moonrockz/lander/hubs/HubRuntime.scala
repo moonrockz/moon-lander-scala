@@ -42,7 +42,7 @@ final class FramePipe private[hubs] (
     private val dequeueFrame: () => Option[HubFrame] < Async,
     private val closedPromise: Fiber.Promise[DisconnectCause, Any],
     private val violate: String => Unit < Async,
-    private val transportClosed: Unit < Sync
+    private val transportGone: Unit < Async
 ):
   /** Send a raw text chunk (zero, one, or more `0x1E`-framed messages) to the server. */
   def sendChunk(chunk: String): Unit < Async =
@@ -54,11 +54,11 @@ final class FramePipe private[hubs] (
   def receiveFrame: Option[HubFrame] < Async =
     dequeueFrame()
 
-  /** Close the client side of the transport pipe. The session ends as closed by the client, also
-    * while it reads no message because an upload waits for its handler.
+  /** Close the client side of the transport pipe. The session ends as closed by the client when it
+    * reads the end, also when an upload item waited for its handler until now.
     */
   def closeTransport: Unit < Async =
-    clientToServer.close.andThen(transportClosed)
+    clientToServer.close.andThen(transportGone)
 
   /** End the session because the transport saw input that the hub protocol cannot carry, such as a
     * binary WebSocket message on a JSON connection. An open session gets a `Close` message with
@@ -195,7 +195,6 @@ final class HubRuntime private (
       phaseRef <- AtomicRef.init(SessionPhase.Initial)
       closeRequested <- Fiber.Promise.init[SessionClose, Any]
       uploadsRef <- AtomicRef.init(Map.empty[StreamId, UploadBuffer])
-      readerRef <- AtomicRef.init[ReaderState](ReaderState.Reading)
       session = new Session(
         connectionId = connectionId,
         identity = identity,
@@ -215,7 +214,6 @@ final class HubRuntime private (
         phaseRef = phaseRef,
         closeRequested = closeRequested,
         uploadsRef = uploadsRef,
-        readerRef = readerRef,
         notifyDrain = notifyDrain
       )
       opened <- Fiber.Promise.init[Unit, Any]
@@ -234,7 +232,7 @@ final class HubRuntime private (
         session.requestClose(
           SessionClose(DisconnectCause.ProtocolViolation(detail), Some(detail))
         ),
-      session.requestClose(SessionClose(DisconnectCause.ClientClosed(None)))
+      session.transportGone
     )
 
   /** Close all active and pending sessions with `DisconnectCause.ServerStopped` and
@@ -321,6 +319,9 @@ object HubRuntime:
 
   /** Completion error of an invocation that arrives while the runtime drains. */
   val StoppingError: String = "The server is stopping and accepts no new invocation."
+
+  /** Failure of a handler that reads an upload stream whose connection ended before the stream. */
+  val UploadCutShort: String = "The connection ended before the upload stream did."
 
   final private[hubs] case class RuntimeState(
       membership: Membership,
@@ -418,6 +419,23 @@ object HubRuntime:
     */
   private val WaitingCalls = 1024
 
+  /** The calls with upload streams that wait for the fiber that starts them. It takes each one at
+    * once, so this is only the room for a burst.
+    */
+  private val WaitingUploadCalls = 16
+
+  /** Where the reader of a session puts the calls that it accepted.
+    *
+    * `inTurn` feeds the lanes, which run at most `HubOptions.parallelCalls` calls at one time.
+    * `withUploads` feeds the fiber that starts each call with upload streams at once.
+    */
+  final private[hubs] case class CallQueues(
+      inTurn: Channel[OpenCall],
+      withUploads: Channel[OpenCall]
+  ):
+    def of(call: Call): Channel[OpenCall] =
+      if call.streamIds.isEmpty then inTurn else withUploads
+
   final private[hubs] class UploadBuffer(
       val channel: Channel[Either[Option[String], HubValue]]
   )
@@ -458,7 +476,6 @@ object HubRuntime:
       val phaseRef: AtomicRef[SessionPhase],
       val closeRequested: Fiber.Promise[SessionClose, Any],
       val uploadsRef: AtomicRef[Map[StreamId, UploadBuffer]],
-      val readerRef: AtomicRef[ReaderState],
       val notifyDrain: Unit < Sync
   ):
     /** Replace each token of the connection in a text that the client sent. */
@@ -524,7 +541,10 @@ object HubRuntime:
                 }
               case Result.Success(Left(Some(errMsg))) =>
                 Abort.fail(HubFailure.HubError(errMsg))
-              case _ => None
+              case Result.Success(Left(None)) => None
+              // The buffer closed with no end of the stream in it: the session or its transport
+              // ended first. A handler that still reads must not take that for a whole upload.
+              case _ => Abort.fail(HubFailure.HubError(UploadCutShort))
             }
         }
 
@@ -756,7 +776,8 @@ object HubRuntime:
     private def serve: DisconnectCause < (Async & Scope) =
       for
         callQueue <- Channel.initUnscoped[OpenCall](WaitingCalls)
-        reader <- Fiber.init(readerLoop(callQueue))
+        uploadQueue <- Channel.initUnscoped[OpenCall](WaitingUploadCalls)
+        reader <- Fiber.init(readerLoop(CallQueues(callQueue, uploadQueue)))
         // Kyo can interrupt a fiber at any step, also after the last effect of `onConnected` and
         // before its success is seen. So the reader ends by itself when its input is closed, and
         // only a connect handler that takes too long is interrupted.
@@ -772,6 +793,10 @@ object HubRuntime:
         _ <- Scope.acquireRelease(
           Fiber.initUnscoped(lane(callQueue, options.parallelCalls.toInt - 1))
         )(lanes => callQueue.close.andThen(lanes.getResult))
+        // The same holds for the calls that have upload streams and for the fiber that starts them.
+        _ <- Scope.acquireRelease(
+          Fiber.initUnscoped(uploadCalls(uploadQueue, Vector.empty))
+        )(started => uploadQueue.close.andThen(started.getResult))
         _ <- Fiber.init(timerLoop)
         _ <- Scope.ensure(beginClose)
         close <- closeRequested.get
@@ -794,14 +819,30 @@ object HubRuntime:
           _.completeDiscard(Result.succeed(Left(ClientCallError.Disconnected(connectionId))))
         )
         _ <- Kyo.foreachDiscard(held.calls)(_.cancel.completeUnitDiscard)
+        // After the cancel, so a handler that runs is told to stop before its upload ends under it.
+        _ <- closeUploads
         _ <- notifyDrain
       yield ()
+
+    /** Close every upload buffer, which ends the wait of a reader that has an item for a full one.
+      * A buffer that is registered later is closed by the end of its call or of the session.
+      */
+    private def closeUploads: Unit < Async =
+      uploadsRef.get.map(uploads =>
+        Kyo.foreachDiscard(uploads.values.toVector)(_.channel.close.unit)
+      )
+
+    /** The transport ended, so no message comes any more. The reader sees that at its next read. A
+      * reader that waits for room in an upload buffer reads nothing, so the buffers close and it
+      * goes on to that read.
+      */
+    def transportGone: Unit < Async = closeUploads
 
     /** Close the pipe and tell each waiter that the session ended. */
     private def finish(cause: DisconnectCause): Unit < Async =
       for
-        uploads <- uploadsRef.getAndSet(Map.empty)
-        _ <- Kyo.foreachDiscard(uploads.values.toVector)(_.channel.close.unit)
+        _ <- closeUploads
+        _ <- uploadsRef.set(Map.empty)
         _ <- updateRef(sendQueueRef)(_.close)
         _ <- wakeReceiver
         _ <- wakeStreamProducer
@@ -848,29 +889,21 @@ object HubRuntime:
               Kyo.foreachDiscard(outs.collect { case Output.Send(f) => f })(enqueueProtocolFrame)
             }.andThen(loop)
           case KeepAliveEvent.TimedOut =>
-            readerRef.get.map {
-              case ReaderState.WaitingForHandler =>
-                // The messages of the client wait because the hub is busy.
-                Clock.now
-                  .map(now => updateRef(keepAliveRef)(_.received(now.toJava.toEpochMilli)))
-                  .andThen(loop)
-              case ReaderState.Reading =>
-                // A client that was only late can connect again, as with ASP.NET Core.
-                requestClose(
-                  SessionClose(
-                    DisconnectCause.TimedOut,
-                    Some("Client timeout elapsed without receiving a message."),
-                    allowReconnect = true
-                  )
-                )
-            }
+            // A client that was only late can connect again, as with ASP.NET Core.
+            requestClose(
+              SessionClose(
+                DisconnectCause.TimedOut,
+                Some("Client timeout elapsed without receiving a message."),
+                allowReconnect = true
+              )
+            )
           case KeepAliveEvent.HandshakeTimedOut =>
             requestClose(SessionClose(DisconnectCause.HandshakeTimedOut))
         }
       loop
     end timerLoop
 
-    private def readerLoop(callQueue: Channel[OpenCall]): Unit < (Async & Scope) =
+    private def readerLoop(queues: CallQueues): Unit < (Async & Scope) =
       def loop: Unit < (Async & Scope) =
         Abort.run[Closed](c2s.take).map {
           case Result.Success(chunk) =>
@@ -881,7 +914,7 @@ object HubRuntime:
               nowMs = now.toJava.toEpochMilli
               _ <- updateRef(keepAliveRef)(_.received(nowMs))
               outs <- modifyRef(protoRef)(_.receive(chunk))
-              keepGoing <- handleOutputs(outs, nowMs, callQueue)
+              keepGoing <- handleOutputs(outs, nowMs, queues)
             yield keepGoing).map(keepGoing => if keepGoing then loop else ())
           case _ =>
             requestClose(SessionClose(DisconnectCause.ClientClosed(None)))
@@ -892,7 +925,7 @@ object HubRuntime:
     private def handleOutputs(
         outs: Vector[Output],
         nowMillis: Long,
-        callQueue: Channel[OpenCall]
+        queues: CallQueues
     ): Boolean < (Async & Scope) =
       def closeWith(close: SessionClose): Boolean < Sync = requestClose(close).andThen(false)
 
@@ -950,7 +983,7 @@ object HubRuntime:
                             .map(_.draining)
                             .map {
                               case true => refuseWhileDraining(call).andThen(callEnded(open))
-                              case false => Abort.run[Closed](callQueue.put(open)).unit
+                              case false => Abort.run[Closed](queues.of(call).put(open)).unit
                             }
                             .andThen(step(idx + 1))
                       }
@@ -1015,20 +1048,44 @@ object HubRuntime:
 
     /** Give an item of an upload stream, or its end, to the handler that reads it.
       *
-      * The buffer holds `maxUploadItems` entries. A further one waits here until the handler read
-      * one, and the session reads no other message meanwhile, so a client that sends faster than
-      * the handler reads is slowed and not closed. The official clients send a whole stream at
-      * once. The end of the invocation and the end of the session close the buffer, which ends the
-      * wait. While it lasts the client timeout does not count, and the end of the transport still
-      * ends the session, because `FramePipe.closeTransport` asks for the close itself.
+      * The buffer holds `maxUploadItems` entries. A further one waits in `waitForRoom`, and the
+      * session reads no other message meanwhile, so a client that sends faster than the handler
+      * reads is slowed and not closed. The official clients send a whole stream at once.
       */
     private def offer(buf: UploadBuffer, entry: Either[Option[String], HubValue]): Unit < Async =
-      readerRef
-        .set(ReaderState.WaitingForHandler)
-        .andThen(
-          Sync.ensure(readerRef.set(ReaderState.Reading))(Abort.run[Closed](buf.channel.put(entry)))
+      Abort.run[Closed](buf.channel.offer(entry)).map {
+        case Result.Success(false) => waitForRoom(buf, entry)
+        // The entry is in the buffer, or the buffer is closed and nobody reads it any more.
+        case _ => ()
+      }
+
+    /** Wait until the handler read an item, with the client timeout stopped: the messages of the
+      * client wait unread because the hub is busy, so the silence is not the one of the client.
+      *
+      * The wait ends when the buffer closes: at the end of the call, of the session or of the
+      * transport. The transport can end between the pause and the wait, after `transportGone`
+      * closed the buffers that it found, so the wait does not start on an input that is closed.
+      * After the wait the client has its whole timeout again.
+      */
+    private def waitForRoom(
+        buf: UploadBuffer,
+        entry: Either[Option[String], HubValue]
+    ): Unit < Async =
+      // The clock is read here, because a finalizer runs outside the context that holds it.
+      Clock.use { clock =>
+        val resume: Unit < Sync =
+          clock.now
+            .map(now => updateRef(keepAliveRef)(_.resumed(now.toJava.toEpochMilli)))
+            .andThen(keepAliveSignal.notifyChanged)
+        updateRef(keepAliveRef)(_.paused).andThen(
+          Sync.ensure(resume) {
+            c2s.closed.map {
+              case true => ()
+              case false => Abort.run[Closed](buf.channel.put(entry)).unit
+            }
+          }
         )
-        .unit
+      }
 
     private def callEnded(open: OpenCall): Unit < Sync =
       updateRef(phaseRef)(_.end(open)).andThen(notifyDrain)
@@ -1091,6 +1148,29 @@ object HubRuntime:
               runCall(open).andThen(lane(calls, 0)).andThen(next.getResult.unit)
             }
         case _ => ()
+      }
+
+    /** Start each call that has upload streams at once, on a fiber of its own, until the queue is
+      * closed, and end after the calls that it started.
+      *
+      * Such a call does not wait for its turn on a lane. The reader stops when an upload buffer is
+      * full, so a handler that has not started, or one that waits behind it for a message of the
+      * same client, would stop the connection for good. ASP.NET Core starts these calls at once
+      * too. `HubOptions.maxUploadStreams` bounds how many run, because each one holds a stream.
+      * `running` holds the fibers that had not ended at the last start.
+      */
+    private def uploadCalls(
+        calls: Channel[OpenCall],
+        running: Vector[Fiber[Unit, Any]]
+    ): Unit < Async =
+      Abort.run[Closed](calls.take).map {
+        case Result.Success(open) =>
+          Kyo.filter(running)(_.done.map(!_)).map { live =>
+            Fiber
+              .initUnscoped(runCall(open))
+              .map(started => uploadCalls(calls, live.toVector :+ started))
+          }
+        case _ => Kyo.foreachDiscard(running)(_.getResult.unit)
       }
 
     /** Run one call to its end. A cancelled call ends too: this returns after its handler released
