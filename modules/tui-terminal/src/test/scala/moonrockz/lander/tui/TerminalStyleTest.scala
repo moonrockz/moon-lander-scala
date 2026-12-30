@@ -3,6 +3,7 @@ package moonrockz.lander.tui
 import java.io.{PrintWriter, StringWriter}
 import java.nio.charset.{Charset, StandardCharsets}
 import kyo.test.*
+import scala.compiletime.testing.typeChecks
 
 class TerminalStyleTest extends Test[Any]:
   private def capture(line: Line, palette: Tui.Palette, charset: Charset): String =
@@ -10,6 +11,14 @@ class TerminalStyleTest extends Test[Any]:
     val out = new PrintWriter(text)
     line.spans.foreach(span => TerminalStyle.write(span, palette, charset, out))
     text.toString
+
+  "JT.choose R12 SGR parameters cannot be exchanged with display text" in {
+    assert(typeChecks("""val p: Sgr.Parameter = Sgr.color(Ink.Red, Sgr.Layer.Foreground)"""))
+    assert(typeChecks("""val p: Sgr.Parameter = Sgr.attribute(Attribute.Bold)"""))
+    assert(!typeChecks("""Line.plain(Sgr.color(Ink.Red, Sgr.Layer.Foreground))"""))
+    assert(!typeChecks("""Line.plain(Sgr.attribute(Attribute.Bold))"""))
+    assert(!typeChecks("""val p: Sgr.Parameter = "31" """))
+  }
 
   "JT.choose R12 SGR resets between runs, mono preserves content and strips all emphasis" in {
     val color = Ink.hex("#00d7ff").toOption.get
