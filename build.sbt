@@ -851,11 +851,8 @@ lazy val acceptance = (project in file("modules/acceptance"))
     auth.jvm,
     openrpc.jvm,
     notebooks.jvm,
-<<<<<<< HEAD
-    signalrTestkit.jvm % Test
-=======
-    signalrCompat.jvm
->>>>>>> ec12b86 (feat(signalr-compat): check the SDK pins before any build and prove the runner rules without a peer)
+    signalrTestkit.jvm % Test,
+    signalrCompat.jvm % Test
   )
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
