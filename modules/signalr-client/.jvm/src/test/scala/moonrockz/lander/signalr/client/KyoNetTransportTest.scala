@@ -1,0 +1,254 @@
+package moonrockz.lander.signalr.client
+
+import java.io.{ByteArrayOutputStream, InputStream, OutputStream}
+import java.net.{InetAddress, ServerSocket}
+import java.nio.file.{Files, Path}
+import java.security.KeyStore
+import java.util.concurrent.{CompletableFuture, TimeUnit}
+import javax.net.ssl.{KeyManagerFactory, SSLContext}
+import kyo.*
+import kyo.net.{NetPlatform, NetTlsConfig}
+import kyo.test.*
+import moonrockz.lander.signalr.{AccessToken, HubUrl, SignalRTimeDefaults, SizeLimit, Utf8}
+import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.WebSocketWire.Decoded
+
+/** `KyoNetTransport` against a server on plain Java sockets, so nothing of this project runs on
+  * the server side (`R136`, `R152`, `R154`). The cases run one after another, because each one
+  * blocks a thread in a socket read.
+  */
+class KyoNetTransportTest extends Test[Async]:
+  import KyoNetTransportTest.*
+
+  override def config: RunConfig = super.config.sequential
+
+  private def must[E, A](result: Result[E, A]): A =
+    result.getOrElse(sys.error(s"The test value is not valid: $result"))
+
+  private def url(scheme: String, port: Int): HubUrl =
+    must(HubUrl.parse(s"$scheme://127.0.0.1:$port/chat?id=abc"))
+
+  private val token: AccessToken = must(AccessToken.parse("t-ana"))
+
+  private def tlsTransport(trust: NetTlsConfig): KyoNetTransport =
+    new KyoNetTransport(SignalRTimeDefaults.CloseGrace, SizeLimit.DefaultWebSocketMessage, trust)
+
+  /** Open, read the fragmented message, close, and give what the server saw. */
+  private def exchange(
+      transport: ClientTransport,
+      address: HubUrl,
+      served: CompletableFuture[Seen]
+  ): (ClientSocketEvent, ClientSocketEvent, Seen) < (Async & Abort[TransportFailure]) =
+    for
+      socket <- transport.open(address, Some(token))
+      first <- socket.receive
+      reader <- Fiber.initUnscoped(socket.receive)
+      _ <- socket.close
+      last <- reader.get
+      seen <- Sync.defer(served.get(10, TimeUnit.SECONDS))
+    yield (first, last, seen)
+
+  "R152 a message that a real socket carries in two fragments is one text, and the close handshake completes" in {
+    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val served = serve(server)(fragmentedSession)
+    Abort.run[TransportFailure](exchange(new KyoNetTransport(), url("http", server.getLocalPort), served)).map {
+      result =>
+        val (first, last, seen) = must(result)
+        assert(first == ClientSocketEvent.Text("hello"))
+        assert(last == ClientSocketEvent.Closed(Some(1000)))
+        assert(seen.head.startsWith("GET /chat?id=abc HTTP/1.1\r\n"))
+        assert(seen.head.contains(s"\r\nHost: 127.0.0.1:${server.getLocalPort}\r\n"))
+        assert(seen.head.contains("\r\nAuthorization: Bearer t-ana\r\n"))
+        assert(seen.frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(1000, "")))
+    }
+  }
+
+  "R136 an upgrade that the server refuses gives its status" in {
+    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val _ = serve(server) { (_, _, out) =>
+      out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes("US-ASCII"))
+      out.flush()
+      Vector.empty
+    }
+    Abort.run[TransportFailure](new KyoNetTransport().open(url("http", server.getLocalPort), Some(token))).map {
+      result => assert(result == Result.fail(TransportFailure.Rejected(Some(403))))
+    }
+  }
+
+  "R136 a port with no listener is an unreachable server, named by the class of the error only" in {
+    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val port = server.getLocalPort
+    server.close()
+    Abort.run[TransportFailure](new KyoNetTransport().open(url("http", port), Some(token))).map {
+      case Result.Failure(TransportFailure.Unreachable(detail)) =>
+        assert(detail.nonEmpty && detail.forall(_.isLetterOrDigit))
+      case other => assert(false, s"The open gave $other.")
+    }
+  }
+
+  "R154 a wss URL connects with TLS to a server whose certificate the client trusts" in {
+    val material = TlsMaterial.make()
+    val server = material.context.getServerSocketFactory.createServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val served = serve(server)(fragmentedSession)
+    val trust = NetTlsConfig.default.copy(caCertPath = Present(material.certificate.toString))
+    Abort.run[TransportFailure](exchange(tlsTransport(trust), url("https", server.getLocalPort), served)).map {
+      result =>
+        val (first, last, seen) = must(result)
+        assert(first == ClientSocketEvent.Text("hello"))
+        assert(last == ClientSocketEvent.Closed(Some(1000)))
+        assert(seen.head.contains("\r\nAuthorization: Bearer t-ana\r\n"))
+    }
+  }
+
+  "R154 a wss URL fails at the WebSocket step when the trust store of the platform does not hold the certificate" in {
+    val material = TlsMaterial.make()
+    val server = material.context.getServerSocketFactory.createServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val served = serve(server)(fragmentedSession)
+    Abort.run[TransportFailure](new KyoNetTransport().open(url("https", server.getLocalPort), Some(token))).map {
+      result =>
+        // The server never saw a request head: the handshake of TLS failed first.
+        val seen = scala.util.Try(served.get(10, TimeUnit.SECONDS))
+        assert(result.isFailure)
+        assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
+        assert(!result.toString.contains("t-ana"))
+        assert(seen.isFailure)
+    }
+  }
+
+  "R154 a wss URL fails when the trusted certificate names another host" in {
+    val material = TlsMaterial.make(subject = "dns:other.test")
+    val server = material.context.getServerSocketFactory.createServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val served = serve(server)(fragmentedSession)
+    val trust = NetTlsConfig.default.copy(caCertPath = Present(material.certificate.toString))
+    Abort.run[TransportFailure](tlsTransport(trust).open(url("https", server.getLocalPort), Some(token))).map {
+      result =>
+        val seen = scala.util.Try(served.get(10, TimeUnit.SECONDS))
+        assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
+        assert(seen.isFailure)
+    }
+  }
+
+  "R154 the WebSocket runs on the NIO backend of kyo-net, and another backend is refused unless it is forced by name" in {
+    val nio = KyoNetTransport.NioTransportClass
+    val refused = Present(TransportFailure.Unreachable("UnsupportedNetBackend"))
+    assert(NetPlatform.transport.getClass.getName == nio)
+    assert(KyoNetTransport.checkBackend(nio, None).isEmpty)
+    assert(KyoNetTransport.checkBackend("kyo.net.internal.IoUringTransport", None) == refused)
+    assert(KyoNetTransport.checkBackend("kyo.net.internal.IoUringTransport", Some("io_uring")) == refused)
+    assert(KyoNetTransport.checkBackend("kyo.net.internal.EpollTransport", Some(" EPOLL ")).isEmpty)
+    assert(KyoNetTransport.checkBackend("kyo.net.internal.EpollTransport", Some("nio")).isEmpty)
+  }
+end KyoNetTransportTest
+
+object KyoNetTransportTest:
+  /** What the server saw of one connection: the request head and the frames of the client. */
+  final case class Seen(head: String, frames: Vector[(Int, Chunk[Byte])])
+
+  private def readHead(in: InputStream): String =
+    val out = new ByteArrayOutputStream
+    while !out.toString("US-ASCII").endsWith("\r\n\r\n") do
+      val next = in.read()
+      if next < 0 then throw new java.io.EOFException("The request head did not end.")
+      out.write(next)
+    out.toString("US-ASCII")
+
+  private def key(head: String): String =
+    head.linesIterator.find(_.toLowerCase.startsWith("sec-websocket-key:")).get.split(":")(1).trim
+
+  /** Read one masked frame of the client. */
+  private def readFrame(in: InputStream): (Int, Chunk[Byte]) =
+    val buffer = new ByteArrayOutputStream
+    var frame = Maybe.empty[(Int, Chunk[Byte])]
+    while frame.isEmpty do
+      val next = in.read()
+      if next < 0 then throw new java.io.EOFException("The client ended the connection.")
+      buffer.write(next)
+      WebSocketWire.decode(Chunk.from(buffer.toByteArray), 1 << 20, expectMasked = true) match
+        case decoded: Decoded.Frame => frame = Present(decoded.opcode -> decoded.payload)
+        case Decoded.Incomplete => ()
+        case other => throw new IllegalStateException(s"The client wrote $other.")
+    frame.get
+  end readFrame
+
+  /** Answer the upgrade, send "hello" as two fragments, and answer the Close frame of the client.
+    */
+  def fragmentedSession(head: String, in: InputStream, out: OutputStream): Vector[(Int, Chunk[Byte])] =
+    val upgrade = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+      s"Sec-WebSocket-Accept: ${WebSocketWire.acceptKey(key(head))}\r\n\r\n"
+    out.write(upgrade.getBytes("US-ASCII"))
+    out.write(WebSocketWire.encode(WebSocketWire.Text, Utf8.encode("hel"), fin = false).toArray)
+    out.write(WebSocketWire.encode(WebSocketWire.Continuation, Utf8.encode("lo")).toArray)
+    out.flush()
+    val closing = readFrame(in)
+    out.write(WebSocketWire.encode(WebSocketWire.Close, closing._2).toArray)
+    out.flush()
+    Vector(closing)
+  end fragmentedSession
+
+  /** Serve one connection on a thread of its own, and give what the server saw. */
+  def serve(server: ServerSocket)(
+      session: (String, InputStream, OutputStream) => Vector[(Int, Chunk[Byte])]
+  ): CompletableFuture[Seen] =
+    val seen = new CompletableFuture[Seen]
+    val work: Runnable = () =>
+      try
+        val socket = server.accept()
+        try
+          socket.setSoTimeout(10000)
+          val head = readHead(socket.getInputStream)
+          val frames = session(head, socket.getInputStream, socket.getOutputStream)
+          val _ = seen.complete(Seen(head, frames))
+        finally socket.close()
+      catch
+        case error: Exception =>
+          val _ = seen.completeExceptionally(error)
+      finally server.close()
+    val thread = new Thread(work)
+    thread.setDaemon(true)
+    thread.start()
+    seen
+  end serve
+
+  /** A certificate for `127.0.0.1` that signs itself, made by `keytool` of the running JDK for one
+    * test: the server context that holds its key, and the certificate as a PEM file.
+    */
+  final case class TlsMaterial(context: SSLContext, certificate: Path)
+
+  object TlsMaterial:
+    private val password = "test-only".toCharArray
+
+    private def keytool(arguments: String*): Unit =
+      val tool = Path.of(java.lang.System.getProperty("java.home"), "bin", "keytool").toString
+      val process = new ProcessBuilder((tool +: arguments)*).redirectErrorStream(true).start()
+      val output = new String(process.getInputStream.readAllBytes())
+      if !process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0 then
+        process.destroyForcibly()
+        throw new IllegalStateException(s"keytool failed: $output")
+    end keytool
+
+    /** `subject` is the one name of the certificate, in the form of a `keytool` extension. */
+    def make(subject: String = "ip:127.0.0.1"): TlsMaterial =
+      val directory = Files.createTempDirectory("signalr-client-tls")
+      val store = directory.resolve("server.p12")
+      val certificate = directory.resolve("server.pem")
+      keytool(
+        "-genkeypair", "-alias", "hub", "-keyalg", "RSA", "-keysize", "2048", "-dname", "CN=127.0.0.1",
+        "-ext", s"san=$subject", "-validity", "2", "-storetype", "PKCS12", "-keystore", store.toString,
+        "-storepass", new String(password), "-keypass", new String(password)
+      )
+      keytool(
+        "-exportcert", "-rfc", "-alias", "hub", "-keystore", store.toString, "-storepass",
+        new String(password), "-file", certificate.toString
+      )
+      val keys = KeyStore.getInstance("PKCS12")
+      val input = Files.newInputStream(store)
+      try keys.load(input, password)
+      finally input.close()
+      val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm)
+      managers.init(keys, password)
+      val context = SSLContext.getInstance("TLS")
+      context.init(managers.getKeyManagers, null, null)
+      TlsMaterial(context, certificate)
+    end make
+  end TlsMaterial
+end KyoNetTransportTest
