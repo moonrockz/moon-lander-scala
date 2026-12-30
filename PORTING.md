@@ -2476,8 +2476,8 @@ upload stream that its handler has not read (R155), and makes a hub method decla
 upload stream that it takes (R156). `mise run check:signalr` runs the suite. The [guide](website/docs/journeys/signalr-compatibility.md) tells how to run and
 read it.
 
-A local run of 2026-12-30 on commit `f75c26d` (Windows 11 ARM64, .NET runtimes 10.0.16
-and 11.0.1, Node.js 24.14.1, Bun 1.4.5) took 109 seconds with the builds and gave:
+A local run of 2026-12-30 on commit `47241b3` (Windows 11 ARM64, .NET runtimes 10.0.16
+and 11.0.1, Node.js 24.14.1, Bun 1.4.5) took 121 seconds with the builds and gave:
 
 | Pair | Server | Client | Passed | Not run |
 | --- | --- | --- | --- | --- |
