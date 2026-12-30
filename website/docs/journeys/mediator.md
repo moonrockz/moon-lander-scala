@@ -55,6 +55,11 @@ Return a cached reply directly to skip the inner steps. Otherwise call `next`
 once and consume the returned computation once inside the step. Never save,
 fork or replay it. Use `Middleware.before` for a check, `Middleware.after` to
 observe success and `Middleware.ensuring` for synchronous cleanup on every exit.
+The cleanup ends before the caller has the reply or the failure. A function that is
+generic in its error type needs a `ConcreteTag[E | MediatorError]` to use it, as
+`Middleware.logging` does. In a custom step, name the failure type if you call
+Kyo's `Sync.ensure` yourself: `Sync.ensure[R, E | MediatorError, Async](_ => cleanup)(next(input))`.
+The short form runs the cleanup of a typed failure after the caller has the failure.
 Keep cleanup small and infallible. A nonfatal cleanup defect is discarded to
 preserve the original outcome.
 

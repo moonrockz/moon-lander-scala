@@ -2000,6 +2000,13 @@ checks both paths on JVM, Scala.js and Scala Native. R519/R523 “interrupting
 the sending fiber” checks interruption and cleanup. R515/R519 “send preserves”
 compares the cooperative result with direct invocation.
 
+A finally hook of the source ends before its caller has the error. At first the port
+did not keep that order. Kyo's short `Sync.ensure` does not see a typed failure, so a fiber
+answered its caller first and ran the hook after that. `Middleware.ensuring` and
+`Middleware.logging` now name the failure type. MediatorContract “a finally hook runs before”
+and “logging writes the outcome before” ask the call itself, so they fail on every run without
+the fix.
+
 The original [Foundatio.Mediator generator](https://github.com/FoundatioFx/Foundatio.Mediator/blob/d5db4775332bf50ec066d8e46ea9f98ff4cd8982/src/Foundatio.Mediator/HandlerGenerator.cs#L1030-L1090)
 passes a cooperative CancellationToken and rethrows handler exceptions. In a
 local .NET 11 probe at that revision, cancellation alone cancelled InvokeAsync.

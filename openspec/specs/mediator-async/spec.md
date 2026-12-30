@@ -139,11 +139,15 @@ When enclosing suspended dispatch, the first attached middleware SHALL be outerm
 
 ### Requirement: R523 The finally hook runs on every outcome
 
-When a step exits by reply, failure, cancellation or timeout, each entered finally hook SHALL run once and preserve its outcome.
+When a step exits by reply, failure, cancellation or timeout, each entered finally hook SHALL run once, end before the caller has the outcome, and preserve that outcome.
 
 #### Scenario: @j27.exit @R523 Finally after a cancellation
 - **WHEN** a sender has a finally middleware and the caller cancels the send while the handler waits
 - **THEN** the finally hook runs one time and the send ends as cancelled
+
+#### Scenario: @j27.exit @R523 Finally before the caller has the failure
+- **WHEN** a send, a publish or a call with a deadline has a finally middleware and fails on a fiber that the caller waits for
+- **THEN** the hook ran before the caller has the failure
 
 ### Requirement: R524 The context value passes unchanged
 

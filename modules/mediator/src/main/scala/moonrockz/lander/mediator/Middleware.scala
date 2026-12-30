@@ -21,9 +21,19 @@ object Middleware:
     (ctx, input, next) => next(input).map(reply => hook(ctx, input, reply).andThen(reply))
 
   /** Run synchronous cleanup once on every exit, preserving the original outcome even on a defect.
+    * The cleanup ends before the caller has the outcome.
     */
-  def ensuring[C, Q, R, E](hook: (C, Q) => Unit < Sync): Middleware[C, Q, R, E] =
-    (ctx, input, next) => Sync.ensure(safely(hook(ctx, input)))(next(input))
+  def ensuring[C, Q, R, E](hook: (C, Q) => Unit < Sync)(using
+      ConcreteTag[E | MediatorError]
+  ): Middleware[C, Q, R, E] =
+    (ctx, input, next) => finishing(safely(hook(ctx, input)))(next(input))
+
+  // Name the failure type. Without it Kyo passes a typed failure straight to the fiber, which
+  // answers its caller first and runs the hook after that.
+  private def finishing[E, R](hook: Unit < Sync)(step: => Dispatch[E, R])(using
+      ConcreteTag[E | MediatorError]
+  ): Dispatch[E, R] =
+    Sync.ensure[R, E | MediatorError, Async](_ => hook)(step)
 
   private def safely(hook: => Unit < Sync): Unit < Sync =
     Abort.run[Throwable](Sync.defer(hook)).unit
@@ -47,7 +57,7 @@ object Middleware:
       // Kyo can discard a suspended continuation without passing Interrupted to the
       // release hook. Only a completed call can record a success or a handler failure.
       AtomicRef.init(Outcome.Cancelled).map { outcome =>
-        Sync.ensure(safely {
+        finishing(safely {
           outcome.get.map {
             case Outcome.Succeeded => logger.info("Dispatch succeeded")
             case Outcome.Failed => logger.warn("Dispatch failed")
