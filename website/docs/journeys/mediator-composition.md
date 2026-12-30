@@ -76,13 +76,17 @@ all-success vector yields no error.
 
 ## Distinguish cleanup from recovery
 
-Interrupting the dispatch fiber stops active work and skips pending sequential
-subscribers. An entered `Middleware.ensuring` hook runs once. Its defect cannot
-replace the interruption. For cooperative cancellation, pass a signal in
-the typed context. R515 uses a caller-owned Kyo promise. The handler observes
-the signal with `getResult` and can return a typed cleanup error. Both direct
-invocation and send preserve it. Interrupting the dispatch fiber instead takes
-away that opportunity.
+**To stop work during shutdown**, interrupt the dispatch fiber. Active work
+stops and pending sequential subscribers are skipped. Each entered
+`Middleware.ensuring` hook runs once. The caller observes `Interrupted` even
+if cleanup fails. This is an accepted difference from MoonBit, where protected
+handler cleanup can replace cancellation with an error.
+
+**To receive a cleanup error**, pass a cancellation signal in the typed context
+and keep awaiting the send. In the R515 test the caller interrupts a Kyo promise.
+The handler observes the signal with `getResult` and returns a typed error.
+Both direct invocation and `send` preserve that error.
+
 See [the exit examples](mediator-parity.md) for subscriber and whole-call limits.
 
 ## Verify an implementation

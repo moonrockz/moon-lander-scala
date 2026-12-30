@@ -88,7 +88,9 @@ and `PublishLaws` test generated layer orders and failure positions.
 | Timeout and topic operations run on wasm-gc without an event loop | Open. No Scala WasmGC event-loop-free execution evidence. |
 | Timeout and topic operations wait under a driver on wasm-gc | Open. No Scala WasmGC driver-backed execution evidence. |
 
-[J2.7](mediator-composition.md) covers the full immediate contract and records the async cancellation boundary. Explicit wiring in MoonBit and typed
+[J2.7](mediator-composition.md#distinguish-cleanup-from-recovery) explains the
+accepted difference for external interruption and how to receive a cleanup
+error through cooperative cancellation. Explicit wiring in MoonBit and typed
 composition in Scala are implementation choices. The portable rule is to
 resolve a typed handler before dispatch. Compile-time generation can preserve
 that rule. These checks provide no GraalVM Native Image or performance result.

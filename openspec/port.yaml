@@ -193,8 +193,10 @@ capabilities:
     status: partial
     note: >-
       R514-R531 cover public wrapping, overlap, cancellation and virtual time on
-      JVM, Scala.js and Native. External interruption wins over cleanup failure.
-      See PORTING.md J2.7 for that difference and MoonBit-only host cases.
+      JVM, Scala.js and Native. The owner accepts external interruption winning
+      over cleanup failure. Cooperative send preserves the handler's typed error.
+      Concurrent subscriber start order remains open. See PORTING.md J2.7
+      for the rule 4 decision and MoonBit-only host cases.
       MoonBit JS and Scala JVM share @case.j2.publish, @case.j2.concurrent,
       @case.j2.local-limit, @case.j2.call-limit, @case.j2.cancel-send and
       @case.j2.cancel-publish. Concurrent cancellation has local Scala evidence.
