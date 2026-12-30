@@ -15,6 +15,7 @@
 - [x] 2.1 Make `ProtocolState` record the invocation that owns each outgoing upload, stop its items when the invocation ended and keep its end owed, with `UploadOwnershipTest`; verify with `sbt "signalrJVM/testFull; signalrJS/testFull"`.
 - [x] 2.2 Add `UploadMethod` and `HubConnection.invoke` with an upload stream (one item at a time, the producer held by the bracket of the invocation), and the cases of R153 to `SignalRClientContract` over `MemoryNetwork` and to `HubConnectionTest`; verify with `sbt "signalrTckJVM/testFull; signalrTckJS/testFull; signalrClientNative/Test/compile"`.
 - [x] 2.3 Add the upload section to `website/docs/journeys/signalr-network.md`; verify with `mise run check:docs`.
+- [x] 2.4 Make a hub method declare its upload stream and bound the streams that calls hold (R156): `UploadStreams` on `HubMethod` and `MethodInfo`, the count check of `HubContract.checkCall`, the binding check of `HubBuilder`, `HeldUpload` and the buffers of each call in `HubRuntime`, with `UploadContractTest` and `HubRuntimeTest`; verify with `sbt "signalrJVM/testFull; hubsJVM/testFull; hubsJS/testFull; signalrTckJVM/testFull"`.
 
 ## 3. The whole scenario list on the nine pairs
 

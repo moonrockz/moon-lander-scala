@@ -2471,9 +2471,9 @@ negotiate request, and no test covers that path.
 ## J3.3 stage B — compatibility with real peers
 
 Stage B ports the compatibility suite of the source (`signalr-compatibility`, R145 to
-R150), adds upload streams to the client (R153), and changes how the hub runtime treats
-an upload stream that its handler has not read (R155). `mise run check:signalr` runs the
-suite. The [guide](website/docs/journeys/signalr-compatibility.md) tells how to run and
+R150), adds upload streams to the client (R153), changes how the hub runtime treats an
+upload stream that its handler has not read (R155), and makes a hub method declare the
+upload stream that it takes (R156). `mise run check:signalr` runs the suite. The [guide](website/docs/journeys/signalr-compatibility.md) tells how to run and
 read it.
 
 A local run of 2026-12-30 on commit `f75c26d` (Windows 11 ARM64, .NET runtimes 10.0.16
@@ -2507,17 +2507,42 @@ request that changes a SignalR input.
 | R150 pins | `PinsTest`, `RunnerTest`, the feature | The CI job installs from the pins and restores in locked mode |
 | R153 uploads from the client | `SignalRClientContract`, `HubConnectionTest`, `UploadOwnershipTest` | `upload-stream` |
 | R155 uploads that wait | `HubRuntimeTest` and `KeepAliveTest` on JVM, Scala.js and Scala Native | `upload-stream` with 200 items at once, `close-reconnect` |
+| R156 streams that a method takes | `UploadContractTest` and `HubRuntimeTest` on JVM, Scala.js and Scala Native | `upload-stream` for a method that takes one stream; no pair sends a wrong number |
 
 The full scenario list found three faults in `moon-lander-hubs`, and this stage fixed
 them: an upload stream longer than `maxUploadItems` closed the connection, a client was
 timed out while its messages waited behind a busy handler, and the Close message of a
-client timeout did not allow a reconnect. The fix brought four more changes of the hub
-runtime, which `design.md` (SRV-1) of the change explains: a call with an upload stream
-starts at once and is not counted by `parallelCalls`; the pause of the client timeout is
-a state of `KeepAlive`; the end of a session or of its transport closes the upload
-buffers; and a handler that reads an upload whose connection ended gets a failure and no
-clean end. Thirteen mutations of the hub runtime, the client and `KeepAlive` each failed
-a test.
+client timeout did not allow a reconnect. The fix brought more changes of the hub
+runtime, which `design.md` (SRV-1) of the change explains: a call of a method that takes
+an upload stream starts at once and is not counted by `parallelCalls`; the pause of the
+client timeout is a state of `KeepAlive`; the end of a session or of its transport
+closes the upload buffers; a handler that reads an upload whose connection ended gets a
+failure and no clean end; calls that have not answered hold at most `maxUploadStreams`
+upload streams; a stream that takes the ID of an ended one gives nothing to the call
+that still reads the first; a handler reads only the stream of its own call; and a
+handler is bound with the upload streams that its contract declares. Thirty-four
+mutations of the hub runtime, the contract, the client, the runner and `KeepAlive` each
+failed a test.
+
+A probe of 2026-12-30 with `@microsoft/signalr` against the ASP.NET Core hub of this
+repository (.NET runtimes 10.0.16 and 11.0.1, two parallel invocations for each client)
+measured what R156 follows and where this port differs. The probe is not in the
+repository, and no scenario of the suite sends a wrong number of streams, so the
+ASP.NET Core column has that one measurement behind it:
+
+| Case | ASP.NET Core | This port |
+| --- | --- | --- |
+| A stream for a method that takes none | `An unexpected error occurred invoking 'add' on the server. HubException: Client sent 1 stream(s), Hub method expects 0.` | The same text |
+| No stream for a method that takes one | `... Client sent 0 stream(s), Hub method expects 1.` | The same text |
+| Two streams for a method that takes one | `Failed to invoke 'sum' due to an error on the server.` | The text with the two numbers |
+| Two upload calls that have not answered | Do not use up the parallel limit | The same |
+| An upload call while two regular calls use up the limit | Waits, and the hub reads no message | Starts at once |
+| Upload calls that have not answered | No bound found | At most `maxUploadStreams` streams, then an error on the call |
+
+`KeepAlive` loses its public fields for the peer timer, `MethodInfo` gains the field
+`uploads`, `BindError` gains the case `OtherUploads`, and `readUpload` now fails for a
+stream that the call does not have, also in `Recorder`. These change the public API of
+`moon-lander-signalr` and `moon-lander-hubs`.
 
 Differences from the source, with the full list in `design.md` (PORT-1):
 
@@ -2529,10 +2554,14 @@ Differences from the source, with the full list in `design.md` (PORT-1):
 - The server bounds an upload stream at `maxUploadItems` and makes the client wait; the
   source queue has no bound. The client sends one item at a time and keeps no buffer.
 - The client ends an upload stream with an error when its invocation ends first.
+- A hub method declares its upload stream (`UploadMethod.call`), and the hub bounds the
+  streams that calls hold.
 - Pairs run one after another; the source runs four at once.
 - The silent server leg comes with stage C, and the signal leg is not ported.
 
-Not proven: any pair with the Scala.js client, a browser, TLS between the pairs, the
+Not proven: the shutdown hook that ends a peer process when the runner is stopped, the
+order of the release of an upload stream and the answer to a cancel (two steps of one
+fiber that no test can part), any pair with the Scala.js client, a browser, TLS between the pairs, the
 suite on Linux before its first CI run, and a pair under load. Scala Native has no
 network side. `fragments` cannot see whether a peer split a message; it sends one that
 ASP.NET Core splits. A handler that waits for another message of its own client while it

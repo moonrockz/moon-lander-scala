@@ -18,6 +18,10 @@ When the program invokes a hub method that has an upload stream, the client SHAL
 - **WHEN** the fiber that waits for the result of an invocation with an upload stream is interrupted
 - **THEN** the client releases the source of the items and then sends the end of the stream with an error
 
+#### Scenario: @j33.uploads @R153 Caller that is interrupted at any step
+- **WHEN** the fibers that invoke 3000 calls with an upload stream are interrupted, each after another number of steps
+- **THEN** each stream that an invocation on the wire names has one end, behind its invocation and its items, and no call stays open
+
 #### Scenario: @j33.uploads @R153 Source that fails
 - **WHEN** the source of the items throws after its first item
 - **THEN** the client sends the end of the stream with an error that holds nothing of what was thrown, and no clean end

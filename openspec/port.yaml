@@ -318,7 +318,9 @@ capabilities:
       Kyo HubRuntime (lifecycle guards, sequential calls, streaming backpressure, upload
       cleanup, slow-client eviction) verified in signalrTck. R125 adds HubRuntime.drain.
       R155 makes a client wait for room in an upload buffer, starts a call with an upload
-      stream at once, and lets a client that was timed out connect again.
+      stream at once, and lets a client that was timed out connect again. R156 makes a
+      method declare its upload stream, refuses another number of streams with an error
+      that names both numbers, and bounds the streams that unanswered calls hold.
       R144 adds the hosted hub service (HubHosting) with JVM-only evidence in
       HubHostingTest: a stop request drains connected clients and a bind failure fails
       the start hook.

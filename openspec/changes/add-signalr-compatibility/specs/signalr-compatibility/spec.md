@@ -89,6 +89,10 @@ The suite SHALL run through `mise run check:signalr`. When a scenario fails, the
 - **WHEN** the group scenario fails for the pair of the .NET 11 client and our server
 - **THEN** `mise run check:signalr` ends with a nonzero exit code and names that pair and that scenario
 
+#### Scenario: @j33.task @R149 Client that ends with a fault after its last scenario
+- **WHEN** a client reports each scenario as passed and ends with another exit code than 0
+- **THEN** the pair fails, and the failure names the exit code
+
 #### Scenario: @j33.task @R149 Every scenario passes
 - **WHEN** every expected scenario of every pair passes
 - **THEN** the task ends with the exit code 0 and lists each scenario that a pair did not run, with the reason

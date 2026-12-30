@@ -303,8 +303,8 @@ connection stays open in both cases.
 
 A hub method can read a stream of items from the client. Declare it with
 `UploadMethod`, which names the type of the items, and bind its `method` in the
-hub. The handler reads the stream with `readUpload`, which gives `None` at the
-end.
+hub. Only a method that you declare this way takes a stream. The handler reads
+the stream with `readUpload`, which gives `None` at the end.
 
 ```scala
 val total: UploadMethod[Int, Int, Int] =
@@ -345,15 +345,43 @@ not read. A client that sends more waits for room and is not closed. While it
 waits, the server reads no other message of that connection and does not count
 the client timeout. A method has one upload stream in this slice.
 
-A call with an upload stream starts at once, beside the other calls of its
-connection. `parallelCalls` does not count it; `maxUploadStreams` bounds how many
-run. Read the upload before you wait for anything else from the same client: a
-handler that waits for a client result while it leaves a full upload unread
-stops its connection, because the server reads the result only after the items.
+A call of a method that takes an upload stream starts at once, beside the other
+calls of its connection. `parallelCalls` does not count it. Read the upload
+before you wait for anything else from the same client: a handler that waits
+for a client result while it leaves a full upload unread stops its connection,
+because the server reads the result only after the items.
 
-When the connection ends before the upload does, `readUpload` fails with
-`HubRuntime.UploadCutShort`. It gives `None` only for a stream that the client
-ended.
+`maxUploadStreams` (1024) bounds these calls in two ways:
+
+| What the client does | What the server does |
+| --- | --- |
+| Has more upload streams open at one time than the limit | Closes the connection |
+| Starts a call while calls that have not answered hold as many streams as the limit | Answers that call with an error, and keeps the connection open |
+| Uses the ID of a stream again while the call that reads it has not answered | Answers that call with an error, and keeps the connection open |
+| Sends a stream to a method that takes none, or none to a method that takes one | Answers that call with an error in its turn, and keeps none of its items |
+
+A call holds its stream from its start until its answer goes out, also when the
+client ended the stream before. After that end the client can use the ID for
+another stream, and the server gives nothing of that stream to the first call.
+The error for a wrong number of streams names both numbers:
+`An unexpected error occurred invoking 'add' on the server. HubException: Client sent 1 stream(s), Hub method expects 0.`
+ASP.NET Core 10 and 11 gave this text for one stream too many or too few. For
+two streams to a method that takes one they gave a general failure text.
+
+`readUpload` gives `None` only for a stream that the client ended. It fails in
+each other case:
+
+| The handler reads | `readUpload` fails with |
+| --- | --- |
+| Its stream, after the client ended it with an error | The error text of the client |
+| Its stream, after the connection ended before the stream did | `HubRuntime.UploadCutShort` |
+| Its stream, after its own call answered | `HubRuntime.UploadCutShort` |
+| A stream that its call does not have | `HubRuntime.noUploadStream(stream)` |
+
+`Recorder` fails the read of a stream that it was not given in the same way.
+Bind the `method` of the `UploadMethod` that the contract declares: `on` refuses
+a method that takes another number of upload streams with
+`BindError.OtherUploads`.
 
 ## Keep-alive, limits, and close
 
