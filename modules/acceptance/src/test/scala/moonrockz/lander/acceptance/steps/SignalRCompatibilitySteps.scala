@@ -110,18 +110,17 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   When(
     "the Scala.js client in Bun ends with no result for the cancel check of a silent run"
   ) { () =>
-    val run = Run.Silent(OurClient.Js(JsHost.Bun))
-    val asked = run.expected
-    val lines = asked.filterNot(_ == SilentCheck.QuietCancel).map(ReportLine.Passed(_))
-    val verdict = Judge.verdict(run, asked, Vector.empty, lines)
+    val asked = Asked.of(Run.Silent(OurClient.Js(JsHost.Bun)))
+    val lines = asked.checks.filterNot(_ == SilentCheck.QuietCancel).map(ReportLine.Passed(_))
+    val verdict = Judge.verdict(asked, Vector.empty, lines)
     silentVerdict = Some(verdict)
-    silentReport = Judge.report(run, asked, verdict)
+    silentReport = Judge.report(asked, verdict)
   }
 
   Then("the silent run fails, and its report names the client and the check") { () =>
     assert(silentVerdict.exists(_.failures.nonEmpty), silentVerdict.toString)
     assert(
-      silentReport == Vector("FAIL silent-bun: silent-quiet-cancel: the scenario did not run"),
+      silentReport == Vector("FAIL silent-bun: silent-quiet-cancel: the silent check did not run"),
       silentReport.toString
     )
     assert(Judge.exitCode(silentVerdict.toVector) != 0)

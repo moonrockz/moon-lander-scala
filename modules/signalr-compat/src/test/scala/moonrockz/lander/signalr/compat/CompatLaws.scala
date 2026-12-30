@@ -174,4 +174,11 @@ class CompatLaws extends PropertyTest[Any]:
     assert(RunCheck.named("invoke") == Some(Scenario.Invoke))
     assert(RunCheck.named("silent").isEmpty)
   }
+
+  "R158 a silent check ended at its timeout when it took two seconds at least and six at most" in {
+    import kyo.*
+    assert(!Driver.endedAtTimeout(1999.millis) && Driver.endedAtTimeout(2000.millis))
+    assert(Driver.endedAtTimeout(6000.millis) && !Driver.endedAtTimeout(6001.millis))
+    assert(!Driver.endedAtTimeout(Duration.Zero))
+  }
 end CompatLaws

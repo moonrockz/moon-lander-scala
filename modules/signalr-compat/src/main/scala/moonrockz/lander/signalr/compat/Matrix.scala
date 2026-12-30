@@ -280,3 +280,28 @@ object Run:
   /** The run with this name. */
   def named(name: String): Option[Run] = all.find(_.name == name)
 end Run
+
+/** What one run asks of its client. The checks go with the kind of the run, so a pair is asked for
+  * scenarios of the list only, and a silent run for silent checks only.
+  */
+enum Asked derives CanEqual:
+  case OfPair(pair: Pair, scenarios: Vector[Scenario])
+  case Silent(client: OurClient, silent: Vector[SilentCheck])
+
+  /** The run that asks. */
+  def run: Run = this match
+    case OfPair(pair, _) => Run.OfPair(pair)
+    case Silent(client, _) => Run.Silent(client)
+
+  /** What the client is asked for, as the lines of a report name it. */
+  def checks: Vector[RunCheck] = this match
+    case OfPair(_, scenarios) => scenarios
+    case Silent(_, silent) => silent
+
+object Asked:
+  /** Everything that `run` runs. `only` limits a pair to some scenarios, and no silent run. */
+  def of(run: Run, only: Option[Vector[Scenario]] = None): Asked = run match
+    case Run.OfPair(pair) =>
+      val expected = Support.expected(pair)
+      OfPair(pair, only.fold(expected)(some => expected.filter(some.contains)))
+    case Run.Silent(client) => Silent(client, SilentCheck.values.toVector)

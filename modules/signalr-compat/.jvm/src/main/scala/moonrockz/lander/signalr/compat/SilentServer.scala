@@ -34,6 +34,8 @@ final class SilentServer private (private val mute: ServerSocket, private val qu
         while true do
           val socket = listener.accept()
           open.add(socket)
+          // A close that ran while this socket was accepted did not see it.
+          if listener.isClosed then SilentServer.quietly(socket.close())
           SilentServer.daemon(s"silent-${mode.toString.toLowerCase}") { () =>
             try SilentServer.serve(socket, mode)
             catch case _: java.io.IOException => ()
@@ -69,8 +71,14 @@ object SilentServer:
   /** Bind both ports on the loopback address and start to accept. */
   def start(): SilentServer =
     val loopback = InetAddress.getByName("127.0.0.1")
-    val server =
-      new SilentServer(new ServerSocket(0, 50, loopback), new ServerSocket(0, 50, loopback))
+    val mute = new ServerSocket(0, 50, loopback)
+    val quiet =
+      try new ServerSocket(0, 50, loopback)
+      catch
+        case error: java.io.IOException =>
+          quietly(mute.close())
+          throw error
+    val server = new SilentServer(mute, quiet)
     server.accept(server.mute, Mode.Mute)
     server.accept(server.quiet, Mode.Quiet)
     server
@@ -104,22 +112,18 @@ object SilentServer:
   /** Read a request head, to the empty line. None when the peer ended or sent too much. */
   private def readHead(in: InputStream): Option[String] =
     val bytes = new java.io.ByteArrayOutputStream()
-    def ended: Boolean =
-      val read = bytes.toByteArray
-      val size = read.length
-      size >= 4 && read(size - 4) == '\r' && read(size - 3) == '\n' && read(size - 2) == '\r' &&
-      read(size - 1) == '\n'
-    def loop(): Option[String] =
-      if ended then Some(bytes.toString(StandardCharsets.US_ASCII))
+    // `ending` counts how much of the empty line at the end of a head was read: CR LF CR LF.
+    def loop(ending: Int): Option[String] =
+      if ending == 4 then Some(bytes.toString(StandardCharsets.US_ASCII))
       else if bytes.size() >= HeadLimit then None
       else
         val next = in.read()
         if next < 0 then None
         else
           bytes.write(next)
-          loop()
-    loop()
-  end readHead
+          val wanted = if ending % 2 == 0 then '\r' else '\n'
+          loop(if next == wanted then ending + 1 else if next == '\r' then 1 else 0)
+    loop(0)
 
   /** Read and drop what the peer sends, until it ends. */
   private def drain(in: InputStream): Unit =

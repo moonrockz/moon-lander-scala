@@ -109,6 +109,7 @@ class ScopeTest extends Test[Any]:
       List(
         "signalr-peers/dotnet/Hub/Program.cs",
         "signalr-peers/js/client.mjs",
+        "browser-tests/package.json",
         "modules/signalr/src/main/scala/Wire.scala",
         "modules/signalr-server/src/main/scala/Server.scala",
         "modules/signalr-compat/src/main/scala/Matrix.scala",
@@ -120,6 +121,7 @@ class ScopeTest extends Test[Any]:
         "modules/logging/src/Logger.scala",
         "build.sbt",
         "docs/signalr-peers/readme.md",
+        "browser-tests/page.spec.mjs",
         "website/docs/journeys/signalr.md"
       ).foreach(path => assert(!Policy.signalrInput(path), path))
     }

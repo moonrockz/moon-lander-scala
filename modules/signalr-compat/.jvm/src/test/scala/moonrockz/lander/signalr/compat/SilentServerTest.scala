@@ -13,6 +13,9 @@ class SilentServerTest extends Test[Async]:
   private def url(port: Int): HubUrl =
     HubUrl.parse(s"http://127.0.0.1:$port/silent").getOrElse(sys.error("The URL is not valid."))
 
+  private def reasons(lines: Vector[ReportLine]): Vector[(RunCheck, String)] =
+    lines.collect { case ReportLine.Failed(check, reason) => check -> reason }
+
   "R158 the silent server answers the upgrade with the accept value of RFC 6455" in {
     // The example of RFC 6455, section 1.3.
     assert(SilentServer.acceptOf("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
@@ -28,29 +31,38 @@ class SilentServerTest extends Test[Async]:
     val checks = SilentCheck.values.toVector
     Sync.defer(SilentServer.start()).map { server =>
       Sync.ensure(Sync.defer(server.close())) {
-        Driver.runSilent(checks, url(server.mutePort), url(server.quietPort))(_ => ()).map { lines =>
-          assert(lines == checks.map(ReportLine.Passed(_)))
-        }
+        Driver
+          .runSilent(
+            checks,
+            MuteServer(url(server.mutePort)),
+            QuietServer(url(server.quietPort))
+          )(_ => ())
+          .map(lines => assert(lines == checks.map(ReportLine.Passed(_)), reasons(lines).toString))
       }
     }
   }
 
-  "R158 a silent check fails against a server that is not silent in its way" in {
+  "R158 each silent check fails against the server that is silent in the other way, and says what it met" in {
     val closeWait = TimeLimit.ofMillis(500).getOrElse(sys.error("The close wait is no time limit."))
     given ClientTransport = new KyoNetTransport(closeWait = closeWait)
     Sync.defer(SilentServer.start()).map { server =>
       Sync.ensure(Sync.defer(server.close())) {
-        // The two servers change places: the start succeeds where it must fail, and the client
-        // that waits for a handshake answer never connects where it must time out.
+        // The two servers change places. Against the server that answers the handshake, the start
+        // succeeds where it must fail. Against the server that answers nothing, no connection
+        // starts, so there is none that could time out or hold an invocation.
         Driver
           .runSilent(
-            Vector(SilentCheck.MuteStart, SilentCheck.QuietTimeout),
-            url(server.quietPort),
-            url(server.mutePort)
+            SilentCheck.values.toVector,
+            MuteServer(url(server.quietPort)),
+            QuietServer(url(server.mutePort))
           )(_ => ())
           .map { lines =>
-            val failed = lines.collect { case ReportLine.Failed(check, _) => check }
-            assert(failed == Vector(SilentCheck.MuteStart, SilentCheck.QuietTimeout))
+            val met = reasons(lines)
+            assert(met.map(_._1) == SilentCheck.values.toVector, lines.toString)
+            assert(met.head._2.startsWith("the start ended with"), met.toString)
+            // The start of the other two fails at the handshake timeout of two seconds, and not
+            // at the limit of a scenario.
+            assert(met.tail.forall(_._2.contains("handshake")), met.toString)
           }
       }
     }

@@ -357,13 +357,18 @@ object Driver:
       )
     )
 
+  /** True when a silent check that took `took` ended at its timeout: not before it, and within the
+    * window.
+    */
+  def endedAtTimeout(took: Duration): Boolean = took >= SilentTimeout && took <= SilentWindow
+
   private def inWindow(took: Duration, what: String): Unit < Abort[Unmet] =
     expect(
-      took >= SilentTimeout && took <= SilentWindow,
+      endedAtTimeout(took),
       s"$what after ${took.toMillis} milliseconds, with a timeout of ${SilentTimeout.toMillis}"
     )
 
-  private def silentCheck(check: SilentCheck, mute: HubUrl, quiet: HubUrl)(using
+  private def silentCheck(check: SilentCheck, mute: MuteServer, quiet: QuietServer)(using
       ClientTransport
   ): Unit < Effects =
     val timeout = limit(SilentTimeout.toMillis)
@@ -372,7 +377,7 @@ object Driver:
         val options = silentOptions(_.copy(handshakeTimeout = timeout))
         timed(
           Abort.run[ClientError](
-            Scope.run(HubConnection.connect(mute, ClientHandlers.empty, options).unit)
+            Scope.run(HubConnection.connect(mute.url, ClientHandlers.empty, options).unit)
           )
         ).map {
           case (Result.Failure(ClientError.HandshakeFailed(_)), took) =>
@@ -380,28 +385,47 @@ object Driver:
           case (other, _) => unmet(s"the start ended with $other")
         }
       case SilentCheck.QuietTimeout =>
-        val options =
-          silentOptions(_.copy(serverTimeout = timeout, keepAliveInterval = limit(500)))
+        // The handshake timeout is short too, so a server that answers no handshake fails the
+        // check at once and not at the limit of a scenario.
+        val options = silentOptions(
+          _.copy(
+            serverTimeout = timeout,
+            handshakeTimeout = timeout,
+            keepAliveInterval = limit(500)
+          )
+        )
         timed(
-          Scope.run(HubConnection.connect(quiet, ClientHandlers.empty, options).map(_.closed))
+          Scope.run(HubConnection.connect(quiet.url, ClientHandlers.empty, options).map(_.closed))
         ).map { (info, took) =>
           expect(info.cause == CloseCause.TimedOut, s"the connection ended with $info")
             .andThen(inWindow(took, "the connection ended"))
         }
       case SilentCheck.QuietCancel =>
+        val options = silentOptions(_.copy(handshakeTimeout = timeout))
         timed(
           Scope.run(
-            HubConnection.connect(quiet, ClientHandlers.empty, silentOptions(identity)).map {
-              connection =>
-                Fiber
-                  .init(Abort.run[ClientError](connection.invoke(ScenarioHub.wasSeen, "silent")))
-                  .map(call =>
-                    Async.sleep(CancelAfter).andThen(timed(call.interruptAwait)).map(_._2)
-                  )
+            HubConnection.connect(quiet.url, ClientHandlers.empty, options).map { connection =>
+              for
+                call <- Fiber.init(
+                  Abort.run[ClientError](connection.invoke(ScenarioHub.wasSeen, "silent"))
+                )
+                watch <- Fiber.init(connection.closed)
+                _ <- Async.sleep(CancelAfter)
+                // The server answers nothing, so the invocation still waits: the cancel is what
+                // ends it, and not a failure that came before.
+                waited <- call.done.map(!_)
+                (ended, took) <- timed(call.interruptAwait.andThen(call.getResult))
+                open <- watch.done.map(!_)
+              yield (waited, ended.isPanic, took, open)
             }
           )
-        ).map { (cancel, whole) =>
-          expect(cancel <= CancelWindow, s"the cancel took ${cancel.toMillis} milliseconds")
+        ).map { case ((waited, cancelled, cancel, open), whole) =>
+          expect(waited, "the invocation ended before the cancel")
+            .andThen(expect(cancelled, "the invocation did not end by its cancel"))
+            .andThen(
+              expect(cancel <= CancelWindow, s"the cancel took ${cancel.toMillis} milliseconds")
+            )
+            .andThen(expect(open, "the connection ended with the cancel"))
             // The end of the scope stopped the connection.
             .andThen(expect(whole <= SilentWindow, s"the stop took ${whole.toMillis} milliseconds"))
         }
@@ -409,7 +433,7 @@ object Driver:
   end silentCheck
 
   /** Run the silent checks one after another, and give each line to `report` as it comes. */
-  def runSilent(checks: Vector[SilentCheck], mute: HubUrl, quiet: HubUrl)(
+  def runSilent(checks: Vector[SilentCheck], mute: MuteServer, quiet: QuietServer)(
       report: ReportLine => Unit < Sync
   )(using ClientTransport): Vector[ReportLine] < Async =
     Kyo

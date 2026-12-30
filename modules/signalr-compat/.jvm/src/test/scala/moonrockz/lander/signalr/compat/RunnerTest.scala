@@ -93,7 +93,9 @@ class RunnerTest extends Test[Async]:
       asked: Vector[Scenario] = Vector(Scenario.Invoke),
       limits: RunLimits = quick
   ): Vector[Failure] < Async =
-    Runner.run(Run.OfPair(ourPair), asked, PairLaunch(server, _ => client), limits).map(_.failures)
+    Runner
+      .run(Asked.OfPair(ourPair, asked), PairLaunch(server, _ => client), limits)
+      .map(_.failures)
 
   "R149 a pair whose server listens and whose client passes its scenario passes, and a client with no result fails it" in {
     for
@@ -151,7 +153,14 @@ class RunnerTest extends Test[Async]:
         playing("client-exit", "1", "fail invoke: no answer")
       )
     yield
-      assert(crashed == Judge.clientExit(Vector.empty, 3).toVector && crashed.nonEmpty)
+      // The failure holds what the client wrote last, which is where a client says its reason.
+      val shown = crashed match
+        case Vector(Failure.ClientExit(code, said)) => Some((code.value, said.text))
+        case _ => None
+      assert(
+        shown.exists((code, said) => code == 3 && said.contains("pass invoke")),
+        crashed.toString
+      )
       assert(said == Vector(Failure.ScenarioFailed(Scenario.Invoke, "no answer")))
   }
 
@@ -347,19 +356,29 @@ class RunnerTest extends Test[Async]:
   "R149 R158 the arguments name pairs, silent runs and scenarios, and no name means each pair and each silent run" in {
     val jvm = Run.OfPair(Pair.Ours(OurClient.Jvm))
     val silentNode = Run.Silent(OurClient.Js(JsHost.Node))
-    assert(Runner.parse(Vector.empty) == Right(Runner.Request.Runs(Run.all, None)))
+    assert(Runner.parse(Vector.empty) == Right(Runner.Request.Runs(Run.all.map(Asked.of(_)), None)))
     assert(
       Runner.parse(Vector("--pair", "ours-jvm", "--scenario", "invoke", "--pair", "ours-jvm")) ==
-        Right(Runner.Request.Runs(Vector(jvm), Some(Vector(Scenario.Invoke))))
+        Right(
+          Runner.Request.Runs(
+            Vector(Asked.OfPair(Pair.Ours(OurClient.Jvm), Vector(Scenario.Invoke))),
+            Some(Vector(Scenario.Invoke))
+          )
+        )
     )
     // A scenario is of the list of the pairs: it limits each pair, and no silent run takes one.
     assert(
       Runner.parse(Vector("--scenario", "invoke")) ==
-        Right(Runner.Request.Runs(Run.pairs, Some(Vector(Scenario.Invoke))))
+        Right(
+          Runner.Request.Runs(
+            Pair.all.map(Asked.OfPair(_, Vector(Scenario.Invoke))),
+            Some(Vector(Scenario.Invoke))
+          )
+        )
     )
     assert(
       Runner.parse(Vector("--pair", "silent-node", "--pair", "ours-jvm")) ==
-        Right(Runner.Request.Runs(Vector(silentNode, jvm), None))
+        Right(Runner.Request.Runs(Vector(Asked.of(silentNode), Asked.of(jvm)), None))
     )
     assert(Runner.parse(Vector("--pair", "silent-node", "--scenario", "invoke")).isLeft)
     assert(Runner.parse(Vector("--pair", "silent-chromium")).isLeft)
@@ -368,7 +387,10 @@ class RunnerTest extends Test[Async]:
     assert(Runner.parse(Vector("--scenario", "invoke", "--pins")).isLeft)
     assert(
       Runner.parse(Vector("--pair", "ours-node")) ==
-        Right(Runner.Request.Runs(Vector(Run.OfPair(Pair.Ours(OurClient.Js(JsHost.Node)))), None))
+        Right(
+          Runner.Request
+            .Runs(Vector(Asked.of(Run.OfPair(Pair.Ours(OurClient.Js(JsHost.Node))))), None)
+        )
     )
     assert(Runner.parse(Vector("--pair", "nothing")).isLeft)
     assert(Runner.parse(Vector("--scenario", "nothing")).isLeft)
@@ -449,7 +471,8 @@ class RunnerTest extends Test[Async]:
       "silent-quiet-cancel"
     )
     val checks = ClientArguments.parse(silent).map {
-      case ClientTask.Silent(mute, quiet, asked) => (mute.effectivePort, quiet.effectivePort, asked)
+      case ClientTask.Silent(mute, quiet, asked) =>
+        (mute.url.effectivePort, quiet.url.effectivePort, asked)
       case ClientTask.Scenarios(_, _) => (0, 0, Vector.empty)
     }
     assert(checks == Right((6000, 6001, Vector(SilentCheck.MuteStart, SilentCheck.QuietCancel))))
@@ -464,7 +487,7 @@ class RunnerTest extends Test[Async]:
     val ready = ReportLine.parse("ready 6000 6001") match
       case line: ReportLine.Ready => line
       case other => sys.error(s"$other is no ready line")
-    val checks: Vector[RunCheck] = Vector(SilentCheck.MuteStart, SilentCheck.QuietTimeout)
+    val checks = Vector(SilentCheck.MuteStart, SilentCheck.QuietTimeout)
     val linked = Path.of("repo", "signalr-peers", "scala-js", "linked", "main.js").toString
     val arguments = Vector(
       "silent",
@@ -473,8 +496,9 @@ class RunnerTest extends Test[Async]:
       "silent-mute-start",
       "silent-quiet-timeout"
     )
-    val inBun = Launches.of(Run.Silent(OurClient.Js(JsHost.Bun)), checks, layout, key, 60.seconds)
-    val onJvm = Launches.of(Run.Silent(OurClient.Jvm), checks, layout, key, 60.seconds)
+    val inBun =
+      Launches.of(Asked.Silent(OurClient.Js(JsHost.Bun), checks), layout, key, 60.seconds)
+    val onJvm = Launches.of(Asked.Silent(OurClient.Jvm, checks), layout, key, 60.seconds)
     assert(inBun.server.command.last == "moonrockz.lander.signalr.compat.SilentProgram")
     assert(inBun.client(ready).command == Vector("bun", linked) ++ arguments)
     assert(
@@ -484,14 +508,13 @@ class RunnerTest extends Test[Async]:
   }
 
   "R158 a silent run whose client gives no result for a check fails, and the report names the client and the check" in {
-    val run = Run.Silent(OurClient.Js(JsHost.Bun))
-    val checks: Vector[RunCheck] = SilentCheck.values.toVector
+    val asked = Asked.of(Run.Silent(OurClient.Js(JsHost.Bun)))
     val client = playing("client", "pass silent-mute-start", "pass silent-quiet-timeout")
-    Runner.run(run, checks, PairLaunch(playing("hub", "0"), _ => client), quick).map { verdict =>
+    Runner.run(asked, PairLaunch(playing("hub", "0"), _ => client), quick).map { verdict =>
       assert(verdict.failures == Vector(Failure.NoResult(SilentCheck.QuietCancel)))
       assert(
-        Judge.report(run, checks, verdict) ==
-          Vector("FAIL silent-bun: silent-quiet-cancel: the scenario did not run")
+        Judge.report(asked, verdict) ==
+          Vector("FAIL silent-bun: silent-quiet-cancel: the silent check did not run")
       )
     }
   }

@@ -16,44 +16,54 @@ if (!Number.isFinite(limit) || limit <= 0 || clientArguments.length < 4) {
 
 const origin = new URL(clientArguments[0]).origin;
 const fragment = encodeURIComponent(JSON.stringify(clientArguments));
-const browser = await chromium.launch();
 
-// One end: the first reason wins, and the browser is closed before the process ends.
-let ended = false;
-const end = async (code, reason) => {
-  if (ended) return;
-  ended = true;
-  if (reason) console.error(reason);
-  await browser.close().catch(() => {});
-  process.exitCode = code;
-};
+// The run has one end. `finish` settles it one time, with the first code and reason that came,
+// and nothing after it changes the result.
+let finish;
+const finished = new Promise((resolve) => {
+  finish = (code, reason) => resolve({ code, reason });
+});
 
-const timer = setTimeout(() => end(1, `The page wrote no exit line within ${limit} milliseconds.`), limit);
+// The limit counts from the start of this program, so a slow start of the browser uses it too.
+const timer = setTimeout(() => finish(1, `The page wrote no exit line within ${limit} milliseconds.`), limit);
 
+let browser = null;
 try {
+  browser = await chromium.launch();
+  browser.on("disconnected", () => finish(1, "The browser ended before the page did."));
   const page = await browser.newPage();
   // The listeners are there before the page loads, so no line is lost.
   page.on("console", (message) => {
     const text = message.text();
     const exit = /^exit (\d+)$/.exec(text);
-    if (exit) end(Number(exit[1]));
+    if (exit) finish(Number(exit[1]));
     else process.stdout.write(text + "\n");
   });
-  page.on("pageerror", (error) => end(1, `The page threw ${error.name}.`));
-  page.on("crash", () => end(1, "The page crashed."));
+  page.on("pageerror", (error) => finish(1, `The page threw ${error.name}.`));
+  page.on("crash", () => finish(1, "The page crashed."));
   page.on("requestfailed", (request) => {
-    if (new URL(request.url()).pathname === "/main.js") end(1, "The page could not load the linked client.");
+    if (new URL(request.url()).pathname === "/main.js") finish(1, "The page could not load the linked client.");
   });
-  const response = await page.goto(`${origin}/client.html#${fragment}`);
-  if (!response || !response.ok()) await end(1, "The hub program did not serve the page.");
-} catch (error) {
-  await end(1, `The browser failed with ${error.name}.`);
-} finally {
-  // The timer holds the process open until the page ended or the limit passed.
-  const wait = setInterval(() => {
-    if (ended) {
-      clearTimeout(timer);
-      clearInterval(wait);
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === "/main.js" && !response.ok()) {
+      finish(1, `The hub program gave the status ${response.status()} for the linked client.`);
     }
-  }, 50);
+  });
+  // The page can write its exit line before this call returns, which is fine: the end is settled.
+  const response = await page.goto(`${origin}/client.html#${fragment}`);
+  if (!response || !response.ok()) finish(1, "The hub program did not serve the page.");
+} catch (error) {
+  finish(1, `The browser failed with ${error.name}.`);
 }
+
+const { code, reason } = await finished;
+clearTimeout(timer);
+if (reason) console.error(reason);
+// A browser that does not close in five seconds is left to the runner, which ends the process tree.
+if (browser) {
+  await Promise.race([
+    browser.close().catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, 5000).unref()),
+  ]);
+}
+process.exitCode = code;

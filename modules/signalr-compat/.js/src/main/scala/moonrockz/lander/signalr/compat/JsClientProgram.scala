@@ -26,6 +26,17 @@ object PageArguments:
     catch case _: Throwable => None
 end PageArguments
 
+/** How a client program ends, with the exit code of a process. */
+enum ProgramEnd(val code: Int) derives CanEqual:
+  /** Each check passed. */
+  case Passed extends ProgramEnd(0)
+
+  /** A check failed, or the program met a defect. */
+  case Failed extends ProgramEnd(1)
+
+  /** The arguments cannot be read. */
+  case BadArguments extends ProgramEnd(2)
+
 /** Where the linked client program runs. */
 enum ProgramHost:
   /** Node.js or Bun: the arguments come from `process.argv`, and the lines go to the standard
@@ -39,12 +50,12 @@ enum ProgramHost:
   case Page(location: js.Dynamic)
 
 object ProgramHost:
-  /** The host of this run. `process` is a global of Node.js and Bun, and no module. */
+  /** The host of this run. A page has a `document`, also when a script of it defines `process`.
+    * Elsewhere `process` is a global of Node.js and Bun, and no module.
+    */
   def find(): ProgramHost =
-    if js.typeOf(js.Dynamic.global.process) != "undefined" &&
-      js.typeOf(js.Dynamic.global.process.argv) != "undefined"
-    then Process(js.Dynamic.global.process)
-    else Page(js.Dynamic.global.location)
+    if js.typeOf(js.Dynamic.global.document) != "undefined" then Page(js.Dynamic.global.location)
+    else Process(js.Dynamic.global.process)
 
   /** Most time that a process stays after its last line when a handle is still open. */
   private val LingerMillis = 2000
@@ -61,20 +72,20 @@ object ProgramHost:
       case Page(_) =>
         val _ = js.Dynamic.global.console.log(text)
 
-    /** End the program with `code`.
+    /** End the program.
       *
       * A process ends by itself when its last handle closed. `process.exit` right after a `fetch`
       * and a WebSocket aborts Node.js on Windows, so it is called only when a handle is still open
       * after a wait, by a timer that does not hold the process open. A page says its code in a
       * line.
       */
-    def end(code: Int): Unit = host match
+    def end(how: ProgramEnd): Unit = host match
       case Process(process) =>
-        process.exitCode = code
-        val timer = js.Dynamic.global.setTimeout(() => process.exit(code), LingerMillis)
+        process.exitCode = how.code
+        val timer = js.Dynamic.global.setTimeout(() => process.exit(how.code), LingerMillis)
         if js.typeOf(timer.unref) == "function" then
           val _ = timer.unref()
-      case Page(_) => host.write(s"exit $code")
+      case Page(_) => host.write(s"exit ${how.code}")
   end extension
 end ProgramHost
 
@@ -87,7 +98,7 @@ object JsClientProgram:
     host.arguments.toRight("The arguments cannot be read.").flatMap(ClientArguments.parse) match
       case Left(problem) =>
         host.write(problem)
-        host.end(2)
+        host.end(ProgramEnd.BadArguments)
       case Right(task) =>
         given ClientTransport = new FetchTransport()
         val write: ReportLine => Unit < Sync = line =>
@@ -101,10 +112,18 @@ object JsClientProgram:
             case _: ReportLine.Failed => true
             case _ => false
           }
-          Sync.defer(host.end(if failed then 1 else 0))
+          Sync.defer(host.end(if failed then ProgramEnd.Failed else ProgramEnd.Passed))
         }
         import AllowUnsafe.embrace.danger
-        val _ = Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(program))
+        val fiber = Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(program))
+        // A defect of the program itself gives no line of a check. The host still learns the end,
+        // so a page does not wait for the limit of its browser.
+        fiber.unsafe.onComplete {
+          case Result.Panic(defect) =>
+            host.write(s"defect ${defect.getClass.getName}")
+            host.end(ProgramEnd.Failed)
+          case _ => ()
+        }
     end match
   end main
 end JsClientProgram

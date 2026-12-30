@@ -19,6 +19,19 @@ final case class GlobalJson(text: String)
 /** The text of `.config/mise/config.toml`, which pins the SDKs that mise installs. */
 final case class MiseConfig(text: String)
 
+/** The exact version of a package of npm, such as `1.66.0`. */
+opaque type PackageVersion = String
+
+object PackageVersion:
+  private val Shape = """[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[0-9A-Za-z.]{1,40})?""".r
+
+  /** A version of three numeric parts and at most one pre-release label. A range is none. */
+  def parse(text: String): Option[PackageVersion] =
+    if Shape.matches(text) then Some(text) else None
+
+  extension (version: PackageVersion) def text: String = version
+  given CanEqual[PackageVersion, PackageVersion] = CanEqual.derived
+
 /** The text of a `package.json`. */
 final case class PackageJson(text: String)
 
@@ -39,7 +52,7 @@ enum PinFault derives CanEqual:
   /** The suite and the browser tests pin different versions of Playwright, so they would run
     * different builds of Chromium.
     */
-  case PlaywrightDrift(peers: SdkVersion, browserTests: SdkVersion)
+  case PlaywrightDrift(peers: PackageVersion, browserTests: PackageVersion)
 
   /** The text of the fault in the output of the task. */
   def text: String = this match
@@ -74,15 +87,15 @@ object Pins:
   private val Playwright = """"(?:@playwright/test|playwright)"\s*:\s*"([^"]*)"""".r.unanchored
 
   /** The exact Playwright version that a package file pins. */
-  def playwrightOf(file: PackageJson): Option[SdkVersion] =
+  def playwrightOf(file: PackageJson): Option[PackageVersion] =
     file.text match
-      case Playwright(version) => SdkVersion.parse(version)
+      case Playwright(version) => PackageVersion.parse(version)
       case _ => None
 
   /** The Playwright version that both package files pin, or the fault. One version means one build
     * of Chromium for the browser pair and for the browser tests.
     */
-  def browser(peers: PackageJson, browserTests: PackageJson): Either[PinFault, SdkVersion] =
+  def browser(peers: PackageJson, browserTests: PackageJson): Either[PinFault, PackageVersion] =
     for
       ours <- playwrightOf(peers).toRight(PinFault.NoPlaywrightPin(PeersPackagePath))
       theirs <- playwrightOf(browserTests).toRight(

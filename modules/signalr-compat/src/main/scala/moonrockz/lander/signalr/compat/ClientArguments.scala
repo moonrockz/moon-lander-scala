@@ -2,6 +2,12 @@ package moonrockz.lander.signalr.compat
 
 import moonrockz.lander.signalr.{HubUrl, PeerProfile}
 
+/** The URL of the silent server that sends nothing after the WebSocket opened. */
+final case class MuteServer(url: HubUrl) derives CanEqual
+
+/** The URL of the silent server that answers the handshake request and sends nothing more. */
+final case class QuietServer(url: HubUrl) derives CanEqual
+
 /** What a client program of this port is asked to do. */
 enum ClientTask derives CanEqual:
   /** Run scenarios of the list against the hubs of `target`. */
@@ -10,7 +16,7 @@ enum ClientTask derives CanEqual:
   /** Run silent checks: `mute` sends nothing after the WebSocket opened, and `quiet` sends nothing
     * after its handshake response.
     */
-  case Silent(mute: HubUrl, quiet: HubUrl, checks: Vector[SilentCheck])
+  case Silent(mute: MuteServer, quiet: QuietServer, checks: Vector[SilentCheck])
 
 /** The arguments of each client program of this port. Shared source, so the JVM program and the
   * Scala.js program read them in the same way.
@@ -47,7 +53,7 @@ object ClientArguments:
           muteUrl <- url(mute, "mute")
           quietUrl <- url(quiet, "quiet")
           checks <- named(names, "silent check")(SilentCheck.named)
-        yield ClientTask.Silent(muteUrl, quietUrl, checks)
+        yield ClientTask.Silent(MuteServer(muteUrl), QuietServer(quietUrl), checks)
       case hub +: shortHub +: profile +: key +: names =>
         for
           hubUrl <- url(hub, "hub")
