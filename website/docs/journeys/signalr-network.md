@@ -306,6 +306,11 @@ connection stays open in both cases.
 | `TransportLost(detail)` | The WebSocket ended with no Close message |
 | `ProtocolViolation(detail)` | The server broke the hub protocol or a limit of the client |
 
+`connection.stop` fails each open call at once, writes a Close message, and then
+ends the WebSocket. A server that does not read holds the stop for
+`handshakeTimeout` at most; after that the WebSocket ends without the message. An
+interrupt of the fiber that waits in `stop` does not take the stop back.
+
 The client does not reconnect by itself. `allowReconnect` tells a program
 whether the server permits a new connection.
 

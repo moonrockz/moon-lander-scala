@@ -2,6 +2,7 @@ package moonrockz.lander.signalr.client
 
 import kyo.*
 import kyo.test.*
+import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
 
@@ -13,6 +14,7 @@ class HubConnectionTest extends Test[Async]:
     result.getOrElse(sys.error(s"The test value is not valid: $result"))
 
   private def method(text: String): MethodName = must(MethodName.parse(text))
+  private def seconds(count: Long): TimeLimit = must(TimeLimit.ofSeconds(count))
   private def invocation(text: String): InvocationId = must(InvocationId.parse(text))
 
   private val url: HubUrl = must(HubUrl.parse("http://hub.test/chat"))
@@ -20,6 +22,8 @@ class HubConnectionTest extends Test[Async]:
     HubMethod.call(method("echo"), Arguments.args1(Codec.string), Codec.string)
   private val measure: HubMethod[Double, Double] =
     HubMethod.call(method("measure"), Arguments.args1(Codec.double), Codec.double)
+  private val count: HubMethod[Int, Int] =
+    HubMethod.stream(method("count"), Arguments.args1(Codec.int), Codec.int)
   private val note: ClientMethod[String] =
     ClientMethod(method("note"), Arguments.args1(Codec.string))
   private val confirm: ClientCall[String, Boolean] =
@@ -126,6 +130,29 @@ class HubConnectionTest extends Test[Async]:
         case other => fail(s"The call did not fail with an encode failure: $other")
     }
 
+  "R140 a call that is interrupted at any moment leaves nothing in the connection" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        // The interrupt comes from another fiber after a number of steps that differs, so it hits
+        // the calls at each point between their start and their wait.
+        _ <- Async.foreachDiscard(1 to 20000, 32) { round =>
+          for
+            call <- Fiber.initUnscoped(
+              Abort.run[ClientError](
+                if round % 2 == 0 then connection.invoke(echo, "open").unit
+                else connection.stream(count, 1).run.unit
+              )
+            )
+            _ <- Kyo.foreachDiscard(1 to round % 7)(_ => Sync.defer(()))
+            _ <- call.interruptAwait
+          yield ()
+        }
+        left <- connection.openCalls
+      yield assert(left == 0)
+    }
+
   "R141 leaving the scope of a connection sends a Close message and ends the WebSocket" in {
     for
       socket <- FakeSocket.accepted
@@ -189,12 +216,90 @@ class HubConnectionTest extends Test[Async]:
   private def settle: Unit < Async = Kyo.foreachDiscard(1 to 50)(_ => pause)
 
   /** Wait, without a clock, until `fiber` is done. Gives `false` when it is not done in time. */
-  private def ends(fiber: Fiber[CloseInfo, Any], tries: Int = 20000): Boolean < Async =
+  private def isDone[A](fiber: Fiber[A, Any], tries: Int = 20000): Boolean < Async =
     fiber.done.map { done =>
-      if done || tries <= 0 then done else pause.andThen(ends(fiber, tries - 1))
+      if done || tries <= 0 then done else pause.andThen(isDone(fiber, tries - 1))
     }
 
-  "R141 a stop that is interrupted while its Close message waits still ends the connection, at the next keep-alive time" in
+  "R141 a keep-alive time and a server timeout that pass while the Close message waits do not end the WebSocket before it" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          socket <- FakeSocket.accepted
+          connection <- connect(
+            socket,
+            options = ClientOptions(keepAliveInterval = seconds(5), serverTimeout = seconds(10))
+          )
+          _ <- socket.stall
+          _ <- control.awaitPendingSleepers(1)
+          stop <- Fiber.init(connection.stop)
+          _ <- control.awaitPendingSleepers(2)
+          _ <- control.advance(5.seconds, Duration.Zero)
+          _ <- settle
+          endedAtPing <- socket.isEnded
+          _ <- control.advance(5.seconds, Duration.Zero)
+          _ <- settle
+          endedAtTimeout <- socket.isEnded
+          _ <- socket.resume
+          _ <- stop.get
+          info <- connection.closed
+          written <- socket.messages
+          ended <- socket.isEnded
+        yield
+          assert(!endedAtPing)
+          assert(!endedAtTimeout)
+          assert(written == Vector(HubMessage.Close(None, allowReconnect = false)))
+          assert(info == CloseInfo(CloseCause.Stopped, None, allowReconnect = false))
+          assert(ended)
+      }
+    }
+
+  "R141 an open call fails when the stop begins, also while the Close message waits" in
+    Clock.withTimeControl { _ =>
+      Scope.run {
+        for
+          socket <- FakeSocket.accepted
+          connection <- connect(socket)
+          call <- Fiber.init(Abort.run[ClientError](connection.invoke(echo, "open")))
+          _ <- socket.awaitMessages(1)
+          _ <- socket.stall
+          stop <- Fiber.init(connection.stop)
+          waits <- socket.awaitStalled(1)
+          failed <- isDone(call)
+          outcome <- (if failed then call.get.map(Some(_)) else None): Option[
+            Result[ClientError, String]
+          ] < Async
+          ended <- socket.isEnded
+          _ <- socket.resume
+          _ <- stop.get
+        yield
+          val stopped = CloseInfo(CloseCause.Stopped, None, allowReconnect = false)
+          assert(waits && !ended)
+          assert(outcome == Some(Result.fail(ClientError.Disconnected(stopped))))
+      }
+    }
+
+  "R141 a client method handler can stop its own connection" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        self <- Fiber.Promise.init[HubConnection, Any]
+        returned <- Fiber.Promise.init[Unit, Any]
+        handlers = ClientHandlers.empty.on(note)(_ =>
+          self.get.map(_.stop).andThen(returned.completeUnitDiscard)
+        )
+        connection <- connect(socket, handlers)
+        _ <- self.completeDiscard(Result.succeed(connection))
+        _ <- socket.push(HubMessage.Invocation(None, method("note"), Vector(HubValue.Str("stop"))))
+        _ <- returned.get
+        info <- connection.closed
+        written <- socket.messages
+      yield
+        assert(info.cause == CloseCause.Stopped)
+        assert(written == Vector(HubMessage.Close(None, allowReconnect = false)))
+    }
+
+  "R141 a stop that is interrupted while its Close message waits still ends the connection, at the handshake timeout" in
     Clock.withTimeControl { control =>
       Scope.run {
         for
@@ -211,7 +316,7 @@ class HubConnectionTest extends Test[Async]:
           _ <- settle
           early <- waiter.done
           _ <- control.advance(1.millis, Duration.Zero)
-          ended <- ends(waiter)
+          ended <- isDone(waiter)
           info <- (if ended then waiter.get.map(Some(_)) else None): Option[CloseInfo] < Async
           closed <- socket.isEnded
         yield
@@ -234,16 +339,14 @@ class HubConnectionTest extends Test[Async]:
           _ <- control.awaitPendingSleepers(1)
           waiter <- Fiber.init(connection.closed)
           _ <- socket.push("x" * 200)
-          // The cause is recorded before the Close message is written. The clock moves only once
-          // that write waits: a keep-alive time that passed before the cause was recorded would
-          // leave the connection open until the time after it.
+          // The clock moves only once the Close message waits, so its time limit is set.
           waits <- socket.awaitStalled(1)
           _ <- settle
           early <- waiter.done
           // The Close message of the client waits for a server that does not read. The connection
-          // ends at the next keep-alive time.
+          // ends at the handshake timeout.
           _ <- control.advance(15.seconds, Duration.Zero)
-          ended <- ends(waiter)
+          ended <- isDone(waiter)
           info <- (if ended then waiter.get.map(Some(_)) else None): Option[CloseInfo] < Async
           closed <- socket.isEnded
         yield

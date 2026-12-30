@@ -49,11 +49,36 @@ private[client] object Mailbox:
       ref <- AtomicRef.init(State(scala.collection.immutable.Queue.empty[A], wake))
     yield new Mailbox(ref)
 
+private[client] enum StreamEvent:
+  case Item(value: HubValue)
+  case End(outcome: Either[ClientError, Unit])
+
+/** What waits for the answer to one open call. */
+private[client] enum Pending:
+  case Single(promise: Fiber.Promise[Either[ClientError, Outcome], Any])
+  case Items(mailbox: Mailbox[StreamEvent])
+
+  def complete(outcome: Outcome): Unit < Sync = this match
+    case Single(promise) => promise.completeDiscard(Result.succeed(Right(outcome)))
+    case Items(mailbox) =>
+      outcome match
+        case Outcome.Error(text) =>
+          mailbox.offer(StreamEvent.End(Left(ClientError.HubError(text))))
+        case _ => mailbox.offer(StreamEvent.End(Right(())))
+
+  def fail(error: ClientError): Unit < Sync = this match
+    case Single(promise) => promise.completeDiscard(Result.succeed(Left(error)))
+    case Items(mailbox) => mailbox.offer(StreamEvent.End(Left(error)))
+end Pending
+
 /** One connection of a program to a SignalR hub.
   *
   * A connection is open from the moment `HubConnection.connect` returns until `closed` resolves.
   * Each way a connection ends resolves `closed` once and fails each open call with
   * `ClientError.Disconnected`. Leaving the scope of `connect` stops the connection.
+  *
+  * One fiber owns the connection. The reader, the keep-alive timer and `stop` only ask for the end;
+  * the owner writes the Close message, and closes the WebSocket after that.
   */
 final class HubConnection private (
     /** Connection ID of the negotiate response; `None` when negotiation was skipped. */
@@ -63,13 +88,12 @@ final class HubConnection private (
     private val options: ClientOptions,
     private val handlers: ClientHandlers,
     private val socket: ClientSocket,
-    private val stateRef: AtomicRef[ProtocolState],
-    private val pendingRef: AtomicRef[Map[InvocationId, HubConnection.Pending]],
+    private val phaseRef: AtomicRef[ConnectionPhase],
     private val keepAliveRef: AtomicRef[KeepAlive],
     private val signal: KeepAliveSignal,
     private val calls: Mailbox[Maybe[Call]],
     private val handshake: Fiber.Promise[Either[String, Unit], Any],
-    private val closedInfoRef: AtomicRef[Maybe[CloseInfo]],
+    private val closeRequested: Fiber.Promise[CloseInfo, Any],
     private val closedPromise: Fiber.Promise[CloseInfo, Any]
 ):
   import HubConnection.*
@@ -126,23 +150,22 @@ final class HubConnection private (
       case Result.Failure(error) => Abort.fail(ClientError.DecodeFailed(redactDecode(error)))
       case Result.Panic(error) => Abort.panic(error)
 
-  /** Write each frame of `outputs`. Gives `false` once the socket refused a frame. */
+  /** Write each message of `outputs`. Gives `false` once the socket refused one. */
   private def transmit(outputs: Vector[Output]): Boolean < Async =
+    write(ConnectionPhase.frames(outputs))
+
+  private def write(frames: Vector[HubFrame]): Boolean < Async =
     def loop(index: Int): Boolean < Async =
-      if index >= outputs.length then true
+      if index >= frames.length then true
       else
-        outputs(index) match
-          case Output.Send(frame) =>
-            socket.send(frame.text).map {
-              case true =>
-                nowMillis
-                  .map(now => keepAliveRef.updateAndGet(_.sent(now)))
-                  .andThen(loop(index + 1))
-              case false => false
-            }
-          case _ => loop(index + 1)
+        socket.send(frames(index).text).map {
+          case true =>
+            nowMillis
+              .map(now => keepAliveRef.updateAndGet(_.sent(now)))
+              .andThen(loop(index + 1))
+          case false => false
+        }
     loop(0)
-  end transmit
 
   // ---- incoming -------------------------------------------------------------------------------
 
@@ -154,23 +177,14 @@ final class HubConnection private (
         (for
           now <- nowMillis
           _ <- keepAliveRef.updateAndGet(_.received(now))
-          outputs <- modify(stateRef)(_.receive(text))
-          // As in `stop`, the cause is recorded before a Close message is written. A server that
-          // does not read that message then cannot hold the cause back: the keep-alive fiber ends
-          // the connection with it.
-          _ <- (outputs.foldLeft(Maybe.empty[CloseInfo])((ended, output) =>
-            closing(output, ended)
-          ) match
-            case Present(info) => record(info).unit
-            case Absent => ()
-          ): Unit < Sync
+          outputs <- modify(phaseRef)(_.receive(text))
           ended <- react(outputs, 0, Absent)
         yield ended).map {
-          case Present(info) => finish(info)
+          case Present(info) => requestClose(info)
           case Absent => receiveLoop
         }
       case ClientSocketEvent.Closed(_) =>
-        finish(CloseInfo(CloseCause.TransportLost(TransportLostText), None, false))
+        requestClose(CloseInfo(CloseCause.TransportLost(TransportLostText), None, false))
     }
 
   /** Apply the outputs of one received text. Gives the close information once the state closed. */
@@ -192,13 +206,13 @@ final class HubConnection private (
           yield ended
         case Output.Dispatch(call) => calls.offer(Present(call)).andThen(ended)
         case Output.ItemReceived(id, item) =>
-          pendingRef.get.map(_.get(id)).map {
+          phaseRef.get.map(_.waiting(id)).map {
             case Some(Pending.Items(mailbox)) =>
               mailbox.offer(StreamEvent.Item(item)).andThen(ended)
             case _ => ended
           }
         case Output.Completed(id, outcome) =>
-          modify(pendingRef)(entries => (entries - id, entries.get(id))).map {
+          modify(phaseRef)(_.settle(id)).map {
             case Some(entry) => entry.complete(redactOutcome(outcome)).andThen(ended)
             case None => ended
           }
@@ -234,92 +248,95 @@ final class HubConnection private (
       call.invocationId match
         case None => ()
         case Some(id) =>
-          modify(stateRef) { state =>
-            state.complete(id, result) match
-              case Result.Success((next, outputs)) => (next, outputs)
-              case _ => (state, Vector.empty[Output])
-          }.map(transmit).unit
+          modify(phaseRef)(_.advance(_.complete(id, result))).map(transmit).unit
     }
   end runHandler
 
   // ---- keep-alive -----------------------------------------------------------------------------
 
   private def keepAliveLoop: Unit < Async =
-    closedInfoRef.get.map {
-      // A cause is recorded before the Close message is written. When that write was interrupted,
-      // or waits for a server that does not read, this fiber ends the connection.
-      case Present(info) => settle(info)
-      case Absent =>
-        KeepAliveLoop.awaitNext(keepAliveRef.get, signal).map {
-          case KeepAliveEvent.SendPing =>
-            (for
-              now <- nowMillis
-              // The time is recorded before the write, and the write runs on its own fiber, so a
-              // server that stopped reading cannot hold back the server timeout.
-              _ <- keepAliveRef.updateAndGet(_.sent(now))
-              frames <- modify(stateRef) { state =>
-                state.ping match
-                  case Result.Success((next, outputs)) => (next, outputs)
-                  case _ => (state, Vector.empty[Output])
-              }
-              _ <- (if frames.isEmpty then ()
-                    else Fiber.initUnscoped(transmit(frames)).unit): Unit < Async
-            yield ())
-              // The loop goes on also when the state is closed and gave no Ping, so a connection
-              // that is closing never loses its timer.
-              .andThen(keepAliveLoop)
-          case KeepAliveEvent.TimedOut =>
-            finish(CloseInfo(CloseCause.TimedOut, Some(ServerTimeoutText), false))
-          case KeepAliveEvent.HandshakeTimedOut =>
-            finish(CloseInfo(CloseCause.TimedOut, Some(HandshakeTimeoutText), false))
-        }
+    KeepAliveLoop.awaitNext(keepAliveRef.get, signal).map {
+      case KeepAliveEvent.SendPing =>
+        (for
+          now <- nowMillis
+          // The time is recorded before the write, and the write runs on its own fiber, so a
+          // server that stopped reading cannot hold back the server timeout.
+          _ <- keepAliveRef.updateAndGet(_.sent(now))
+          frames <- modify(phaseRef)(_.advance(_.ping))
+          _ <- (if frames.isEmpty then ()
+                else Fiber.initUnscoped(transmit(frames)).unit): Unit < Async
+        yield ()).andThen(keepAliveLoop)
+      case KeepAliveEvent.TimedOut =>
+        requestClose(CloseInfo(CloseCause.TimedOut, Some(ServerTimeoutText), false))
+      case KeepAliveEvent.HandshakeTimedOut =>
+        requestClose(CloseInfo(CloseCause.TimedOut, Some(HandshakeTimeoutText), false))
     }
 
-  // ---- end of the connection ------------------------------------------------------------------
+  // ---- life of the connection -----------------------------------------------------------------
 
-  /** Record how the connection ended, unless that is already recorded. Gives what is recorded. */
-  private def record(info: CloseInfo): CloseInfo < Sync =
-    modify(closedInfoRef) {
-      case Absent => (Present(info), info)
-      case current @ Present(first) => (current, first)
-    }
-
-  /** Record how the connection ended, unless that is already recorded, and settle everything. */
-  private def finish(info: CloseInfo): Unit < Async = record(info).map(settle)
-
-  /** Free everything that waits on the connection. Every step is safe to repeat, so a second caller
-    * completes what an interrupted first caller left.
+  /** The whole life of the connection, on a fiber of its own that nobody can interrupt.
+    *
+    * Every other path only asks for the end with `requestClose`. So the clean-up runs once, in one
+    * place, and no caller can stop it halfway.
+    *
+    * The scope releases in reverse order and waits for each step: it says goodbye while the
+    * WebSocket is open and still read, and then ends the timer, the WebSocket, and last the reader.
+    * The handler loop is not a part of it, because a handler can call `stop` and wait for this end.
     */
-  private def settle(info: CloseInfo): Unit < Async =
+  private def run: Unit < Async =
+    Abort
+      .run[Nothing] {
+        Scope.run {
+          for
+            _ <- Fiber.init(receiveLoop)
+            _ <- Scope.ensure(socket.close)
+            _ <- Fiber.init(keepAliveLoop)
+            _ <- Scope.ensure(sayGoodbye)
+            _ <- closeRequested.get
+          yield ()
+        }
+      }
+      .andThen(finish)
+
+  /** Ask for the end of the connection. The first request wins. A server ends the WebSocket when it
+    * reads a Close message, so that later end does not replace the cause.
+    */
+  private def requestClose(info: CloseInfo): Unit < Sync =
+    closeRequested.completeDiscard(Result.succeed(info))
+
+  /** How the connection ends. The clean-up also has to work when the connection ends with no
+    * request, after a defect. Then the client stopped it.
+    */
+  private def ending: CloseInfo < Async =
+    requestClose(StoppedInfo).andThen(closeRequested.get)
+
+  /** Fail each open call, and write the Close message within the handshake timeout. The calls come
+    * first: they get no answer any more, and the server can be slow to read.
+    */
+  private def sayGoodbye: Unit < Async =
     for
-      _ <- stateRef.updateAndGet(_.close()._1)
-      pending <- pendingRef.getAndSet(Map.empty)
-      _ <- Kyo.foreachDiscard(pending.values.toVector)(_.fail(ClientError.Disconnected(info)))
+      info <- ending
+      held <- modify(phaseRef)(_.close(info.cause))
+      _ <- Kyo.foreachDiscard(held.calls)(_.fail(ClientError.Disconnected(info)))
+      _ <- (if held.farewell.isEmpty then ()
+            else Deadline.within(options.handshakeTimeout)(write(held.farewell)).unit): Unit < Async
+    yield ()
+
+  /** Tell each waiter that the connection ended. */
+  private def finish: Unit < Async =
+    for
+      info <- ending
       _ <- calls.offer(Absent)
       _ <- handshake.completeDiscard(Result.succeed(Left(startFailureText(info))))
       _ <- closedPromise.completeDiscard(Result.succeed(info))
-      // An expired timer state makes the keep-alive wait return at once, so its fiber ends.
-      _ <- keepAliveRef.updateAndGet(_.handshakeCompleted(ExpiredMillis))
-      _ <- signal.notifyChanged
-      _ <- socket.close
     yield ()
 
-  /** Stop the connection: send a Close message, end the WebSocket, and fail each open call. The
+  /** Stop the connection: fail each open call, send a Close message, and end the WebSocket. The
     * Close message is written within the handshake timeout; after that the WebSocket ends without
-    * it. A second call does nothing more. When the fiber that calls `stop` is interrupted while the
-    * Close message is written, the connection ends at its next keep-alive time.
-    *
-    * The cause is recorded before the Close message is written. A server ends the WebSocket when it
-    * reads that message, and that end must not replace the cause.
+    * it. A second call only waits for the same end. An interrupt of a fiber that waits here does
+    * not take the stop back.
     */
-  def stop: Unit < Async =
-    for
-      info <- record(CloseInfo(CloseCause.Stopped, None, false))
-      frames <- modify(stateRef)(_.close())
-      _ <- (if frames.isEmpty then ()
-            else Deadline.within(options.handshakeTimeout)(transmit(frames)).unit): Unit < Async
-      _ <- settle(info)
-    yield ()
+  def stop: Unit < Async = requestClose(StoppedInfo).andThen(awaitClosed).unit
 
   /** Wait until the connection ended, and say how. */
   def closed: CloseInfo < Async = awaitClosed
@@ -331,76 +348,67 @@ final class HubConnection private (
 
   // ---- calls ----------------------------------------------------------------------------------
 
+  /** Number of calls that wait for an answer. */
+  private[client] def openCalls: Int < Sync = phaseRef.get.map(_.openCalls)
+
   private def disconnected: Nothing < (Async & Abort[ClientError]) =
     awaitClosed.map(info => Abort.fail(ClientError.Disconnected(info)))
 
-  /** Start a call: reserve its invocation ID, register what waits for it, then write the message.
-    * The entry is registered before the write, so no answer can pass it.
+  /** Reserve the invocation ID of a call together with the place for its answer. Gives `Absent`
+    * when the connection takes no call any more.
+    *
+    * This is one step of the fiber. Kyo can interrupt a fiber between two steps, so with a second
+    * step after the exchange, a call could be registered with nobody who knows its ID.
     */
-  private def begin(
+  private def reserve(
       mode: CallMode,
       name: MethodName,
       arguments: Vector[HubValue],
-      entry: Maybe[Pending],
-      idRef: AtomicRef[Maybe[InvocationId]]
-  ): Unit < (Async & Abort[ClientError]) =
-    modify(stateRef) { state =>
-      state.call(mode, name, arguments) match
-        case Result.Success((next, invoked, outputs)) =>
-          (next, Maybe((invoked, outputs)))
-        case _ => (state, Maybe.empty[(Invoked, Vector[Output])])
-    }.map {
+      entry: Maybe[Pending]
+  ): Maybe[Started] < Sync =
+    Sync.Unsafe.defer {
+      @scala.annotation.tailrec
+      def loop(): Maybe[Started] =
+        val current = phaseRef.unsafe.get()
+        val (next, started) = current.call(mode, name, arguments, entry)
+        if phaseRef.unsafe.compareAndSet(current, next) then started else loop()
+      loop()
+    }
+
+  /** Write the message of a call. */
+  private def begin(started: Maybe[Started]): Unit < (Async & Abort[ClientError]) =
+    started match
       case Absent => disconnected
-      case Present((invoked, outputs)) =>
-        val registered: Unit < Sync = (invoked.invocationId, entry) match
-          case (Some(id), Present(waiting)) =>
-            for
-              _ <- idRef.set(Present(id))
-              _ <- pendingRef.updateAndGet(_.updated(id, waiting))
-              ended <- closedInfoRef.get
-              // The connection can end between the reservation and the registration. Its sweep
-              // then missed this entry, so the entry is failed here.
-              _ <- (ended match
-                case Present(info) =>
-                  pendingRef
-                    .updateAndGet(_ - id)
-                    .andThen(waiting.fail(ClientError.Disconnected(info)))
-                case Absent => ()
-              ): Unit < Sync
-            yield ()
-          case _ => ()
-        registered.andThen(transmit(outputs)).map {
+      case Present((_, outputs)) =>
+        transmit(outputs).map {
           case true => ()
           case false => disconnected
         }
-    }
 
-  /** Run a call with the cleanup that an interrupt of the calling fiber needs: the entry of the
-    * call is removed, and the hub is told to cancel where the declared server accepts that.
+  /** Hold a call with an answer while `body` waits for it. However the wait ends, the call is
+    * released: its place is free, and the hub is told to cancel where the declared server accepts
+    * that.
     */
-  private def tracked[A, S](kind: CallKind)(
-      body: AtomicRef[Maybe[InvocationId]] => A < S
-  ): A < (S & Sync) =
-    AtomicRef.init(Maybe.empty[InvocationId]).map { idRef =>
-      Sync.ensure(idRef.get.map {
-        case Present(id) => abandon(id, kind)
-        case Absent => ()
-      })(body(idRef))
-    }
+  private def tracked[A, S](
+      kind: CallKind,
+      name: MethodName,
+      arguments: Vector[HubValue],
+      entry: Pending
+  )(body: => A < (Async & Abort[ClientError] & S)): A < (Async & Abort[ClientError] & S) =
+    val mode = kind match
+      case CallKind.Single => CallMode.Blocking
+      case CallKind.Stream => CallMode.Streaming
+    Sync.acquireReleaseWith(reserve(mode, name, arguments, Present(entry)))(started =>
+      Kyo.foreachDiscard(started.toList.flatMap(_._1.invocationId))(abandon(_, kind))
+    )(started => begin(started).andThen(body))
 
   /** Drop the entry of a call that nobody waits for any more. An entry that is still present means
     * the call did not complete, so the hub gets a CancelInvocation where it accepts one.
     */
   private def abandon(id: InvocationId, kind: CallKind): Unit < Sync =
-    modify(pendingRef)(entries => (entries - id, entries.contains(id))).map {
-      case true if options.server.acceptsCancel(kind) =>
-        Fiber.initUnscoped {
-          modify(stateRef) { state =>
-            state.cancel(id) match
-              case Result.Success((next, outputs)) => (next, outputs)
-              case _ => (state, Vector.empty[Output])
-          }.map(transmit)
-        }.unit
+    modify(phaseRef)(_.settle(id)).map {
+      case Some(_) if options.server.acceptsCancel(kind) =>
+        Fiber.initUnscoped(modify(phaseRef)(_.advance(_.cancel(id))).map(transmit)).unit
       case _ => ()
     }
 
@@ -412,15 +420,13 @@ final class HubConnection private (
   def invoke[A, R](method: HubMethod[A, R], arguments: A): R < (Async & Abort[ClientError]) =
     encode(method.arguments, arguments).map { values =>
       Fiber.Promise.init[Either[ClientError, Outcome], Any].map { promise =>
-        tracked(CallKind.Single) { idRef =>
-          begin(CallMode.Blocking, method.name, values, Present(Pending.Single(promise)), idRef)
-            .andThen(promise.get)
-            .map {
-              case Left(error) => Abort.fail(error)
-              case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
-              case Right(Outcome.NoResult) => decodeValue(method.result, HubValue.Null, "result")
-              case Right(Outcome.Result(value)) => decodeValue(method.result, value, "result")
-            }
+        tracked(CallKind.Single, method.name, values, Pending.Single(promise)) {
+          promise.get.map {
+            case Left(error) => Abort.fail(error)
+            case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
+            case Right(Outcome.NoResult) => decodeValue(method.result, HubValue.Null, "result")
+            case Right(Outcome.Result(value)) => decodeValue(method.result, value, "result")
+          }
         }
       }
     }
@@ -430,9 +436,7 @@ final class HubConnection private (
     */
   def send[A, R](method: HubMethod[A, R], arguments: A): Unit < (Async & Abort[ClientError]) =
     encode(method.arguments, arguments).map { values =>
-      AtomicRef.init(Maybe.empty[InvocationId]).map { idRef =>
-        begin(CallMode.NonBlocking, method.name, values, Absent, idRef)
-      }
+      reserve(CallMode.NonBlocking, method.name, values, Absent).map(begin)
     }
 
   /** Start a stream of a hub method. The invocation is sent when the stream is run.
@@ -447,7 +451,7 @@ final class HubConnection private (
     Stream {
       encode(method.arguments, arguments).map { values =>
         Mailbox.init[StreamEvent].map { mailbox =>
-          tracked(CallKind.Stream) { idRef =>
+          tracked(CallKind.Stream, method.name, values, Pending.Items(mailbox)) {
             def pull: Unit < (Emit[Chunk[R]] & Async & Abort[ClientError]) =
               mailbox.take.map {
                 case StreamEvent.Item(value) =>
@@ -457,8 +461,7 @@ final class HubConnection private (
                 case StreamEvent.End(Right(())) => ()
                 case StreamEvent.End(Left(error)) => Abort.fail(error)
               }
-            begin(CallMode.Streaming, method.name, values, Present(Pending.Items(mailbox)), idRef)
-              .andThen(pull)
+            pull
           }
         }
       }
@@ -466,30 +469,11 @@ final class HubConnection private (
 end HubConnection
 
 object HubConnection:
+  /** A call that has its invocation ID, and the messages that start it. */
+  private type Started = (Invoked, Vector[Output])
+
   /** The most negotiate redirects a start follows. */
   val MaxRedirects: Int = 100
-
-  private[client] enum StreamEvent:
-    case Item(value: HubValue)
-    case End(outcome: Either[ClientError, Unit])
-
-  /** What waits for the answer to one open call. */
-  private[client] enum Pending:
-    case Single(promise: Fiber.Promise[Either[ClientError, Outcome], Any])
-    case Items(mailbox: Mailbox[StreamEvent])
-
-    def complete(outcome: Outcome): Unit < Sync = this match
-      case Single(promise) => promise.completeDiscard(Result.succeed(Right(outcome)))
-      case Items(mailbox) =>
-        outcome match
-          case Outcome.Error(text) =>
-            mailbox.offer(StreamEvent.End(Left(ClientError.HubError(text))))
-          case _ => mailbox.offer(StreamEvent.End(Right(())))
-
-    def fail(error: ClientError): Unit < Sync = this match
-      case Single(promise) => promise.completeDiscard(Result.succeed(Left(error)))
-      case Items(mailbox) => mailbox.offer(StreamEvent.End(Left(error)))
-  end Pending
 
   /** Where the WebSocket opens: the URL after redirects, the negotiated connection unless
     * negotiation was skipped, and the access token of a redirect.
@@ -500,7 +484,7 @@ object HubConnection:
       redirectToken: Option[AccessToken]
   )
 
-  private val ExpiredMillis: Long = Long.MinValue / 2
+  private val StoppedInfo = CloseInfo(CloseCause.Stopped, None, false)
   private val TimedOutSuffix = "the step timed out."
   private val NegotiateTimeoutText =
     s"The server sent no negotiate response within the handshake timeout: $TimedOutSuffix"
@@ -652,8 +636,7 @@ object HubConnection:
             failed(None, Redaction.text(describe(error), secrets))
         ): ClientSocket < Abort[ClientError]
         (state, first) = ProtocolState.client(options.maxMessageSize, options.maxMessageDepth)
-        stateRef <- AtomicRef.init(state)
-        pendingRef <- AtomicRef.init(Map.empty[InvocationId, Pending])
+        phaseRef <- AtomicRef.init[ConnectionPhase](ConnectionPhase.Live(state, Map.empty))
         keepAliveRef <- AtomicRef.init(
           KeepAlive.create(
             opened,
@@ -665,7 +648,7 @@ object HubConnection:
         signal <- KeepAliveSignal.init
         calls <- Mailbox.init[Maybe[Call]]
         handshake <- Fiber.Promise.init[Either[String, Unit], Any]
-        closedInfoRef <- AtomicRef.init(Maybe.empty[CloseInfo])
+        closeRequested <- Fiber.Promise.init[CloseInfo, Any]
         closedPromise <- Fiber.Promise.init[CloseInfo, Any]
         connection = new HubConnection(
           target.connection.map(_.connectionId),
@@ -673,19 +656,16 @@ object HubConnection:
           options,
           handlers,
           socket,
-          stateRef,
-          pendingRef,
+          phaseRef,
           keepAliveRef,
           signal,
           calls,
           handshake,
-          closedInfoRef,
+          closeRequested,
           closedPromise
         )
-        _ <- Scope.ensure(connection.stop)
-        _ <- Fiber.init(connection.receiveLoop)
+        _ <- Scope.acquireRelease(Fiber.initUnscoped(connection.run))(_ => connection.stop)
         _ <- Fiber.init(connection.handlerLoop)
-        _ <- Fiber.init(connection.keepAliveLoop)
         _ <- connection.transmit(first)
         outcome <- handshake.get
         _ <- (outcome match
