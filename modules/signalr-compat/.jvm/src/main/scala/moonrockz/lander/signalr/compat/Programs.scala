@@ -63,9 +63,8 @@ object HubProgram extends KyoApp:
   private def port(server: HubServer): Port =
     Port.parse(server.address.port.toString).getOrElse(sys.error("The bound port is not a port."))
 
-  /** Ask for a stop when the standard input ends. The runner holds its other end, so the end of
-    * a runner that was killed ends this program too. The read blocks, so it has a thread of its
-    * own.
+  /** Ask for a stop when the standard input ends. The runner holds its other end, so the end of a
+    * runner that was killed ends this program too. The read blocks, so it has a thread of its own.
     */
   private def stopWithInput(memory: HubMemory): Unit < Sync =
     Sync.Unsafe.defer {
@@ -120,7 +119,11 @@ object ClientProgram extends KyoApp:
       case hub +: shortHub +: profile +: key +: names =>
         for
           hubUrl <- HubUrl.parse(hub).toEither.left.map(_ => "The hub URL is not valid.")
-          shortUrl <- HubUrl.parse(shortHub).toEither.left.map(_ => "The short hub URL is not valid.")
+          shortUrl <- HubUrl
+            .parse(shortHub)
+            .toEither
+            .left
+            .map(_ => "The short hub URL is not valid.")
           server <- peer(profile).toRight(s"The peer '$profile' is not known.")
           runKey <- RunKey.parse(key).toRight("The run key is not valid.")
           scenarios <- names.foldLeft[Either[String, Vector[Scenario]]](Right(Vector.empty)) {

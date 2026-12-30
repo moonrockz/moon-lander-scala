@@ -4,6 +4,9 @@
 set -eu
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
+# Before any build: global.json and the mise pins name the same SDK, or the task says which two
+# versions differ. `dotnet` alone would name only the version that it cannot find.
+sbt "signalrCompatJVM/run --pins"
 npm ci --prefix signalr-peers/js --no-audit --no-fund
 # `dotnet` reads global.json from the working directory upward, so the builds run in the fixture
 # directory. Locked mode fails the restore when a package differs from its lock file.

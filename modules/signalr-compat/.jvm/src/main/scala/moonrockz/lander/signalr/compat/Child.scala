@@ -51,7 +51,9 @@ final class Child private (
 
   /** End the process and each process below it, and wait for the end. */
   private def end(): Unit =
-    process.descendants().forEach(below => { val _ = below.destroyForcibly() })
+    process.descendants().forEach { below =>
+      val _ = below.destroyForcibly()
+    }
     val _ = process.destroyForcibly()
     val _ = process.waitFor(Child.EndWaitSeconds, TimeUnit.SECONDS)
 end Child
@@ -75,10 +77,9 @@ object Child:
     val thread = new Thread(work, name)
     thread.setDaemon(true)
     thread.start()
-  end pump
 
-  /** Start `command` in `directory`, with `environment` added to the environment of the runner.
-    * The process lives until the scope ends.
+  /** Start `command` in `directory`, with `environment` added to the environment of the runner. The
+    * process lives until the scope ends.
     */
   def start(
       command: Vector[String],

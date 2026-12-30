@@ -62,12 +62,17 @@ class RunnerTest extends Test[Async]:
     Scope
       .run {
         for
-          child <- Child.start(Vector(java, parentFile.toString, java, waitingFile.toString), directory, Map.empty)
+          child <- Child.start(
+            Vector(java, parentFile.toString, java, waitingFile.toString),
+            directory,
+            Map.empty
+          )
           below <- lineWith(child, "child ")
           up <- lineWith(child, "up")
           quiet <- child.next(200.millis)
         yield
-          val belowPid = below.map(_.drop(6).toLong).getOrElse(sys.error("The parent named no child."))
+          val belowPid =
+            below.map(_.drop(6).toLong).getOrElse(sys.error("The parent named no child."))
           (child.pid, belowPid, up.isDefined, quiet, alive(child.pid) && alive(belowPid))
       }
       .map { case (pid, belowPid, up, quiet, during) =>
@@ -101,10 +106,13 @@ class RunnerTest extends Test[Async]:
 
   "R147 our programs get their class path in the environment, and a .NET program its roll forward rule" in {
     val ours = Launches.server(Pair.Ours(OurClient.Jvm), layout)
-    assert(ours.command == Vector(layout.java.toString, "moonrockz.lander.signalr.compat.HubProgram"))
+    assert(
+      ours.command == Vector(layout.java.toString, "moonrockz.lander.signalr.compat.HubProgram")
+    )
     assert(ours.environment == Map("CLASSPATH" -> "a.jar"))
     val hub = Launches.server(Pair.OurClientWith(OurClient.Jvm, DotNet.V10), layout)
-    val assembly = Path.of("repo", "signalr-peers", "dotnet", "Hub", "bin", "Release", "net10.0", "Hub.dll")
+    val assembly =
+      Path.of("repo", "signalr-peers", "dotnet", "Hub", "bin", "Release", "net10.0", "Hub.dll")
     assert(hub.command == Vector("dotnet", assembly.toString))
     assert(hub.environment.get("DOTNET_ROLL_FORWARD") == Some("LatestPatch"))
     assert(hub.directory == Path.of("repo", "signalr-peers", "dotnet"))
@@ -122,30 +130,53 @@ class RunnerTest extends Test[Async]:
       )
     )
     assert(
-      Launches.clientArguments(Pair.OurClientWith(OurClient.Jvm, DotNet.V11), ready, key, scenarios).take(3) ==
+      Launches
+        .clientArguments(Pair.OurClientWith(OurClient.Jvm, DotNet.V11), ready, key, scenarios)
+        .take(3) ==
         Vector("http://127.0.0.1:5000/scenarios", "http://127.0.0.1:5001/short", "net11")
     )
   }
 
   "R147 the client of a pair is our program, the .NET client of its version, or the official client in its runtime" in {
     val arguments = Vector("a", "b")
-    val dotnet = Launches.client(Pair.OurServerWith(Partner.DotNetClient(DotNet.V11)), layout, arguments)
-    val assembly = Path.of("repo", "signalr-peers", "dotnet", "Client", "bin", "Release", "net11.0", "Client.dll")
+    val dotnet =
+      Launches.client(Pair.OurServerWith(Partner.DotNetClient(DotNet.V11)), layout, arguments)
+    val assembly = Path.of(
+      "repo",
+      "signalr-peers",
+      "dotnet",
+      "Client",
+      "bin",
+      "Release",
+      "net11.0",
+      "Client.dll"
+    )
     assert(dotnet.map(_.command) == Right(Vector("dotnet", assembly.toString, "a", "b")))
-    val official = Launches.client(Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Bun)), layout, arguments)
+    val official = Launches.client(
+      Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Bun)),
+      layout,
+      arguments
+    )
     assert(official.map(_.command) == Right(Vector("bun", "client.mjs", "signalr-10", "a", "b")))
     assert(official.map(_.directory) == Right(Path.of("repo", "signalr-peers", "js")))
     val ours = Launches.client(Pair.OurClientWith(OurClient.Jvm, DotNet.V10), layout, arguments)
-    assert(ours.map(_.command.drop(1)) == Right(Vector("moonrockz.lander.signalr.compat.ClientProgram", "a", "b")))
+    assert(
+      ours.map(_.command.drop(1)) == Right(
+        Vector("moonrockz.lander.signalr.compat.ClientProgram", "a", "b")
+      )
+    )
     assert(Launches.client(Pair.Ours(OurClient.Js(JsHost.Node)), layout, arguments).isLeft)
   }
 
   "R149 the arguments name pairs and scenarios, and no pair means each pair that can run" in {
-    assert(Runner.parse(Vector.empty) == Right(Runner.Request(Pair.runnable, None)))
+    assert(Runner.parse(Vector.empty) == Right(Runner.Request.Pairs(Pair.runnable, None)))
     assert(
       Runner.parse(Vector("--pair", "ours-jvm", "--scenario", "invoke", "--pair", "ours-jvm")) ==
-        Right(Runner.Request(Vector(Pair.Ours(OurClient.Jvm)), Some(Vector(Scenario.Invoke))))
+        Right(Runner.Request.Pairs(Vector(Pair.Ours(OurClient.Jvm)), Some(Vector(Scenario.Invoke))))
     )
+    assert(Runner.parse(Vector("--pins")) == Right(Runner.Request.Pins))
+    assert(Runner.parse(Vector("--pins", "--pair", "ours-jvm")).isLeft)
+    assert(Runner.parse(Vector("--scenario", "invoke", "--pins")).isLeft)
     assert(Runner.parse(Vector("--pair", "ours-node")).isLeft)
     assert(Runner.parse(Vector("--pair", "nothing")).isLeft)
     assert(Runner.parse(Vector("--scenario", "nothing")).isLeft)
@@ -153,8 +184,41 @@ class RunnerTest extends Test[Async]:
     assert(Runner.parse(Vector("--fast")).isLeft)
   }
 
+  "R150 the runner reads the SDK of global.json and of the mise pins, and a missing file names no version" in {
+    val directory = Files.createTempDirectory("signalr-compat-pins")
+    val there = Layout(directory, "a.jar", Path.of("java"))
+    def write(path: Path, text: String): Unit =
+      Files.createDirectories(path.getParent)
+      val _ = Files.writeString(path, text)
+    for
+      nothing <- Runner.pins(there)
+      _ <- Sync.defer(write(there.globalJson, """{"sdk": {"version": "11.0.102"}}"""))
+      noPin <- Runner.pins(there)
+      _ <- Sync.defer(write(there.miseConfig, "[tools]\ndotnet = [\"11.0.101\", \"10.0.405\"]\n"))
+      drift <- Runner.pins(there)
+      _ <- Sync.defer(write(there.globalJson, """{"sdk": {"version": "11.0.101"}}"""))
+      same <- Runner.pins(there)
+    yield
+      assert(nothing == Left(PinFault.NoGlobalJsonSdk))
+      assert(noPin == Left(PinFault.NoMisePin))
+      assert(
+        drift.left
+          .map(_.text)
+          .left
+          .exists(text => text.contains("11.0.102") && text.contains("11.0.101"))
+      )
+      assert(same.map(_.text) == Right("11.0.101"))
+    end for
+  }
+
   "R149 a client program reads its arguments, and says what is wrong with them" in {
-    val good = Vector("http://127.0.0.1:5000/scenarios", "http://127.0.0.1:5001/short", "net10", "run-1", "invoke")
+    val good = Vector(
+      "http://127.0.0.1:5000/scenarios",
+      "http://127.0.0.1:5001/short",
+      "net10",
+      "run-1",
+      "invoke"
+    )
     assert(ClientProgram.parse(good).map(_._2) == Right(Vector(Scenario.Invoke)))
     assert(ClientProgram.parse(good.updated(2, "net9")).isLeft)
     assert(ClientProgram.parse(good.updated(3, "Run 1")).isLeft)

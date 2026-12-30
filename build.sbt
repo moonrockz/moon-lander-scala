@@ -851,7 +851,11 @@ lazy val acceptance = (project in file("modules/acceptance"))
     auth.jvm,
     openrpc.jvm,
     notebooks.jvm,
+<<<<<<< HEAD
     signalrTestkit.jvm % Test
+=======
+    signalrCompat.jvm
+>>>>>>> ec12b86 (feat(signalr-compat): check the SDK pins before any build and prove the runner rules without a peer)
   )
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
@@ -863,6 +867,8 @@ lazy val acceptance = (project in file("modules/acceptance"))
     Test / parallelExecution := false,
     Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,
     Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
+    // The compatibility steps read the SDK pins of the repository itself.
+    Test / javaOptions += "-Dsignalr.compat.root=" + (LocalRootProject / baseDirectory).value.getAbsolutePath,
     Test / unmanagedSources += (LocalRootProject / baseDirectory).value / "scripts" / "tck" / "src" / "main" / "scala" / "Evidence.scala",
     // sbt 2's worker classpath contains only the runner. Pass the actual test classpath to child JVMs.
     Test / javaOptions += {
