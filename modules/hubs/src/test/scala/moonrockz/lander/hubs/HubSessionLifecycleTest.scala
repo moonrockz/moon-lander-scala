@@ -1,0 +1,333 @@
+package moonrockz.lander.hubs
+
+import kyo.{Hub as _, *}
+import kyo.test.*
+import moonrockz.lander.signalr.*
+
+/** A connected client is a resource: `onConnected` acquires it and `onDisconnected` releases it
+  * (`R119`, `R533`). These tests check the pairing, the order of the release, and who waits for it.
+  */
+class HubSessionLifecycleTest extends Test[Async]:
+
+  private def must[E, A](result: Result[E, A]): A = result.getOrElse(sys.error("bad fixture"))
+
+  private val workName = must(MethodName.parse("work"))
+  private val work = HubMethod.call(workName, Arguments.args0, Codec.unit)
+  private val contract = must(HubContract.create(must(HubName.parse("lifecycle"))).server(work))
+  private val firstCall = Some(must(InvocationId.parse("1")))
+
+  private type Signal = Fiber.Promise[Unit, Any]
+  private def signal: Signal < Sync = Fiber.Promise.init[Unit, Any]
+
+  /** Wait on a promise that other fibers share. An interrupt of the wait leaves the promise. */
+  private def await(shared: Signal): Unit < Async = shared.uninterruptible.map(_.get)
+
+  /** Let the other fibers run for a while, on every target and without a clock. */
+  private def yieldOften(turns: Int = 2000): Unit < Async =
+    if turns <= 0 then ()
+    else Fiber.initUnscoped(()).map(_.get).andThen(yieldOften(turns - 1))
+
+  private def hubOf(
+      onWork: HubContext => Unit < Async = _ => (),
+      onConnected: HubContext => Unit < Async = _ => (),
+      onDisconnected: (HubContext, DisconnectCause) => Unit < Async
+  ): Hub =
+    must(
+      must(Hub.bind(contract).on(work)((ctx, _) => onWork(ctx)))
+        .onConnected(onConnected)
+        .onDisconnected(onDisconnected)
+        .build
+    )
+
+  private def call(id: Option[InvocationId]): String =
+    HubMessage.Invocation(id, workName, Vector.empty).toFrame
+
+  /** Connect, and return after `onConnected` succeeded: an answered call proves it. */
+  private def ready(rt: HubRuntime, id: String): FramePipe < Async =
+    for
+      pipe <- rt.connect(must(ConnectionId.parse(id)))
+      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+      _ <- pipe.receiveFrame
+      _ <- pipe.sendChunk(call(Some(must(InvocationId.parse("ready")))))
+      _ <- pipe.receiveFrame
+    yield pipe
+
+  "R119 R533 a close that comes while onConnected runs never loses the onDisconnected of a success" in {
+    // The handler asks for the close itself, so the close is always there before the success. The
+    // count is the last step of the handler, so a counted handler is one that succeeded.
+    val round: (Int, Int) < Async =
+      Scope.run {
+        for
+          pipeRef <- Fiber.Promise.init[FramePipe, Any]
+          ups <- AtomicInt.init(0)
+          downs <- AtomicInt.init(0)
+          hub = hubOf(
+            onConnected =
+              _ => pipeRef.get.map(_.protocolViolation("stop")).andThen(ups.incrementAndGet.unit),
+            onDisconnected = (_, _) => downs.incrementAndGet.unit
+          )
+          rt <- HubRuntime.start(hub)
+          pipe <- rt.connect(must(ConnectionId.parse("c")))
+          _ <- pipeRef.completeDiscard(Result.succeed(pipe))
+          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- pipe.awaitClosed
+          _ <- yieldOften(20)
+          up <- ups.get
+          down <- downs.get
+        yield (up, down)
+      }
+    Kyo.fill(200)(round).map { rounds =>
+      assert(rounds.filter((up, down) => up != down).isEmpty)
+      // Some handler reached its last step after its own request, so the case was tried.
+      assert(rounds.exists((up, _) => up == 1))
+    }
+  }
+
+  private def endOrder(id: Option[InvocationId]): Vector[String] < Async =
+    Scope.run {
+      for
+        log <- AtomicRef.init(Vector.empty[String])
+        note = (text: String) => log.updateAndGet(_ :+ text).unit
+        started <- signal
+        never <- signal
+        busy <- AtomicBoolean.init(false)
+        hub = hubOf(
+          onWork = _ =>
+            busy.getAndSet(true).map {
+              case false => ()
+              case true =>
+                // The handler holds a resource whose release suspends.
+                Scope.run {
+                  Scope
+                    .acquireRelease(note("acquired"))(_ => yieldOften(50).andThen(note("released")))
+                    .andThen(started.completeUnitDiscard)
+                    .andThen(never.get)
+                }
+            },
+          onDisconnected = (_, _) => note("onDisconnected")
+        )
+        rt <- HubRuntime.start(hub)
+        pipe <- ready(rt, "c")
+        _ <- pipe.sendChunk(call(id))
+        _ <- await(started)
+        _ <- pipe.closeTransport
+        _ <- pipe.awaitClosed
+        _ <- yieldOften(200)
+        seen <- log.get
+      yield seen
+    }
+
+  "R533 onDisconnected starts after each running handler released what it holds" in {
+    for
+      invocations <- Kyo.fill(50)(endOrder(firstCall))
+      sends <- Kyo.fill(50)(endOrder(None))
+    yield
+      val expected = Vector("acquired", "released", "onDisconnected")
+      assert(invocations.toSet == Set(expected))
+      assert(sends.toSet == Set(expected))
+  }
+
+  /** A hub whose `onDisconnected` signals its start, waits for a gate, and counts its end. */
+  private def gatedHub(entered: Signal, gate: Signal, ended: AtomicInt): Hub =
+    hubOf(onDisconnected =
+      (_, _) => entered.completeUnitDiscard.andThen(await(gate)).andThen(ended.incrementAndGet.unit)
+    )
+
+  "R533 a stop waits for an onDisconnected that another path started" in Scope.run {
+    for
+      entered <- signal
+      gate <- signal
+      ended <- AtomicInt.init(0)
+      rt <- HubRuntime.start(gatedHub(entered, gate, ended))
+      pipe <- ready(rt, "c")
+      _ <- pipe.closeTransport
+      _ <- await(entered)
+      stop <- Fiber.init(rt.stop)
+      _ <- yieldOften()
+      early <- stop.poll
+      _ <- gate.completeUnitDiscard
+      _ <- stop.get
+      ends <- ended.get
+    yield
+      assert(early.isEmpty)
+      assert(ends == 1)
+  }
+
+  "R533 an interrupted stop leaves a session that still ends in full" in Scope.run {
+    for
+      entered <- signal
+      gate <- signal
+      ended <- AtomicInt.init(0)
+      rt <- HubRuntime.start(gatedHub(entered, gate, ended))
+      pipe <- ready(rt, "c")
+      stop <- Fiber.init(rt.stop)
+      _ <- await(entered)
+      _ <- stop.interruptAwait
+      _ <- gate.completeUnitDiscard
+      _ <- rt.stop
+      cause <- Abort.run[Timeout](Async.timeout(5.seconds)(pipe.awaitClosed))
+      count <- rt.connectionCount
+      ends <- ended.get
+    yield
+      assert(cause == Result.succeed(DisconnectCause.ServerStopped))
+      assert(count == 0)
+      assert(ends == 1)
+  }
+
+  "R533 an onDisconnected that does not end holds a stop for five seconds and no longer" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          entered <- signal
+          never <- signal
+          ended <- AtomicInt.init(0)
+          rt <- HubRuntime.start(gatedHub(entered, never, ended))
+          pipe <- ready(rt, "c")
+          stop <- Fiber.init(rt.stop)
+          _ <- await(entered)
+          _ <- control.advance(4999.millis, Duration.Zero)
+          _ <- yieldOften()
+          before <- stop.poll
+          _ <- control.advance(1.millis, Duration.Zero)
+          _ <- stop.get
+          cause <- pipe.awaitClosed
+          count <- rt.connectionCount
+          ends <- ended.get
+        yield
+          assert(before.isEmpty)
+          assert(cause == DisconnectCause.ServerStopped)
+          assert(count == 0 && ends == 0)
+      }
+    }
+
+  "R533 a stop runs the onDisconnected of its sessions at the same time" in Scope.run {
+    for
+      entered <- AtomicInt.init(0)
+      all <- signal
+      hub = hubOf(onDisconnected =
+        (_, _) =>
+          entered.incrementAndGet
+            .map(n => if n == 3 then all.completeUnitDiscard else ())
+            .andThen(await(all))
+      )
+      rt <- HubRuntime.start(hub)
+      _ <- Kyo.foreachDiscard(Vector("a", "b", "c"))(id => ready(rt, id).unit)
+      stopped <- Abort.run[Timeout](Async.timeout(4.seconds)(rt.stop))
+      count <- rt.connectionCount
+      _ <- all.completeUnitDiscard
+    yield
+      assert(stopped.isSuccess)
+      assert(count == 0)
+  }
+
+  "R533 a hub method can stop the runtime that runs it" in Scope.run {
+    for
+      runtime <- Fiber.Promise.init[HubRuntime, Any]
+      calls <- AtomicInt.init(0)
+      downs <- AtomicInt.init(0)
+      hub = hubOf(
+        onWork = _ =>
+          calls.incrementAndGet.map(n =>
+            if n == 1 then () else runtime.uninterruptible.map(_.get).map(_.stop)
+          ),
+        onDisconnected = (_, _) => downs.incrementAndGet.unit
+      )
+      rt <- HubRuntime.start(hub)
+      _ <- runtime.completeDiscard(Result.succeed(rt))
+      pipe <- ready(rt, "c")
+      _ <- pipe.sendChunk(call(firstCall))
+      cause <- Abort.run[Timeout](Async.timeout(4.seconds)(pipe.awaitClosed))
+      down <- downs.get
+    yield
+      assert(cause == Result.succeed(DisconnectCause.ServerStopped))
+      assert(down == 1)
+  }
+
+  "R533 the end of the runtime scope ends each session and refuses a later pipe" in {
+    for
+      downs <- AtomicInt.init(0)
+      rt <- Scope.run {
+        HubRuntime
+          .start(hubOf(onDisconnected = (_, _) => downs.incrementAndGet.unit))
+          .map(rt => ready(rt, "c").andThen(rt))
+      }
+      down <- downs.get
+      late <- rt.connect(must(ConnectionId.parse("late")))
+      cause <- Abort.run[Timeout](Async.timeout(2.seconds)(late.awaitClosed))
+    yield
+      assert(down == 1)
+      assert(cause == Result.succeed(DisconnectCause.ServerStopped))
+  }
+  "R533 parallel calls run up to their limit, and a close ends each of them" in Scope.run {
+    val limit = 3
+    for
+      running <- AtomicInt.init(0)
+      most <- AtomicInt.init(0)
+      full <- signal
+      gate <- signal
+      down <- Fiber.Promise.init[Int, Any]
+      hub = hubOf(
+        onWork = _ =>
+          Sync.ensure(running.decrementAndGet.unit) {
+            for
+              now <- running.incrementAndGet
+              _ <- most.updateAndGet(_ max now)
+              _ <- if now == limit then full.completeUnitDiscard else Kyo.unit
+              _ <- await(gate)
+            yield ()
+          },
+        onDisconnected = (_, _) => running.get.map(n => down.completeDiscard(Result.succeed(n)))
+      )
+      rt <- HubRuntime.start(hub, HubOptions(parallelCalls = must(CountLimit.of(limit))))
+      pipe <- rt.connect(must(ConnectionId.parse("c")))
+      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+      _ <- pipe.receiveFrame
+      _ <- pipe.sendChunk((1 to 10).map(_ => call(None)).mkString)
+      _ <- await(full)
+      _ <- yieldOften()
+      peak <- most.get
+      _ <- pipe.closeTransport
+      left <- down.get
+    yield
+      assert(peak == limit)
+      assert(left == 0)
+    end for
+  }
+
+  "R533 a session outlives the scope and the fiber that connected it, and ends with the runtime" in
+    Scope.run {
+      for
+        causes <- AtomicRef.init(Vector.empty[DisconnectCause])
+        rt <- HubRuntime.start(
+          hubOf(onDisconnected = (_, cause) => causes.updateAndGet(_ :+ cause).unit)
+        )
+        pipe <- Scope.run(Fiber.init(ready(rt, "c")).map(_.get))
+        _ <- yieldOften()
+        early <- causes.get
+        _ <- pipe.sendChunk(call(firstCall))
+        answer <- Abort.run[Timeout](Async.timeout(4.seconds)(pipe.receiveFrame))
+        stopped <- Abort.run[Timeout](Async.timeout(4.seconds)(rt.stop))
+        late <- causes.get
+      yield
+        assert(early.isEmpty)
+        assert(answer.exists(_.isDefined))
+        assert(stopped.isSuccess)
+        assert(late == Vector(DisconnectCause.ServerStopped))
+    }
+
+  "R533 an interrupted connect leaves no reserved connection ID after a stop" in Scope.run {
+    val id = must(ConnectionId.parse("c"))
+    for
+      rt <- HubRuntime.start(hubOf(onDisconnected = (_, _) => ()))
+      _ <- Kyo.foreachDiscard(1 to 200)(_ =>
+        Fiber.init(rt.connect(id)).map(_.interruptAwait).andThen(rt.stop)
+      )
+      pipe <- ready(rt, "c")
+      count <- rt.connectionCount
+      _ <- pipe.closeTransport
+      cause <- pipe.awaitClosed
+    yield
+      assert(count == 1)
+      assert(cause == DisconnectCause.ClientClosed(None))
+  }
+end HubSessionLifecycleTest

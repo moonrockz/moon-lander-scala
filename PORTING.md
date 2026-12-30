@@ -2098,6 +2098,13 @@ session ended. A client that read while its session closed could miss the last f
 such as a handshake refusal, because the queue was checked for a frame and for its
 close in two steps. One `HubRuntimeTest` case for R119 raced its own assertion.
 
+A later audit of R119 found that the hub kept the life of a session in flags. A stop
+could lose an `onDisconnected`, `onDisconnected` could run beside a running handler, a
+stop could return before it ended, and an interrupt of the closing fiber left the
+session half closed. One fiber now owns each session, and `HubSessionLifecycleTest` and
+`SessionPhaseLaws` hold the evidence for R533. As in the pinned `run_session`, `onDisconnected`
+runs after all calls ended and has 5 seconds.
+
 Parity is partial. No Scala.js or Scala Native network evidence, no TLS, no CORS, no
 automatic reconnect, no MessagePack, no Server-Sent Events and no long polling are
 claimed. Live peer runs remain `not-started` for J3.3.

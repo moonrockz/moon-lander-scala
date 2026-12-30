@@ -23,7 +23,7 @@ trait SignalRHubDriver:
 
 /** Reusable cross-platform black-box Technology Compatibility Kit for typed SignalR hubs,
   * addressing, `Recorder`, lifecycle guards, ordering, streaming backpressure, and slow-client
-  * isolation (`R117–R119`).
+  * isolation (`R117–R119`, `R533`).
   */
 abstract class SignalRHubContract extends Test[Async]:
   def driver: SignalRHubDriver
@@ -437,6 +437,69 @@ abstract class SignalRHubContract extends Test[Async]:
         assert(causeA == DisconnectCause.ServerStopped)
         assert(aStopClose == HubMessage.Close(None, allowReconnect = true))
         assert(finalEvents.count(_.startsWith("disconnected:a")) == 1)
+    }
+  }
+  "R533 a stop ends each session in order and waits for a disconnect that already runs" in {
+    val hold = HubMethod.call(method("hold"), Arguments.args0, Codec.unit)
+    val contract =
+      HubContract.create(hubName("order")).server(hold).getOrElse(sys.error("contract"))
+
+    // Let the other fibers run, on every target and without a clock.
+    def settle(turns: Int): Unit < Async =
+      if turns <= 0 then ()
+      else Fiber.initUnscoped(()).map(_.get).andThen(settle(turns - 1))
+
+    Scope.run {
+      for
+        events <- AtomicRef.init(Vector.empty[String])
+        note = (text: String) => events.updateAndGet(_ :+ text).unit
+        running <- Fiber.Promise.init[Unit, Any]
+        never <- Fiber.Promise.init[Unit, Any]
+        leaving <- Fiber.Promise.init[Unit, Any]
+        gate <- Fiber.Promise.init[Unit, Any]
+        hub = (for
+          bound <- Hub.bind(contract).on(hold) { (_, _) =>
+            Scope.run {
+              Scope
+                .acquireRelease(note("acquired"))(_ => settle(20).andThen(note("released")))
+                .andThen(running.completeUnitDiscard)
+                .andThen(never.get)
+            }
+          }
+          built <- bound
+            .onConnected(_ => note("connected"))
+            .onDisconnected((_, _) =>
+              note("leaving")
+                .andThen(leaving.completeUnitDiscard)
+                .andThen(gate.uninterruptible.map(_.get))
+                .andThen(note("left"))
+            )
+            .build
+        yield built).getOrElse(sys.error("hub"))
+        rt <- driver.startRuntime(hub)
+        pipe <- rt.connect(cid("a"))
+        _ <- handshake(pipe)
+        _ <- pipe.sendChunk(
+          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+        )
+        _ <- running.get
+        // The client leaves first, so the stop finds a close that another path began.
+        _ <- pipe.closeTransport
+        _ <- leaving.get
+        stop <- Fiber.init(rt.stop)
+        _ <- settle(500)
+        early <- stop.poll
+        during <- rt.connectionCount
+        _ <- gate.completeUnitDiscard
+        _ <- stop.get
+        after <- rt.connectionCount
+        cause <- pipe.awaitClosed
+        seen <- events.get
+      yield
+        assert(early.isEmpty)
+        assert(during == 1 && after == 0)
+        assert(cause == DisconnectCause.ClientClosed(None))
+        assert(seen == Vector("connected", "acquired", "released", "leaving", "left"))
     }
   }
 end SignalRHubContract
