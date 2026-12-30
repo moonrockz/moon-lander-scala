@@ -10,6 +10,8 @@
 - [x] 2.2 Run each session on its owner fiber in a scope, and turn each close into a request.
 - [x] 2.3 Limit `onDisconnected` to 5 seconds and close all sessions of a stop at the same time.
 - [x] 2.4 Cut a session off from the scope of the fiber that connected it.
+- [x] 2.5 Let a connect handler finish when its session closes, for at most 5 seconds.
+- [x] 2.6 Let the program set the time of each handler, with 5 seconds as the default.
 
 ## 3. Verify and deliver
 

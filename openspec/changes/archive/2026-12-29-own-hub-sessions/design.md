@@ -31,6 +31,13 @@ end the reader. The reader's own scope holds the membership and the pair of
 `onDisconnected` is registered on the result of `onConnected` itself. A step between
 the two would open a window where an interrupt loses a success.
 
+That was not enough. Kyo can interrupt a fiber at any step, also after the last effect
+of `onConnected` and before its result is there. The source cancels a handler only
+where it suspends, so it has no such window. So a close does not interrupt the reader.
+It closes the input of the reader, which then ends by itself, and gives a connect
+handler that runs a grace time. A handler that is cancelled after that has not succeeded,
+so it gets no `onDisconnected`.
+
 ### Call: Cut the session off from its caller
 
 A Kyo scope also closes each scope that was opened below it, even one on an unscoped
@@ -52,14 +59,27 @@ cannot report, or to keep calls without a bound.
 
 ### Call: Close all sessions at once
 
-A stop asks every session to close and then waits for all. So the limit of 5 seconds
-holds for the stop and not for each session in turn.
+A stop asks every session to close and then waits for all. So the times of the handlers
+hold for the stop and not for each session in turn.
+
+### Call: The program sets the time of each handler
+
+`HubOptions.onConnectedGrace` and `HubOptions.onDisconnectedTimeout` are both 5 seconds
+by default. That is the fixed `disconnect_milliseconds` of the source. SignalR does not
+ask for these times: the hub protocol gives no times, and ASP.NET Core waits for both handlers
+with no limit. There are two options and not one, because they answer different
+questions. The first is how long a close waits for work that began before it, and the
+second is how long the clean-up may take.
+
+There is no value for "no limit". A handler that never ends would then hold a stop
+for ever.
 
 ## Risks
 
 A close now waits for the handlers. A handler that never yields to an interrupt holds
-its session open, as in the source. An `onDisconnected` that calls `stop` waits for
-itself until its 5 seconds pass.
+its session open, as in the source. An `onConnected` or an `onDisconnected` that calls
+`stop` waits for itself until its time passes. A close during a slow connect handler
+can take the sum of the two times, which is 10 seconds by default.
 
 When more than 1,024 calls wait and each call that runs needs the client, the reader
 cannot take the answer. The connection then ends at its client timeout. The source has
