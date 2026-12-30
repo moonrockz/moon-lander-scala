@@ -2513,7 +2513,8 @@ The full scenario list found three faults in `moon-lander-hubs`, and this stage 
 them: an upload stream longer than `maxUploadItems` closed the connection, a client was
 timed out while its messages waited behind a busy handler, and the Close message of a
 client timeout did not allow a reconnect. The fix brought more changes of the hub
-runtime, which `design.md` (SRV-1) of the change explains: a call of a method that takes
+runtime, which [`design.md`](openspec/changes/archive/2026-12-30-add-signalr-compatibility/design.md) (SRV-1) of the change
+explains: a call of a method that takes
 an upload stream starts at once and is not counted by `parallelCalls`; the pause of the
 client timeout is a state of `KeepAlive`; the end of a session or of its transport
 closes the upload buffers; a handler that reads an upload whose connection ended gets a
@@ -2544,7 +2545,7 @@ ASP.NET Core column has that one measurement behind it:
 stream that the call does not have, also in `Recorder`. These change the public API of
 `moon-lander-signalr` and `moon-lander-hubs`.
 
-Differences from the source, with the full list in `design.md` (PORT-1):
+Differences from the source, with the full list in `design.md` (PORT-1) of the change:
 
 - One server of ours where the source has two, and nine pairs where the source has 24.
   Stage C adds the six pairs of the Scala.js client.

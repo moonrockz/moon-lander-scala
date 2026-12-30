@@ -34,6 +34,6 @@
 ## 5. Port parity, review and delivery
 
 - [x] 5.1 Update `PORTING.md` (the stage B section, the pair table from a local run with its date, commit and host, the differences of PORT-1), `openspec/port.yaml` and `CONTEXT.md` (pair, scenario, peer); replace the table with the run of the CI job in a later commit of the pull request; verify with `mise run validate` and `mise run check:docs`.
-- [ ] 5.2 Run the independent code review and fix its findings.
-- [ ] 5.3 Run the `Strict` gate (`mise run format`, `lint`, `validate`, `build`, `test:jvm`, `test:js`, `check:docs`) and `mise run check:signalr` locally, reading each log for error lines; Scala Native and the `signalr` slice run in CI.
-- [ ] 5.4 Sync the specs, archive the change, and open the pull request against `main` with the labels `ci:js`, `ci:native` and `ci:signalr`.
+- [x] 5.2 Run the independent code review and fix its findings.
+- [x] 5.3 Run the `Strict` gate (`mise run format`, `lint`, `validate`, `build`, `test:jvm`, `test:js`, `check:docs`) and `mise run check:signalr` locally, reading each log for error lines; Scala Native and the `signalr` slice run in CI.
+- [x] 5.4 Sync the specs, archive the change, and open the pull request against `main` with the labels `ci:js`, `ci:native` and `ci:signalr`.
