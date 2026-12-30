@@ -3,7 +3,7 @@ package moonrockz.lander.signalr.compat
 import kyo.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.HubOptions
-import moonrockz.lander.signalr.{HubUrl, Identity, PeerProfile, UserId}
+import moonrockz.lander.signalr.{Identity, UserId}
 import moonrockz.lander.signalr.client.{ClientTransport, KyoNetTransport}
 import moonrockz.lander.signalr.server.{
   AuthRefused,
@@ -57,8 +57,23 @@ object HubProgram extends KyoApp:
           case Result.Success(user) => Identity.user(user)
           case _ => Abort.fail(AuthRefused("The token is no user ID."))
 
-  private def options(hub: HubOptions): ServerOptions =
-    ServerOptions(ScenarioHub.endpoint, hub = hub, authenticate = Some(tokenAsUser))
+  private def options(hub: HubOptions, pages: Option[Pages] = None): ServerOptions =
+    ServerOptions(
+      ScenarioHub.endpoint,
+      hub = hub,
+      authenticate = Some(tokenAsUser),
+      fallback = pages.map(found => request => found.respond(request))
+    )
+
+  /** The arguments of the program: nothing, or `--page <linked script>` to serve the page of the
+    * browser pair and that script beside the hub.
+    */
+  def pagesOf(arguments: Vector[String]): Either[String, Option[Pages]] =
+    arguments match
+      case Vector() => Right(None)
+      case Vector("--page", script) =>
+        Pages.read(java.nio.file.Path.of(script)).map(Some(_))
+      case _ => Left("Usage: [--page <linked script>]")
 
   private def port(server: HubServer): Port =
     Port.parse(server.address.port.toString).getOrElse(sys.error("The bound port is not a port."))
@@ -79,11 +94,11 @@ object HubProgram extends KyoApp:
       thread.start()
     }
 
-  run {
+  private def serve(pages: Option[Pages]): Unit < (Async & Scope) =
     val served =
       for
         memory <- HubMemory.init
-        hub <- HubServer.bind(loopback, ScenarioHub.hub(memory), options(HubOptions.Default))
+        hub <- HubServer.bind(loopback, ScenarioHub.hub(memory), options(HubOptions.Default, pages))
         short <- HubServer.bind(loopback, ScenarioHub.hub(memory), options(shortHub))
         _ <- Lines.write(ReportLine.Ready(port(hub), port(short)))
         _ <- stopWithInput(memory)
@@ -99,6 +114,13 @@ object HubProgram extends KyoApp:
       case Result.Panic(error) =>
         Sync.defer(java.lang.System.err.println(error.toString)).andThen(Lines.exit(1))
     }
+  end serve
+
+  run {
+    pagesOf(args.toVector) match
+      case Left(problem) =>
+        Sync.defer(java.lang.System.err.println(problem)).andThen(Lines.exit(2))
+      case Right(pages) => serve(pages)
   }
 end HubProgram
 
@@ -107,36 +129,8 @@ end HubProgram
   * scenario.
   */
 object ClientProgram extends KyoApp:
-  private def peer(text: String): Option[PeerProfile] = text match
-    case "moon-lander" => Some(PeerProfile.MoonLander)
-    case "net10" => Some(PeerProfile.DotNet10)
-    case "net11" => Some(PeerProfile.DotNet11)
-    case _ => None
-
-  /** The target and the scenarios of the arguments, or the text of what is wrong with them. */
-  def parse(arguments: Vector[String]): Either[String, (Target, Vector[Scenario])] =
-    arguments match
-      case hub +: shortHub +: profile +: key +: names =>
-        for
-          hubUrl <- HubUrl.parse(hub).toEither.left.map(_ => "The hub URL is not valid.")
-          shortUrl <- HubUrl
-            .parse(shortHub)
-            .toEither
-            .left
-            .map(_ => "The short hub URL is not valid.")
-          server <- peer(profile).toRight(s"The peer '$profile' is not known.")
-          runKey <- RunKey.parse(key).toRight("The run key is not valid.")
-          scenarios <- names.foldLeft[Either[String, Vector[Scenario]]](Right(Vector.empty)) {
-            (found, name) =>
-              found.flatMap(list =>
-                Scenario.named(name).toRight(s"The scenario '$name' is not known.").map(list :+ _)
-              )
-          }
-        yield (Target(hubUrl, shortUrl, server, runKey), scenarios)
-      case _ => Left("Usage: <hub URL> <short hub URL> <peer> <run key> <scenario>...")
-
   run {
-    parse(args.toVector) match
+    ClientArguments.parse(args.toVector) match
       case Left(problem) =>
         Sync.defer(java.lang.System.err.println(problem)).andThen(Lines.exit(2))
       case Right((target, scenarios)) =>

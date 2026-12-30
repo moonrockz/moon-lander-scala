@@ -89,7 +89,7 @@ class RunnerTest extends Test[Async]:
   /** The failures of a run of `ourPair` that asks for `asked` with these two processes. */
   private def failuresOf(
       server: Launch,
-      client: Either[String, Launch],
+      client: Launch,
       asked: Vector[Scenario] = Vector(Scenario.Invoke),
       limits: RunLimits = quick
   ): Vector[Failure] < Async =
@@ -97,8 +97,8 @@ class RunnerTest extends Test[Async]:
 
   "R149 a pair whose server listens and whose client passes its scenario passes, and a client with no result fails it" in {
     for
-      passed <- failuresOf(playing("hub", "0"), Right(playing("client", "pass invoke")))
-      silent <- failuresOf(playing("hub", "0"), Right(playing("client", "hello")))
+      passed <- failuresOf(playing("hub", "0"), playing("client", "pass invoke"))
+      silent <- failuresOf(playing("hub", "0"), playing("client", "hello"))
     yield
       assert(passed.isEmpty)
       assert(silent == Vector(Failure.NoResult(Scenario.Invoke)))
@@ -108,12 +108,12 @@ class RunnerTest extends Test[Async]:
     for
       lateClient <- failuresOf(
         playing("hub", "0"),
-        Right(playing("hang")),
+        playing("hang"),
         limits = quick.copy(clientRun = 2.seconds)
       )
       lateServer <- failuresOf(
         playing("hang"),
-        Right(playing("client", "pass invoke")),
+        playing("client", "pass invoke"),
         limits = quick.copy(serverStart = 2.seconds)
       )
     yield
@@ -124,7 +124,7 @@ class RunnerTest extends Test[Async]:
   }
 
   "R149 a server that ends before it listens fails the pair with the end of its output" in
-    failuresOf(playing("broken-hub"), Right(playing("client", "pass invoke"))).map {
+    failuresOf(playing("broken-hub"), playing("client", "pass invoke")).map {
       case Vector(Failure.ServerNotReady(detail)) => assert(detail.contains("no port for me"))
       case other => fail(s"The run gave $other")
     }
@@ -132,8 +132,8 @@ class RunnerTest extends Test[Async]:
   "R149 a server that ends with another exit code than 0 after the scenario that stops it fails the pair" in {
     val stop = Vector(Scenario.ServerStop)
     for
-      clean <- failuresOf(playing("hub", "0"), Right(playing("client", "pass server-stop")), stop)
-      broken <- failuresOf(playing("hub", "7"), Right(playing("client", "pass server-stop")), stop)
+      clean <- failuresOf(playing("hub", "0"), playing("client", "pass server-stop"), stop)
+      broken <- failuresOf(playing("hub", "7"), playing("client", "pass server-stop"), stop)
     yield
       assert(clean.isEmpty)
       assert(broken == Judge.serverExit(7).toVector && broken.nonEmpty)
@@ -143,12 +143,12 @@ class RunnerTest extends Test[Async]:
     for
       crashed <- failuresOf(
         playing("hub", "0"),
-        Right(playing("client-exit", "3", "pass invoke"))
+        playing("client-exit", "3", "pass invoke")
       )
       // A client that says which scenario failed ends with another code by design.
       said <- failuresOf(
         playing("hub", "0"),
-        Right(playing("client-exit", "1", "fail invoke: no answer"))
+        playing("client-exit", "1", "fail invoke: no answer")
       )
     yield
       assert(crashed == Judge.clientExit(Vector.empty, 3).toVector && crashed.nonEmpty)
@@ -161,14 +161,12 @@ class RunnerTest extends Test[Async]:
     def named(failures: Vector[Failure]): Vector[(Side, Program)] =
       failures.collect { case Failure.NotStarted(side, program, _) => side -> program }
     for
-      server <- failuresOf(missing, Right(playing("client", "pass invoke")))
-      client <- failuresOf(playing("hub", "0"), Right(missing))
-      none <- failuresOf(playing("hub", "0"), Left("no transport yet"))
+      server <- failuresOf(missing, playing("client", "pass invoke"))
+      client <- failuresOf(playing("hub", "0"), missing)
     yield
       assert(server.length == 1 && client.length == 1)
       assert(named(server) == Vector(Side.Server -> missing.program))
       assert(named(client) == Vector(Side.Client -> missing.program))
-      assert(none == Vector(Failure.NoClient("no transport yet")))
   }
 
   private def sources: (Path, Path, Path) =
@@ -280,7 +278,12 @@ class RunnerTest extends Test[Async]:
   "R147 the client of a pair is our program, the .NET client of its version, or the official client in its runtime" in {
     val arguments = Vector("a", "b")
     val dotnet =
-      Launches.client(Pair.OurServerWith(Partner.DotNetClient(DotNet.V11)), layout, arguments)
+      Launches.client(
+        Pair.OurServerWith(Partner.DotNetClient(DotNet.V11)),
+        layout,
+        arguments,
+        60.seconds
+      )
     val assembly = Path.of(
       "repo",
       "signalr-peers",
@@ -291,21 +294,46 @@ class RunnerTest extends Test[Async]:
       "net11.0",
       "Client.dll"
     )
-    assert(dotnet.map(_.command) == Right(Vector("dotnet", assembly.toString, "a", "b")))
+    assert(dotnet.command == Vector("dotnet", assembly.toString, "a", "b"))
     val official = Launches.client(
       Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Bun)),
       layout,
-      arguments
+      arguments,
+      60.seconds
     )
-    assert(official.map(_.command) == Right(Vector("bun", "client.mjs", "signalr-10", "a", "b")))
-    assert(official.map(_.directory) == Right(Path.of("repo", "signalr-peers", "js")))
-    val ours = Launches.client(Pair.OurClientWith(OurClient.Jvm, DotNet.V10), layout, arguments)
+    assert(official.command == Vector("bun", "client.mjs", "signalr-10", "a", "b"))
+    assert(official.directory == Path.of("repo", "signalr-peers", "js"))
+    val ours =
+      Launches.client(Pair.OurClientWith(OurClient.Jvm, DotNet.V10), layout, arguments, 60.seconds)
     assert(
-      ours.map(_.command.drop(1)) == Right(
-        Vector("moonrockz.lander.signalr.compat.ClientProgram", "a", "b")
-      )
+      ours.command.drop(1) == Vector("moonrockz.lander.signalr.compat.ClientProgram", "a", "b")
     )
-    assert(Launches.client(Pair.Ours(OurClient.Js(JsHost.Node)), layout, arguments).isLeft)
+    // The client of Scala.js is one linked script, the same file for Node.js and for Bun.
+    val linked = Path.of("repo", "signalr-peers", "scala-js", "linked", "main.js").toString
+    val inNode =
+      Launches.client(Pair.Ours(OurClient.Js(JsHost.Node)), layout, arguments, 60.seconds)
+    val inBun =
+      Launches.client(
+        Pair.OurClientWith(OurClient.Js(JsHost.Bun), DotNet.V11),
+        layout,
+        arguments,
+        60.seconds
+      )
+    assert(inNode.command == Vector("node", linked, "a", "b"))
+    assert(inBun.command == Vector("bun", linked, "a", "b"))
+    // The page of Chromium gets the limit of its run less a margin, and the hub program serves
+    // the same linked script beside the hub.
+    val inPage = Launches.client(Pair.OursInChromium, layout, arguments, 60.seconds)
+    assert(inPage.command == Vector("node", "chromium.mjs", "55000", "a", "b"))
+    assert(inPage.directory == Path.of("repo", "signalr-peers", "js"))
+    assert(
+      Launches.client(Pair.OursInChromium, layout, arguments, 1.seconds).command.drop(2).head ==
+        "5000"
+    )
+    assert(
+      Launches.server(Pair.OursInChromium, layout).command.takeRight(2) == Vector("--page", linked)
+    )
+    assert(!Launches.server(Pair.Ours(OurClient.Jvm), layout).command.contains("--page"))
   }
 
   "R149 the limit of a client grows with the scenarios that it is asked for" in {
@@ -317,7 +345,7 @@ class RunnerTest extends Test[Async]:
   }
 
   "R149 the arguments name pairs and scenarios, and no pair means each pair that can run" in {
-    assert(Runner.parse(Vector.empty) == Right(Runner.Request.Pairs(Pair.runnable, None)))
+    assert(Runner.parse(Vector.empty) == Right(Runner.Request.Pairs(Pair.all, None)))
     assert(
       Runner.parse(Vector("--pair", "ours-jvm", "--scenario", "invoke", "--pair", "ours-jvm")) ==
         Right(Runner.Request.Pairs(Vector(Pair.Ours(OurClient.Jvm)), Some(Vector(Scenario.Invoke))))
@@ -325,7 +353,10 @@ class RunnerTest extends Test[Async]:
     assert(Runner.parse(Vector("--pins")) == Right(Runner.Request.Pins))
     assert(Runner.parse(Vector("--pins", "--pair", "ours-jvm")).isLeft)
     assert(Runner.parse(Vector("--scenario", "invoke", "--pins")).isLeft)
-    assert(Runner.parse(Vector("--pair", "ours-node")).isLeft)
+    assert(
+      Runner.parse(Vector("--pair", "ours-node")) ==
+        Right(Runner.Request.Pairs(Vector(Pair.Ours(OurClient.Js(JsHost.Node))), None))
+    )
     assert(Runner.parse(Vector("--pair", "nothing")).isLeft)
     assert(Runner.parse(Vector("--scenario", "nothing")).isLeft)
     assert(Runner.parse(Vector("--pair")).isLeft)
@@ -345,8 +376,26 @@ class RunnerTest extends Test[Async]:
       _ <- Sync.defer(write(there.miseConfig, "[tools]\ndotnet = [\"11.0.101\", \"10.0.405\"]\n"))
       drift <- Runner.pins(there)
       _ <- Sync.defer(write(there.globalJson, """{"sdk": {"version": "11.0.101"}}"""))
+      noBrowser <- Runner.pins(there)
+      peers = directory.resolve(Pins.PeersPackagePath)
+      browserTests = directory.resolve(Pins.BrowserTestsPackagePath)
+      _ <- Sync.defer(write(peers, """{"dependencies": {"playwright": "1.66.0"}}"""))
+      _ <- Sync.defer(
+        write(browserTests, """{"devDependencies": {"@playwright/test": "1.67.0"}}""")
+      )
+      otherBrowser <- Runner.pins(there)
+      _ <- Sync.defer(
+        write(browserTests, """{"devDependencies": {"@playwright/test": "1.66.0"}}""")
+      )
       same <- Runner.pins(there)
     yield
+      assert(noBrowser == Left(PinFault.NoPlaywrightPin(Pins.PeersPackagePath)))
+      assert(
+        otherBrowser.left
+          .map(_.text)
+          .left
+          .exists(text => text.contains("1.66.0") && text.contains("1.67.0"))
+      )
       assert(nothing == Left(PinFault.NoGlobalJsonSdk))
       assert(noPin == Left(PinFault.NoMisePin))
       assert(
@@ -367,10 +416,10 @@ class RunnerTest extends Test[Async]:
       "run-1",
       "invoke"
     )
-    assert(ClientProgram.parse(good).map(_._2) == Right(Vector(Scenario.Invoke)))
-    assert(ClientProgram.parse(good.updated(2, "net9")).isLeft)
-    assert(ClientProgram.parse(good.updated(3, "Run 1")).isLeft)
-    assert(ClientProgram.parse(good.updated(4, "nothing")).isLeft)
-    assert(ClientProgram.parse(good.take(3)).isLeft)
+    assert(ClientArguments.parse(good).map(_._2) == Right(Vector(Scenario.Invoke)))
+    assert(ClientArguments.parse(good.updated(2, "net9")).isLeft)
+    assert(ClientArguments.parse(good.updated(3, "Run 1")).isLeft)
+    assert(ClientArguments.parse(good.updated(4, "nothing")).isLeft)
+    assert(ClientArguments.parse(good.take(3)).isLeft)
   }
 end RunnerTest

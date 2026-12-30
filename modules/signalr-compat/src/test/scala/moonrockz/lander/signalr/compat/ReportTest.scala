@@ -196,7 +196,6 @@ class ReportTest extends Test[Any]:
       Failure.NotStarted(Side.Server, Program("dotnet"), "no").text ==
         "the server program 'dotnet' did not start: no"
     )
-    assert(Failure.NoClient("not yet").text == "the client cannot run: not yet")
   }
 
   "R149 the exit code of a client is a failure only when it is not 0 and no line names a scenario that failed" in {

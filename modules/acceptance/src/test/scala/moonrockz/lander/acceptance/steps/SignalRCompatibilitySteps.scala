@@ -58,14 +58,14 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   // ---- j33.scenarios ----------------------------------------------------------------------------
 
   When("the suite lists its pairs and its scenarios") { () =>
-    judged = Pair.runnable.map(pair => runOf(pair))
+    judged = Pair.all.map(pair => runOf(pair))
   }
 
-  Then("nine pairs can run, and each of them runs at least one scenario of the one list") { () =>
-    assert(Pair.runnable.length == 9, s"${Pair.runnable.length} pairs can run")
-    assert(Pair.runnable.map(_.name).distinct.length == 9)
-    assert(Pair.runnable.forall(pair => Support.expected(pair).nonEmpty))
-    assert(Pair.runnable.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
+  Then("sixteen pairs can run, and each of them runs at least one scenario of the one list") { () =>
+    assert(Pair.all.length == 16, s"${Pair.all.length} pairs can run")
+    assert(Pair.all.map(_.name).distinct.length == 16)
+    assert(Pair.all.forall(pair => Support.expected(pair).nonEmpty))
+    assert(Pair.all.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
     assert(Scenario.values.map(_.id.text).distinct.length == Scenario.values.length)
   }
 
@@ -119,14 +119,14 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   Then("the task ends with a nonzero exit code") { () =>
     assert(judged.forall(run => Judge.exitCode(Vector(run.verdict)) != 0))
     // One failed pair fails the task, whatever the others did, and so does a run of no pair.
-    assert(Judge.exitCode(Pair.runnable.map(pair => runOf(pair).verdict) :+ judged(2).verdict) != 0)
+    assert(Judge.exitCode(Pair.all.map(pair => runOf(pair).verdict) :+ judged(2).verdict) != 0)
     assert(Judge.exitCode(Vector.empty) != 0)
   }
 
   // ---- j33.task ---------------------------------------------------------------------------------
 
   When("every expected scenario of every pair passes") { () =>
-    judged = Pair.runnable.map(pair => runOf(pair))
+    judged = Pair.all.map(pair => runOf(pair))
   }
 
   Then(

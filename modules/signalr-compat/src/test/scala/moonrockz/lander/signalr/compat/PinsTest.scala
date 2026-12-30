@@ -80,4 +80,24 @@ class PinsTest extends Test[Any]:
       )
     )
   }
+
+  "R150 the Playwright of the peers and of the browser tests is one exact version, or the fault names both" in {
+    def peers(version: String) = PackageJson(s"""{"dependencies": {"playwright": "$version"}}""")
+    def tests(version: String) =
+      PackageJson(s"""{"devDependencies": {"@playwright/test": "$version", "esbuild": "0.28.2"}}""")
+    assert(Pins.browser(peers("1.66.0"), tests("1.66.0")).map(_.text) == Right("1.66.0"))
+    val drift = Pins.browser(peers("1.66.0"), tests("1.67.1"))
+    assert(drift.left.map(_.text).left.exists(t => t.contains("1.66.0") && t.contains("1.67.1")))
+    assert(drift.left.map(_.text).left.exists(_.contains(Pins.BrowserTestsPackagePath)))
+    // A range is no pin, and a file with no Playwright names none.
+    assert(
+      Pins.browser(peers("^1.66.0"), tests("1.66.0")) == Left(
+        PinFault.NoPlaywrightPin(Pins.PeersPackagePath)
+      )
+    )
+    assert(
+      Pins.browser(peers("1.66.0"), PackageJson("{}")) ==
+        Left(PinFault.NoPlaywrightPin(Pins.BrowserTestsPackagePath))
+    )
+  }
 end PinsTest

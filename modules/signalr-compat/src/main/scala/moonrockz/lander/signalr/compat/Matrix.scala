@@ -33,6 +33,11 @@ enum Pair derives CanEqual:
   /** An ASP.NET Core hub and our client. */
   case OurClientWith(client: OurClient, hub: DotNet)
 
+  /** Our server and our Scala.js client in a page of Chromium. A case of its own, because a page
+    * runs against our server only: the hub program gives it its origin.
+    */
+  case OursInChromium
+
   /** The name that the report and `--pair` use. */
   def name: String = this match
     case Ours(client) => s"ours-${Pair.clientName(client)}"
@@ -40,28 +45,32 @@ enum Pair derives CanEqual:
     case OurServerWith(Partner.OfficialJs(version, host)) =>
       s"official${version.major}-${host.command}"
     case OurClientWith(client, hub) => s"aspnet${hub.major}-${Pair.clientName(client)}"
+    case OursInChromium => "ours-chromium"
 
   /** True when the server of the pair is ours. */
   def ourServer: Boolean = this match
-    case _: OurClientWith => false
-    case _ => true
+    case OurClientWith(_, _) => false
+    case Ours(_) | OurServerWith(_) | OursInChromium => true
 
   /** The .NET version of the partner. A pair of two sides of ours has none. */
   def partnerVersion: Option[DotNet] = this match
-    case Ours(_) => None
+    case Ours(_) | OursInChromium => None
     case OurServerWith(Partner.DotNetClient(version)) => Some(version)
     case OurServerWith(Partner.OfficialJs(version, _)) => Some(version)
     case OurClientWith(_, hub) => Some(hub)
 
   /** True when the client is the official JavaScript client. */
   def officialJsClient: Boolean = this match
-    case OurServerWith(_: Partner.OfficialJs) => true
-    case _ => false
+    case OurServerWith(Partner.OfficialJs(_, _)) => true
+    case OurServerWith(Partner.DotNetClient(_)) | Ours(_) | OurClientWith(_, _) | OursInChromium =>
+      false
 
-  /** True when a client of this port on Scala.js takes part. */
-  def scalaJsClient: Boolean = this match
-    case Ours(_: OurClient.Js) | OurClientWith(_: OurClient.Js, _) => true
-    case _ => false
+  /** True when the client can reach the hub with the short client timeout. That hub listens on a
+    * port of its own, so it has another origin than a page, and the server sends no CORS header.
+    */
+  def reachesShortHub: Boolean = this match
+    case OursInChromium => false
+    case Ours(_) | OurServerWith(_) | OurClientWith(_, _) => true
 end Pair
 
 object Pair:
@@ -79,18 +88,13 @@ object Pair:
         host <- JsHost.values.toVector
       yield Partner.OfficialJs(version, host))
 
-  /** Every pair of the matrix: fifteen. */
+  /** Every pair of the matrix: sixteen. */
   val all: Vector[Pair] =
-    ourClients.map(Ours(_)) ++ partners.map(OurServerWith(_)) ++
+    (ourClients.map(Ours(_)) :+ OursInChromium) ++ partners.map(OurServerWith(_)) ++
       (for
         hub <- DotNet.values.toVector
         client <- ourClients
       yield OurClientWith(client, hub))
-
-  /** The pairs that this stage can run: those with no Scala.js client of this port, which has no
-    * network transport yet. Nine.
-    */
-  val runnable: Vector[Pair] = all.filterNot(_.scalaJsClient)
 
   /** The pair with this name. */
   def named(name: String): Option[Pair] = all.find(_.name == name)
@@ -108,6 +112,9 @@ enum Needs derives CanEqual:
 
   /** The server is ours. */
   case OurServer
+
+  /** The client reaches the hub with the short client timeout. */
+  case ShortHub
 
 /** The name of a scenario in a report. Only the scenario list makes one. */
 opaque type ScenarioId = String
@@ -135,8 +142,8 @@ enum Scenario(name: String, val needs: Needs) derives CanEqual:
   case InvalidArguments extends Scenario("invalid-arguments", Needs.Baseline)
   case UnknownMethod extends Scenario("unknown-method", Needs.Baseline)
   case Fragments extends Scenario("fragments", Needs.Baseline)
-  case KeepAliveTimeout extends Scenario("keep-alive-timeout", Needs.Baseline)
-  case CloseReconnect extends Scenario("close-reconnect", Needs.Baseline)
+  case KeepAliveTimeout extends Scenario("keep-alive-timeout", Needs.ShortHub)
+  case CloseReconnect extends Scenario("close-reconnect", Needs.ShortHub)
 
   /** The last one, because it ends the server. */
   case ServerStop extends Scenario("server-stop", Needs.OurServer)
@@ -156,6 +163,8 @@ enum SkipReason(val text: String) derives CanEqual:
       extends SkipReason("the official JavaScript client has no cancel of a regular invocation")
   case AspNetCoreSendsNoCloseOnStop
       extends SkipReason("an ASP.NET Core hub sends no Close message when it stops")
+  case OtherOrigin
+      extends SkipReason("the hub with the short client timeout has another origin than the page")
 
 /** Whether a pair runs a scenario. */
 enum Support derives CanEqual:
@@ -169,6 +178,8 @@ object Support:
       case Needs.Baseline => Runs
       case Needs.OurServer =>
         if pair.ourServer then Runs else Skipped(SkipReason.AspNetCoreSendsNoCloseOnStop)
+      case Needs.ShortHub =>
+        if pair.reachesShortHub then Runs else Skipped(SkipReason.OtherOrigin)
       case Needs.RegularCancel =>
         // The official JavaScript client has no call for it in any version, so that reason
         // comes first.

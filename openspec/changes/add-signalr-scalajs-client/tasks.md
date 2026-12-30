@@ -2,21 +2,21 @@
 
 ## 1. One scenario from Node.js to our hub
 
-- [ ] 1.1 Link `signalrCompatJS` as a script with no module into `signalr-peers/scala-js/linked` (ignored by Git), with a first `FetchTransport` and `JsClientProgram`, and make the runner start `ours-node`; verify with `sbt "signalrCompatJS/fastLinkJS; signalrCompatJVM/run --pair ours-node --scenario invoke"`. If the link with no module fails, stop and report.
+- [x] 1.1 Link `signalrCompatJS` as a script with no module into `signalr-peers/scala-js/linked` (ignored by Git), with a first `FetchTransport` and `JsClientProgram`, and make the runner start `ours-node`; verify with `sbt "signalrCompatJS/fastLinkJS; signalrCompatJVM/run --pair ours-node --scenario invoke"`. If the link with no module fails, stop and report.
 
 ## 2. The life of a socket and the transport
 
-- [ ] 2.1 Add `SocketLife`, its events and its pure step with `SocketLifeLaws` (WEB-2); verify with `sbt "signalrClientJS/testFull"`.
-- [ ] 2.2 Add `WebHost`, `WebSocketHandle`, `TransportFailure.NotOpened` and the final `FetchTransport` on the step of 2.1 (WEB-1, WEB-2), with `FetchTransportTest` for R151 and R157 (WEB-3); verify with `sbt "signalrClientJS/testFull; signalrClientJVM/testFull; signalrTckJVM/testFull; signalrClientNative/Test/compile"`.
+- [x] 2.1 Add `SocketLife`, its events and its pure step with `SocketLifeLaws` (WEB-2); verify with `sbt "signalrClientJS/testFull"`.
+- [x] 2.2 Add `WebHost`, `WebSocketHandle`, `TransportFailure.NotOpened` and the final `FetchTransport` on the step of 2.1 (WEB-1, WEB-2), with `FetchTransportTest` for R151 and R157 (WEB-3); verify with `sbt "signalrClientJS/testFull; signalrClientJVM/testFull; signalrTckJVM/testFull; signalrClientNative/Test/compile"`.
 
 ## 3. The Scala.js client program and its pairs
 
-- [ ] 3.1 Move the argument parser to shared source, add `ProgramHost` and `PageArguments` with its law, and end a process without `process.exit` (PROG-1); verify with `sbt "signalrCompatJVM/testFull; signalrCompatJS/testFull"` and ten runs of `sbt "signalrCompatJVM/run --pair ours-node --scenario invoke"`.
-- [ ] 3.2 Make `signalrCompatJVM/run` depend on the link, remove `Pair.runnable` and `Pair.scalaJsClient`, and start the Scala.js client in Node.js and Bun (MATRIX-2), with `CompatLaws` and `RunnerTest`; verify with `sbt "signalrCompatJVM/testFull"` and `sbt "signalrCompatJVM/run --pair ours-node --pair ours-bun --pair aspnet10-node --pair aspnet11-node --pair aspnet10-bun --pair aspnet11-bun"`.
+- [x] 3.1 Move the argument parser to shared source, add `ProgramHost` and `PageArguments` with its law, and end a process without `process.exit` (PROG-1); verify with `sbt "signalrCompatJVM/testFull; signalrCompatJS/testFull"` and ten runs of `sbt "signalrCompatJVM/run --pair ours-node --scenario invoke"`.
+- [x] 3.2 Make `signalrCompatJVM/run` depend on the link, remove `Pair.runnable` and `Pair.scalaJsClient`, and start the Scala.js client in Node.js and Bun (MATRIX-2), with `CompatLaws` and `RunnerTest`; verify with `sbt "signalrCompatJVM/testFull"` and `sbt "signalrCompatJVM/run --pair ours-node --pair ours-bun --pair aspnet10-node --pair aspnet11-node --pair aspnet10-bun --pair aspnet11-bun"`.
 
 ## 4. The browser pair
 
-- [ ] 4.1 Add `Pages.respond` with its test, `--page` of `HubProgram`, `Pair.OursInChromium` with `SkipReason.OtherOrigin`, `signalr-peers/js/chromium.mjs` with the pinned `playwright` package, and the pin check of `PinsTest` (BROWSER-1); verify with `sbt "signalrCompatJVM/testFull"` and `sbt "signalrCompatJVM/run --pair ours-chromium"`.
+- [x] 4.1 Add `Pages.respond` with its test, `--page` of `HubProgram`, `Pair.OursInChromium` with `SkipReason.OtherOrigin`, `signalr-peers/js/chromium.mjs` with the pinned `playwright` package, and the pin check of `PinsTest` (BROWSER-1); verify with `sbt "signalrCompatJVM/testFull"` and `sbt "signalrCompatJVM/run --pair ours-chromium"`.
 
 ## 5. The silent server leg
 

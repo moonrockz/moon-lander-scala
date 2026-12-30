@@ -10,6 +10,10 @@ final case class Layout(root: Path, classpath: String, java: Path):
   def miseConfig: Path = root.resolve(Pins.MiseConfigPath)
   def js: Path = root.resolve("signalr-peers").resolve("js")
 
+  /** The linked client of Scala.js: one script for Node.js, Bun and a page. */
+  def scalaJsClient: Path =
+    root.resolve("signalr-peers").resolve("scala-js").resolve("linked").resolve("main.js")
+
 object Layout:
   /** System property with the root directory of the repository. */
   val RootProperty = "signalr.compat.root"
@@ -32,7 +36,7 @@ object Layout:
 end Layout
 
 /** The two processes of one pair. The client is known when the server said where it listens. */
-final case class PairLaunch(server: Launch, client: ReportLine.Ready => Either[String, Launch])
+final case class PairLaunch(server: Launch, client: ReportLine.Ready => Launch)
 
 /** The time limits of the run of one pair. */
 final case class RunLimits(serverStart: Duration, clientRun: Duration, serverStop: Duration)
@@ -93,11 +97,17 @@ object Launches:
       .resolve(s"$project.dll")
     Launch(Program("dotnet"), assembly.toString +: arguments, layout.dotnet, dotnetEnvironment)
 
-  /** The server of `pair`. */
+  private val hubProgram = "moonrockz.lander.signalr.compat.HubProgram"
+
+  /** The server of `pair`. For a page it also serves the page and the linked client, so page and
+    * hub have one origin.
+    */
   def server(pair: Pair, layout: Layout): Launch =
     pair match
       case Pair.OurClientWith(_, hub) => dotnet(layout, "Hub", hub, Vector.empty)
-      case _ => ours(layout, "moonrockz.lander.signalr.compat.HubProgram", Vector.empty)
+      case Pair.Ours(_) | Pair.OurServerWith(_) => ours(layout, hubProgram, Vector.empty)
+      case Pair.OursInChromium =>
+        ours(layout, hubProgram, Vector("--page", layout.scalaJsClient.toString))
 
   /** The path of the hub with the short client timeout on the server of `pair`. Our program serves
     * it on a port of its own; the ASP.NET Core fixture serves it at another path.
@@ -113,7 +123,7 @@ object Launches:
   ): Vector[String] =
     val peer = pair match
       case Pair.OurClientWith(_, hub) => s"net${hub.major}"
-      case _ => "moon-lander"
+      case Pair.Ours(_) | Pair.OurServerWith(_) | Pair.OursInChromium => "moon-lander"
     Vector(
       s"http://127.0.0.1:${ready.port.number}/scenarios",
       s"http://127.0.0.1:${ready.shortPort.number}${shortPath(pair)}",
@@ -122,33 +132,58 @@ object Launches:
     ) ++ scenarios.map(_.id.text)
   end clientArguments
 
-  /** The client of `pair`, or the reason why this stage cannot start it. */
-  def client(pair: Pair, layout: Layout, arguments: Vector[String]): Either[String, Launch] =
-    def scala(client: OurClient): Either[String, Launch] = client match
-      case OurClient.Jvm =>
-        Right(ours(layout, "moonrockz.lander.signalr.compat.ClientProgram", arguments))
-      case OurClient.Js(_) => Left("The Scala.js client has no network transport yet.")
+  /** The client of `pair`. `limit` is the time that the runner gives it; the program that runs the
+    * page gets it, so it can say what the page did before the runner ends it.
+    */
+  def client(pair: Pair, layout: Layout, arguments: Vector[String], limit: Duration): Launch =
+    def scala(client: OurClient): Launch = client match
+      case OurClient.Jvm => ours(layout, "moonrockz.lander.signalr.compat.ClientProgram", arguments)
+      // The linked script of Scala.js, the same file for each host.
+      case OurClient.Js(host) =>
+        Launch(
+          Program(host.command),
+          layout.scalaJsClient.toString +: arguments,
+          layout.root,
+          Map.empty
+        )
     pair match
       case Pair.Ours(client) => scala(client)
       case Pair.OurClientWith(client, _) => scala(client)
       case Pair.OurServerWith(Partner.DotNetClient(version)) =>
-        Right(dotnet(layout, "Client", version, arguments))
+        dotnet(layout, "Client", version, arguments)
       case Pair.OurServerWith(Partner.OfficialJs(version, host)) =>
-        Right(
-          Launch(
-            Program(host.command),
-            Vector("client.mjs", s"signalr-${version.major}") ++ arguments,
-            layout.js,
-            Map.empty
-          )
+        Launch(
+          Program(host.command),
+          Vector("client.mjs", s"signalr-${version.major}") ++ arguments,
+          layout.js,
+          Map.empty
         )
+      case Pair.OursInChromium =>
+        // Five seconds before the limit of the runner, so the reason of the program is read.
+        val millis = math.max(limit.toMillis - PageMargin.toMillis, PageMargin.toMillis)
+        Launch(
+          Program("node"),
+          Vector("chromium.mjs", millis.toString) ++ arguments,
+          layout.js,
+          Map.empty
+        )
+    end match
   end client
 
+  /** How long before the limit of the runner the program of a page gives up by itself. */
+  val PageMargin: Duration = 5.seconds
+
   /** The two processes of `pair` for a client that is asked for `asked`. */
-  def of(pair: Pair, asked: Vector[Scenario], layout: Layout, runKey: RunKey): PairLaunch =
+  def of(
+      pair: Pair,
+      asked: Vector[Scenario],
+      layout: Layout,
+      runKey: RunKey,
+      limit: Duration
+  ): PairLaunch =
     PairLaunch(
       server(pair, layout),
-      ready => client(pair, layout, clientArguments(pair, ready, runKey, asked))
+      ready => client(pair, layout, clientArguments(pair, ready, runKey, asked), limit)
     )
 end Launches
 
@@ -202,7 +237,8 @@ object Runner extends KyoApp:
 
   /** Run `asked` on `pair`, with the fixtures of `layout`. */
   def run(pair: Pair, asked: Vector[Scenario], layout: Layout, runKey: RunKey): Verdict < Async =
-    run(pair, asked, Launches.of(pair, asked, layout, runKey), limits(asked))
+    val within = limits(asked)
+    run(pair, asked, Launches.of(pair, asked, layout, runKey, within.clientRun), within)
 
   /** Run `asked` on `pair` with the processes of `launch`. Each process ends with the scope,
     * whatever a step met.
@@ -258,13 +294,10 @@ object Runner extends KyoApp:
           awaitReady(server, Until.after(limits.serverStart), Vector.empty).map {
             case (_, Left(failure)) => failed(failure)
             case (serverLines, Right(ready)) =>
-              launch.client(ready) match
-                case Left(reason) => failed(Failure.NoClient(reason))
-                case Right(start) =>
-                  Child.start(start).map {
-                    case Left(fault) => notStarted(Side.Client, fault)
-                    case Right(client) => withClient(server, serverLines, client)
-                  }
+              Child.start(launch.client(ready)).map {
+                case Left(fault) => notStarted(Side.Client, fault)
+                case Right(client) => withClient(server, serverLines, client)
+              }
           }
       }
     }
@@ -292,10 +325,10 @@ object Runner extends KyoApp:
           if tail.isEmpty && pairs.isEmpty && scenarios.isEmpty then Right(Request.Pins)
           else Left("The argument --pins stands alone.")
         case "--pair" :: name :: tail =>
-          Pair.runnable.find(_.name == name) match
+          Pair.all.find(_.name == name) match
             case Some(pair) => loop(tail, pairs :+ pair, scenarios)
             case None =>
-              Left(s"The pair '$name' is not one of ${Pair.runnable.map(_.name).mkString(", ")}.")
+              Left(s"The pair '$name' is not one of ${Pair.all.map(_.name).mkString(", ")}.")
         case "--scenario" :: name :: tail =>
           Scenario.named(name) match
             case Some(scenario) => loop(tail, pairs, scenarios :+ scenario)
@@ -306,7 +339,7 @@ object Runner extends KyoApp:
         case Nil =>
           Right(
             Request.Pairs(
-              if pairs.isEmpty then Pair.runnable else pairs.distinct,
+              if pairs.isEmpty then Pair.all else pairs.distinct,
               if scenarios.isEmpty then None else Some(scenarios.distinct)
             )
           )
@@ -315,13 +348,22 @@ object Runner extends KyoApp:
     loop(arguments.toList, Vector.empty, Vector.empty)
   end parse
 
-  /** Compare the SDK of `global.json` with the first `dotnet` pin of mise. A file that is not there
-    * names no version.
+  /** Compare the SDK of `global.json` with the first `dotnet` pin of mise, and the Playwright of
+    * the JavaScript peers with the one of the browser tests. A file that is not there names no
+    * version.
     */
   def pins(layout: Layout): Either[PinFault, SdkVersion] < Sync =
     def read(path: Path): String =
       if Files.isRegularFile(path) then Files.readString(path) else ""
-    Sync.defer(Pins.check(GlobalJson(read(layout.globalJson)), MiseConfig(read(layout.miseConfig))))
+    Sync.defer {
+      for
+        sdk <- Pins.check(GlobalJson(read(layout.globalJson)), MiseConfig(read(layout.miseConfig)))
+        _ <- Pins.browser(
+          PackageJson(read(layout.root.resolve(Pins.PeersPackagePath))),
+          PackageJson(read(layout.root.resolve(Pins.BrowserTestsPackagePath)))
+        )
+      yield sdk
+    }
 
   private def exit(code: Int): Unit < Sync = Sync.defer(java.lang.System.exit(code))
 
@@ -348,7 +390,10 @@ object Runner extends KyoApp:
           case Right(sdk) =>
             request match
               case Request.Pins =>
-                say(s"pass pins: global.json and mise name the .NET SDK ${sdk.text}")
+                say(
+                  s"pass pins: global.json and mise name the .NET SDK ${sdk.text}, and both " +
+                    "package files pin one Playwright"
+                )
                   .andThen(exit(0))
               case Request.Pairs(pairs, scenarios) =>
                 val stamp = java.lang.System.currentTimeMillis()

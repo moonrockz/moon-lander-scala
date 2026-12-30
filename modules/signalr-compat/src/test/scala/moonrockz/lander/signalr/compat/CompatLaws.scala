@@ -12,14 +12,15 @@ class CompatLaws extends PropertyTest[Any]:
   private val genReason: Gen[String] =
     Gen.list(Gen.oneOf("the sum was 6", "a b", ": ", "x")).map(_.take(4).mkString(" "))
 
-  "R146 the matrix has fifteen pairs, nine of them with no Scala.js client, and each has a name of its own" in {
-    assert(Pair.all.length == 15)
-    assert(Pair.runnable.length == 9)
-    assert(Pair.all.map(_.name).distinct.length == 15)
-    assert(Pair.runnable.forall(pair => !pair.scalaJsClient))
+  "R146 the matrix has these sixteen pairs, and each has a name of its own" in {
+    assert(Pair.all.length == 16)
+    assert(Pair.all.map(_.name).distinct.length == 16)
     assert(
-      Pair.runnable.map(_.name) == Vector(
+      Pair.all.map(_.name) == Vector(
         "ours-jvm",
+        "ours-node",
+        "ours-bun",
+        "ours-chromium",
         "dotnet10-client",
         "dotnet11-client",
         "official10-node",
@@ -27,7 +28,11 @@ class CompatLaws extends PropertyTest[Any]:
         "official11-node",
         "official11-bun",
         "aspnet10-jvm",
-        "aspnet11-jvm"
+        "aspnet10-node",
+        "aspnet10-bun",
+        "aspnet11-jvm",
+        "aspnet11-node",
+        "aspnet11-bun"
       )
     )
   }
@@ -79,7 +84,7 @@ class CompatLaws extends PropertyTest[Any]:
       assert(scenario.needs != Needs.Baseline || Support.of(pair, scenario) == Support.Runs)
   }
 
-  "R145 a regular cancel is skipped with a .NET 10 side and with the official JavaScript client, and a stop of the server needs our server" -
+  "R145 a regular cancel is skipped with a .NET 10 side and with the official JavaScript client, a stop of the server needs our server, and the hub with the short timeout a client outside a page" -
     forAll(genPair, genScenario) { (pair, scenario) =>
       val support = Support.of(pair, scenario)
       scenario.needs match
@@ -87,8 +92,24 @@ class CompatLaws extends PropertyTest[Any]:
           val tenth = pair.partnerVersion.contains(DotNet.V10)
           assert((support == Support.Runs) == (!tenth && !pair.officialJsClient))
         case Needs.OurServer => assert((support == Support.Runs) == pair.ourServer)
+        case Needs.ShortHub => assert((support == Support.Runs) == (pair != Pair.OursInChromium))
         case Needs.Baseline => assert(support == Support.Runs)
     }
+
+  "R145 the page of Chromium runs seventeen scenarios, and does not run the two of the hub with the short timeout, with the reason" in {
+    assert(Support.expected(Pair.OursInChromium).length == 17)
+    assert(
+      Support.skipped(Pair.OursInChromium) == Vector(
+        Scenario.KeepAliveTimeout -> SkipReason.OtherOrigin,
+        Scenario.CloseReconnect -> SkipReason.OtherOrigin
+      )
+    )
+    assert(
+      SkipReason.OtherOrigin.text ==
+        "the hub with the short client timeout has another origin than the page"
+    )
+    assert(Pair.all.filterNot(_ == Pair.OursInChromium).forall(_.reachesShortHub))
+  }
 
   "R149 a result line that a program writes reads back as the same line" -
     forAll(genScenario, genReason) { (scenario, reason) =>

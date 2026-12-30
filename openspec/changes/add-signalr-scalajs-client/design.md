@@ -174,7 +174,7 @@ enum Pair derives CanEqual:
   case OursInChromium                                // 1
 ```
 
-`JsHost` stays the two hosts outside a browser, so no type can name the official client in a browser or a browser against an ASP.NET Core hub. A law pins sixteen. The names are `ours-node`, `ours-bun`, `aspnet10-node`, `aspnet10-bun`, `aspnet11-node`, `aspnet11-bun` and `ours-chromium`. Each match on `Pair` names every case, with no wildcard.
+Each pair now has a client that can start, so `Failure.NoClient` and the `Either` of the client launch go away. `JsHost` stays the two hosts outside a browser, so no type can name the official client in a browser or a browser against an ASP.NET Core hub. A law pins sixteen. The names are `ours-node`, `ours-bun`, `aspnet10-node`, `aspnet10-bun`, `aspnet11-node`, `aspnet11-bun` and `ours-chromium`. Each match on `Pair` names every case, with no wildcard.
 
 Alternative: `JsHost.Chromium`, which gives eighteen pairs. The two with an ASP.NET Core hub need a page from that hub or CORS in the fixture, and R151 asks for one server.
 
@@ -184,7 +184,7 @@ A page reaches a hub of another origin only with CORS headers, which the server 
 
 The hub with the short client timeout listens on another port, so it has another origin and the page cannot negotiate with it. `ours-chromium` does not run `keep-alive-timeout` and `close-reconnect`, with the new `SkipReason.OtherOrigin` in the report. Seventeen scenarios run in the page.
 
-The client of `ours-chromium` is `node chromium.mjs <time limit> <arguments>` in `signalr-peers/js`. It starts Chromium with the `playwright` package (1.66.0, pinned in `package-lock.json`), attaches to the console before it opens `http://127.0.0.1:<port>/client.html#<fragment>`, copies each line of the console to its standard output, and ends with the code of the `exit` line. It ends with 1, and says why, when the page throws, crashes, does not load `main.js`, or writes no `exit` line within the time limit that the runner gave it. `PinsTest` checks that `signalr-peers/js` and `browser-tests` pin the same Playwright version.
+The client of `ours-chromium` is `node chromium.mjs <time limit> <arguments>` in `signalr-peers/js`. It starts Chromium with the `playwright` package (1.66.0, pinned in `package-lock.json`), attaches to the console before it opens `http://127.0.0.1:<port>/client.html#<fragment>`, copies each line of the console to its standard output, and ends with the code of the `exit` line. It ends with 1, and says why, when the page throws, crashes, does not load `main.js`, or writes no `exit` line within the time limit that the runner gave it. The pin check of the runner (`--pins`, which each run makes first) fails when `signalr-peers/js` and `browser-tests` pin different Playwright versions, with `PinsTest` for the rule.
 
 Alternatives: CORS in `moon-lander-signalr-server` (a new feature of the server with its own rules for credentials, and not what the source does), no negotiation for the short hub in a page (the two scenarios would then test another start than on each other pair), and a Playwright spec in `browser-tests` (a second runner for one pair, with its own report).
 

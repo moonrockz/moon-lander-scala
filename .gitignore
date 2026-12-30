@@ -50,3 +50,6 @@ browser-tests/test-results/
 # Build output of the SignalR peer fixtures
 signalr-peers/dotnet/*/bin/
 signalr-peers/dotnet/*/obj/
+
+# The linked Scala.js client of the SignalR compatibility suite
+signalr-peers/scala-js/linked/

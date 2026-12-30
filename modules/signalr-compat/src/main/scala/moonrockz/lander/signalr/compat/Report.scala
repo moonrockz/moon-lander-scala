@@ -145,9 +145,6 @@ enum Failure derives CanEqual:
   /** The program of a side could not be started, such as a runtime that is not installed. */
   case NotStarted(side: Side, program: Program, reason: String)
 
-  /** This stage has no client for the pair. */
-  case NoClient(reason: String)
-
   /** The server did not say that it listens. `detail` is the end of what it wrote. */
   case ServerNotReady(detail: String)
 
@@ -178,7 +175,6 @@ enum Failure derives CanEqual:
         case Side.Server => "server"
         case Side.Client => "client"
       s"the $name program '${program.name}' did not start: $reason"
-    case NoClient(reason) => s"the client cannot run: $reason"
     case ServerNotReady(detail) => s"the server did not start: $detail"
     case ServerExit(code) =>
       s"the server ended with the exit code ${code.value} after it was stopped"
@@ -275,7 +271,7 @@ object Judge:
     val none = if asked.isEmpty then Vector(Failure.NoScenario) else Vector.empty
     // The partner says what it is, so a build that took another version cannot pass in its name.
     val partner = pair match
-      case Pair.Ours(_) => Vector.empty
+      case Pair.Ours(_) | Pair.OursInChromium => Vector.empty
       case Pair.OurServerWith(Partner.DotNetClient(version)) =>
         runtime(version, clientLines).toVector
       case Pair.OurServerWith(Partner.OfficialJs(version, _)) =>
