@@ -32,6 +32,7 @@ object TestCountPlugin extends AutoPlugin:
         log.error(s"[failed-test] $projId: $name: $t")
       override def endGroup(name: String, result: TestResult): Unit = ()
     end new
+  end failureNames
 
   private def wrapResultLogger(projId: String, underlying: TestResultLogger): TestResultLogger =
     new TestResultLogger:
