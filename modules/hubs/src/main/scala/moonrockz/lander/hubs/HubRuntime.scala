@@ -4,7 +4,13 @@ import kyo.{Hub as _, *}
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
 
-/** Configuration for an in-memory Kyo `HubRuntime`. */
+/** Configuration for an in-memory Kyo `HubRuntime`.
+  *
+  * `onConnectedGrace` is the time that an `onConnected` handler gets to finish when its session
+  * closes while it runs. Nothing limits the handler while the session is open.
+  * `onDisconnectedTimeout` is the time that an `onDisconnected` handler has. A handler that passes
+  * its time is cancelled. A stop of the runtime waits for both, so it can take the sum of the two.
+  */
 final case class HubOptions(
     maxMessageSize: SizeLimit = SizeLimit.DefaultMessageSize,
     maxMessageDepth: DepthLimit = DepthLimit.DefaultMessageDepth,
@@ -15,6 +21,8 @@ final case class HubOptions(
     keepAliveInterval: TimeLimit = SignalRTimeDefaults.KeepAlive,
     clientTimeout: TimeLimit = SignalRTimeDefaults.ClientTimeout,
     handshakeTimeout: TimeLimit = SignalRTimeDefaults.HandshakeTimeout,
+    onConnectedGrace: TimeLimit = SignalRTimeDefaults.OnConnectedGrace,
+    onDisconnectedTimeout: TimeLimit = SignalRTimeDefaults.OnDisconnectedTimeout,
     detailedErrors: Boolean = false
 ) derives CanEqual
 
@@ -211,10 +219,11 @@ final class HubRuntime private (
     * `allowReconnect = true`, and wait until each of them ended.
     *
     * All sessions close at the same time. A session ends after its running handlers ended and its
-    * `onDisconnected` returned, which has five seconds. That also holds for a session that another
-    * path began to close. An `onConnected` that still runs has five seconds to finish first. An
-    * interrupt of this call ends only the wait. An `onConnected` or an `onDisconnected` that calls
-    * `stop` waits for itself, until its five seconds pass.
+    * `onDisconnected` returned, which has `HubOptions.onDisconnectedTimeout`. That also holds for a
+    * session that another path began to close. An `onConnected` that still runs has
+    * `HubOptions.onConnectedGrace` to finish first. An interrupt of this call ends only the wait.
+    * An `onConnected` or an `onDisconnected` that calls `stop` waits for itself, until its time
+    * passes.
     */
   def stop: Unit < Async =
     stateRef.get.map(state => closeAll(state.allSessions.toVector))
@@ -353,12 +362,6 @@ object HubRuntime:
   private[hubs] object QueueState:
     val Empty: QueueState = QueueState(Vector.empty, Vector.empty, Vector.empty, Intake.Open)
     val StreamBackpressureLimit: Int = 16
-
-  /** The time that an `onDisconnected` handler has, as in the source. An `onConnected` handler that
-    * runs when its session closes has the same time to end.
-    */
-  private val LifecycleLimit: TimeLimit =
-    TimeLimit.ofSeconds(5).getOrElse(sys.error("five seconds is a valid limit"))
 
   /** The calls of one session that can wait for their turn, as in the source.
     *
@@ -715,7 +718,9 @@ object HubRuntime:
         // only a connect handler that takes too long is interrupted.
         _ <- Scope.ensure(
           c2s.close.andThen(
-            Deadline.within(LifecycleLimit)(reader.uninterruptible.map(_.useResult(_ => ())))
+            Deadline.within(options.onConnectedGrace)(
+              reader.uninterruptible.map(_.useResult(_ => ()))
+            )
           )
         )
         // A lane is not interrupted, because it waits for the end of the handler that it runs. It
@@ -782,7 +787,7 @@ object HubRuntime:
       closeRequested.get.map { close =>
         Abort
           .run[Nothing](
-            Deadline.within(LifecycleLimit)(hub.disconnected(context(), close.cause))
+            Deadline.within(options.onDisconnectedTimeout)(hub.disconnected(context(), close.cause))
           )
           .unit
       }

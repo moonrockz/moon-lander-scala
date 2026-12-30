@@ -106,9 +106,10 @@ group changes.
   and before any hub call; `onDisconnected` runs once if and only if
   `onConnected` succeeded. A close first cancels the running handlers and waits
   until they released what they hold, then runs `onDisconnected`, then removes the
-  membership. A close lets an `onConnected` that still runs finish. Each of the two
-  has 5 seconds. `HubRuntime.stop` closes all sessions
-  at the same time and returns after each of them ended. Per-connection
+  membership. A close lets an `onConnected` that still runs finish.
+  `HubRuntime.stop` closes all sessions at the same time and returns after each of
+  them ended. [Set the time of the connect and disconnect handlers](#set-the-time-of-the-connect-and-disconnect-handlers)
+  tells how long it waits. Per-connection
   invocations run sequentially by default (`CountLimit.DefaultParallelCalls = 1`).
   Broadcast sends use a bounded queue (`CountLimit.DefaultOutgoingMessages = 128`)
   that closes stalled peers with `DisconnectCause.SlowClient` without delaying
@@ -116,6 +117,31 @@ group changes.
 - **Keep-alive:** `KeepAlive` + `KeepAliveLoop` enforce handshake timeout (15s),
   keep-alive ping interval (15s), and peer timeout (30s) against Kyo `Clock`,
   verified deterministically via `Clock.withTimeControl`.
+
+### Set the time of the connect and disconnect handlers
+
+Two options of `HubOptions` limit how long a close waits for these handlers. A
+handler that passes its time is cancelled.
+
+| Option | Default | Limits |
+| --- | --- | --- |
+| `onConnectedGrace` | 5 seconds | An `onConnected` that still runs when its session closes. Past the limit it did not succeed, so `onDisconnected` does not run |
+| `onDisconnectedTimeout` | 5 seconds | Each `onDisconnected`. The membership is removed in any case |
+
+```scala
+val patient = HubOptions(
+  onDisconnectedTimeout = TimeLimit.ofSeconds(20).getOrElse(sys.error("limit"))
+)
+```
+
+SignalR does not ask for these times. Its hub protocol gives none, and ASP.NET Core
+waits for both handlers with no limit. The default is the fixed time that
+Moon-Lander gives its disconnect handler. The defaults for the handshake, the Ping and a silent peer in the list
+above are those of ASP.NET Core, and `handshakeTimeout`, `keepAliveInterval` and
+`clientTimeout` set them.
+
+A stop of the runtime can take the sum of the two times, for a client that leaves
+while its slow `onConnected` still runs. Give a host a shutdown time limit above that.
 
 ## Verify an implementation
 

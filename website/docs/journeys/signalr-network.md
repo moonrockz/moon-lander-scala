@@ -354,7 +354,9 @@ val plan = ServicePlan.empty[Unit].add(service).getOrElse(sys.error("plan"))
 ```
 
 Give a `drainLimit` below the shutdown time limit of the host, which bounds
-the whole stop. When the address cannot be bound, the host start fails with
+the whole stop. After the drain limit the connect and disconnect handlers still
+have the [times of `options.hub`](signalr.md#set-the-time-of-the-connect-and-disconnect-handlers),
+so leave room for them. When the address cannot be bound, the host start fails with
 `Fault.Hook(name, Phase.Start)`, which names the service, and `onEvent` gets
 `ServerEvent.BindFailed`, which names the address.
 

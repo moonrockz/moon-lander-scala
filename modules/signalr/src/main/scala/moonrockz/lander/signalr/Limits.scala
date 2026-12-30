@@ -120,6 +120,14 @@ object SignalRTimeDefaults:
   /** Default time a stopping server waits for each session to write its last messages (5 seconds).
     */
   val CloseGrace: TimeLimit = mustSeconds(5)
+
+  /** Default time that a running `onConnected` handler gets to finish when its session closes (5
+    * seconds).
+    */
+  val OnConnectedGrace: TimeLimit = mustSeconds(5)
+
+  /** Default time that an `onDisconnected` handler has (5 seconds). */
+  val OnDisconnectedTimeout: TimeLimit = mustSeconds(5)
 end SignalRTimeDefaults
 
 /** Surrogate-pair-aware UTF-8 byte length calculation without allocating byte arrays.

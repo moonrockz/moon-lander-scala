@@ -2105,9 +2105,10 @@ session half closed. One fiber now owns each session, and `HubSessionLifecycleTe
 `SessionPhaseLaws` hold the evidence for R533. As in the pinned `run_session`, `onDisconnected`
 runs after all calls ended and has 5 seconds. The source at once cancels an
 `onConnected` that suspends. Kyo can interrupt at any step, so here a close lets it finish for up to
-5 seconds. Also as there, 1,024 calls of one
-connection can wait for their turn, and then the session reads no new message until a
-call starts.
+5 seconds. The source fixes its time. Here `HubOptions.onConnectedGrace` and
+`HubOptions.onDisconnectedTimeout` set the two, with 5 seconds as the default. Also as there,
+1,024 calls of one connection can wait for their turn, and then the session reads no new
+message until a call starts.
 
 Parity is partial. No Scala.js or Scala Native network evidence, no TLS, no CORS, no
 automatic reconnect, no MessagePack, no Server-Sent Events and no long polling are

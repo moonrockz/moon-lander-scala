@@ -2,6 +2,7 @@ package moonrockz.lander.hubs
 
 import kyo.{Hub as _, *}
 import kyo.test.*
+import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
 
 /** A connected client is a resource: `onConnected` acquires it and `onDisconnected` releases it
@@ -111,7 +112,16 @@ class HubSessionLifecycleTest extends Test[Async]:
       yield assert(seen == Vector("connected", "disconnected"))
     }
 
-  "R533 a connect handler that does not end holds a stop for 5 seconds, and is then cancelled" in
+  /** Different times for the two handlers, so a test sees which one a handler got. */
+  private val ownTimes = HubOptions(
+    onConnectedGrace = must(TimeLimit.ofSeconds(2)),
+    onDisconnectedTimeout = must(TimeLimit.ofSeconds(7))
+  )
+
+  /** Stop a runtime while a connect handler waits for something that never comes. The stop has to
+    * wait for `limitMillis`, and the handler is then cancelled.
+    */
+  private def connectHeldFor(limitMillis: Int, options: HubOptions)(using AssertScope) =
     Clock.withTimeControl { control =>
       Scope.run {
         for
@@ -126,13 +136,13 @@ class HubSessionLifecycleTest extends Test[Async]:
               ),
             onDisconnected = (_, _) => downs.incrementAndGet.unit
           )
-          rt <- HubRuntime.start(hub)
+          rt <- HubRuntime.start(hub, options)
           pipe <- rt.connect(must(ConnectionId.parse("c")))
           _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
           _ <- await(started)
           stop <- Fiber.init(rt.stop)
           _ <- yieldOften()
-          _ <- control.advance(4999.millis, Duration.Zero)
+          _ <- control.advance((limitMillis - 1).millis, Duration.Zero)
           _ <- yieldOften()
           before <- stop.poll
           _ <- control.advance(1.millis, Duration.Zero)
@@ -144,6 +154,12 @@ class HubSessionLifecycleTest extends Test[Async]:
           assert(ended == 1 && down == 0)
       }
     }
+
+  "R533 a connect handler that does not end holds a stop for 5 seconds, and is then cancelled" in
+    connectHeldFor(5000, HubOptions.Default)
+
+  "R533 a program sets the time that a running connect handler gets at a close" in
+    connectHeldFor(2000, ownTimes)
 
   "R533 a slow connect handler takes no time from the disconnect handler" in
     Clock.withTimeControl { control =>
@@ -273,18 +289,21 @@ class HubSessionLifecycleTest extends Test[Async]:
       assert(ends == 1)
   }
 
-  "R533 an onDisconnected that does not end holds a stop for five seconds and no longer" in
+  /** Stop a runtime whose disconnect handler waits for something that never comes. The stop has to
+    * return after `limitMillis`, and not before.
+    */
+  private def disconnectHeldFor(limitMillis: Int, options: HubOptions)(using AssertScope) =
     Clock.withTimeControl { control =>
       Scope.run {
         for
           entered <- signal
           never <- signal
           ended <- AtomicInt.init(0)
-          rt <- HubRuntime.start(gatedHub(entered, never, ended))
+          rt <- HubRuntime.start(gatedHub(entered, never, ended), options)
           pipe <- ready(rt, "c")
           stop <- Fiber.init(rt.stop)
           _ <- await(entered)
-          _ <- control.advance(4999.millis, Duration.Zero)
+          _ <- control.advance((limitMillis - 1).millis, Duration.Zero)
           _ <- yieldOften()
           before <- stop.poll
           _ <- control.advance(1.millis, Duration.Zero)
@@ -298,6 +317,12 @@ class HubSessionLifecycleTest extends Test[Async]:
           assert(count == 0 && ends == 0)
       }
     }
+
+  "R533 an onDisconnected that does not end holds a stop for five seconds and no longer" in
+    disconnectHeldFor(5000, HubOptions.Default)
+
+  "R533 a program sets the time that a disconnect handler has" in
+    disconnectHeldFor(7000, ownTimes)
 
   "R533 a stop runs the onDisconnected of its sessions at the same time" in Scope.run {
     for
