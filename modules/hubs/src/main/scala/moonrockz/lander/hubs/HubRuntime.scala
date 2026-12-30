@@ -212,8 +212,9 @@ final class HubRuntime private (
     *
     * All sessions close at the same time. A session ends after its running handlers ended and its
     * `onDisconnected` returned, which has five seconds. That also holds for a session that another
-    * path began to close. An interrupt of this call ends only the wait. An `onDisconnected` that
-    * calls `stop` waits for itself, until its five seconds pass.
+    * path began to close. An `onConnected` that still runs has five seconds to finish first. An
+    * interrupt of this call ends only the wait. An `onConnected` or an `onDisconnected` that calls
+    * `stop` waits for itself, until its five seconds pass.
     */
   def stop: Unit < Async =
     stateRef.get.map(state => closeAll(state.allSessions.toVector))
@@ -353,8 +354,10 @@ object HubRuntime:
     val Empty: QueueState = QueueState(Vector.empty, Vector.empty, Vector.empty, Intake.Open)
     val StreamBackpressureLimit: Int = 16
 
-  /** The time that an `onDisconnected` handler has, as in the source. */
-  private val DisconnectLimit: TimeLimit =
+  /** The time that an `onDisconnected` handler has, as in the source. An `onConnected` handler that
+    * runs when its session closes has the same time to end.
+    */
+  private val LifecycleLimit: TimeLimit =
     TimeLimit.ofSeconds(5).getOrElse(sys.error("five seconds is a valid limit"))
 
   /** The calls of one session that can wait for their turn, as in the source.
@@ -706,7 +709,15 @@ object HubRuntime:
     private def serve: DisconnectCause < (Async & Scope) =
       for
         callQueue <- Channel.initUnscoped[OpenCall](WaitingCalls)
-        _ <- Fiber.init(readerLoop(callQueue))
+        reader <- Fiber.init(readerLoop(callQueue))
+        // Kyo can interrupt a fiber at any step, also after the last effect of `onConnected` and
+        // before its success is seen. So the reader ends by itself when its input is closed, and
+        // only a connect handler that takes too long is interrupted.
+        _ <- Scope.ensure(
+          c2s.close.andThen(
+            Deadline.within(LifecycleLimit)(reader.uninterruptible.map(_.useResult(_ => ())))
+          )
+        )
         // A lane is not interrupted, because it waits for the end of the handler that it runs. It
         // ends by itself when the queue is closed.
         _ <- Scope.acquireRelease(
@@ -771,7 +782,7 @@ object HubRuntime:
       closeRequested.get.map { close =>
         Abort
           .run[Nothing](
-            Deadline.within(DisconnectLimit)(hub.disconnected(context(), close.cause))
+            Deadline.within(LifecycleLimit)(hub.disconnected(context(), close.cause))
           )
           .unit
       }

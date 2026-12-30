@@ -44,11 +44,15 @@ An in-memory Kyo hub session SHALL run `onConnected` after handshake and before 
 
 ### Requirement: R533 End of a hub session
 
-When a hub session closes, it SHALL cancel its open invocations, wait until each handler released what it holds, run `onDisconnected` for at most 5 seconds, remove the membership, and then free the connection ID. A stop or a drain SHALL close all sessions at the same time and SHALL return after each session ended, also when another path began the close.
+When a hub session closes, it SHALL cancel its open invocations, wait until each handler released what it holds, let a running `onConnected` end for at most 5 seconds, run `onDisconnected` after a success for at most 5 seconds, remove the membership, and then free the connection ID. A stop or a drain SHALL close all sessions at the same time and SHALL return after each session ended, also when another path began the close.
 
 #### Scenario: @j31.stream @R533 Close while a connect handler or a method handler runs
 - **WHEN** a session closes at the moment its `onConnected` succeeds, or while a method handler holds a resource whose release suspends
 - **THEN** `onDisconnected` runs once for the success, and it starts after the handler released the resource
+
+#### Scenario: @j31.stream @R533 Connect handler that still runs
+- **WHEN** the program stops the runtime while an `onConnected` handler still has steps to do, or waits for something that never comes
+- **THEN** the first one finishes and its `onDisconnected` runs, and the second one is cancelled at 5,000 milliseconds with no `onDisconnected`
 
 #### Scenario: @j31.stream @R533 Stop during a disconnect handler
 - **WHEN** a client leaves, its `onDisconnected` still runs, and the program stops the runtime, or interrupts a first stop and then stops again

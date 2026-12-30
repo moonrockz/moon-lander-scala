@@ -90,6 +90,98 @@ class HubSessionLifecycleTest extends Test[Async]:
     }
   }
 
+  "R533 a close lets a connect handler that runs finish, and then runs onDisconnected" in
+    Scope.run {
+      for
+        started <- signal
+        log <- AtomicRef.init(Vector.empty[String])
+        note = (text: String) => log.updateAndGet(_ :+ text).unit
+        hub = hubOf(
+          // The handler still has many steps to go when the close comes.
+          onConnected =
+            _ => started.completeUnitDiscard.andThen(yieldOften(500)).andThen(note("connected")),
+          onDisconnected = (_, _) => note("disconnected")
+        )
+        rt <- HubRuntime.start(hub)
+        pipe <- rt.connect(must(ConnectionId.parse("c")))
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- await(started)
+        _ <- rt.stop
+        seen <- log.get
+      yield assert(seen == Vector("connected", "disconnected"))
+    }
+
+  "R533 a connect handler that does not end holds a stop for 5 seconds, and is then cancelled" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          started <- signal
+          never <- signal
+          released <- AtomicInt.init(0)
+          downs <- AtomicInt.init(0)
+          hub = hubOf(
+            onConnected = _ =>
+              Sync.ensure(released.incrementAndGet.unit)(
+                started.completeUnitDiscard.andThen(never.get)
+              ),
+            onDisconnected = (_, _) => downs.incrementAndGet.unit
+          )
+          rt <- HubRuntime.start(hub)
+          pipe <- rt.connect(must(ConnectionId.parse("c")))
+          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- await(started)
+          stop <- Fiber.init(rt.stop)
+          _ <- yieldOften()
+          _ <- control.advance(4999.millis, Duration.Zero)
+          _ <- yieldOften()
+          before <- stop.poll
+          _ <- control.advance(1.millis, Duration.Zero)
+          _ <- stop.get
+          ended <- released.get
+          down <- downs.get
+        yield
+          assert(before.isEmpty)
+          assert(ended == 1 && down == 0)
+      }
+    }
+
+  "R533 a slow connect handler takes no time from the disconnect handler" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+        for
+          started <- signal
+          connected <- signal
+          leaving <- signal
+          gone <- signal
+          log <- AtomicRef.init(Vector.empty[String])
+          note = (text: String) => log.updateAndGet(_ :+ text).unit
+          hub = hubOf(
+            onConnected =
+              _ => started.completeUnitDiscard.andThen(await(connected)).andThen(note("connected")),
+            onDisconnected = (_, _) =>
+              leaving.completeUnitDiscard.andThen(await(gone)).andThen(note("disconnected"))
+          )
+          rt <- HubRuntime.start(hub)
+          pipe <- rt.connect(must(ConnectionId.parse("c")))
+          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- await(started)
+          stop <- Fiber.init(rt.stop)
+          _ <- yieldOften()
+          _ <- control.advance(4.seconds, Duration.Zero)
+          _ <- connected.completeUnitDiscard
+          _ <- await(leaving)
+          _ <- control.advance(4.seconds, Duration.Zero)
+          _ <- yieldOften()
+          before <- stop.poll
+          _ <- gone.completeUnitDiscard
+          _ <- stop.get
+          seen <- log.get
+        yield
+          assert(before.isEmpty)
+          assert(seen == Vector("connected", "disconnected"))
+      }
+    }
+
   private def endOrder(id: Option[InvocationId]): Vector[String] < Async =
     Scope.run {
       for

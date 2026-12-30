@@ -31,6 +31,13 @@ end the reader. The reader's own scope holds the membership and the pair of
 `onDisconnected` is registered on the result of `onConnected` itself. A step between
 the two would open a window where an interrupt loses a success.
 
+That was not enough. Kyo can interrupt a fiber at any step, also after the last effect
+of `onConnected` and before its result is there. The source cancels a handler only
+where it suspends, so it has no such window. So a close does not interrupt the reader.
+It closes the input of the reader, which then ends by itself, and gives a connect
+handler that runs 5 seconds. A handler that is cancelled after that has not succeeded,
+so it gets no `onDisconnected`.
+
 ### Call: Cut the session off from its caller
 
 A Kyo scope also closes each scope that was opened below it, even one on an unscoped
@@ -58,8 +65,9 @@ holds for the stop and not for each session in turn.
 ## Risks
 
 A close now waits for the handlers. A handler that never yields to an interrupt holds
-its session open, as in the source. An `onDisconnected` that calls `stop` waits for
-itself until its 5 seconds pass.
+its session open, as in the source. An `onConnected` or an `onDisconnected` that calls
+`stop` waits for itself until its 5 seconds pass. A close during a slow connect handler
+can take 10 seconds, 5 for each handler.
 
 When more than 1,024 calls wait and each call that runs needs the client, the reader
 cannot take the answer. The connection then ends at its client timeout. The source has

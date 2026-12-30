@@ -106,7 +106,8 @@ group changes.
   and before any hub call; `onDisconnected` runs once if and only if
   `onConnected` succeeded. A close first cancels the running handlers and waits
   until they released what they hold, then runs `onDisconnected`, then removes the
-  membership. `onDisconnected` has 5 seconds. `HubRuntime.stop` closes all sessions
+  membership. A close lets an `onConnected` that still runs finish. Each of the two
+  has 5 seconds. `HubRuntime.stop` closes all sessions
   at the same time and returns after each of them ended. Per-connection
   invocations run sequentially by default (`CountLimit.DefaultParallelCalls = 1`).
   Broadcast sends use a bounded queue (`CountLimit.DefaultOutgoingMessages = 128`)

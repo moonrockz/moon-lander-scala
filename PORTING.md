@@ -2103,7 +2103,9 @@ could lose an `onDisconnected`, `onDisconnected` could run beside a running hand
 stop could return before it ended, and an interrupt of the closing fiber left the
 session half closed. One fiber now owns each session, and `HubSessionLifecycleTest` and
 `SessionPhaseLaws` hold the evidence for R533. As in the pinned `run_session`, `onDisconnected`
-runs after all calls ended and has 5 seconds. Also as there, 1,024 calls of one
+runs after all calls ended and has 5 seconds. The source at once cancels an
+`onConnected` that suspends. Kyo can interrupt at any step, so here a close lets it finish for up to
+5 seconds. Also as there, 1,024 calls of one
 connection can wait for their turn, and then the session reads no new message until a
 call starts.
 
