@@ -170,8 +170,10 @@ object Support:
       case Needs.OurServer =>
         if pair.ourServer then Runs else Skipped(SkipReason.AspNetCoreSendsNoCloseOnStop)
       case Needs.RegularCancel =>
-        if pair.partnerVersion.contains(DotNet.V10) then Skipped(SkipReason.NeedsDotNet11)
-        else if pair.officialJsClient then Skipped(SkipReason.OfficialJsHasNoRegularCancel)
+        // The official JavaScript client has no call for it in any version, so that reason
+        // comes first.
+        if pair.officialJsClient then Skipped(SkipReason.OfficialJsHasNoRegularCancel)
+        else if pair.partnerVersion.contains(DotNet.V10) then Skipped(SkipReason.NeedsDotNet11)
         else Runs
 
   /** The scenarios that `pair` runs, in the order of the list. */
