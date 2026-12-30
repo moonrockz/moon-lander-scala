@@ -442,4 +442,17 @@ class WireSocketTest extends Test[Async]:
         closed <- link.isClosed
       yield assert(closed)
     }
+
+  "R141 a close code is a number that a Close frame may hold, so an opcode and the no-status mark are none" in {
+    assert(CloseCode.of(WebSocketWire.Close).isEmpty)
+    assert(CloseCode.of(WebSocketWire.NoStatus).isEmpty)
+    assert(CloseCode.of(1006).isEmpty)
+    assert(CloseCode.of(1000) == Present(CloseCode.Normal))
+    assert(CloseCode.of(4000).map(_.value) == Present(4000))
+    assert(CloseStatus.ofFrame(WebSocketWire.NoStatus) == CloseStatus.NoCode)
+    assert(
+      CloseStatus.ofFrame(1009) == CloseStatus.Code(CloseCode.of(1009).getOrElse(CloseCode.Normal))
+    )
+    assert(CloseStatus.ofFrame(WebSocketWire.Close) == CloseStatus.Code(CloseCode.ProtocolError))
+  }
 end WireSocketTest

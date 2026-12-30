@@ -95,7 +95,7 @@ The request head is written as one byte for each character. `HubUrl` and `Access
 
 The opening handshake (`Upgrade`) is pure. Header names and the values of `Upgrade` and `Connection` match in ASCII case only (`HttpText.lower`), whatever the locale. A head of more than `maxHead` bytes with its empty line is refused, however the bytes arrive. A `101` answer must have `Upgrade: websocket`, `Connection` with `upgrade`, one `Sec-WebSocket-Accept` with the right value, and no extension and no subprotocol, because the client asks for none. A failure names the broken rule (`Upgrade.Fault`) and holds no byte of the answer or of the request. `HandshakeKey` is a type that only sixteen bytes make.
 
-`HandshakeKey`, `MaskKey`, `Upgrade.Fault`, `Phase`, the private `Out` frames of the socket and `SizeLimit` state their rules. Opcodes and close codes stay the `Int` values of `WebSocketWire`, as the listener has them; a type for each belongs to a change of the codec for both sides. The whole `wire` package of the client is private to the client module.
+`HandshakeKey`, `MaskKey`, `CloseCode`, `CloseStatus`, `Upgrade.Fault`, `Phase`, the private `Out` frames of the socket and `SizeLimit` state their rules. The socket takes no opcode and no close code as a number; `WebSocketWire` keeps its `Int` values, as the listener has them, and `CloseStatus.ofFrame` is the one place where a number of the codec becomes a status. The whole `wire` package of the client is private to the client module.
 
 ### LINK-1. The `kyo-net` link exists before its connection (Call)
 
@@ -151,7 +151,7 @@ No Gherkin scenario carries `@j33.fragments` or `@j33.secure`. The listener of t
 - [A custom trust store is missing] → Stated in the guide. It needs one option that sets both `kyo-http` and `kyo-net`.
 - [Not run: an IPv6 host, whose brackets the transport removes for the connect, and a connection that arrives after its link was closed] → Stated in `PORTING.md`. The second needs a server that accepts late, which a loopback test cannot make on demand.
 - [The independent review found a header injection, three interrupt windows and a reader state that an interrupt could split] → Fixed, each with a test, except one window: an interrupt after the last step of `open` and before the caller holds the socket leaves an open socket. `KyoHttpTransport` had the same window. Closing it needs `ClientTransport.open` to give the socket in a `Scope`, which is a change of that port and of `HubConnection` and is left to a later change.
-- [Close codes and opcodes are `Int`] → A wrong call such as `endWith(WebSocketWire.Close)` compiles. The plain type gate asks for a type; this change keeps the `Int` values of the codec that the listener uses, and asks the owner to accept that until the codec gets `Opcode` and `CloseCode` for both sides.
+- [The codec has opcodes and close codes as `Int`] → The socket of the client does not pass them on. `CloseCode` is a number that a Close frame may hold, `CloseStatus` is a code or no code, and `Phase.Ended`, `endWith` and the `Out` frames take those types, so `endWith(WebSocketWire.Close)` does not compile. A number becomes a status at one place, `CloseStatus.ofFrame`, where the codec gives it. The codec itself keeps its `Int` values for the listener; a type for both sides is a later change.
 
 ## Open Questions
 
