@@ -556,7 +556,8 @@ the server with a Pong.
 ### The client transport on Scala.js
 
 `FetchTransport` is the transport of a Scala.js program in a browser, in
-Node.js from version 22, and in Bun. It sends negotiate with `fetch` and opens
+Node.js, and in Bun. The suite runs it in Chromium, Node.js 24 and Bun 1.4;
+Node.js has the `WebSocket` global from version 22. It sends negotiate with `fetch` and opens
 the socket with the `WebSocket` global, and it needs no module of Node.js.
 
 ```scala

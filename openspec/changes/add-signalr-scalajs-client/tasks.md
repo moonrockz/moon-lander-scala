@@ -30,6 +30,6 @@
 ## 7. Port parity, review and delivery
 
 - [x] 7.1 Update `PORTING.md` (the stage C section, the pair table, the differences of PORT-1), `openspec/port.yaml`, `CONTEXT.md` and the guides (`signalr-network.md`, `signalr-compatibility.md`); verify with `mise run validate` and `mise run check:docs`.
-- [ ] 7.2 Run the independent code review and fix its findings.
+- [x] 7.2 Run the independent code review and fix its findings.
 - [ ] 7.3 Run the `Strict` gate (`mise run format`, `lint`, `validate`, `build`, `test:jvm`, `test:js`, `check:docs`) and `mise run check:signalr` locally, reading each log for error lines; Scala Native and the `signalr` slice run in CI.
 - [ ] 7.4 Sync the specs, archive the change, and open the pull request against `main` with the labels `ci:js`, `ci:native` and `ci:signalr`.

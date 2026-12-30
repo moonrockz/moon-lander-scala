@@ -173,7 +173,7 @@ The suite never passes in silence. Each of these fails its pair:
 | The hub did not print its port within 60 seconds | `the server did not start within its time limit` |
 | The hub ended before it printed its port | `the server did not start:` and the last lines that it wrote |
 | The client did not end in 60 seconds plus 15 seconds for each scenario | `the client did not end within its time limit` |
-| The client reported no failed scenario and did not end with the exit code 0 | `the client ended with the exit code 3 and reported no scenario that failed` |
+| The client reported no failed scenario and did not end with the exit code 0 | `the client ended with the exit code 3 and reported no scenario that failed; its last lines:` and what the client wrote last, such as `The page threw TypeError.` |
 | The hub did not end with the exit code 0 after `server-stop` passed | `the server ended with the exit code 1 after it was stopped` |
 
 When a step fails or times out, the runner ends the whole process tree of the

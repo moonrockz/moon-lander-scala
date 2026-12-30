@@ -69,63 +69,79 @@ Non-goals: see "Out of Scope" in the proposal.
 
 `FetchTransport` lives in `modules/signalr-client/.js`. It is the transport of every Scala.js host, because a browser, Node.js from 22 and Bun give the same two globals. `headerAuthorization` is `false`: the `WebSocket` of a browser takes no request header, and one rule for all three hosts keeps one program source.
 
-The transport reaches its host through one port, so a test gives it a host of its own. The port takes the parsed URL and the token as values, so a URL text with a token exists only inside the host:
+The transport reaches its host through one port, so a test gives it a host of its own. The port takes the parsed URL and the token as values, so a URL text with a token exists only inside the host. What comes back has a type of its own too: a close code, an amount of unsent bytes and the name of an error are no plain numbers and texts.
 
 ```scala
 /** The two things that the transport needs of its host. */
 trait WebHost:
   /** `POST` to `url` with an empty body and the bearer token. The promise gives the status and the body. */
-  def post(url: HubUrl, bearer: Option[AccessToken]): js.Promise[WebResponse]
+  def post(url: HubUrl, bearer: Option[AccessToken]): js.Promise[NegotiateHttpResponse]
   /** A new WebSocket to `url`. Its events go to `events`. */
   def webSocket(url: HubUrl, events: WebSocketEvents): WebSocketHandle
 
 /** One WebSocket of the host. */
 trait WebSocketHandle:
-  def isOpen: Boolean
-  def waitingBytes: Double
+  def unsent: UnsentBytes
   def send(text: String): Unit
   /** Close with the code 1000, the one standard code that a script may send. */
   def close(): Unit
+
+/** The close code that a host reports: 1000 to 4999. */
+final case class EndCode private (value: Int)
+/** The bytes that a WebSocket took and has not sent: zero or more. */
+final case class UnsentBytes private (count: Double)
+/** The `name` of an error of the host. Only `WebHost.nameOf` makes one. */
+final case class ErrorName private[client] (text: String)
 
 object WebHost:
   /** The globals `fetch` and `WebSocket` of a browser, of Node.js or of Bun. */
   val global: WebHost
 ```
 
-`WebHost.global` is the one place that reads a global. Each callback of the host catches what its body throws, because an exception in `onmessage` ends a Node.js process.
+`WebHost.global` is the one place that reads a global. Each callback of the host catches what its body throws, because an exception in `onmessage` ends a Node.js process, and a step of the transport that fails ends the socket.
+
+`WebSocketEvents.text` and `WebSocketHandle.send` take a plain text, as `ClientSocket.send` and `ClientSocketEvent.Text` of the port do, which they only pass on.
 
 Alternatives: the `ws` package or `node:http` (a Node.js module, which R151 forbids and a browser lacks), `scalajs-dom` (a dependency for two calls, and its types name browser objects that Node.js lacks), and a transport for each host (three sources to keep equal).
 
 ### WEB-2. The life of a socket is one value (Call)
 
 ```scala
-/** The life of one WebSocket of the transport. */
-enum SocketLife derives CanEqual:
-  /** The host has not said that the socket is open. */
-  case Opening
-  /** The socket is open. */
-  case Open
-  /** The socket ended. `code` is the close code that the host gave, and none when the transport ended it. */
-  case Ended(code: Option[Int])
+/** The life of one WebSocket of the transport. `H` is the socket of the host. */
+enum SocketLife[+H] derives CanEqual:
+  /** The host has made no socket yet. */
+  case Unmade
+  /** The host made the socket and has not said that it is open. */
+  case Opening(socket: H)
+  /** The host opened the socket, and the fiber that waits for the open has not taken it. */
+  case Opened(socket: H)
+  /** The socket is open, and the program has it. */
+  case Open(socket: H)
+  /** The socket ended. `code` is the close code of the host, and none when the transport ended it. */
+  case Ended(code: Option[EndCode])
 ```
 
-One atomic reference holds it, and each event is a pure step `(SocketLife, SocketEvent) => (SocketLife, Vector[SocketEffect])`:
+One atomic reference holds it, with the socket of the host inside, so there is no second place that could disagree. Each event is a pure step `(SocketLife, SocketEvent) => (SocketLife, Vector[SocketEffect])`:
 
-| Event | `Opening` | `Open` | `Ended` |
-| --- | --- | --- | --- |
-| Host: opened | `Open`; the open succeeds | no change | no change |
-| Host: text | no change | `Open`; the text goes to the reader | no change |
-| Host: data that is not text | no change | `Ended(None)`; close the socket; the end goes to the reader | no change |
-| Host: error | no change (the close follows) | no change | no change |
-| Host: closed with `code` | `Ended(code)`; the open fails with `NotOpened` | `Ended(code)`; the end goes to the reader | no change |
-| Program: `close` or an interrupted open | `Ended(None)`; close the socket; the open fails | `Ended(None)`; close the socket; the end goes to the reader | no change |
+| Event | `Unmade` | `Opening` | `Opened` | `Open` | `Ended` |
+| --- | --- | --- | --- | --- | --- |
+| Host: made a socket | `Opening` | close the new one | close the new one | close the new one | close the new one |
+| Host: opened | no change | `Opened`; wake the fiber that waits | no change | no change | no change |
+| Fiber: takes the socket | no change | no change | `Open` | no change | no change |
+| Host: text | no change | no change | the text goes to the reader | the text goes to the reader | no change |
+| Host: data that is not text | no change | no change | `Ended(None)`; close; end to the reader | the same | no change |
+| Host: error | no change (the close follows) | no change | no change | no change | no change |
+| Host: closed with `code`, or made no socket | `Ended`; the open fails | `Ended(code)`; the open fails | `Ended(code)`; end to the reader | the same | no change |
+| Fiber: its wait is over | `Ended(None)`; the open fails | `Ended(None)`; close; the open fails | `Ended(None)`; close | no change: the program has the socket | no change |
+| Program: `close` | `Ended(None)`; the open fails | `Ended(None)`; close; the open fails | `Ended(None)`; close; end to the reader | the same | no change |
 
-- The steps are pure, and `SocketLifeLaws` states them for every order of events before the effects exist.
-- The reader gets texts from a mailbox. The end is in the life and not only in the mailbox: a read on an ended socket whose mailbox is empty gives `Closed(code)` again, so each later read gives the end.
-- `send` writes when the life is `Open` and gives `false` otherwise. It never asks the host.
+- The steps are pure, and `SocketLifeLaws` states them for every order of five of the nine events.
+- A step and its effects run in one turn of the JavaScript thread, so no interrupt and no event comes between a new life and what follows from it.
+- The wait for the open runs in a `Sync.ensure` whose finalizer sends "its wait is over". The fiber takes the socket in a step of its own before that. So a wait that ends by an interrupt at any step, also right after the host opened the socket, closes a socket that nobody took. An interrupt after the take and before the connection core owns the socket is the window of `ClientTransport.open` that each transport has; it is not closed here.
+- The reader gets texts and the end from a mailbox. The end stays the oldest item (`Mailbox.takeKeeping`, one step), so each later read gives it too and no interrupt can lose it.
+- `send` writes when the life is `Open` and gives `false` otherwise. A write that the host refuses gives `false`.
 - A program `close` ends the life at once. Node.js and Bun send no `onclose` when the server answers no Close frame, so a wait for it would never end.
 - A WebSocket that does not open gives `error` and then `close(1006)` for a refused upgrade and for a server that is not there. The transport cannot tell them apart, so `TransportFailure` gets the case `NotOpened`, and the start fails with `ClientError.WebSocketFailed(None, …)`. The JVM transport still gives the status of a refused upgrade (R136).
-- The open waits in a `Sync.ensure` whose finalizer sends the program `close` event unless the life is `Open`. An interrupt after the open and before the connection core owns the socket is the window of `ClientTransport.open` that each transport has; it is not closed here.
 - Only the `name` of an error is read (`TypeError`, `SyntaxError`), never its message, its `cause` or another property, and nothing of an event object but `data` and `code`.
 - Negotiate is `fetch` with `POST`, an empty body, the bearer header, `redirect: "manual"` and `cache: "no-store"`. The connection core follows a SignalR redirect itself (R137). A browser gives the status 0 for an HTTP redirect, and the start fails as for each status that is not 200. An interrupted negotiate cannot stop its `fetch` without `AbortController`, so the transport drops the response when it comes.
 - `WebSocket.send` takes any amount and never waits. So a write waits while the life is `Open` and more than 1 MiB waits unsent, with a look every 10 milliseconds. This keeps the rule of R153 that a slow server slows the producer of an upload stream. The life is read first, because Bun keeps the unsent amount after the end.
@@ -136,11 +152,11 @@ Not there on Scala.js: the bound of R152 for one received message (the host read
 
 ### WEB-3. Tests of the transport without a network (Call)
 
-- `SocketLifeLaws`: each row and column of the table, and for each order of five events that the life never leaves `Ended`, the open is answered at most one time, and the reader gets at most one end.
-- `FetchTransportTest` gives the transport a `WebHost` of the test, written in Scala. Its WebSocket fires events when the test says so, and also inside `close()`, as Node.js does. It covers the scenarios of R151 and R157: the token, a socket that does not open, a rejected `fetch` whose message holds the URL, two reads after the end, the interrupt of the open, a binary message, a close with no answer, the wait of a write and its end when the socket ends, and a negotiate response that comes after an interrupt.
-- For R151 the test replaces the globals `fetch` and `WebSocket` of its runtime with functions that fail, and runs a start through the host of the test.
+- `SocketLifeLaws`: each cell of the table, and for each order of five of the nine events that the life never leaves `Ended`, the open has at most one answer, the reader gets at most one end behind its texts, and each socket of the host is held, was closed one time, or was ended by the host.
+- `FetchTransportTest` gives the transport a `WebHost` of the test, written in Scala. Its WebSocket fires events when the test says so, and also inside `close()`, as Node.js does. It covers a socket that does not open, a rejected `fetch` whose message holds the URL, two reads after the end, an interrupt of the open before and after the host opened the socket, a host that makes no socket, a binary message, a close with no answer, a write that the host refuses, the wait of a write and its end when the socket ends, and a negotiate response that comes after an interrupt.
+- `WebHostTest` puts a `fetch` and a `WebSocket` of the test in place of the globals. It proves what `WebHost.global` asks of them (the `POST`, the bearer header, no redirect, no cache, the `ws` URL, the close code 1000) and what it reads of their answers (the status and the body, the name of an error, text and other data, the close code). For R151 it runs a start through the host of the test while both globals fail each call. The tests of a class run at the same time and a global is one for all, so these checks are the steps of one test.
 
-`HubConnection` itself is already covered on Scala.js by `SignalRClientContract` over `MemoryNetwork`. The real hosts are proven by the pairs. The close codes of a real host and the unsent amount of a real host are not: `HubConnection` does not use the code, and no scenario writes 1 MiB.
+`HubConnection` itself is already covered on Scala.js by `SignalRClientContract` over `MemoryNetwork`. The real hosts are proven by the pairs. The close codes of a real host, a binary message of a real server and the unsent amount of a real host are not: `HubConnection` does not use the code, no hub of the suite sends binary data, and no scenario writes 1 MiB.
 
 ### PROG-1. One linked client program for three hosts (Call)
 
@@ -180,11 +196,11 @@ Alternative: `JsHost.Chromium`, which gives eighteen pairs. The two with an ASP.
 
 ### BROWSER-1. The page comes from the hub (Call)
 
-A page reaches a hub of another origin only with CORS headers, which the server does not send. So `HubProgram --page <directory>` serves two more paths through `ServerOptions.fallback`: `/client.html`, a page with one `script` element, and `/main.js`, the linked file. `Pages.respond` is a pure function from a request and the two files to a response, with a unit test. Page and hub then have one origin, which is the way the server guide gives.
+A page reaches a hub of another origin only with CORS headers, which the server does not send. So `HubProgram --page <linked script>` serves two more paths through `ServerOptions.fallback`: `/client.html`, a page with one `script` element, and `/main.js`, the linked file. `Pages.respond` is a pure function from a request and the two files to a response, with a unit test. Page and hub then have one origin, which is the way the server guide gives.
 
 The hub with the short client timeout listens on another port, so it has another origin and the page cannot negotiate with it. `ours-chromium` does not run `keep-alive-timeout` and `close-reconnect`, with the new `SkipReason.OtherOrigin` in the report. Seventeen scenarios run in the page.
 
-The client of `ours-chromium` is `node chromium.mjs <time limit> <arguments>` in `signalr-peers/js`. It starts Chromium with the `playwright` package (1.66.0, pinned in `package-lock.json`), attaches to the console before it opens `http://127.0.0.1:<port>/client.html#<fragment>`, copies each line of the console to its standard output, and ends with the code of the `exit` line. It ends with 1, and says why, when the page throws, crashes, does not load `main.js`, or writes no `exit` line within the time limit that the runner gave it. The pin check of the runner (`--pins`, which each run makes first) fails when `signalr-peers/js` and `browser-tests` pin different Playwright versions, with `PinsTest` for the rule.
+The client of `ours-chromium` is `node chromium.mjs <time limit> <arguments>` in `signalr-peers/js`. It starts Chromium with the `playwright` package (1.66.0, pinned in `package-lock.json`), attaches to the console before it opens `http://127.0.0.1:<port>/client.html#<fragment>`, copies each line of the console to its standard output, and ends with the code of the `exit` line. It ends with 1, and says why on its standard error, when the page throws, crashes, does not load `main.js`, or writes no `exit` line within the time limit that the runner gave it, which counts from the start of the program. The runner puts the last lines of a client into the failure of a client that ended with a fault, so the reason is in the report. The pin check of the runner (`--pins`, which each run makes first) fails when `signalr-peers/js` and `browser-tests` pin different Playwright versions, with `PinsTest` for the rule.
 
 Alternatives: CORS in `moon-lander-signalr-server` (a new feature of the server with its own rules for credentials, and not what the source does), no negotiation for the short hub in a page (the two scenarios would then test another start than on each other pair), and a Playwright spec in `browser-tests` (a second runner for one pair, with its own report).
 
@@ -209,14 +225,19 @@ enum SilentCheck(val id: ScenarioId) extends RunCheck derives CanEqual:
   case QuietTimeout // the connection ends at the server timeout
   case QuietCancel  // a cancelled invocation ends, and the stop works
 
-/** One run of the suite: two processes and the checks that the client is asked for. */
+/** One run of the suite: two processes. */
 enum Run derives CanEqual:
   case OfPair(pair: Pair)
   /** The silent server and a client of ours that is a process. */
   case Silent(client: OurClient)
+
+/** What one run asks of its client. The checks go with the kind of the run. */
+enum Asked derives CanEqual:
+  case OfPair(pair: Pair, scenarios: Vector[Scenario])
+  case Silent(client: OurClient, silent: Vector[SilentCheck])
 ```
 
-`ReportLine.Passed` and `Failed` hold a `RunCheck`, and a law says that no two checks share an ID. A `--scenario` limits the pairs only, so a run that names one runs no silent run. `Judge` and the report take a `Run`. `Driver.runSilent` runs the checks for any `ClientTransport` with a handshake timeout and a server timeout of two seconds each, and measures on the Kyo clock: not before the timeout, and within six seconds. Each client program takes `silent <mute URL> <quiet URL> <check>…` in place of the scenario arguments. The runner has three silent runs after the pairs, `silent-jvm`, `silent-node` and `silent-bun`, and `--pair silent-node` selects one. A run with no result line for a check fails, as a pair does (R146, R158).
+`ReportLine.Passed` and `Failed` hold a `RunCheck`, and a law says that no two checks share an ID. A `--scenario` limits the pairs only, so a run that names one runs no silent run. The runner, `Judge` and the report take an `Asked`, so no call can ask a pair for a silent check or a silent run for a scenario. The two silent servers have a type each, `MuteServer` and `QuietServer`, so a client cannot take one for the other. `Driver.runSilent` runs the checks for any `ClientTransport` with a handshake timeout and a server timeout of two seconds each, and measures on the Kyo clock: not before the timeout, and within six seconds. The cancel check also says that the invocation still waited when the cancel came, that it ended by the cancel, and that the connection stayed open. Each client program takes `silent <mute URL> <quiet URL> <check>…` in place of the scenario arguments. The runner has three silent runs after the pairs, `silent-jvm`, `silent-node` and `silent-bun`, and `--pair silent-node` selects one. A run with no result line for a check fails, as a pair does (R146, R158).
 
 The JVM socket waits for the Close frame of the server before it ends, five seconds by default, and the silent server sends none. The JVM client program of a silent run sets that wait to half a second, so its checks end at about two and a half seconds.
 

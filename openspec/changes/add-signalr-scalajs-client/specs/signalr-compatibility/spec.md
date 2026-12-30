@@ -58,7 +58,7 @@ The suite SHALL run the JVM client, and the Scala.js client in Node.js and in Bu
 
 #### Scenario: @j33.silent @R158 Cancel of a call that gets no answer
 - **WHEN** a client invokes a method on a server that answers nothing, and the program cancels the invocation after 300 milliseconds
-- **THEN** the invocation ends within one second of the cancel, and the connection stops when the program asks for it
+- **THEN** the invocation still waits at the cancel, ends by it within one second, and the connection stays open until the program stops it
 
 #### Scenario: @j33.silent @R158 Silent check with no result
 - **WHEN** the Scala.js client in Bun ends without a result line for a silent check

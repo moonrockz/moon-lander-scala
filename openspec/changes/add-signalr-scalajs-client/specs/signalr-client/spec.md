@@ -35,7 +35,7 @@ The Scala.js transport SHALL send negotiate with `fetch` and open the socket wit
 - **THEN** both reads give the end with the code 1000, and the write is refused
 
 #### Scenario: @j33.web @R157 Open that is interrupted
-- **WHEN** the fiber that waits for the WebSocket to open is interrupted
+- **WHEN** the fiber that waits for the WebSocket to open is interrupted, before the host opened the socket or right after
 - **THEN** the transport closes the WebSocket
 
 #### Scenario: @j33.web @R157 Binary message
@@ -48,7 +48,7 @@ The Scala.js transport SHALL send negotiate with `fetch` and open the socket wit
 
 #### Scenario: @j33.web @R157 Write to a slow server
 - **WHEN** more than 1 MiB of a WebSocket waits unsent and the client writes
-- **THEN** the write waits until less waits, and is refused at once when the socket ends meanwhile
+- **THEN** the write waits until less waits, and is refused when the socket ends meanwhile
 
 #### Scenario: @j33.web @R157 Negotiate that is interrupted
 - **WHEN** the fiber that waits for the negotiate response is interrupted, and the response arrives later

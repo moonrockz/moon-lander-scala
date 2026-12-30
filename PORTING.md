@@ -2609,11 +2609,14 @@ it and does not run the two scenarios of that hub.
 
 | Requirement | Without a peer | With peers |
 | --- | --- | --- |
-| R151 client targets | `FetchTransportTest`: a start through a host of the test while the globals `fetch` and `WebSocket` fail | `ours-node`, `ours-bun` and `ours-chromium` with one linked file |
-| R157 web transport | `SocketLifeLaws` over each order of five events; `FetchTransportTest` for each scenario of the requirement | `user` (the token in the URL) on the seven Scala.js pairs |
+| R151 client targets | `WebHostTest`: a start through a host of the test while the globals `fetch` and `WebSocket` fail | `ours-node`, `ours-bun` and `ours-chromium` with one linked file |
+| R157 web transport | `SocketLifeLaws` over each order of five of its nine events; `FetchTransportTest` with a host of the test; `WebHostTest` with a `fetch` and a `WebSocket` of the test in place of the globals | `user` (the token in the URL) on the seven Scala.js pairs |
 | R145 Scala.js client and ASP.NET Core | `CompatLaws` for what the page leaves out | The four pairs of the Scala.js client with the two hubs |
 | R146 sixteen pairs | `CompatLaws`, `RunnerTest`, `signalr_compatibility.feature` | The report lists each pair |
 | R158 silent server | `SilentServerTest` (the JVM client against the silent server, and the checks against the wrong server), `RunnerTest`, `ReportTest`, the feature | `silent-jvm`, `silent-node`, `silent-bun` |
+
+Sixteen mutations of the transport, of its adapter to the globals and of the suite each
+failed a test.
 
 An adversarial review of the design probed Node.js 24.14.1 and Bun 1.4.5 before the
 transport was written, and the transport follows what it measured:
@@ -2641,9 +2644,10 @@ Differences from the source:
 - `TransportFailure` has the new case `NotOpened`.
 
 Not proven: a browser other than Chromium, a page of another origin than its hub (the
-server sends no CORS header), the browser pair against ASP.NET Core, the close codes and
-the unsent amount of a real host (the connection core does not use the code, and no
-scenario writes 1 MiB), `chromium.mjs` beyond the one pair that runs it, a silent run in
+server sends no CORS header), the browser pair against ASP.NET Core, the close codes, a
+binary message and the unsent amount of a real host (the connection core does not use
+the code, no hub of the suite sends binary data, and no scenario writes 1 MiB; tests
+with a host of the test cover the three), `chromium.mjs` beyond the one pair that runs it, a silent run in
 a browser, the suite on Linux before its first CI run, and a Scala Native transport.
 Parity of `signalr-compatibility` and of `signalr-client` stays `partial`: the pairs and
 the targets of the source that have no counterpart here are listed above.
