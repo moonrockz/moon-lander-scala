@@ -1,0 +1,499 @@
+package moonrockz.lander.notebooks
+
+import kyo.{Abort, Chunk, Result, Structure}
+import kyo.test.*
+import moonrockz.lander.notebooks.conversion.*
+import moonrockz.lander.notebooks.dib as sourceDib
+import moonrockz.lander.notebooks.files.*
+import moonrockz.lander.notebooks.files.dib as dibTree
+import moonrockz.lander.notebooks.files.ipynb as ipynbTree
+import moonrockz.lander.notebooks.nbformat as nb
+
+class NotebooksUnitTest extends Test[Any]:
+  private def ok[E, A](r: Result[E, A]): A =
+    r.getOrElse(sys.error(s"Unexpected failure: $r"))
+
+  private def err[E, A](r: Result[E, A]): E =
+    r match
+      case Result.Failure(e) => e
+      case other => sys.error(s"Expected failure, got: $other")
+
+  "JsonCodec enforces RFC 8259 strictness, duplicate decoded keys, surrogates, extreme numbers, and Structure.Value" in {
+    // Duplicate escaped keys rejected
+    val dup = err(JsonValue.parse("""{"\u0069d": 1, "id": 2}"""))
+    assert(dup.isInstanceOf[JsonError.DuplicateKey])
+
+    // Unpaired surrogates rejected (escaped and literal)
+    assert(err(JsonValue.parse("\"\\uD800\"")).isInstanceOf[JsonError.InvalidUnicode])
+    assert(err(JsonValue.parse("\"\\uDC00\"")).isInstanceOf[JsonError.InvalidUnicode])
+    assert(err(JsonValue.parse("\"\uD800\"")).isInstanceOf[JsonError.InvalidUnicode])
+    // Valid surrogate pair accepted
+    assert(ok(JsonValue.parse("\"\\uD83D\\uDE80\"")) == JsonValue.Str("\uD83D\uDE80"))
+
+    // Extreme exponents checked algebraically without OOM or signed Long overflow (P0-1)
+    val huge = ok(JsonNumber.parse("1e9999999999"))
+    assert(huge.isNonNegativeInteger)
+    assert(huge.toExactInt.isEmpty)
+    assert(huge.toExactLong.isEmpty)
+    assert(huge.toFiniteDouble.isEmpty)
+
+    val overflowMinLong = ok(JsonNumber.parse("4e99999999999999999999"))
+    assert(overflowMinLong.isNonNegativeInteger)
+    assert(overflowMinLong.toExactInt.isEmpty)
+    assert(overflowMinLong.toExactLong.isEmpty)
+    assert(
+      err(JsonValue.Num(overflowMinLong).toStructureValue())
+        .isInstanceOf[JsonError.UnsupportedStructure]
+    )
+
+    val nearMinLong = ok(JsonNumber.parse("123456789e9223372036854775800"))
+    assert(nearMinLong.toExactInt.isEmpty)
+    assert(nearMinLong.toExactLong.isEmpty)
+
+    // Huge exponent in nbformat version fields rejected (never wraps to 4/5)
+    val hugeNbVer =
+      """{"nbformat":4e99999999999999999999,"nbformat_minor":5e99999999999999999999,"metadata":{},"cells":[]}"""
+    assert(err(nb.NbFormat.parse(hugeNbVer)).isInstanceOf[nb.FormatError.InvalidField])
+
+    val hugeZero = ok(JsonNumber.parse("0e99999999999999999999"))
+    assert(hugeZero.isZero && hugeZero.isNonNegativeInteger && hugeZero.toExactInt.contains(0))
+
+    val negZero = ok(JsonNumber.parse("-0"))
+    assert(negZero.isZero && !negZero.isNegative && negZero.isNonNegativeInteger)
+
+    // Structure.Value round-trip preserves exact 64-bit Long integers (P1-2) and rejects non-finite values
+    val bigLong = 9007199254740993L
+    val sample = JsonValue.obj(
+      "n" -> JsonValue.fromInt(42),
+      "big" -> JsonValue.fromLong(bigLong),
+      "b" -> JsonValue.Bool(true),
+      "s" -> JsonValue.Str("ok")
+    )
+    val sv = ok(sample.toStructureValue())
+    sv match
+      case Structure.Value.Record(fields) =>
+        assert(fields.toVector.contains("big" -> Structure.Value.Integer(bigLong)))
+      case other => fail(s"Expected Record, got $other")
+    assert(ok(JsonValue.fromStructureValue(sv)) == sample)
+    assert(
+      err(JsonValue.fromStructureValue(Structure.Value.Decimal(Double.NaN)))
+        .isInstanceOf[JsonError.InvalidNumber]
+    )
+    assert(err(JsonValue.Num(huge).toStructureValue()).isInstanceOf[JsonError.UnsupportedStructure])
+    assert(
+      err(
+        JsonValue.fromStructureValue(
+          Structure.Value.Record(Chunk("a" -> Structure.Value.Null, "a" -> Structure.Value.Null))
+        )
+      ).isInstanceOf[JsonError.UnsupportedStructure]
+    )
+
+    // Depth limit enforced identically across parse, toStructureValue, and fromStructureValue (P1-1)
+    val depth1 = JsonLimits(maxDepth = ok(MaxJsonDepth.parse(1)))
+    assert(err(JsonValue.parse("[[]]", depth1)).isInstanceOf[JsonError.LimitExceeded])
+    assert(
+      err(JsonValue.arr(JsonValue.emptyArray).toStructureValue(depth1))
+        .isInstanceOf[JsonError.LimitExceeded]
+    )
+    val depth5 = JsonLimits(maxDepth = ok(MaxJsonDepth.parse(5)))
+    val deep = "[" * 20 + "]" * 20
+    assert(err(JsonValue.parse(deep, depth5)).isInstanceOf[JsonError.LimitExceeded])
+
+    // Deep nesting (2000 levels) succeeds iteratively without StackOverflowError (P1-1)
+    val deepLimits = JsonLimits(
+      maxDepth = ok(MaxJsonDepth.parse(2500)),
+      maxNodes = ok(MaxJsonNodes.parse(10000))
+    )
+    var nested: JsonValue = JsonValue.fromInt(1)
+    var d = 0
+    while d < 2000 do
+      nested = JsonValue.arr(nested)
+      d += 1
+    val deepSv = ok(nested.toStructureValue(deepLimits))
+    assert(ok(JsonValue.fromStructureValue(deepSv, deepLimits)).render == nested.render)
+
+    // Unpaired UTF-16 surrogates rejected consistently across TreePath, Metadata, and nbformat (P1-3)
+    assert(
+      err(TreePath.parse("a\uD800b")) == TreeError.InvalidPath(
+        "a\uD800b",
+        PathRule.ControlCharacter
+      )
+    )
+    assert(
+      err(Metadata.of("k" -> JsonValue.Str("bad\uD800"))).isInstanceOf[MetadataError.NotJson]
+    )
+    assert(
+      err(nb.Cell.create(nb.CellContent.Markdown("\uD800"), Some(ok(nb.CellId.parse("c0")))))
+        .isInstanceOf[nb.FormatError.InvalidField]
+    )
+
+    // Unicode White_Space rejected in KernelName (P2-1)
+    assert(
+      err(sourceDib.KernelName.parse("\u00A0")) == sourceDib.FormatError.InvalidKernelName("\u00A0")
+    )
+  }
+
+  "R170 R171 DIB issue #109 boundary lines, empty cells, BOM, and Normalized vs Lossless modes" in {
+    val lossless = sourceDib.Codec.lossless
+    val norm = sourceDib.Codec.standard(sourceDib.SourceMode.Normalized)
+
+    // Empty / BOM / single newline framing
+    assert(ok(lossless.parse("")).cells.isEmpty)
+    assert(ok(lossless.parse("\uFEFF")).cells.isEmpty)
+    assert(
+      ok(lossless.parse("\n")).cells == Vector(
+        sourceDib.Cell("", sourceDib.KernelName.CSharp, sourceDib.SourceMode.Lossless)
+      )
+    )
+    assert(
+      ok(lossless.parse("#!md\n")).cells == Vector(
+        sourceDib.Cell("", sourceDib.KernelName.Markdown, sourceDib.SourceMode.Lossless)
+      )
+    )
+    assert(
+      ok(lossless.parse("#!md\n\n")).cells == Vector(
+        sourceDib.Cell("", sourceDib.KernelName.Markdown, sourceDib.SourceMode.Lossless)
+      )
+    )
+    assert(
+      ok(lossless.parse("#!md\n\n\n")).cells == Vector(
+        sourceDib.Cell("\n", sourceDib.KernelName.Markdown, sourceDib.SourceMode.Lossless)
+      )
+    )
+
+    // Consecutive empty cells & leading/trailing blank lines survive lossless write->parse
+    val cells = Vector(
+      ok(lossless.cell("\nline1\n", Some(sourceDib.KernelName.CSharp))),
+      ok(lossless.cell("", Some(sourceDib.KernelName.Markdown))),
+      ok(lossless.cell("\n\n", Some(sourceDib.KernelName.FSharp))),
+      ok(lossless.cell("", Some(sourceDib.KernelName.CSharp)))
+    )
+    val nb = ok(lossless.notebook(cells))
+    val text = ok(lossless.write(nb))
+    assert(ok(lossless.parse(text)) == nb)
+
+    // Normalized mode drops empty cells on write and trims empty boundary lines
+    val normNb = ok(norm.parse("#!csharp\n\n\n#!md\n\n  \nhello\n\n"))
+    assert(normNb.cells.size == 1)
+    assert(normNb.cells.head.kernel == sourceDib.KernelName.Markdown)
+    assert(normNb.cells.head.source == "  \nhello")
+  }
+
+  "R172 R173 DIB metadata namespaces, late metadata default preservation, invalid JSON line numbers, and KernelName validation" in {
+    // KernelName rejects blank, #, newlines, and all 5 #!meta* headers
+    Vector(
+      "",
+      "   ",
+      "#foo",
+      "a\nb",
+      "a\rb",
+      "meta",
+      "meta json",
+      "meta yaml",
+      "meta toml",
+      "meta ion"
+    ).foreach { bad =>
+      assert(err(sourceDib.KernelName.parse(bad)) == sourceDib.FormatError.InvalidKernelName(bad))
+    }
+
+    // dotnet_interactive fallback when kernelInfo and polyglot_notebook are absent
+    val doc =
+      """#!meta json
+        |
+        |{"dotnet_interactive":{"kernelInfo":{"defaultKernelName":"fsharp","items":[{"name":"fsharp","aliases":["fs"]}]}}}
+        |
+        |#!import helper.fsx
+        |let x = 1
+        |""".stripMargin
+    val nb = ok(sourceDib.Dib.parse(doc))
+    assert(nb.registry.defaultKernel == sourceDib.KernelName.FSharp)
+    assert(nb.cells.head.kernel == sourceDib.KernelName.FSharp)
+    assert(nb.cells.head.source == "#!import helper.fsx\nlet x = 1")
+    // Environment-only kernel (e.g. sql) is retained alongside declared items
+    assert(nb.registry.resolve("sql").contains(sourceDib.KernelName.Sql))
+
+    // Late metadata after non-empty cell does NOT change already-started cell's kernel
+    val late =
+      """val first = 1
+        |#!meta
+        |{"kernelInfo":{"defaultKernelName":"fsharp"}}
+        |#!import more.cs
+        |val stillFirst = 2
+        |""".stripMargin
+    val lateNb = ok(sourceDib.Dib.parse(late))
+    assert(lateNb.cells.size == 1)
+    assert(lateNb.cells.head.kernel == sourceDib.KernelName.CSharp)
+    assert(lateNb.registry.defaultKernel == sourceDib.KernelName.FSharp)
+
+    // Invalid JSON metadata reports 1-based start line
+    val badMeta = "#!meta\n{not json\n#!csharp\n1\n"
+    err(sourceDib.Dib.parse(badMeta)) match
+      case sourceDib.FormatError.InvalidMetadata(line, _) => assert(line == LineNumber.unsafe(2))
+      case other => fail(s"Expected InvalidMetadata, got $other")
+
+    // Second #!meta is kept as cell source (only first metadata header is consumed)
+    val secondMeta = "#!meta\n{}\n#!md\n#!meta\nnot parsed\n"
+    val secondNb = ok(sourceDib.Codec.lossless.parse(secondMeta))
+    assert(secondNb.cells.head.source == "#!meta\nnot parsed")
+    assert(secondNb.cells.head.directives.head.name == ok(DirectiveName.parse("meta")))
+  }
+
+  "nbformat v4 validates versions, cell IDs, metadata schemas, exact ExecutionCount, unknown cells/outputs, and MIME bundles" in {
+    // v4.4 allows omitted cell IDs; v4.5 requires them
+    val v44 =
+      """{"nbformat":4,"nbformat_minor":4,"metadata":{},"cells":[{"cell_type":"markdown","metadata":{},"source":["hi\r\n","there"]}]}"""
+    val nb44 = ok(nb.NbFormat.parse(v44))
+    assert(nb44.nbformatMinor == NbMinorVersion.V4)
+    assert(nb44.cells.head.id.isEmpty)
+    // Multiline source preserves \r\n verbatim without rewriting
+    assert(nb44.cells.head.source.contains("hi\r\nthere"))
+
+    // v4.4 still validates ID format and uniqueness when present
+    val v44Dup =
+      """{"nbformat":4,"nbformat_minor":4,"metadata":{},"cells":[
+        |{"cell_type":"markdown","id":"dup","metadata":{},"source":"a"},
+        |{"cell_type":"markdown","id":"dup","metadata":{},"source":"b"}
+        |]}""".stripMargin
+    assert(
+      err(nb.NbFormat.parse(v44Dup)) == nb.FormatError.DuplicateCellId(ok(nb.CellId.parse("dup")))
+    )
+
+    // v4.5 requires cell ID
+    val v45MissingId =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"markdown","metadata":{},"source":"a"}]}"""
+    assert(
+      err(nb.NbFormat.parse(v45MissingId)) ==
+        nb.FormatError.InvalidField(
+          ok(JsonPath.parse("$.cells[0].id")),
+          "required cell ID in nbformat 4.5 and later"
+        )
+    )
+
+    // Unsupported major version
+    val v3 = """{"nbformat":3,"nbformat_minor":0,"metadata":{},"cells":[]}"""
+    assert(
+      err(nb.NbFormat.parse(v3)) == nb.FormatError
+        .UnsupportedVersion(NbMajorVersion.of(3), RawMinorVersion.of(0))
+    )
+
+    // Duplicate cell metadata.name rejected
+    val dupName =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[
+        |{"cell_type":"markdown","id":"a","metadata":{"name":"intro"},"source":"1"},
+        |{"cell_type":"markdown","id":"b","metadata":{"name":"intro"},"source":"2"}
+        |]}""".stripMargin
+    assert(
+      err(nb.NbFormat.parse(dupName)) == nb.FormatError.DuplicateCellName(
+        ok(CellName.parse("intro"))
+      )
+    )
+
+    // Root and cell metadata validation checks
+    val badTag =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"markdown","id":"a","metadata":{"tags":["a,b"]},"source":"x"}]}"""
+    assert(err(nb.NbFormat.parse(badTag)).isInstanceOf[nb.FormatError.InvalidField])
+
+    val badScrolled =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"code","id":"a","metadata":{"scrolled":"maybe"},"source":"x","execution_count":null,"outputs":[]}]}"""
+    assert(
+      err(nb.NbFormat.parse(badScrolled)) == nb.FormatError
+        .InvalidField(ok(JsonPath.parse("$.cells[0].metadata.scrolled")), "boolean or 'auto'")
+    )
+
+    val badOrig =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{"orig_nbformat":0},"cells":[]}"""
+    assert(
+      err(nb.NbFormat.parse(badOrig)) == nb.FormatError
+        .InvalidField(ok(JsonPath.parse("$.metadata.orig_nbformat")), "positive integer")
+    )
+
+    val badOutputIso =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"code","id":"a","metadata":{},"source":"x","execution_count":null,"outputs":[{"output_type":"display_data","data":{},"metadata":{"isolated":"yes"}}]}]}"""
+    assert(
+      err(nb.NbFormat.parse(badOutputIso)) == nb.FormatError
+        .InvalidField(ok(JsonPath.parse("$.cells[0].outputs[0].metadata.isolated")), "boolean")
+    )
+
+    // Large exact ExecutionCount preserved verbatim
+    val bigEcJson =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"code","id":"a","metadata":{},"source":"1","execution_count":9007199254740993,"outputs":[{"output_type":"execute_result","data":{"application/vnd.custom+json":{"a":1},"text/plain":["ok"]},"metadata":{"isolated":true},"execution_count":9007199254740993}]}]}"""
+    val bigEcNb = ok(nb.NbFormat.parse(bigEcJson))
+    val rendered = bigEcNb.render
+    assert(rendered.contains("9007199254740993"))
+    assert(ok(nb.NbFormat.parse(rendered)) == bigEcNb)
+
+    // Unknown cell/output reject reserved keys in fields and have empty extensions
+    val badUnknownCell = nb.Cell.create(
+      nb.CellContent.Unknown(
+        ok(UnknownCellType.parse("custom")),
+        ok(nb.JsonObject.of("cell_type" -> JsonValue.Str("custom")))
+      )
+    )
+    assert(err(badUnknownCell).isInstanceOf[nb.FormatError.InvalidField])
+    val badUnknownOut = nb.Output.create(
+      nb.OutputContent.Unknown(
+        ok(UnknownOutputType.parse("custom_out")),
+        ok(nb.JsonObject.of("output_type" -> JsonValue.Str("custom_out")))
+      )
+    )
+    assert(err(badUnknownOut).isInstanceOf[nb.FormatError.InvalidField])
+  }
+
+  "R177 R178 files.dib and files.ipynb edge cases: custom text default, whitespace manifest lines, bare #!file, VFS errors" in {
+    // Custom default kernel named `text` with alias `plain` succeeds
+    val textDefault = sourceDib.KernelInfo(
+      sourceDib.KernelName.Text,
+      Vector(ok(sourceDib.KernelName.parse("plain")))
+    )
+    val customDibFmt = ok(dibTree.Format.withDefault(textDefault))
+    assert(customDibFmt.registry.resolve("plain").contains(sourceDib.KernelName.Text))
+
+    // Another kernel aliasing `text` fails DuplicateKernelName(KernelName.Text)
+    val badAliasDefault = sourceDib.KernelInfo(
+      ok(sourceDib.KernelName.parse("notes")),
+      Vector(sourceDib.KernelName.Text)
+    )
+    assert(
+      err(dibTree.Format.withDefault(badAliasDefault)) ==
+        sourceDib.FormatError.DuplicateKernelName(sourceDib.KernelName.Text)
+    )
+
+    // Whitespace-only line in #!tree fails InvalidDeclaration; bare #!file fails InvalidDeclaration; "#!file   " fails TreeError Empty
+    val wsTree = "#!tree\n#!directory docs\n   \n"
+    assert(
+      err(dibTree.Format.standard.read(wsTree)) ==
+        dibTree.DibTreeError.Declaration(
+          dibTree.DeclarationError.InvalidDeclaration(CellIndex.Zero, LineNumber.unsafe(2), "   ")
+        )
+    )
+    assert(
+      err(dibTree.Format.standard.read("#!csharp\n#!file\nbody\n")) ==
+        dibTree.DibTreeError.Declaration(
+          dibTree.DeclarationError.InvalidDeclaration(CellIndex.Zero, LineNumber.First, "#!file")
+        )
+    )
+    assert(
+      err(dibTree.Format.standard.read("#!csharp\n#!file   \nbody\n")) ==
+        dibTree.DibTreeError.Tree(TreeError.InvalidPath("", PathRule.Empty))
+    )
+
+    // Jupyter VFS errors: wrong version, marked unknown cell
+    val badVfsVer =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{"vfs":{"version":2}},"cells":[]}"""
+    assert(
+      err(ipynbTree.Format.default.read(badVfsVer)) ==
+        ipynbTree.IpynbTreeError.Mapping(
+          ipynbTree.MappingError
+            .InvalidMetadata(ok(JsonPath.parse("$.metadata.vfs.version")), "VFS version 1")
+        )
+    )
+    val markedUnknown =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"mystery","id":"m0","metadata":{"vfs":{"path":"a.txt","kernel":"text"}}}]}"""
+    assert(
+      err(ipynbTree.Format.default.read(markedUnknown)) ==
+        ipynbTree.IpynbTreeError.Mapping(
+          ipynbTree.MappingError
+            .UnsupportedCell(CellIndex.Zero, ok(UnknownCellType.parse("mystery")))
+        )
+    )
+
+    // FileTrees.convertTree distinguishes ReadFailed vs WriteFailed
+    assert(
+      err(FileTrees.convertTree("{not json", ipynbTree.Format.default, dibTree.Format.standard))
+        .isInstanceOf[TreeConversionError.ReadFailed[?, ?]]
+    )
+  }
+
+  "R180 R181 R182 R183 Converter unused-default rule, kernelspec->language_info fallback, hasExtraCellMetadata, and Kyo Abort" in {
+    // Unused unknown kernelspec does NOT fail when every code cell carries polyglot_notebook.kernelName
+    val explicitCodeJson =
+      """{
+        |  "nbformat": 4,
+        |  "nbformat_minor": 4,
+        |  "metadata": {"kernelspec": {"name": "nonexistent", "display_name": "Nope"}},
+        |  "cells": [
+        |    {"cell_type": "code", "metadata": {"polyglot_notebook": {"kernelName": "fsharp"}}, "source": "1", "execution_count": null, "outputs": []},
+        |    {"cell_type": "markdown", "metadata": {"polyglot_notebook": {"kernelName": "markdown"}}, "source": "# Hi"},
+        |    {"cell_type": "raw", "metadata": {"polyglot_notebook": {"kernelName": "text"}}, "source": "raw"}
+        |  ]
+        |}""".stripMargin
+    val explicitNb = ok(nb.NbFormat.parse(explicitCodeJson))
+    val convStrict = Converter.standard(LossPolicy.Reject)
+    val dibRes = ok(convStrict.toDib(explicitNb))
+    assert(dibRes.losses.isEmpty)
+    assert(
+      dibRes.notebook.cells.map(_.kernel) == Vector(
+        sourceDib.KernelName.FSharp,
+        sourceDib.KernelName.Markdown,
+        sourceDib.KernelName.Text
+      )
+    )
+
+    // Fallback: unknown kernelspec.name falls back to language_info.name
+    val fallbackJson =
+      """{
+        |  "nbformat": 4,
+        |  "nbformat_minor": 4,
+        |  "metadata": {
+        |    "kernelspec": {"name": "custom_fs_kernel", "display_name": "F#"},
+        |    "language_info": {"name": "fsharp"}
+        |  },
+        |  "cells": [
+        |    {"cell_type": "code", "metadata": {}, "source": "let x = 1", "execution_count": null, "outputs": []}
+        |  ]
+        |}""".stripMargin
+    val fallbackRes = ok(convStrict.toDib(ok(nb.NbFormat.parse(fallbackJson))))
+    assert(fallbackRes.notebook.cells.head.kernel == sourceDib.KernelName.FSharp)
+
+    // Both kernelspec.name and language_info.name unknown -> fails with UnknownKernel(kernelspecName)
+    val unknownFallbackJson =
+      """{
+        |  "nbformat": 4,
+        |  "nbformat_minor": 4,
+        |  "metadata": {
+        |    "kernelspec": {"name": "missing_ks", "display_name": "Missing"},
+        |    "language_info": {"name": "missing_lang"}
+        |  },
+        |  "cells": [
+        |    {"cell_type": "code", "metadata": {}, "source": "1", "execution_count": null, "outputs": []}
+        |  ]
+        |}""".stripMargin
+    assert(
+      err(convStrict.toDib(ok(nb.NbFormat.parse(unknownFallbackJson)))) ==
+        ConversionError.Dib(sourceDib.FormatError.UnknownKernel("missing_ks"))
+    )
+
+    // toJupyter reports NotebookKernelMetadata ONLY when overwriting a different kernelInfo
+    val metaWithOldInfo = ok(
+      Metadata.parse(
+        """{"polyglot_notebook":{"kernelInfo":{"defaultKernelName":"csharp","items":[]}}}"""
+      )
+    )
+    val dibWithOldInfo = ok(sourceDib.Codec.lossless.notebook(Vector.empty, metaWithOldInfo))
+    assert(
+      err(convStrict.toJupyter(dibWithOldInfo)) ==
+        ConversionError.Lossy(NonEmptyChunk.one(Loss.NotebookKernelMetadata))
+    )
+
+    // Custom text default kernel works on Converter.withDefault
+    val textConv = ok(
+      Converter.withDefault(
+        sourceDib.KernelInfo(
+          sourceDib.KernelName.Text,
+          Vector(ok(sourceDib.KernelName.parse("plain")))
+        )
+      )
+    )
+    assert(textConv.registry.resolve("plain").contains(sourceDib.KernelName.Text))
+
+    // Kyo Abort convenience entrypoints compose cleanly
+    val kyoResult = Abort
+      .run[ConversionError] {
+        textConv
+          .toJupyterKyo(ok(sourceDib.Codec.lossless.parse("#!md\nhi\n")))
+          .map(_.notebook.cells.size)
+      }
+      .eval
+    assert(kyoResult == Result.succeed(1))
+  }
+end NotebooksUnitTest

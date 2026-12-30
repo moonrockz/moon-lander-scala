@@ -41,6 +41,7 @@ const sidebars: SidebarsConfig = {
         'journeys/signalr-network',
         'journeys/authorization',
         'journeys/openrpc',
+        'journeys/notebooks',
       ],
     },
   ],

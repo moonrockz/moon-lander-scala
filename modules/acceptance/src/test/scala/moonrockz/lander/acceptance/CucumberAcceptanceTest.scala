@@ -175,6 +175,20 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(openrpc.forall(s => !s.tags.contains("@tck")))
 
+      val notebooks = results.filter(_.tags.exists(_.startsWith("@J4.3.")))
+      val notebookTags = notebooks.flatMap(_.tags).toSet
+      assert(
+        notebooks.size >= 3 && List("dib", "codec", "trees", "convert", "navigate").forall(step =>
+          notebookTags(s"@J4.3.$step")
+        ),
+        s"Missing J4.3 Notebooks coverage, ran ${notebooks.size} scenarios with $notebookTags"
+      )
+      assert(
+        (170 to 183).forall(n => notebookTags(s"@R$n")),
+        s"Missing R170-R183 tags in $notebookTags"
+      )
+      assert(notebooks.forall(s => !s.tags.contains("@tck")))
+
       val logEvents = results.filter(_.tags.exists(_.startsWith("@j1.log-")))
       val logTags = logEvents.flatMap(_.tags).toSet
       assert(

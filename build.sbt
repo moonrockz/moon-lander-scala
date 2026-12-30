@@ -36,6 +36,9 @@ Global / sonaUploadRequestTimeout := 15.minutes
 Global / excludeLintKeys += sonaUploadRequestTimeout
 Global / pgpPassphrase := None
 Global / useGpgPinentry := false
+// Cap simultaneous in-process Scala 3 compilers so `sbt "Test/compile"` stays bounded on
+// many-core workstations across 75+ JVM/JS/Native projects without exhausting the sbt heap.
+Global / concurrentRestrictions += Tags.limit(Tags.Compile, 4)
 
 val kyoVersion = "1.0.0-RC7"
 val eventingVersion = "0.7.0"
@@ -240,6 +243,12 @@ lazy val root = (project in file("."))
     openrpcTck.jvm,
     openrpcTck.js,
     openrpcTck.native,
+    notebooks.jvm,
+    notebooks.js,
+    notebooks.native,
+    notebooksTck.jvm,
+    notebooksTck.js,
+    notebooksTck.native,
     browser,
     browserExample,
     lander,
@@ -329,6 +338,12 @@ lazy val root = (project in file("."))
         "openrpcTckJVM" -> (openrpcTck.jvm / Test / testFull / testResultLogger).value,
         "openrpcTckJS" -> (openrpcTck.js / Test / testFull / testResultLogger).value,
         "openrpcTckNative" -> (openrpcTck.native / Test / testFull / testResultLogger).value,
+        "notebooksJVM" -> (notebooks.jvm / Test / testFull / testResultLogger).value,
+        "notebooksJS" -> (notebooks.js / Test / testFull / testResultLogger).value,
+        "notebooksNative" -> (notebooks.native / Test / testFull / testResultLogger).value,
+        "notebooksTckJVM" -> (notebooksTck.jvm / Test / testFull / testResultLogger).value,
+        "notebooksTckJS" -> (notebooksTck.js / Test / testFull / testResultLogger).value,
+        "notebooksTckNative" -> (notebooksTck.native / Test / testFull / testResultLogger).value,
         "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
@@ -628,6 +643,28 @@ lazy val openrpcTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val notebooks = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/notebooks"))
+  .dependsOn(core)
+  .settings(sharedSettings, name := "moon-lander-notebooks")
+  .settings(libraryDependencies += kyo("kyo-schema-json"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val notebooksTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/notebooks-tck"))
+  .dependsOn(notebooks)
+  .settings(sharedSettings, name := "moon-lander-notebooks-tck")
+  .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
 // Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
@@ -695,7 +732,8 @@ lazy val acceptance = (project in file("modules/acceptance"))
     signalrServer.jvm,
     signalrClient.jvm,
     auth.jvm,
-    openrpc.jvm
+    openrpc.jvm,
+    notebooks.jvm
   )
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test
