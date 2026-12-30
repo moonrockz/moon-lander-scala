@@ -133,6 +133,10 @@ While connected, the client SHALL send a Ping when it sent no message for the ke
 - **WHEN** a program stops a connected client
 - **THEN** the server receives a Close message, the WebSocket ends, and the hub gets a disconnect with a client-closed cause
 
+#### Scenario: @j32.drain @R141 Stop with a server that reads late
+- **WHEN** a program stops a client, and a keep-alive time and the server timeout pass before the server reads
+- **THEN** each open invocation fails at once, the WebSocket stays open until the Close message is written or the handshake timeout passes, and the cause stays stopped
+
 #### Scenario: @j32.drain @R141 Transport lost
 - **WHEN** the WebSocket ends without a Close message while one invocation is open
 - **THEN** the invocation fails with a disconnect error, and the program gets a transport cause with no reconnect hint

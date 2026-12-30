@@ -12,7 +12,7 @@ final class FakeSocket private (
     private val ended: AtomicBoolean,
     private val stalled: AtomicBoolean,
     private val waiting: AtomicInt,
-    private val never: Fiber.Promise[Boolean, Any]
+    private val reads: Fiber.Promise[Boolean, Any]
 ) extends ClientSocket:
   def receive: ClientSocketEvent < Async = inbox.take
 
@@ -23,16 +23,21 @@ final class FakeSocket private (
         stalled.get.map {
           // The wait is shared by every stalled write. The masked wait keeps an interrupt of one
           // writer from completing it for the others.
-          case true => waiting.incrementAndGet.andThen(never.uninterruptible.map(_.get))
-          case false => written.updateAndGet(_ :+ text).andThen(true)
+          case true =>
+            waiting.incrementAndGet
+              .andThen(reads.uninterruptible.map(_.get))
+              .map(taken => if taken then write(text) else false)
+          case false => write(text)
         }
     }
+
+  private def write(text: String): Boolean < Sync = written.updateAndGet(_ :+ text).andThen(true)
 
   def close: Unit < Async =
     ended.compareAndSet(false, true).map {
       // A closed socket refuses each write that waits, as a real socket does.
       case true =>
-        never
+        reads
           .completeDiscard(Result.succeed(false))
           .andThen(inbox.offer(ClientSocketEvent.Closed(Some(1000))))
       case false => ()
@@ -47,6 +52,11 @@ final class FakeSocket private (
   /** Make each later `send` wait until the socket is closed, as a server that stopped reading does.
     */
   def stall: Unit < Sync = stalled.set(true)
+
+  /** Read again: each write that waits is taken, and later ones do not wait. A socket stalls once.
+    */
+  def resume: Unit < Sync =
+    stalled.set(false).andThen(reads.completeDiscard(Result.succeed(true)))
 
   /** Wait, without a clock, until `count` writes of the client wait on the stalled socket. Gives
     * `false` when they do not come in time.
@@ -88,8 +98,8 @@ object FakeSocket:
       ended <- AtomicBoolean.init(false)
       stalled <- AtomicBoolean.init(false)
       waiting <- AtomicInt.init(0)
-      never <- Fiber.Promise.init[Boolean, Any]
-      socket = new FakeSocket(inbox, written, ended, stalled, waiting, never)
+      reads <- Fiber.Promise.init[Boolean, Any]
+      socket = new FakeSocket(inbox, written, ended, stalled, waiting, reads)
       _ <- socket.push(HandshakeResponse.Accepted.toFrame.text)
     yield socket
 

@@ -2220,6 +2220,15 @@ runs after all calls ended and has 5 seconds. The source at once cancels an
 1,024 calls of one connection can wait for their turn, and then the session reads no new
 message until a call starts.
 
+The client had the same fault. Its reader, its timer and `stop` could each end the
+connection, so the timer could close the WebSocket before `stop` wrote its Close message,
+and the server then saw a lost connection. One fiber now owns each connection and writes
+the Close message before it closes the WebSocket. `ConnectionPhaseLaws` and the R141 cases
+of `HubConnectionTest` hold the evidence. As in the source, a stop fails each open call
+before the Close message is written. The source gives that message 1 second; here it has
+the handshake timeout. The source also sends a Close message after a server timeout; here
+a silent server gets none.
+
 The source passes an encoded message as a plain string. Here `toFrame` gives a `HubFrame`,
 which only the encoders can make, so a text without its `0x1E` cannot take its place.
 
