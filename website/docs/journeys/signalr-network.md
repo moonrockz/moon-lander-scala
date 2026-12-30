@@ -453,6 +453,9 @@ and the WebSocket is a client of this module over a `kyo-net` connection.
   the platform decides whether the certificate is trusted, and the host name
   must match. A trust store of your own is not an option yet.
 - **No proxy.** The WebSocket connects to the host of the URL directly.
+- **ASCII in the request.** The path, the host and the token of the upgrade
+  request must be visible ASCII. Percent-encode other characters of a path.
+  The open fails otherwise, before a byte is sent.
 - **No redirect following.** The connection follows a SignalR redirect itself.
 - **Failures hold no text of an error.** They hold the class name of the
   error, a status, or the name of the handshake rule that the answer broke,

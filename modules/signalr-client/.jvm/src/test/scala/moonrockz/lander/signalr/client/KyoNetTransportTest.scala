@@ -10,6 +10,7 @@ import javax.net.ssl.{KeyManagerFactory, SSLContext}
 import kyo.*
 import kyo.net.{NetPlatform, NetTlsConfig}
 import kyo.test.*
+import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.{AccessToken, HubUrl, SignalRTimeDefaults, SizeLimit}
 
 /** `KyoNetTransport` against a server on plain Java sockets (`R136`, `R152`, `R154`). The server
@@ -174,9 +175,90 @@ class KyoNetTransportTest extends Test[Async]:
     assert(KyoNetTransport.checkBackend("kyo.net.internal.EpollTransport", Some(" EPOLL ")).isEmpty)
     assert(KyoNetTransport.checkBackend("kyo.net.internal.EpollTransport", Some("nio")).isEmpty)
   }
+  "R136 an interrupt of an open whose server answers nothing frees the connection" in {
+    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val gotHead = new CompletableFuture[String]
+    val served = serve(server) { (head, in, _) =>
+      val _ = gotHead.complete(head)
+      // The server answers nothing. Its read ends when the client frees the connection.
+      Vector(EndOfInput -> Chunk.from(Array(in.read().toByte)))
+    }
+    for
+      opening <- Fiber.initUnscoped(
+        Abort.run[TransportFailure](
+          new KyoNetTransport().open(url("http", server.getLocalPort), Some(token))
+        )
+      )
+      _ <- Sync.defer(gotHead.get(10, TimeUnit.SECONDS))
+      _ <- opening.interruptAwait
+      seen <- Sync.defer(served.get(10, TimeUnit.SECONDS))
+    yield assert(seen.frames == Vector(EndOfInput -> Chunk[Byte](-1)))
+  }
+
+  "R152 a close whose server sends no Close frame frees the connection at the close wait" in {
+    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+    val served = serve(server) { (head, in, out) =>
+      out.write(switching(head).getBytes("US-ASCII"))
+      out.flush()
+      val closing = readFrame(in)
+      // No answer. The next read ends when the client frees the connection.
+      Vector(closing, EndOfInput -> Chunk.from(Array(in.read().toByte)))
+    }
+    val oneSecond = new KyoNetTransport(
+      TimeLimit.ofSeconds(1).getOrElse(sys.error("limit")),
+      SizeLimit.DefaultWebSocketMessage,
+      NetTlsConfig.default
+    )
+    for
+      opened <- Abort.run[TransportFailure](
+        oneSecond.open(url("http", server.getLocalPort), Some(token))
+      )
+      socket = must(opened)
+      reader <- Fiber.initUnscoped(socket.receive)
+      _ <- socket.close
+      last <- reader.get
+      seen <- Sync.defer(served.get(10, TimeUnit.SECONDS))
+    yield
+      assert(last == ClientSocketEvent.Closed(None))
+      assert(
+        seen.frames == Vector(8 -> Chunk[Byte](0x03, 0xe8.toByte), EndOfInput -> Chunk[Byte](-1))
+      )
+  }
+
+  "R141 a text and a Close frame that a server writes just before it ends the connection are both read, fifty times" in {
+    def once: (ClientSocketEvent, ClientSocketEvent) < Async =
+      val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+      val _ = serve(server) { (head, _, out) =>
+        out.write(switching(head).getBytes("US-ASCII"))
+        // A final text frame with "last", then a Close frame with the code 1000, in one write.
+        out.write(
+          Array[Byte](0x81.toByte, 0x04, 'l', 'a', 's', 't', 0x88.toByte, 0x02, 0x03, 0xe8.toByte)
+        )
+        out.flush()
+        Vector.empty
+      }
+      Abort
+        .run[TransportFailure](new KyoNetTransport().open(url("http", server.getLocalPort), None))
+        .map { opened =>
+          val socket = must(opened)
+          for
+            first <- socket.receive
+            second <- socket.receive
+            _ <- socket.close
+          yield (first, second)
+        }
+    end once
+    Kyo.foreach(1 to 50)(_ => once).map { results =>
+      val whole = (ClientSocketEvent.Text("last"), ClientSocketEvent.Closed(Some(1000)))
+      assert(results.count(_ == whole) == 50)
+    }
+  }
 end KyoNetTransportTest
 
 object KyoNetTransportTest:
+  /** Marks the end of the input of the client in what a session saw. It is no opcode. */
+  val EndOfInput: Int = -1
+
   /** What the server saw of one connection: the request head and the frames of the client. */
   final case class Seen(head: String, frames: Vector[(Int, Chunk[Byte])])
 
@@ -198,13 +280,18 @@ object KyoNetTransportTest:
       digest.digest((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").getBytes("US-ASCII"))
     )
 
+  /** The `101` answer to the upgrade request with `head`. */
+  def switching(head: String): String =
+    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+      s"Sec-WebSocket-Accept: ${acceptKey(key(head))}\r\n\r\n"
+
   private def readByte(in: InputStream): Int =
     val next = in.read()
     if next < 0 then throw new java.io.EOFException("The client ended the connection.")
     next
 
   /** Read one frame of the client with a payload below 126 bytes: it must be final and masked. */
-  private def readFrame(in: InputStream): (Int, Chunk[Byte]) =
+  def readFrame(in: InputStream): (Int, Chunk[Byte]) =
     val first = readByte(in)
     val second = readByte(in)
     val length = second & 0x7f
@@ -221,10 +308,7 @@ object KyoNetTransportTest:
       in: InputStream,
       out: OutputStream
   ): Vector[(Int, Chunk[Byte])] =
-    val upgrade =
-      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-        s"Sec-WebSocket-Accept: ${acceptKey(key(head))}\r\n\r\n"
-    out.write(upgrade.getBytes("US-ASCII"))
+    out.write(switching(head).getBytes("US-ASCII"))
     // A text frame that is not final with "hel", then a final continuation frame with "lo".
     out.write(Array[Byte](0x01, 0x03, 'h', 'e', 'l'))
     out.write(Array[Byte](0x80.toByte, 0x02, 'l', 'o'))
@@ -243,6 +327,7 @@ object KyoNetTransportTest:
     val seen = new CompletableFuture[Seen]
     val work: Runnable = () =>
       try
+        server.setSoTimeout(10000)
         val socket = server.accept()
         try
           socket.setSoTimeout(10000)
@@ -271,14 +356,17 @@ object KyoNetTransportTest:
     private def keytool(arguments: String*): Unit =
       val tool = Path.of(java.lang.System.getProperty("java.home"), "bin", "keytool").toString
       val process = new ProcessBuilder((tool +: arguments)*).redirectErrorStream(true).start()
-      val output = new String(process.getInputStream.readAllBytes())
-      if !process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0 then
-        process.destroyForcibly()
+      if !process.waitFor(60, TimeUnit.SECONDS) then
+        val _ = process.destroyForcibly()
+        throw new IllegalStateException("keytool did not end in 60 seconds.")
+      else if process.exitValue() != 0 then
+        val output = new String(process.getInputStream.readAllBytes())
         throw new IllegalStateException(s"keytool failed: $output")
 
     /** `subject` is the one name of the certificate, in the form of a `keytool` extension. */
     def make(subject: String = "ip:127.0.0.1"): TlsMaterial =
       val directory = Files.createTempDirectory("signalr-client-tls")
+      directory.toFile.deleteOnExit()
       val store = directory.resolve("server.p12")
       val certificate = directory.resolve("server.pem")
       keytool(

@@ -82,24 +82,31 @@ object WireSocket:
 
 The state is one `AtomicRef[Phase]`. Each step into `Ended` is one `getAndUpdate` that keeps an earlier `Ended`, and the step that follows closes the link and wakes a waiting `close`. There is no flag. A socket cannot be `Open` with a closed link, because only the move to `Ended` closes it.
 
-`receive` reads the link itself, because the connection core keeps one fiber there. It holds the bytes that are not a whole frame yet and the `Assembler` between two calls. So there is no reader fiber to start and to end. `close` waits for that fiber to see the Close frame of the server, for the close wait at most, and then ends the socket itself; a `receive` that waits in `take` then gets `Absent` and reports the end. A program that keeps no fiber in `receive` pays the whole close wait.
+`receive` reads the link itself, because the connection core keeps one fiber there. It holds the bytes that are not a whole frame yet and the `Assembler` between two calls, in `reading: AtomicRef[Maybe[Reading]]`. The reader takes that value out while it reads and gives it back only with a text. An interrupt can come between the take of bytes from the link and any later step, and those bytes are then gone. So a `receive` that finds no value knows that an earlier read was abandoned, and it ends the socket: the phase and the reader state cannot disagree in silence. So there is no reader fiber to start and to end.
 
-`send` writes one masked text frame. `ClientLink.put` keeps the bytes of one call together, so sends of several fibers need no lock: each frame is one call.
+`close` runs the same steps from every phase: it sends the Close frame when the socket is `Open`, waits for the end for the close wait at most, and then ends the socket itself. A `receive` that waits in `take` then gets `Absent` and reports the end. A socket whose reader still writes its answer to the Close frame of the server is waited for, not cut. A program that keeps no fiber in `receive` pays the whole close wait. The write of a Close frame after a broken rule frees the link in a finalizer, so an interrupt of the reader at that step frees it too.
 
-The opening handshake (`Upgrade`) is pure. A `101` answer must have `Upgrade: websocket`, `Connection` with `upgrade`, one `Sec-WebSocket-Accept` with the right value, and no extension and no subprotocol, because the client asks for none. A failure names the broken rule (`Upgrade.Fault`) and holds no byte of the answer or of the request. `HandshakeKey` is a type that only sixteen bytes make.
+`send` writes one masked text frame. `ClientLink.put` keeps the bytes of one call together, so sends of several fibers need no lock: each frame is one call. A send that starts while `close` runs can still be written after the Close frame; a server drops it. Each frame gets a `MaskKey`, a type that only four random bytes make, so a random source that gives another length writes no frame.
 
-A text and a handshake key do not travel as plain strings beyond the existing `ClientSocket.send(text: String)` and `Codec` types: `HandshakeKey`, `Upgrade.Fault`, `Phase` and `SizeLimit` state their rules.
+`open` takes an effect `prepare` that makes the link ready, and runs it and the handshake under one finalizer that gets the outcome. The finalizer ends the socket unless the handshake succeeded and no interrupt came, also after the move to `Open`, because no caller has the socket before `open` returns. The steps before the finalizer hold no resource: the link has no connection yet.
+
+The request head is written as one byte for each character. `HubUrl` and `AccessToken` refuse a space and a control character and allow characters beyond ASCII, whose low byte could be a line break. So `Upgrade.request` gives no head when the request target, the host or the token holds a character that is not visible ASCII, and the open fails with `Upgrade.RequestText` before a byte is written. A path with such a character must be percent-encoded by the program.
+
+The opening handshake (`Upgrade`) is pure. Header names and the values of `Upgrade` and `Connection` match in ASCII case only (`HttpText.lower`), whatever the locale. A head of more than `maxHead` bytes with its empty line is refused, however the bytes arrive. A `101` answer must have `Upgrade: websocket`, `Connection` with `upgrade`, one `Sec-WebSocket-Accept` with the right value, and no extension and no subprotocol, because the client asks for none. A failure names the broken rule (`Upgrade.Fault`) and holds no byte of the answer or of the request. `HandshakeKey` is a type that only sixteen bytes make.
+
+`HandshakeKey`, `MaskKey`, `Upgrade.Fault`, `Phase`, the private `Out` frames of the socket and `SizeLimit` state their rules. Opcodes and close codes stay the `Int` values of `WebSocketWire`, as the listener has them; a type for each belongs to a change of the codec for both sides. The whole `wire` package of the client is private to the client module.
 
 ### LINK-1. The `kyo-net` link exists before its connection (Call)
 
 ```scala
 enum State:
+  case Idle
   case Connecting(attempt: Fiber[Connection, Abort[NetException]])
   case Connected(connection: Connection)
   case Closed
 ```
 
-`NetLink.await` makes the link in `Connecting` and waits for the connection. An interrupt of that wait closes the link: the attempt is interrupted, and a connection that still arrives is closed when it does. `connected` takes the connection only from `Connecting`. So no path leaves a connection without an owner, and no flag records who has it.
+The link is made in `Idle`, with no connection, and given to `WireSocket.open`, whose finalizer closes it at each later step. `connect` is the `prepare` effect: it starts the attempt and stores it in `Connecting` in one step, waits, and moves to `Connected`. A close of a link that still connects does not interrupt the attempt, because an interrupted attempt has no place left where a late connection is seen; it shuts the connection when the attempt gives one. The attempt ends by itself at the connect timeout of `kyo-net`. No flag records who has the connection.
 
 The link uses a channel capacity of 1, so `flushed` (two empty spans) means what it means in the listener. The transport refuses a `kyo-net` backend other than NIO, or `epoll` forced by name, for the reason the listener does: a close does not free the descriptor at once on `io_uring`.
 
@@ -115,9 +122,12 @@ A URL with `https` or `wss` connects through `Transport.connectTls` with `NetTls
 | --- | --- | --- |
 | R152 fragments | Two fragments; bytes one at a time; a Ping between fragments; the bound over all fragments; a close that the server never answers | Two fragments on a socket whose server writes frame bytes by hand |
 | R154 TLS | Not applicable | A trusted certificate connects; an unknown one and one for another host fail before any request |
-| R136, R141 (unchanged text) | Refused upgrade, broken handshake rules, interrupt of the handshake, both close orders, a server that reads nothing | Refused upgrade with its status; a port with no listener |
+| R136, R141 (unchanged text) | Refused upgrade, broken handshake rules, interrupt of the handshake, both close orders, two closes at once, an interrupt of a close, a Close frame with no code, a server that reads nothing | Refused upgrade with its status; a port with no listener; an interrupted open and an unanswered close each end the connection that the server holds; a text and a Close frame written just before the end are both read, fifty times |
+| R135 (unchanged text) | A token, a path or a host beyond visible ASCII gives no request head; a failure holds no token | Not applicable |
 
 `LiveSignalRNetworkTckTest` and `signalr_network.feature` run the whole J3.2 client contract through `KyoNetTransport` against `HubServer`. Scala Native runs in CI.
+
+No Gherkin scenario carries `@j33.fragments` or `@j33.secure`. The listener of this port never sends a fragment and has no TLS, so an acceptance scenario would need a second server in its steps. Stage B gives the acceptance evidence with real ASP.NET Core hubs.
 
 ### PORT-1. Differences from the source (Call)
 
@@ -138,6 +148,8 @@ A URL with `https` or `wss` connects through `Transport.connectTls` with `NetTls
 - [The run against ASP.NET Core was by hand] → It is recorded as a trial, not as parity. Stage B automates it.
 - [`epoll` is allowed but was not run] → As for the listener, where the J3.2 spike ran it on Linux. The transport test pins the NIO class name.
 - [A custom trust store is missing] → Stated in the guide. It needs one option that sets both `kyo-http` and `kyo-net`.
+- [Not run: an IPv6 host, whose brackets the transport removes for the connect, and a connection that arrives after its link was closed] → Stated in `PORTING.md`. The second needs a server that accepts late, which a loopback test cannot make on demand.
+- [The independent review found a header injection, three interrupt windows and a reader state that an interrupt could split] → All fixed, each with a test; see the pull request.
 
 ## Open Questions
 

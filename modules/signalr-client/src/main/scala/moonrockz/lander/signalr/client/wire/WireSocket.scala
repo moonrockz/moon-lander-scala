@@ -11,7 +11,7 @@ import moonrockz.lander.signalr.wire.WebSocketWire.{Assembler, Decoded, Inbound}
 /** The bytes of one connection to a server, as a client sees them. A platform gives one for each
   * WebSocket; the frames and the handshake are in `WireSocket`.
   */
-trait ClientLink:
+private[client] trait ClientLink:
   /** The next bytes from the server, or `Absent` once the connection ended. One fiber reads. */
   def take: Maybe[Chunk[Byte]] < Async
 
@@ -33,28 +33,56 @@ end ClientLink
 /** Random bytes for the handshake key and for the masking key of each frame. A masking key must not
   * be predictable (RFC 6455, section 10.3), so a platform gives a secure source.
   */
-trait WireEntropy:
+private[client] trait WireEntropy:
   def bytes(count: Int): Chunk[Byte] < Sync
+
+/** The masking key of one client frame: four random bytes. */
+final private[client] case class MaskKey private (bytes: Chunk[Byte]) derives CanEqual
+
+private[client] object MaskKey:
+  /** Number of bytes in a masking key. */
+  val Bytes: Int = 4
+
+  /** Make the key from four random bytes. */
+  def of(random: Chunk[Byte]): Maybe[MaskKey] =
+    if random.length == Bytes then Present(MaskKey(random)) else Absent
 
 /** A client WebSocket over a `ClientLink`: the opening handshake, text messages in one frame or in
   * fragments, Ping answers, and the close handshake.
   *
   * The socket has one state, `Phase`, and each step is one compare-and-set on it. `receive` is the
-  * only reader of the link, as the contract of `ClientSocket` gives it one fiber.
+  * only reader of the link, as the contract of `ClientSocket` gives it one fiber. The reader takes
+  * what it holds out of `reading` while it reads, so a read that was interrupted, and can have lost
+  * bytes, is seen by the next one, which ends the socket.
   */
-final class WireSocket private (
+final private[client] class WireSocket private (
     link: ClientLink,
     entropy: WireEntropy,
     closeWait: TimeLimit,
     phase: AtomicRef[WireSocket.Phase],
-    reading: AtomicRef[WireSocket.Reading],
+    reading: AtomicRef[Maybe[WireSocket.Reading]],
     ended: Fiber.Promise[Unit, Any]
 ) extends ClientSocket:
   import WireSocket.*
 
-  private def writeFrame(opcode: Int, payload: Chunk[Byte]): Boolean < Async =
-    entropy.bytes(MaskKeyBytes).map { key =>
-      link.put(WebSocketWire.encode(opcode, payload, maskKey = Present(key)))
+  /** Write one frame with a fresh masking key. Gives `false` when the link refused it. */
+  private def write(frame: Out): Boolean < Async =
+    entropy.bytes(MaskKey.Bytes).map(MaskKey.of).map {
+      case Absent => false
+      case Present(key) =>
+        val mask = Present(key.bytes)
+        val bytes = frame match
+          case Out.Text(payload) =>
+            WebSocketWire.encode(WebSocketWire.Text, payload, maskKey = mask)
+          case Out.Pong(payload) =>
+            WebSocketWire.encode(WebSocketWire.Pong, payload, maskKey = mask)
+          case Out.Close(code) =>
+            // A code that no Close frame may hold, such as "no status", gives an empty payload.
+            val payload = code
+              .filter(WebSocketWire.isSendableCode)
+              .fold(Chunk.empty[Byte])(WebSocketWire.closePayload(_, ""))
+            WebSocketWire.encode(WebSocketWire.Close, payload, maskKey = mask)
+        link.put(bytes)
     }
 
   /** Move to `Ended` unless the socket is there already, and give the phase before the move. */
@@ -74,39 +102,25 @@ final class WireSocket private (
       case _ => ClientSocketEvent.Closed(None)
     }
 
-  /** The peer sent its Close frame. A socket that did not send one yet answers with the same code.
+  /** End the socket with `code`. A socket that sent no Close frame yet sends one with that code,
+    * for the close wait at most; the link is freed whatever that write met.
     */
-  private def peerClosed(code: Int): ClientSocketEvent < Async =
+  private def endWith(code: Int): ClientSocketEvent < Async =
     end(Some(code)).map {
       case Phase.Open =>
-        val payload =
-          if WebSocketWire.isSendableCode(code) then WebSocketWire.closePayload(code, "")
-          else Chunk.empty[Byte]
-        Deadline
-          .within(closeWait)(writeFrame(WebSocketWire.Close, payload).andThen(link.flushed))
-          .andThen(release)
+        Sync
+          .ensure(release) {
+            Deadline.within(closeWait)(write(Out.Close(Some(code))).andThen(link.flushed))
+          }
           .andThen(report)
       case _ => release.andThen(report)
     }
 
-  /** The socket ends because the server broke a rule, or sent a message this client does not take.
-    * The Close frame with `code` is sent when there is still time for it.
+  private def lost: ClientSocketEvent < Sync = end(None).andThen(release).andThen(report)
+
+  /** Read frames until one gives an event. The state is given back to `reading` only with a text,
+    * which is the one result after which the next `receive` reads on.
     */
-  private def fail(code: Int): ClientSocketEvent < Async =
-    end(Some(code)).map {
-      case Phase.Open =>
-        Deadline
-          .within(closeWait)(
-            writeFrame(WebSocketWire.Close, WebSocketWire.closePayload(code, ""))
-              .andThen(link.flushed)
-          )
-          .andThen(release)
-          .andThen(report)
-      case _ => release.andThen(report)
-    }
-
-  private def lost: ClientSocketEvent < Async = end(None).andThen(release).andThen(report)
-
   private def next(state: Reading): ClientSocketEvent < Async =
     WebSocketWire.decode(state.buffer, state.assembler.room, expectMasked = false) match
       case Decoded.Incomplete =>
@@ -120,24 +134,33 @@ final class WireSocket private (
         inbound match
           case Inbound.Idle => next(after)
           case Inbound.TextMessage(text) =>
-            reading.set(after).andThen(ClientSocketEvent.Text(text))
-          case Inbound.PingFrame(payload) =>
-            writeFrame(WebSocketWire.Pong, payload).andThen(next(after))
-          case Inbound.CloseFrame(code, _) => peerClosed(code)
+            reading.set(Present(after)).andThen(ClientSocketEvent.Text(text))
+          case Inbound.PingFrame(payload) => write(Out.Pong(payload)).andThen(next(after))
+          // The Close frame of the server is answered with its code.
+          case Inbound.CloseFrame(code, _) => endWith(code)
           // The JSON hub protocol has text messages only.
-          case Inbound.BinaryMessage => fail(WebSocketWire.UnsupportedData)
-          case Inbound.Invalid(code, _) => fail(code)
-      case Decoded.Invalid(code, _) => fail(code)
+          case Inbound.BinaryMessage => endWith(WebSocketWire.UnsupportedData)
+          case Inbound.Invalid(code, _) => endWith(code)
+      case Decoded.Invalid(code, _) => endWith(code)
 
   def receive: ClientSocketEvent < Async =
     phase.get.map {
       case Phase.Ended(code) => ClientSocketEvent.Closed(code)
-      case _ => reading.get.map(next)
+      case _ =>
+        reading.getAndSet(Absent).map {
+          case Present(state) => next(state)
+          // An earlier `receive` was interrupted while it read. Its bytes can be lost, so the
+          // messages that follow cannot be trusted.
+          case Absent => lost
+        }
     }
 
+  /** Write one text. A send that starts while `close` runs can still be written after the Close
+    * frame; the server drops it.
+    */
   def send(text: String): Boolean < Async =
     phase.get.map {
-      case Phase.Open => writeFrame(WebSocketWire.Text, Utf8.encode(text))
+      case Phase.Open => write(Out.Text(Utf8.encode(text)))
       case _ => false
     }
 
@@ -145,30 +168,20 @@ final class WireSocket private (
     * free the link. The wait needs a fiber in `receive`, which the connection core keeps there.
     *
     * The link is freed whatever the close met: a server that reads nothing, a server that answers
-    * nothing, and an interrupt of the closing fiber.
+    * nothing, and an interrupt of the closing fiber. A socket that already ended waits only for the
+    * answer that its reader may still write.
     */
   def close: Unit < Async =
     val goodbye = phase.compareAndSet(Phase.Open, Phase.Closing).map {
-      case true =>
-        writeFrame(WebSocketWire.Close, WebSocketWire.closePayload(WebSocketWire.NormalClosure, ""))
-          .andThen(link.flushed)
-          .unit
+      case true => write(Out.Close(Some(WebSocketWire.NormalClosure))).andThen(link.flushed).unit
       case false => ()
     }
-    phase.get.map {
-      case _: Phase.Ended => release
-      case _ =>
-        Sync.ensure(end(None).andThen(release)) {
-          Deadline.within(closeWait)(goodbye.andThen(ended.uninterruptible.map(_.get))).unit
-        }
+    Sync.ensure(end(None).andThen(release)) {
+      Deadline.within(closeWait)(goodbye.andThen(ended.uninterruptible.map(_.get))).unit
     }
-  end close
 end WireSocket
 
-object WireSocket:
-  /** Bytes of a masking key. */
-  private val MaskKeyBytes = 4
-
+private[client] object WireSocket:
   /** The life of one socket. */
   enum Phase derives CanEqual:
     /** The opening handshake runs. No caller has the socket yet. */
@@ -191,13 +204,19 @@ object WireSocket:
     */
   final private case class Reading(buffer: Chunk[Byte], assembler: Assembler)
 
+  /** A frame that this side writes. */
+  private enum Out:
+    case Text(payload: Chunk[Byte])
+    case Pong(payload: Chunk[Byte])
+    case Close(code: Option[Int])
+
   private def answer(
       link: ClientLink,
       seen: Chunk[Byte],
       key: HandshakeKey,
       maxHead: SizeLimit
   ): Upgrade.Answer < Async =
-    Upgrade.read(seen, key, maxHead.toBytes) match
+    Upgrade.read(seen, key, maxHead) match
       case Upgrade.Answer.Incomplete =>
         link.take.map {
           case Present(more) => answer(link, seen.concat(more), key, maxHead)
@@ -205,10 +224,11 @@ object WireSocket:
         }
       case decided => decided
 
-  /** Run the opening handshake on `link` and give the open socket.
+  /** Make `link` ready with `prepare`, run the opening handshake on it, and give the open socket.
     *
-    * The link is closed when the handshake fails and when the fiber is interrupted before the
-    * socket is given. After that the caller ends the socket with `ClientSocket.close`.
+    * The socket owns the link from the first step: the link is closed when `prepare` or the
+    * handshake fails, and when the fiber is interrupted before this call ends. After that the
+    * caller ends the socket with `ClientSocket.close`.
     */
   def open(
       link: ClientLink,
@@ -217,45 +237,52 @@ object WireSocket:
       entropy: WireEntropy,
       closeWait: TimeLimit,
       maxMessage: SizeLimit,
-      maxHead: SizeLimit = SizeLimit.DefaultRequestHead
+      maxHead: SizeLimit = SizeLimit.DefaultRequestHead,
+      prepare: Unit < (Async & Abort[TransportFailure]) = ()
   ): ClientSocket < (Async & Abort[TransportFailure]) =
-    val handshake =
+    val handshake: Chunk[Byte] < (Async & Abort[TransportFailure]) =
       entropy.bytes(HandshakeKey.Bytes).map(HandshakeKey.of).map {
-        case Absent => Abort.fail(TransportFailure.Malformed("HandshakeKey"))
+        case Absent => Abort.fail(TransportFailure.Malformed("Upgrade.HandshakeKey"))
         case Present(key) =>
-          link.put(Upgrade.request(url, key, bearer)).map {
-            case false => Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
-            case true =>
-              answer(link, Chunk.empty, key, maxHead).map {
-                case Upgrade.Answer.Switched(rest) => rest
-                case Upgrade.Answer.Refused(status) =>
-                  Abort.fail(TransportFailure.Rejected(Some(status)))
-                case Upgrade.Answer.Invalid(fault) =>
-                  Abort.fail(TransportFailure.Malformed(s"Upgrade.$fault"))
-                case Upgrade.Answer.Incomplete =>
-                  Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
+          Upgrade.request(url, key, bearer) match
+            case Absent => Abort.fail(TransportFailure.Malformed("Upgrade.RequestText"))
+            case Present(head) =>
+              link.put(head).map {
+                case false => Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
+                case true =>
+                  answer(link, Chunk.empty, key, maxHead).map {
+                    case Upgrade.Answer.Switched(rest) => rest
+                    case Upgrade.Answer.Refused(status) =>
+                      Abort.fail(TransportFailure.Rejected(Some(status)))
+                    case Upgrade.Answer.Invalid(fault) =>
+                      Abort.fail(TransportFailure.Malformed(s"Upgrade.$fault"))
+                    case Upgrade.Answer.Incomplete =>
+                      Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
+                  }
               }
-          }
       }
     for
-      // The socket owns the link from here, so a failure and an interrupt of the handshake find
-      // one place that frees it.
       phase <- AtomicRef.init[Phase](Phase.Handshaking)
-      reading <- AtomicRef.init(Reading(Chunk.empty, Assembler.empty(maxMessage.toBytes)))
+      reading <- AtomicRef.init(Maybe.empty[Reading])
       ended <- Fiber.Promise.init[Unit, Any]
       socket = new WireSocket(link, entropy, closeWait, phase, reading, ended)
-      opened <- Sync.ensure(
+      // A failure leaves the phase at `Handshaking`, and an interrupt can come at any step, also
+      // after the move to `Open`: both end the socket here, because no caller has it yet.
+      opened <- Sync.ensure((failure: Maybe[Result.Error[Any]]) =>
         phase.get.map {
-          case Phase.Open => ()
+          case Phase.Open if failure.isEmpty => ()
           case _ => socket.end(None).andThen(socket.release)
         }
       ) {
-        Abort.run[TransportFailure](handshake).map {
+        Abort.run[TransportFailure](prepare.andThen(handshake)).map {
           case Result.Success(rest) =>
             reading
-              .set(Reading(rest, Assembler.empty(maxMessage.toBytes)))
+              .set(Present(Reading(rest, Assembler.empty(maxMessage.toBytes))))
               .andThen(phase.compareAndSet(Phase.Handshaking, Phase.Open))
-              .andThen(Result.succeed[TransportFailure, ClientSocket](socket))
+              .map {
+                case true => Result.succeed[TransportFailure, ClientSocket](socket)
+                case false => Result.fail(TransportFailure.Unreachable("ConnectionClosed"))
+              }
           case Result.Failure(failure) => Result.fail(failure)
           case Result.Panic(error) => Abort.panic(error)
         }

@@ -111,8 +111,8 @@ object LiveNetwork extends NetworkFixture:
   end RawSocket
 end LiveNetwork
 
-/** `SignalRNetworkContract` over a loopback socket, with `kyo-http` as the client. The cases run
-  * one after another, because each one blocks a thread in a socket read.
+/** `SignalRNetworkContract` over a loopback socket, with `KyoNetTransport` as the client. The cases
+  * run one after another, because each one blocks a thread in a socket read.
   */
 class LiveSignalRNetworkTckTest extends SignalRNetworkContract:
   override def config: RunConfig = super.config.sequential

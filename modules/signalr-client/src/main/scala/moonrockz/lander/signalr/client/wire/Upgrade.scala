@@ -1,13 +1,13 @@
 package moonrockz.lander.signalr.client.wire
 
 import kyo.*
-import moonrockz.lander.signalr.{AccessToken, HubUrl}
+import moonrockz.lander.signalr.{AccessToken, HttpText, HubUrl, SizeLimit}
 import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** The opening handshake of a WebSocket from the side of the client (RFC 6455, section 4): the
   * request head, and the reading of the answer. Pure, so it runs on every target.
   */
-object Upgrade:
+private[client] object Upgrade:
   /** What the bytes received so far say about the answer of the server. */
   enum Answer derives CanEqual:
     /** The head of the answer is not complete yet. */
@@ -40,18 +40,35 @@ object Upgrade:
       index += 1
     Chunk.from(bytes)
 
-  /** The request head for `url`. `key` is the `Sec-WebSocket-Key` value, and the bearer token goes
-    * in an `Authorization` header. The text of a URL and of a token holds no space and no control
-    * character, by the rules of `HubUrl` and `AccessToken`.
+  /** True when each character is a visible ASCII character. A head is written as one byte for each
+    * character, so another character has no byte of its own, and its low byte could be a space or a
+    * line break.
     */
-  def request(url: HubUrl, key: HandshakeKey, bearer: Option[AccessToken]): Chunk[Byte] =
+  private def isVisibleAscii(text: String): Boolean = text.forall(c => c >= 0x21 && c <= 0x7e)
+
+  /** The request head for `url`. `key` is the `Sec-WebSocket-Key` value, and the bearer token goes
+    * in an `Authorization` header.
+    *
+    * `HubUrl` and `AccessToken` refuse a space and a control character, and allow other characters
+    * beyond ASCII. Gives `Absent` when the request target, the host or the token holds a character
+    * that is not visible ASCII, so no text from a URL or a token can add a line to the head.
+    */
+  def request(url: HubUrl, key: HandshakeKey, bearer: Option[AccessToken]): Maybe[Chunk[Byte]] =
+    val target = url.requestTarget
     val authority = url.port.fold(url.host)(port => s"${url.host}:$port")
-    val authorization = bearer.fold("")(token => s"Authorization: Bearer ${token.expose}\r\n")
-    ascii(
-      s"GET ${url.requestTarget} HTTP/1.1\r\nHost: $authority\r\nUpgrade: websocket\r\n" +
-        s"Connection: Upgrade\r\nSec-WebSocket-Key: ${key.text}\r\nSec-WebSocket-Version: 13\r\n" +
-        authorization + "\r\n"
-    )
+    val token = bearer.map(_.expose)
+    if !isVisibleAscii(target) || !isVisibleAscii(authority) || !token.forall(isVisibleAscii) then
+      Absent
+    else
+      val authorization = token.fold("")(text => s"Authorization: Bearer $text\r\n")
+      Present(
+        ascii(
+          s"GET $target HTTP/1.1\r\nHost: $authority\r\nUpgrade: websocket\r\n" +
+            s"Connection: Upgrade\r\nSec-WebSocket-Key: ${key.text}\r\nSec-WebSocket-Version: 13\r\n" +
+            authorization + "\r\n"
+        )
+      )
+  end request
 
   private def endOfHead(bytes: Chunk[Byte]): Int =
     var index = 0
@@ -75,17 +92,23 @@ object Upgrade:
     val parsed = lines.toVector.map { line =>
       val colon = line.indexOf(':')
       if colon <= 0 || line.charAt(0) == ' ' || line.charAt(0) == '\t' then None
-      else Some(line.substring(0, colon).toLowerCase -> line.substring(colon + 1).trim)
+      else
+        Some(
+          HttpText.lower(line.substring(0, colon)) -> HttpText.trimOws(line.substring(colon + 1))
+        )
     }
     if parsed.forall(_.isDefined) then Some(parsed.flatten) else None
 
-  /** Read the answer to a request that sent `key`. A head longer than `maxHead` bytes is invalid.
+  /** Read the answer to a request that sent `key`. A head of more than `maxHead` bytes, with its
+    * empty line, is invalid, however the bytes arrive.
     */
-  def read(bytes: Chunk[Byte], key: HandshakeKey, maxHead: Int): Answer =
+  def read(bytes: Chunk[Byte], key: HandshakeKey, maxHead: SizeLimit): Answer =
     val end = endOfHead(bytes)
+    val bound = maxHead.toBytes
     if end < 0 then
-      if bytes.length > maxHead then Answer.Invalid(Fault.HeadTooLong) else Answer.Incomplete
-    else if end > maxHead then Answer.Invalid(Fault.HeadTooLong)
+      // An end that comes later would lie beyond the bound.
+      if bytes.length >= bound then Answer.Invalid(Fault.HeadTooLong) else Answer.Incomplete
+    else if end + 4 > bound then Answer.Invalid(Fault.HeadTooLong)
     else
       val head = new String(bytes.take(end).toArray.map(b => (b & 0xff).toChar))
       val lines = head.split("\r\n", -1)
@@ -97,8 +120,11 @@ object Upgrade:
             case None => Answer.Invalid(Fault.HeaderLine)
             case Some(fields) =>
               def values(name: String): Vector[String] = fields.collect { case (`name`, v) => v }
-              val tokens = values("connection").flatMap(_.split(',')).map(_.trim.toLowerCase)
-              if !values("upgrade").exists(_.equalsIgnoreCase("websocket")) then
+              val tokens =
+                values("connection")
+                  .flatMap(_.split(','))
+                  .map(token => HttpText.lower(HttpText.trimOws(token)))
+              if !values("upgrade").exists(value => HttpText.lower(value) == "websocket") then
                 Answer.Invalid(Fault.UpgradeHeader)
               else if !tokens.contains("upgrade") then Answer.Invalid(Fault.ConnectionHeader)
               else if values("sec-websocket-accept") != Vector(WebSocketWire.acceptKey(key.text))
@@ -114,9 +140,9 @@ object Upgrade:
 end Upgrade
 
 /** The `Sec-WebSocket-Key` of one handshake: sixteen random bytes as Base64 text. */
-final case class HandshakeKey private (text: String) derives CanEqual
+final private[client] case class HandshakeKey private (text: String) derives CanEqual
 
-object HandshakeKey:
+private[client] object HandshakeKey:
   /** Number of random bytes in a key. */
   val Bytes: Int = 16
 

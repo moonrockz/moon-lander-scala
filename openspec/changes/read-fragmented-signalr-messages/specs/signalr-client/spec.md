@@ -18,13 +18,17 @@ When a hub message arrives in more than one WebSocket fragment, the client SHALL
 - **WHEN** two fragments of five and of four bytes arrive at a client whose message bound is eight bytes
 - **THEN** the client sends a Close frame with the code `1009`, and the WebSocket ends
 
+#### Scenario: @j33.fragments @R152 Read that was interrupted
+- **WHEN** the fiber that reads is interrupted after the first fragment of a message, and the program reads again
+- **THEN** the WebSocket ends, and the program gets no text that lacks its first fragment
+
 #### Scenario: @j33.fragments @R152 Server that never answers a close
 - **WHEN** the program closes a connection and the server sends no Close frame
 - **THEN** the close ends at the close wait, the connection to the server is freed, and each later read reports the end
 
 ### Requirement: R154 WebSocket over TLS on the JVM
 
-Where the hub URL has the scheme `https` or `wss`, the JVM client SHALL open the WebSocket over TLS, SHALL accept the server certificate only when the trust store of the platform trusts it, and SHALL verify that the certificate names the host of the URL. If the TLS handshake fails, then the start SHALL fail at the WebSocket step before any request is sent, and the failure SHALL hold no token.
+Where the hub URL has the scheme `https` or `wss`, the JVM client SHALL open the WebSocket over TLS, SHALL accept the server certificate only when the trust store of the platform trusts it, and SHALL verify that the certificate names the host of the URL. If the TLS handshake fails, then the open of the WebSocket SHALL fail before the upgrade request is sent, and the failure SHALL hold no token.
 
 #### Scenario: @j33.secure @R154 Trusted certificate
 - **WHEN** a JVM client opens a WebSocket at a `wss` URL whose server has a certificate that the client trusts for that host

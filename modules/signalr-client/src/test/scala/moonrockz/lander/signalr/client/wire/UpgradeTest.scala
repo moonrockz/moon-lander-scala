@@ -2,7 +2,7 @@ package moonrockz.lander.signalr.client.wire
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.signalr.HubUrl
+import moonrockz.lander.signalr.{AccessToken, HubUrl, SizeLimit}
 import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** The opening handshake of the client: its request head and its reading of the answer (`R136`).
@@ -30,7 +30,10 @@ class UpgradeTest extends Test[Any]:
   )
 
   private def read(bytes: Chunk[Byte], maxHead: Int = 16384): Answer =
-    Upgrade.read(bytes, key, maxHead)
+    Upgrade.read(bytes, key, must(SizeLimit.bytes(maxHead)))
+
+  private def shown(head: Maybe[Chunk[Byte]]): String =
+    new String(head.getOrElse(sys.error("no request head")).toArray.map(b => (b & 0xff).toChar))
 
   "R136 a key is the Base64 text of sixteen bytes, and no other count makes one" in {
     assert(key.text == "BwcHBwcHBwcHBwcHBwcHBw==")
@@ -40,7 +43,7 @@ class UpgradeTest extends Test[Any]:
 
   "R136 the request for a URL with no port and no token has no port in Host and no Authorization" in {
     val url = must(HubUrl.parse("https://hub.test/chat"))
-    val head = new String(Upgrade.request(url, key, None).toArray.map(b => (b & 0xff).toChar))
+    val head = shown(Upgrade.request(url, key, None))
     assert(
       head == "GET /chat HTTP/1.1\r\nHost: hub.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
         s"Sec-WebSocket-Key: ${key.text}\r\nSec-WebSocket-Version: 13\r\n\r\n"
@@ -111,10 +114,54 @@ class UpgradeTest extends Test[Any]:
   }
 
   "R136 a head beyond the bound is invalid, whether its end came or not" in {
-    assert(read(good, maxHead = good.length - 5) == Answer.Invalid(Fault.HeadTooLong))
+    assert(read(good, maxHead = good.length) == Answer.Switched(Chunk.empty))
+    assert(read(good, maxHead = good.length - 1) == Answer.Invalid(Fault.HeadTooLong))
     assert(
       read(ascii("HTTP/1.1 101 " + "x" * 40), maxHead = 32) == Answer.Invalid(Fault.HeadTooLong)
     )
     assert(read(ascii("HTTP/1.1 101 "), maxHead = 32) == Answer.Incomplete)
+  }
+
+  "R136 the bound gives one verdict for a head, however many of its bytes have come" in {
+    // A head of one byte more than the bound is refused at the bound, with or without its end.
+    val bound = good.length - 1
+    assert(
+      (bound to good.length).forall(length =>
+        read(good.take(length), bound) == Answer.Invalid(Fault.HeadTooLong)
+      )
+    )
+    assert((0 until bound).forall(length => read(good.take(length), bound) == Answer.Incomplete))
+    // Bytes after a head that fits do not change the verdict.
+    assert(read(good.concat(ascii("xyz")), maxHead = good.length) == Answer.Switched(ascii("xyz")))
+  }
+
+  "R135 a token, a path or a host with a character beyond visible ASCII gives no request head" in {
+    val plain = must(HubUrl.parse("http://hub.test/chat"))
+    // U+010D and U+010A have the low bytes of a carriage return and a line feed.
+    val forged = must(AccessToken.parse("a\u010d\u010aX-Evil:\u0120b"))
+    assert(Upgrade.request(plain, key, Some(forged)).isEmpty)
+    assert(Upgrade.request(plain, key, Some(must(AccessToken.parse("t\u00e4")))).isEmpty)
+    assert(
+      HubUrl
+        .parse("http://hub.test/chat\u010d\u010aX-Evil:b")
+        .forall(Upgrade.request(_, key, None).isEmpty)
+    )
+    assert(HubUrl.parse("http://hub.test/ch\u00e4t").forall(Upgrade.request(_, key, None).isEmpty))
+    assert(HubUrl.parse("http://h\u00fcb.test/chat").forall(Upgrade.request(_, key, None).isEmpty))
+    assert(
+      shown(Upgrade.request(plain, key, Some(must(AccessToken.parse("t-ana~!")))))
+        .contains("Bearer t-ana~!\r\n")
+    )
+  }
+
+  "R136 header names and values match in ASCII case only, whatever the locale" in {
+    // A dotted capital I lowers to an ASCII i in no locale here, so the name stays unknown.
+    val dotted = answer(
+      "HTTP/1.1 101 Switching Protocols",
+      "Upgrade: websocket",
+      "CONNECT\u0130ON: Upgrade",
+      s"Sec-WebSocket-Accept: $accept"
+    )
+    assert(read(dotted) == Answer.Invalid(Fault.ConnectionHeader))
   }
 end UpgradeTest

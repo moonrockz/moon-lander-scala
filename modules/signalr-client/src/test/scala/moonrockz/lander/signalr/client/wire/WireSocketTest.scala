@@ -291,7 +291,6 @@ class WireSocketTest extends Test[Async]:
       closed <- link.isClosed
     yield
       assert(result == Result.fail(TransportFailure.Malformed("Upgrade.AcceptKey")))
-      assert(!result.toString.contains("t-ana"))
       assert(closed)
   }
 
@@ -316,4 +315,129 @@ class WireSocketTest extends Test[Async]:
       closed <- link.isClosed
     yield assert(closed)
   }
+  "R135 a token with a character beyond ASCII fails the open before any byte is written, and frees the link" in {
+    for
+      link <- MemoryLink.init
+      result <- start(link, bearer = Some(must(AccessToken.parse("a\u010d\u010aX-Evil:\u0120b"))))
+      writes <- link.written
+      closed <- link.isClosed
+    yield
+      assert(result == Result.fail(TransportFailure.Malformed("Upgrade.RequestText")))
+      assert(writes.isEmpty)
+      assert(closed)
+  }
+
+  "R152 a read that is interrupted between two fragments ends the socket for the next read" in {
+    for
+      (link, socket) <- opened()
+      before <- link.takeCount
+      _ <- link.serverSends(text("hel", fin = false))
+      reader <- Fiber.initUnscoped(socket.receive)
+      // The reader took the first fragment and waits for more.
+      _ <- eventually(link.takeCount)(_ >= before + 2)
+      _ <- reader.interruptAwait
+      _ <- link.serverSends(frame(WebSocketWire.Continuation, Utf8.encode("lo")))
+      event <- socket.receive
+      closed <- link.isClosed
+    yield
+      assert(event == ClientSocketEvent.Closed(None))
+      assert(closed)
+  }
+
+  "R138 each frame of the client has a masking key of its own, from the random source" in {
+    for
+      calls <- AtomicInt.init(0)
+      counting = new WireEntropy:
+        def bytes(count: Int): Chunk[Byte] < Sync =
+          calls.incrementAndGet.map(call => Chunk.from(Array.fill[Byte](count)(call.toByte)))
+      link <- MemoryLink.init
+      nonce = Base64.encode(Chunk.from(Array.fill[Byte](16)(1)))
+      _ <- link.serverSends(
+        ascii(
+          "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+            s"Sec-WebSocket-Accept: ${WebSocketWire.acceptKey(nonce)}\r\n\r\n"
+        )
+      )
+      socket <- Abort.run[TransportFailure](
+        WireSocket.open(link, url, None, counting, closeWait, Big)
+      )
+      _ <- must(socket).send("a")
+      _ <- must(socket).send("b")
+      writes <- link.written
+    yield
+      // Bytes 2 to 5 of a short masked frame are its key. The handshake took the first call.
+      val keys = writes.drop(1).map(bytes => bytes.slice(2, 6))
+      assert(keys == Vector(Chunk.from(Array.fill[Byte](4)(2)), Chunk.from(Array.fill[Byte](4)(3))))
+  }
+
+  "R138 a random source that gives a key of another length writes no frame" in {
+    val short = new WireEntropy:
+      def bytes(count: Int): Chunk[Byte] < Sync =
+        if count == 16 then Chunk.from(Array.fill[Byte](16)(7))
+        else Chunk.from(Array.fill[Byte](3)(7))
+    for
+      link <- MemoryLink.init
+      _ <- link.serverSends(switched)
+      socket <- Abort.run[TransportFailure](WireSocket.open(link, url, None, short, closeWait, Big))
+      sent <- must(socket).send("a")
+      writes <- link.written
+    yield
+      assert(!sent)
+      assert(writes.length == 1)
+  }
+
+  "R141 a Close frame with no code ends the socket with the code 1005 and gets a Close frame with no code back" in {
+    for
+      (link, socket) <- opened()
+      _ <- link.serverSends(frame(WebSocketWire.Close, Chunk.empty))
+      event <- socket.receive
+      frames <- clientFrames(link)
+    yield
+      assert(event == ClientSocketEvent.Closed(Some(1005)))
+      assert(frames == Vector(WebSocketWire.Close -> Chunk.empty[Byte]))
+  }
+
+  "R141 two closes at once send one Close frame and both end at the close wait" in
+    Clock.withTimeControl { control =>
+      for
+        (link, socket) <- opened()
+        first <- Fiber.initUnscoped(socket.close)
+        second <- Fiber.initUnscoped(socket.close)
+        _ <- control.awaitPendingSleepers(2)
+        _ <- control.advance(5.seconds, Duration.Zero)
+        _ <- first.get
+        _ <- second.get
+        frames <- clientFrames(link)
+        closed <- link.isClosed
+      yield
+        assert(frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(1000, "")))
+        assert(closed)
+    }
+
+  "R141 an interrupt of a close frees the link, and the socket reports its end" in
+    Clock.withTimeControl { control =>
+      for
+        (link, socket) <- opened()
+        closer <- Fiber.initUnscoped(socket.close)
+        _ <- control.awaitPendingSleepers(1)
+        _ <- closer.interruptAwait
+        event <- socket.receive
+        sent <- socket.send("late")
+        closed <- link.isClosed
+      yield
+        assert(event == ClientSocketEvent.Closed(None))
+        assert(!sent)
+        assert(closed)
+    }
+
+  "R141 a close after the Close frame of the server waits for nothing" in
+    Clock.withTimeControl { _ =>
+      for
+        (link, socket) <- opened()
+        _ <- link.serverSends(closeFrame(1000))
+        _ <- socket.receive
+        _ <- socket.close
+        closed <- link.isClosed
+      yield assert(closed)
+    }
 end WireSocketTest

@@ -10,12 +10,13 @@ final class MemoryLink private (
     inbox: Mailbox[Maybe[Chunk[Byte]]],
     writes: AtomicRef[Vector[Chunk[Byte]]],
     state: AtomicRef[MemoryLink.Flow],
-    unblocked: Fiber.Promise[Unit, Any]
+    unblocked: Fiber.Promise[Unit, Any],
+    takes: AtomicInt
 ) extends ClientLink:
   import MemoryLink.Flow
 
   def take: Maybe[Chunk[Byte]] < Async =
-    inbox.take.map {
+    takes.incrementAndGet.andThen(inbox.take).map {
       // The end of the input stays, so each later take sees it too.
       case Absent => inbox.offer(Absent).andThen(Absent)
       case bytes => bytes
@@ -51,6 +52,9 @@ final class MemoryLink private (
   /** True once the client closed the link. */
   def isClosed: Boolean < Sync = state.get.map(_ == Flow.Closed)
 
+  /** Number of reads that the client started. */
+  def takeCount: Int < Sync = takes.get
+
   /** Each write of the client, oldest first. */
   def written: Vector[Chunk[Byte]] < Sync = writes.get
 end MemoryLink
@@ -65,4 +69,5 @@ object MemoryLink:
       writes <- AtomicRef.init(Vector.empty[Chunk[Byte]])
       state <- AtomicRef.init[Flow](Flow.Reading)
       unblocked <- Fiber.Promise.init[Unit, Any]
-    yield new MemoryLink(inbox, writes, state, unblocked)
+      takes <- AtomicInt.init(0)
+    yield new MemoryLink(inbox, writes, state, unblocked, takes)

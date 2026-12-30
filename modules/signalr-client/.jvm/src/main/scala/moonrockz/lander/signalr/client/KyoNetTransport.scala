@@ -62,22 +62,28 @@ final class KyoNetTransport private[client] (
       url: HubUrl,
       bearer: Option[AccessToken]
   ): ClientSocket < (Async & Abort[TransportFailure]) =
-    connect(url).map { link =>
-      WireSocket.open(link, url, bearer, SecureWireEntropy, closeWait, maxMessage)
-    }
-
-  private def connect(url: HubUrl): ClientLink < (Async & Abort[TransportFailure]) =
     Sync.defer(NetPlatform.transport).map { transport =>
       checkBackend(transport.getClass.getName, sys.props.get(BackendProperty)) match
         case Present(refused) => Abort.fail(refused)
         case Absent =>
-          Sync.Unsafe
-            .defer {
+          // An IPv6 host has brackets in a URL and none in an address.
+          val host = url.host.stripPrefix("[").stripSuffix("]")
+          NetLink.init.map { link =>
+            val connect = link.connect {
               if url.secure then
-                transport.connectTls(url.host, url.effectivePort, tls, config = linkConfig)
-              else transport.connect(url.host, url.effectivePort, config = linkConfig)
+                transport.connectTls(host, url.effectivePort, tls, config = linkConfig).safe
+              else transport.connect(host, url.effectivePort, config = linkConfig).safe
             }
-            .map(attempt => NetLink.await(attempt.safe))
+            WireSocket.open(
+              link,
+              url,
+              bearer,
+              SecureWireEntropy,
+              closeWait,
+              maxMessage,
+              prepare = connect
+            )
+          }
     }
 end KyoNetTransport
 
@@ -132,9 +138,9 @@ object KyoNetTransport:
 
   /** One `kyo-net` connection as a `ClientLink`.
     *
-    * The link has one state. It exists before the connection does, so an interrupt of the fiber
-    * that waits for the connection has something to close: the close of a link that still connects
-    * ends the attempt and closes a connection that arrives later.
+    * The link has one state, and it exists before its connection does. So the socket that owns the
+    * link can close it at each step: a link that still connects closes the connection when it
+    * arrives.
     */
   final private class NetLink(state: AtomicReference[NetLink.State]) extends ClientLink:
     import NetLink.State
@@ -173,67 +179,77 @@ object KyoNetTransport:
 
     def close: Unit < Sync = Sync.defer(closeNow())
 
-    /** End the link now. Closing the outbound channel first makes `kyo-net` release the descriptor
-      * at once, also when the server never reads.
+    /** End the link now. An attempt that still runs is left to end by itself, and its connection is
+      * shut when it arrives: an interrupt of the attempt would only take away the place where that
+      * connection is seen.
       */
     def closeNow(): Unit =
       import AllowUnsafe.embrace.danger
       state.getAndSet(State.Closed) match
-        case State.Connected(open) =>
-          val _ = open.outbound.close()
-          open.close()
+        case State.Connected(open) => NetLink.shut(open)
         case State.Connecting(attempt) =>
-          attempt.unsafe.onComplete(_.foreach(late => late.eval.close()))
-          val _ = attempt.unsafe.interrupt()
-        case State.Closed => ()
+          attempt.unsafe.onComplete(_.foreach(late => NetLink.shut(late.eval)))
+        case State.Idle | State.Closed => ()
 
-    /** Take the connection that arrived. A link that was closed meanwhile closes it. */
-    def connected(arrived: Connection): Boolean =
-      import AllowUnsafe.embrace.danger
+    /** Start the connection and wait for it. The attempt exists only together with its place in the
+      * state, so a close at any later step finds it.
+      */
+    def connect(
+        start: AllowUnsafe ?=> Fiber[Connection, Abort[NetException]]
+    ): Unit < (Async & Abort[TransportFailure]) =
+      Sync.Unsafe
+        .defer {
+          state.get() match
+            case State.Idle =>
+              val attempt = start
+              if state.compareAndSet(State.Idle, State.Connecting(attempt)) then Some(attempt)
+              else
+                attempt.unsafe.onComplete(_.foreach(late => NetLink.shut(late.eval)))
+                None
+            case _ => None
+        }
+        .map {
+          case None => Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
+          case Some(attempt) =>
+            Abort.run[NetException](attempt.get).map {
+              case Result.Success(arrived) =>
+                Sync.defer(connected(arrived)).map {
+                  case true => ()
+                  case false => Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
+                }
+              case Result.Failure(error) =>
+                Sync
+                  .defer(closeNow())
+                  .andThen(Abort.fail(TransportFailure.Unreachable(nameOf(error))))
+              case Result.Panic(error) =>
+                Sync
+                  .defer(closeNow())
+                  .andThen(Abort.fail(TransportFailure.Unreachable(nameOf(error))))
+            }
+        }
+
+    /** Take the connection that arrived. A link that was closed meanwhile has shut it already. */
+    private def connected(arrived: Connection): Boolean =
       state.get() match
         case connecting: State.Connecting =>
-          if state.compareAndSet(connecting, State.Connected(arrived)) then true
-          else
-            arrived.close()
-            false
-        case _ =>
-          arrived.close()
-          false
-
-    def connecting: Boolean = state.get() match
-      case _: State.Connecting => true
-      case _ => false
+          state.compareAndSet(connecting, State.Connected(arrived))
+        case _ => false
   end NetLink
 
   private object NetLink:
     enum State:
+      case Idle
       case Connecting(attempt: Fiber[Connection, Abort[NetException]])
       case Connected(connection: Connection)
       case Closed
 
-    /** Wait for the connection of `attempt`. An interrupt of the wait closes the link. */
-    def await(
-        attempt: Fiber[Connection, Abort[NetException]]
-    ): ClientLink < (Async & Abort[TransportFailure]) =
-      val link = new NetLink(new AtomicReference[State](State.Connecting(attempt)))
-      val abandon = Sync.defer(if link.connecting then link.closeNow() else ())
-      Sync.ensure(abandon) {
-        Abort.run[NetException](attempt.get).map {
-          case Result.Success(arrived) =>
-            Sync.defer(link.connected(arrived)).map {
-              case true => link
-              case false => Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
-            }
-          case Result.Failure(error) =>
-            Sync
-              .defer(link.closeNow())
-              .andThen(Abort.fail(TransportFailure.Unreachable(nameOf(error))))
-          case Result.Panic(error) =>
-            Sync
-              .defer(link.closeNow())
-              .andThen(Abort.fail(TransportFailure.Unreachable(nameOf(error))))
-        }
-      }
-    end await
+    def init: NetLink < Sync = Sync.defer(new NetLink(new AtomicReference[State](State.Idle)))
+
+    /** Closing the outbound channel first makes `kyo-net` release the descriptor at once, also when
+      * the server never reads.
+      */
+    def shut(connection: Connection)(using AllowUnsafe): Unit =
+      val _ = connection.outbound.close()
+      connection.close()
   end NetLink
 end KyoNetTransport
