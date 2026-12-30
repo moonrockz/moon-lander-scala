@@ -11,7 +11,7 @@ import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
 import moonrockz.lander.signalr.wire.WebSocketWire
 
-/** The network contracts on a loopback socket: a bound `HubServer`, a `KyoHttpTransport` client,
+/** The network contracts on a loopback socket: a bound `HubServer`, a `KyoNetTransport` client,
   * and a plain socket for the requests a typed client never sends.
   */
 object LiveNetwork extends NetworkFixture:
@@ -32,7 +32,7 @@ object LiveNetwork extends NetworkFixture:
       .parse(s"http://${server.address}${options.endpoint.value}")
       .getOrElse(sys.error("The bound address does not make a hub URL."))
 
-    val transport: ClientTransport = new KyoHttpTransport()
+    val transport: ClientTransport = new KyoNetTransport()
 
     def exchange(request: HttpRequest, body: Chunk[Byte]): Answer < (Scope & Async) =
       Scope

@@ -15,10 +15,11 @@ object WebSocketWire:
   val Ping: Int = 9
   val Pong: Int = 10
 
-  /** Close codes the listener sends or reports. */
+  /** Close codes that a side sends or reports. */
   val NormalClosure: Int = 1000
   val GoingAway: Int = 1001
   val ProtocolError: Int = 1002
+  val UnsupportedData: Int = 1003
   val NoStatus: Int = 1005
   val Abnormal: Int = 1006
   val InvalidPayload: Int = 1007
