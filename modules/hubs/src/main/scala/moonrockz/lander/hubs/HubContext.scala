@@ -318,4 +318,3 @@ object Recorder:
       invokeRef <- AtomicRef.init(invokeResults.toList)
       uploadsRef <- AtomicRef.init(uploads.map { case (k, (vs, err)) => k -> (vs.toList, err) })
     yield new Recorder(sentRef, groupsRef, invokeRef, uploadsRef)
-end Recorder
