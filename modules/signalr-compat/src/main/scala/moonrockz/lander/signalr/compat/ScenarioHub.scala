@@ -109,29 +109,37 @@ object ScenarioHub:
   val slow: HubMethod[String, Unit] =
     HubMethod.call(method("slow"), Arguments.args1(Codec.string), Codec.unit)
 
+  /** A group name on the wire is a text, and only a valid one decodes. */
+  private val groupName: Codec[GroupName] =
+    Codec.string.parse(GroupName.parse, _.value)(using _.message)
+
+  /** A user ID on the wire is a text, and only a valid one decodes. */
+  private val userId: Codec[UserId] =
+    Codec.string.parse(UserId.parse, _.value)(using _.message)
+
   /** `join(group)` puts the caller in the group. */
-  val join: HubMethod[String, Unit] =
-    HubMethod.call(method("join"), Arguments.args1(Codec.string), Codec.unit)
+  val join: HubMethod[GroupName, Unit] =
+    HubMethod.call(method("join"), Arguments.args1(groupName), Codec.unit)
 
   /** `toOthers(text)` sends `note(text)` to every connection but the caller. */
   val toOthers: HubMethod[String, Unit] =
     HubMethod.call(method("toOthers"), Arguments.args1(Codec.string), Codec.unit)
 
   /** `toGroup(group, text)` sends `note(text)` to the group. */
-  val toGroup: HubMethod[(String, String), Unit] =
-    HubMethod.call(method("toGroup"), Arguments.args2(Codec.string, Codec.string), Codec.unit)
+  val toGroup: HubMethod[(GroupName, String), Unit] =
+    HubMethod.call(method("toGroup"), Arguments.args2(groupName, Codec.string), Codec.unit)
 
   /** `toOthersInGroup(group, text)` sends `note(text)` to the group but the caller. */
-  val toOthersInGroup: HubMethod[(String, String), Unit] =
+  val toOthersInGroup: HubMethod[(GroupName, String), Unit] =
     HubMethod.call(
       method("toOthersInGroup"),
-      Arguments.args2(Codec.string, Codec.string),
+      Arguments.args2(groupName, Codec.string),
       Codec.unit
     )
 
   /** `toUser(user, text)` sends `note(text)` to each connection of the user. */
-  val toUser: HubMethod[(String, String), Unit] =
-    HubMethod.call(method("toUser"), Arguments.args2(Codec.string, Codec.string), Codec.unit)
+  val toUser: HubMethod[(UserId, String), Unit] =
+    HubMethod.call(method("toUser"), Arguments.args2(userId, Codec.string), Codec.unit)
 
   /** `ask()` invokes the client call `confirm()` on the caller and gives its answer. */
   val ask: HubMethod[Unit, Boolean] =
@@ -193,11 +201,6 @@ object ScenarioHub:
   private def refuse(text: String): Nothing < Abort[HubFailure] =
     Abort.fail(HubFailure.HubError(text))
 
-  private def group(text: String): GroupName < Abort[HubFailure] =
-    GroupName.parse(text) match
-      case Result.Success(name) => name
-      case _ => refuse("The group name is not valid.")
-
   /** The hub with its handlers, which keep what they must remember in `memory`. */
   def hub(memory: HubMemory): Hub = must(
     for
@@ -227,20 +230,16 @@ object ScenarioHub:
         Sync.ensure(memory.record(text))(next(1))
       }
       b7 <- b6.on(slow)((_, text) => Sync.ensure(memory.record(text))(Async.sleep(60.seconds)))
-      b8 <- b7.on(join) { (context, name) =>
-        group(name).map(context.groups.add(context.connectionId, _))
-      }
+      b8 <- b7.on(join)((context, group) => context.groups.add(context.connectionId, group))
       b9 <- b8.on(toOthers)((context, text) => context.clients.others.send(note, text))
-      b10 <- b9.on(toGroup) { (context, pair) =>
-        group(pair._1).map(context.clients.group(_).send(note, pair._2))
+      b10 <- b9.on(toGroup) { case (context, (group, text)) =>
+        context.clients.group(group).send(note, text)
       }
-      b11 <- b10.on(toOthersInGroup) { (context, pair) =>
-        group(pair._1).map(context.clients.othersInGroup(_).send(note, pair._2))
+      b11 <- b10.on(toOthersInGroup) { case (context, (group, text)) =>
+        context.clients.othersInGroup(group).send(note, text)
       }
-      b12 <- b11.on(toUser) { (context, pair) =>
-        UserId.parse(pair._1) match
-          case Result.Success(user) => context.clients.user(user).send(note, pair._2)
-          case _ => refuse("The user ID is not valid.")
+      b12 <- b11.on(toUser) { case (context, (user, text)) =>
+        context.clients.user(user).send(note, text)
       }
       b13 <- b12.on(ask) { (context, _) =>
         Abort.run[ClientCallError](context.clients.caller.invoke(confirm, ())).map {

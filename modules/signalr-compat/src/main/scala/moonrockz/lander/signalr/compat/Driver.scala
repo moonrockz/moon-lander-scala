@@ -50,6 +50,16 @@ object Driver:
 
   private def unmet(detail: String): Nothing < Abort[Unmet] = Abort.fail(Unmet(detail))
 
+  private def groupOf(text: String): GroupName < Abort[Unmet] =
+    GroupName.parse(text) match
+      case Result.Success(group) => group
+      case _ => unmet(s"'$text' is no group name")
+
+  private def userOf(text: String): UserId < Abort[Unmet] =
+    UserId.parse(text) match
+      case Result.Success(user) => user
+      case _ => unmet(s"'$text' is no user ID")
+
   private def expect(holds: Boolean, detail: => String): Unit < Abort[Unmet] =
     if holds then () else unmet(detail)
 
@@ -198,25 +208,31 @@ object Driver:
         }
       case Scenario.Group =>
         withThree(target) { (a, b, c) =>
-          a.connection
-            .invoke(ScenarioHub.join, s"group-$key")
-            .andThen(b.connection.invoke(ScenarioHub.join, s"group-$key"))
-            .andThen(c.connection.invoke(ScenarioHub.toGroup, (s"group-$key", "hi")))
-            .andThen(expectNotes(a -> Vector("hi"), b -> Vector("hi"), c -> Vector.empty))
+          groupOf(s"group-$key").map { group =>
+            a.connection
+              .invoke(ScenarioHub.join, group)
+              .andThen(b.connection.invoke(ScenarioHub.join, group))
+              .andThen(c.connection.invoke(ScenarioHub.toGroup, (group, "hi")))
+              .andThen(expectNotes(a -> Vector("hi"), b -> Vector("hi"), c -> Vector.empty))
+          }
         }
       case Scenario.OthersInGroup =>
         withThree(target) { (a, b, c) =>
-          a.connection
-            .invoke(ScenarioHub.join, s"room-$key")
-            .andThen(b.connection.invoke(ScenarioHub.join, s"room-$key"))
-            .andThen(a.connection.invoke(ScenarioHub.toOthersInGroup, (s"room-$key", "hi")))
-            .andThen(expectNotes(a -> Vector.empty, b -> Vector("hi"), c -> Vector.empty))
+          groupOf(s"room-$key").map { group =>
+            a.connection
+              .invoke(ScenarioHub.join, group)
+              .andThen(b.connection.invoke(ScenarioHub.join, group))
+              .andThen(a.connection.invoke(ScenarioHub.toOthersInGroup, (group, "hi")))
+              .andThen(expectNotes(a -> Vector.empty, b -> Vector("hi"), c -> Vector.empty))
+          }
         }
       case Scenario.User =>
         withThree(target) { (a, b, c) =>
-          c.connection
-            .invoke(ScenarioHub.toUser, (s"ana-$key", "hi"))
-            .andThen(expectNotes(a -> Vector("hi"), b -> Vector("hi"), c -> Vector.empty))
+          userOf(s"ana-$key").map { user =>
+            c.connection
+              .invoke(ScenarioHub.toUser, (user, "hi"))
+              .andThen(expectNotes(a -> Vector("hi"), b -> Vector("hi"), c -> Vector.empty))
+          }
         }
       case Scenario.ClientResult =>
         val handlers = ClientHandlers.empty.onCall(ScenarioHub.confirm)(_ => true)
