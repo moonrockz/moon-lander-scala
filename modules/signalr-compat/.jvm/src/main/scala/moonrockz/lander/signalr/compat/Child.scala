@@ -21,6 +21,9 @@ final class Child private (
     output: LinkedBlockingQueue[Output],
     recent: ConcurrentLinkedDeque[String]
 ):
+  /** The process ID. */
+  def pid: Long = process.pid()
+
   /** The next line of the standard output, or `Absent` when none came within `limit`. */
   def next(limit: Duration): Maybe[Output] < Sync =
     Sync.defer(Maybe(output.poll(limit.toMillis, TimeUnit.MILLISECONDS)))
