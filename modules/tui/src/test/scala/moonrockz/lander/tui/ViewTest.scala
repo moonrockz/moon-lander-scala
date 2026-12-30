@@ -2,6 +2,7 @@ package moonrockz.lander.tui
 
 import kyo.test.*
 import kyo.test.prop.*
+import scala.compiletime.testing.typeChecks
 
 class ViewTest extends Test[Any]:
   private val tasks = Board
@@ -26,6 +27,20 @@ class ViewTest extends Test[Any]:
     assert(view.render(tasks, Viewport(Columns(15), Rows(1))).text == "> [failed] test")
   }
 
+  "JT.inspect R2 package code cannot construct or copy a span with raw text" in {
+    assert(typeChecks("""TextRun(PrintableCells.sanitize("ok"), Tone.Normal)"""))
+    assert(!typeChecks("""TextRun("raw", Tone.Normal)"""))
+    assert(!typeChecks("""Line.plain("ok").spans.head.copy(text = "raw")"""))
+  }
+
+  "JT.inspect R2 slicing and padding preserve printable cells across styled spans" in {
+    val line = Line.plain("a\u001b[", Tone.Active) ++ Line.plain("2J\n界!", Tone.Failure)
+    val result = line.drop(Columns(1)).clip(Columns(6)).pad(Columns(8))
+    assert(result.text == "?[2J??  ")
+    assert(result.spans.map(_.tone) == Vector(Tone.Active, Tone.Failure, Tone.Normal))
+    assert(result.spans.map(_.text.width) == Vector(Columns(2), Columns(4), Columns(2)))
+  }
+
   "JT.watch R3 plain data cannot add lines, color or terminal escapes" in {
     val summary = view.summary(Board.start("x\n\u001b[2J\u009b\t\u007f界"))
     assert(summary.text == "Build\n[queued] x??[2J????")
@@ -37,6 +52,18 @@ end ViewTest
 class ViewLaws extends PropertyTest[Any]:
   override def numSamples = 120
   override def nonRandomSeed = 128L
+
+  "JT.inspect R2 sanitization keeps printable ASCII and replaces every other cell" - forAll(
+    Gen.int
+  ) { seed =>
+    val c = seed.toChar
+    val input = " \u001f~\u007f" + c
+    val cells = PrintableCells.sanitize(input)
+    val expected = if c >= ' ' && c <= '~' then c else '?'
+    assert(cells.value == " ?~?" + expected)
+    assert(cells.width == Columns(input.length))
+    assert(PrintableCells.sanitize(cells.value) == cells)
+  }
 
   "JT.inspect R2 clipping retains focus and respects both dimensions" - forAll(Gen.int) { seed =>
     val size = Viewport(Columns(seed & 63), Rows((seed >>> 6) & 15))

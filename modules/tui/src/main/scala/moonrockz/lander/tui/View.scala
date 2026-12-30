@@ -20,35 +20,40 @@ enum Tone:
   case Normal, Heading, Active, Success, Failure, Hint
 
 /** A sanitized run of cells with one semantic style. */
-final case class TextRun private[tui] (text: String, tone: Tone)
+final case class TextRun private[tui] (text: PrintableCells, tone: Tone)
 
 /** Each cell occupies one column. Only plain constructs runs from application strings. */
 final case class Line private (spans: Vector[TextRun]):
-  def text: String = spans.map(_.text).mkString
+  def text: String = spans.iterator.map(_.text.value).mkString
   def tone: Tone = spans.headOption.fold(Tone.Normal)(_.tone)
   def ++(other: Line): Line = Line(spans ++ other.spans)
   def clip(columns: Columns): Line =
     val (kept, _) = spans.foldLeft((Vector.empty[TextRun], columns.count)) {
       case ((parts, left), part) =>
         if left == 0 then (parts, 0)
-        else (parts :+ part.copy(text = part.text.take(left)), (left - part.text.length).max(0))
+        else
+          (
+            parts :+ part.copy(text = part.text.take(Columns(left))),
+            (left - part.text.width.count).max(0)
+          )
     }
     Line(kept)
   private[tui] def drop(columns: Columns): Line =
     val (rest, _) = spans.foldLeft((Vector.empty[TextRun], columns.count)) {
       case ((parts, left), part) =>
-        if left >= part.text.length then (parts, left - part.text.length)
-        else (parts :+ part.copy(text = part.text.drop(left)), 0)
+        if left >= part.text.width.count then (parts, left - part.text.width.count)
+        else (parts :+ part.copy(text = part.text.drop(Columns(left))), 0)
     }
     Line(rest)
   def pad(columns: Columns): Line =
     val clipped = clip(columns)
-    clipped ++ Line.plain(" " * (columns.count - clipped.text.length))
+    val remaining = Columns(columns.count - clipped.spans.iterator.map(_.text.width.count).sum)
+    Line(clipped.spans :+ TextRun(PrintableCells.spaces(remaining), Tone.Normal))
 end Line
 
 object Line:
   def plain(raw: String, tone: Tone = Tone.Normal): Line =
-    Line(Vector(TextRun(raw.map(c => if c >= ' ' && c <= '~' then c else '?'), tone)))
+    Line(Vector(TextRun(PrintableCells.sanitize(raw), tone)))
 
 /** Compose vertical sections with ++ before clipping to the viewport. */
 final case class View(lines: Vector[Line]):

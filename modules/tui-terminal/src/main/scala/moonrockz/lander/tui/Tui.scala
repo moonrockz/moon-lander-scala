@@ -214,7 +214,7 @@ object Tui:
 
     private def write(span: TextRun): Unit =
       val out = terminal.writer()
-      if palette == Palette.Mono || span.tone == Tone.Normal then out.print(span.text)
+      if palette == Palette.Mono || span.tone == Tone.Normal then out.print(span.text.value)
       else
         val style = span.tone match
           case Tone.Heading => "1;36"
@@ -223,7 +223,7 @@ object Tui:
           case Tone.Failure => "1;31"
           case Tone.Hint => "2"
           case Tone.Normal => "0"
-        out.print(s"\u001b[${style}m${span.text}\u001b[0m")
+        out.print(s"\u001b[${style}m${span.text.value}\u001b[0m")
 
     def draw(damage: Damage): Unit =
       val out = terminal.writer()
