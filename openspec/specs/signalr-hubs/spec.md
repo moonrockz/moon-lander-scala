@@ -42,6 +42,26 @@ An in-memory Kyo hub session SHALL run `onConnected` after handshake and before 
 - **WHEN** a hub broadcasts to all while connection B's send queue is full, and a healthy peer reads a stream exceeding the send queue bound
 - **THEN** connection B closes with `SlowClient`, healthy peers receive the broadcast, and the streaming peer backpressures without `SlowClient` eviction
 
+### Requirement: R533 End of a hub session
+
+When a hub session closes, it SHALL cancel its open invocations, wait until each handler released what it holds, run `onDisconnected` for at most 5 seconds, remove the membership, and then free the connection ID. A stop or a drain SHALL close all sessions at the same time and SHALL return after each session ended, also when another path began the close.
+
+#### Scenario: @j31.stream @R533 Close while a connect handler or a method handler runs
+- **WHEN** a session closes at the moment its `onConnected` succeeds, or while a method handler holds a resource whose release suspends
+- **THEN** `onDisconnected` runs once for the success, and it starts after the handler released the resource
+
+#### Scenario: @j31.stream @R533 Stop during a disconnect handler
+- **WHEN** a client leaves, its `onDisconnected` still runs, and the program stops the runtime, or interrupts a first stop and then stops again
+- **THEN** the stop returns after `onDisconnected` ended, no membership is left, and the pipe reports its cause
+
+#### Scenario: @j31.stream @R533 Disconnect handler that does not end
+- **WHEN** an `onDisconnected` handler waits for something that never comes, and the program stops the runtime
+- **THEN** the stop still waits at 4,999 milliseconds and returns at 5,000 milliseconds, with the membership removed
+
+#### Scenario: @j31.hub @R533 Caller that ends
+- **WHEN** the fiber that opened a connection ends while the client is still connected
+- **THEN** the session goes on to answer calls, and it ends when the client leaves or the runtime stops
+
 ### Requirement: R144 Hosted hub server
 
 On the JVM, a program SHALL run a hub server as a hosted service of a Moon-Lander host. The service SHALL bind the server in the start phase and SHALL run the graceful drain in the stop phase within the drain time limit that the program gives. If the bind fails, then the host start SHALL fail with a fault that names the hub service, and the service SHALL give the program an event that names the address.

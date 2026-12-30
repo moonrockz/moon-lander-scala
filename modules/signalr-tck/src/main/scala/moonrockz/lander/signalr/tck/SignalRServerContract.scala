@@ -204,7 +204,8 @@ abstract class SignalRServerContract extends Test[Async]:
         // The token itself still attaches afterwards.
         peer <- open(served, Requests.upgrade(s"/chat?id=${connection.transportId}"))
         _ <- peer.handshake
-        seen <- probe.connected
+        // The handshake response comes before the connected handler runs.
+        seen <- eventually(probe.connected)(_.nonEmpty)
       yield
         assert(byId == 404)
         assert(unknown == 404)
