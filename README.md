@@ -86,7 +86,8 @@ selection. Changing a label alone does not start another run.
 | `ci:native` | `native` | Scala Native on Linux, as two parallel jobs that must both pass |
 | `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
 | `ci:browser` | `browser` | Chromium and Firefox on PRs. Manual runs also require WebKit. |
-| `ci:full` | `full` | All seven slices |
+| `ci:signalr` | `signalr` | SignalR against real ASP.NET Core hubs, .NET clients and official JavaScript clients |
+| `ci:full` | `full` | All eight slices |
 
 PRs automatically select browser checks for browser modules and tests, core,
 configuration, diagnostics, logging, their contracts, build inputs and CI
@@ -94,9 +95,12 @@ selection. Renames and deletions count. An uncertain comparison runs the
 browser job without reuse. A manual browser run always starts fresh and
 cannot consume a two-engine PR pass.
 
+PRs automatically select the SignalR peers for a change of a SignalR module, of
+`modules/hubs`, of `signalr-peers/` or of the task that runs them.
+
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
-all three Scala targets. Manual runs start fresh. Main pushes run Linux and
-Scala Native, and merge groups run Linux. A verified PR or push diff confined to
+all three Scala targets. Manual runs start fresh. Main pushes run Linux,
+Scala Native and the SignalR peers, and merge groups run Linux. A verified PR or push diff confined to
 `openspec/specs/`, `openspec/changes/` and `openspec/ears.yaml` skips all code
 slices. Changes to the upstream pin, schemas, build or CI configuration still
 trigger code checks.

@@ -3,7 +3,7 @@ package moonrockz.ci
 import kyo.Result
 
 enum Slice:
-  case Linux, Windows, Macos, Js, Native, Tck, Browser
+  case Linux, Windows, Macos, Js, Native, Tck, Browser, Signalr
   def name: String = toString.toLowerCase(java.util.Locale.ROOT)
 
 enum Decision:
@@ -31,8 +31,9 @@ object Policy:
       case "workflow_dispatch" if trimToken(input).nonEmpty =>
         input.split(",", -1).toList.map(trimToken)
       case "pull_request" => labels.filter(_.startsWith("ci:")).map(_.drop(3))
-      // Main links the native test programs from scratch and keeps them for later PRs.
-      case "push" => List("native")
+      // Main links the native test programs from scratch and keeps them for later PRs. It also
+      // runs the SignalR peers, so a change that no path rule saw cannot break them for long.
+      case "push" => List("native", "signalr")
       case _ => Nil
     if event == "workflow_dispatch" && tokens.exists(t => t != "full" && !names.contains(t)) then
       Result.fail(CiError("Unknown CI slice. Choose " + (names :+ "full").mkString(", ")))
@@ -58,6 +59,13 @@ object Policy:
       ".config/mise/"
     ).exists(path.startsWith) ||
       Set("build.sbt", "version.sbt", ".jvmopts", ".sbtopts")(path)
+
+  /** A path whose change can break the wire compatibility of the SignalR modules: the modules, the
+    * peer fixtures, and the task that runs them.
+    */
+  def signalrInput(path: String): Boolean =
+    List("signalr-peers/", "modules/signalr", "modules/hubs/", "mise-tasks/check/signalr")
+      .exists(path.startsWith)
 
   def plan(selection: Selection, hits: Set[Slice]): Map[Slice, Decision] =
     slices.map { slice =>

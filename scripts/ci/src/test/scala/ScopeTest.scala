@@ -9,7 +9,7 @@ import Slice.*
 
 class ScopeTest extends Test[Any]:
   private val linux = Selection(Set(Linux))
-  private val withNative = Selection(Set(Linux, Native))
+  private val onPush = Selection(Set(Linux, Native, Signalr))
   private val withBrowser = Selection(Set(Linux, Browser))
   private val all = Selection(Slice.values.toSet)
 
@@ -38,10 +38,10 @@ class ScopeTest extends Test[Any]:
         assert(Policy.select("workflow_dispatch", Nil, input).isFailure)
       }
       assert(Policy.select("merge_group", List("ci:full"), "full") == Result.succeed(linux))
-      assert(Policy.select("push", List("ci:full"), "full") == Result.succeed(withNative))
+      assert(Policy.select("push", List("ci:full"), "full") == Result.succeed(onPush))
     }
 
-    "adds Scala Native to code pushes, which keep the linked test programs for PRs" in
+    "adds Scala Native and the SignalR peers to code pushes" in
       GitFixture.use { f =>
         def push() = Ci.select(
           "push",
@@ -56,7 +56,7 @@ class ScopeTest extends Test[Any]:
         assert(push() == Result.succeed(Selection(Set.empty)))
         f.write("core.scala", "changed")
         val _ = f.merge()
-        assert(push() == Result.succeed(withNative))
+        assert(push() == Result.succeed(onPush))
       }
 
     "uses live labels before checking the diff and fails on API errors" in GitFixture.use { f =>
@@ -90,6 +90,35 @@ class ScopeTest extends Test[Any]:
         assert(f.pr(event.copy(pull_request = pr.copy(base = wrong)), Nil) == withBrowser)
         f.git("mv", "core.scala", "openspec/specs/x/old.md")
         assert(f.pr(f.merge(), Nil).slices == linux.slices)
+    }
+
+    "include the SignalR peers for a change of a SignalR input and for the label" in GitFixture
+      .use { f =>
+        f.write("docs/readme.md", "text")
+        assert(f.pr(f.merge(), Nil).slices == linux.slices)
+        assert(f.pr(f.merge(), List("ci:signalr")).slices == Set(Linux, Signalr))
+        f.write("modules/signalr-client/src/Client.scala", "client")
+        assert(f.pr(f.merge(), Nil).slices == Set(Linux, Signalr))
+        assert(f.pr(f.merge(), List("ci:js")).slices == Set(Linux, Js, Signalr))
+      }
+
+    "name the paths that are SignalR inputs" in {
+      List(
+        "signalr-peers/dotnet/Hub/Program.cs",
+        "signalr-peers/js/client.mjs",
+        "modules/signalr/src/main/scala/Wire.scala",
+        "modules/signalr-server/src/main/scala/Server.scala",
+        "modules/signalr-compat/src/main/scala/Matrix.scala",
+        "modules/hubs/src/main/scala/Hub.scala",
+        "mise-tasks/check/signalr"
+      ).foreach(path => assert(Policy.signalrInput(path), path))
+      List(
+        "modules/core/src/main/scala/Core.scala",
+        "modules/logging/src/Logger.scala",
+        "build.sbt",
+        "docs/signalr-peers/readme.md",
+        "website/docs/journeys/signalr.md"
+      ).foreach(path => assert(!Policy.signalrInput(path), path))
     }
 
     "include browser inputs on additions, moves, deletion and live opt-in" in GitFixture.use { f =>
@@ -164,7 +193,8 @@ class ScopeTest extends Test[Any]:
       "js" -> "skip",
       "native" -> "run",
       "tck" -> "skip",
-      "browser" -> "skip"
+      "browser" -> "skip",
+      "signalr" -> "skip"
     )
     val jobs = states.map((s, d) => s -> (if d == "run" then "success" else "skipped")) ++
       List("scope", "lint", "docs").map(_ -> "success")

@@ -76,6 +76,14 @@ runs:
         key: ci-browser-passed-v2-${{ steps.select.outputs.suffix }}
         lookup-only: true
 
+    - id: signalr
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'signalr')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-signalr-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+
     - id: resolve
       shell: bash
       env:

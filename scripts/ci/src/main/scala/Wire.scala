@@ -21,7 +21,8 @@ object Wire:
       js: String,
       native: String,
       tck: String,
-      browser: String
+      browser: String,
+      signalr: String
   ) derives Schema
 
   def decode[A: Schema](input: String): Result[CiError, A] =
@@ -60,7 +61,8 @@ object Wire:
             state(Js),
             state(Native),
             state(Tck),
-            state(Browser)
+            state(Browser),
+            state(Signalr)
           )
         )
       }

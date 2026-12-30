@@ -58,12 +58,14 @@ final class Checkout(directory: Path, environment: Map[String, String]):
           var changed = false
           var code = false
           var browser = false
+          var signalr = false
           git("diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--") { input =>
             Checkout.entries(input) { entry =>
               changed = true
               val path = new String(entry, UTF_8)
               if !requirement(path) then code = true
               if Policy.browserInput(path) then browser = true
+              if Policy.signalrInput(path) then signalr = true
             }
           }
           if !changed then unknown
@@ -75,9 +77,13 @@ final class Checkout(directory: Path, environment: Map[String, String]):
                 .flatMap(_.full_name)
                 .contains(repo)
             )
-            (if browser then unknown else selection).copy(suffix =
-              sameRepo.map(e => e.number.toLong.toString + "-" + codeHash())
-            )
+            val chosen = if browser then unknown else selection
+            // A pull request that changes a SignalR input also runs the real peers.
+            val peers =
+              if signalr && pr.isDefined then chosen.copy(slices = chosen.slices + Slice.Signalr)
+              else chosen
+            peers.copy(suffix = sameRepo.map(e => e.number.toLong.toString + "-" + codeHash()))
+          end if
       catch
         case NonFatal(_) =>
           System.err.println(
