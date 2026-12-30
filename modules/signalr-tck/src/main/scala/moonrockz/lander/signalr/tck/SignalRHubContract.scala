@@ -6,7 +6,7 @@ import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 // `kyo-http` brings `kyo.Codec` on the JVM, so the hub codec is imported by name.
 import moonrockz.lander.signalr.Codec
-import moonrockz.lander.signalr.testkit.{Contracts, Frames, Limits, Messages, Names}
+import moonrockz.lander.signalr.testkit.{Contracts, FrameBatch, Frames, Limits, Messages, Names}
 import moonrockz.lander.signalr.testkit.Names.{connection, group, invocation, method, user}
 import moonrockz.lander.testkit.must
 import moonrockz.lander.testkit.Waits.settle
@@ -34,7 +34,8 @@ abstract class SignalRHubContract extends Test[Async]:
 
   extension (pipe: FramePipe)
     /** Send `messages` in one chunk. */
-    private def send(messages: HubMessage*): Unit < Async = pipe.sendChunk(Frames.chunk(messages*))
+    private def send(messages: HubMessage*): Unit < Async =
+      pipe.sendChunk(FrameBatch.of(messages*).text)
 
   private def handshake(pipe: FramePipe)(using AssertScope): Unit < Async =
     for

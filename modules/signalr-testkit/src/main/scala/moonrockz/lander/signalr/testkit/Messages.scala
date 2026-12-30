@@ -57,10 +57,21 @@ object Messages:
   private def asInvocation(id: StreamId): InvocationId = must(InvocationId.parse(id.value))
 end Messages
 
-/** Hub messages as the text of the wire, and back. */
+/** Some encoded hub messages for one write to a transport, each one with its record separator. It
+  * is no `HubFrame`, which holds exactly one message, and no text that a parser of a message takes.
+  */
+opaque type FrameBatch = String
+
+object FrameBatch:
+  /** The batch that holds each message in its own frame. */
+  def of(messages: HubMessage*): FrameBatch = messages.map(_.toFrame.text).mkString
+
+  extension (batch: FrameBatch)
+    /** The text to write to a transport. */
+    def text: String = batch
+
+/** Hub messages out of the text of the wire. */
 object Frames:
-  /** One chunk that holds each message in its own frame. */
-  def chunk(messages: HubMessage*): String = messages.map(_.toFrame.text).mkString
 
   /** The first message of `frame`. A frame with no hub message throws. */
   def message(frame: HubFrame)(using Frame): HubMessage =

@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
+import scala.compiletime.testing.typeChecks
 
 /** The Object Mothers build the messages that their names say, and refuse a value that is not valid
   * with the place of the test.
@@ -52,11 +53,17 @@ class SignalRTestkitTest extends Test[Any]:
     assert(wire(Messages.closeForNow).contains(""""allowReconnect":true"""))
   }
 
-  "a chunk holds one frame for each message, and a frame gives its message back" in {
+  "a batch holds one frame for each message, and a frame gives its message back" in {
     val done = Messages.done(first)
-    val chunk = Frames.chunk(done, Messages.close)
-    assert(FrameBuffer.Empty.push(chunk)._2 == Vector(wire(done), wire(Messages.close)))
+    val batch = FrameBatch.of(done, Messages.close)
+    assert(FrameBuffer.Empty.push(batch.text)._2 == Vector(wire(done), wire(Messages.close)))
     assert(Frames.message(done.toFrame) == done)
+  }
+
+  "a batch does not take the place of the JSON of a message or of one frame" in {
+    assert(typeChecks("""(batch: FrameBatch) => FrameBuffer.Empty.push(batch.text)"""))
+    assert(!typeChecks("""(batch: FrameBatch) => HubMessage.parse(batch)"""))
+    assert(!typeChecks("""(batch: FrameBatch) => Frames.message(batch)"""))
   }
 
   "a contract holds its methods in order" in {

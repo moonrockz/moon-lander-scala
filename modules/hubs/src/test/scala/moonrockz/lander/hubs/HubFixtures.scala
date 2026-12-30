@@ -2,7 +2,7 @@ package moonrockz.lander.hubs
 
 import kyo.{Hub as _, *}
 import moonrockz.lander.signalr.*
-import moonrockz.lander.signalr.testkit.{Contracts, Frames}
+import moonrockz.lander.signalr.testkit.{Contracts, FrameBatch, Frames}
 import moonrockz.lander.testkit.must
 
 /** Hubs that a test needs only as a place to run one method. */
@@ -17,7 +17,7 @@ private[hubs] object Hubs:
 private[lander] object Pipes:
   extension (pipe: FramePipe)
     /** Send `messages` in one chunk. */
-    def send(messages: HubMessage*): Unit < Async = pipe.sendChunk(Frames.chunk(messages*))
+    def send(messages: HubMessage*): Unit < Async = pipe.sendChunk(FrameBatch.of(messages*).text)
 
     /** Ask for the JSON protocol, and give the answer of the hub. */
     def handshake: Option[HubFrame] < Async =
