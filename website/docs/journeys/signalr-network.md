@@ -20,11 +20,12 @@ Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
 | `HubConnection`: the typed client over a `ClientTransport` | yes | yes | yes |
 | `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | no |
 | `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | no |
+| `FetchTransport`: the client transport on `fetch` and `WebSocket` | no | yes | no |
 
 `HubEndpoint` and `HubConnection` hold the SignalR rules and do no network I/O.
-On Scala.js and Scala Native you give them a transport of your own: a function
-from a request to `HubEndpoint.handle` on the server side, and a
-`ClientTransport` on the client side.
+Where a row says no, you give them a transport of your own: a function from a
+request to `HubEndpoint.handle` on the server side, and a `ClientTransport` on
+the client side.
 
 ## Serve a hub and call it
 
@@ -552,10 +553,44 @@ and the WebSocket is a client of this module over a `kyo-net` connection.
 seconds) for the Close frame of the server. The transport answers a Ping of
 the server with a Pong.
 
+### The client transport on Scala.js
+
+`FetchTransport` is the transport of a Scala.js program in a browser, in
+Node.js from version 22, and in Bun. It sends negotiate with `fetch` and opens
+the socket with the `WebSocket` global, and it needs no module of Node.js.
+
+```scala
+val connection: HubConnection < (Scope & Async & Abort[ClientError]) =
+  HubConnection.connect(url, handlers, options)(using FetchTransport())
+```
+
+- **The token goes in the URL.** A `WebSocket` of these hosts takes no request
+  header, so the WebSocket URL holds the token in `access_token`. Negotiate
+  still sends the bearer header.
+- **One origin in a browser.** The server sends no CORS header, so a page
+  reaches only a hub of its own origin. [Serve the page beside the
+  hub](#serve-pages-beside-the-hub) to give both one origin.
+- **A WebSocket that does not open gives no status.** The host does not say
+  whether the server refused the upgrade or was not there, so the start fails
+  with `ClientError.WebSocketFailed(None, …)`. The JVM transport gives the
+  status.
+- **Failures hold no text of an error.** They hold the name of the error,
+  such as `TypeError`, because its message can hold the URL.
+- **No size bound for one message.** The host reads a whole message before it
+  gives it. `ClientOptions.maxMessageSize` bounds each hub message after the
+  read.
+- **A message that is not text ends the socket.** The transport closes it with
+  the code 1000, the one standard code that a script may send.
+- **A close does not wait.** `ClientSocket.close` ends the socket at once.
+- **A slow server slows a write.** A write waits while more than 1 MiB waits
+  unsent, so an upload stream does not fill the memory.
+- **A negotiate that is interrupted is not stopped.** `fetch` stops only with
+  a third global, so the transport drops the response when it comes.
+
 ## What is not in this slice
 
-- A client transport for Scala.js and Scala Native. The connection core runs
-  there over a `ClientTransport` that you supply.
+- A client transport for Scala Native. The connection core runs there over a
+  `ClientTransport` that you supply.
 - A listener for Scala.js and Scala Native.
 - Compatibility runs against ASP.NET Core, the .NET client, and
   `@microsoft/signalr`. They are [J3.3](signalr-compatibility.md).

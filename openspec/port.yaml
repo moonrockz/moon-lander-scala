@@ -381,9 +381,10 @@ capabilities:
       KyoNetTransport is JVM-only: kyo-http sends negotiate, and a WebSocket of this
       port over kyo-net reads messages in fragments (R152) and connects with TLS (R154),
       with loopback evidence. R153 adds an upload stream to an invocation, and ends it with
-      an error when the invocation ends first. The timers of
-      R141 have memory evidence only. No JS or Native transport, and no automatic
-      reconnect.
+      an error when the invocation ends first. FetchTransport is the Scala.js transport
+      on fetch and WebSocket (R151, R157), proven in Node.js, Bun and Chromium by the
+      compatibility suite. The timers of R141 have memory evidence only. No Native
+      transport, and no automatic reconnect.
     wave: J3
     modules:
       - moon-lander-signalr
@@ -406,11 +407,14 @@ capabilities:
     target: signalr-compatibility
     status: partial
     note: >-
-      R145-R150 run one scenario list on nine pairs with `mise run check:signalr`: the JVM
-      server with the JVM client, the .NET clients 10 and 11, and `@microsoft/signalr` 10.x
-      and 11.x in Node.js and Bun; and the JVM client with the ASP.NET Core hubs 10 and 11.
-      The Scala.js client transport, its six pairs, the browser check (R151) and the silent
-      server leg remain open (J3.3 stage C). Scala Native has no network side.
+      R145-R150 run one scenario list on sixteen pairs with `mise run check:signalr`: the JVM
+      server with the JVM client, the Scala.js client in Node.js, Bun and a page of Chromium,
+      the .NET clients 10 and 11, and `@microsoft/signalr` 10.x and 11.x in Node.js and Bun;
+      and the JVM client and the Scala.js client in Node.js and Bun with the ASP.NET Core hubs
+      10 and 11. R158 runs the JVM client and the Scala.js client in Node.js and Bun against a
+      silent server. The source has 24 pairs: a second server and a native client have no
+      counterpart here, and Scala Native has no network side. The page of Chromium runs
+      against our server only and leaves out the two scenarios of the hub on another port.
     wave: J3
     modules:
       - moon-lander-signalr-compat

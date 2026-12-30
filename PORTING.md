@@ -2567,13 +2567,86 @@ Differences from the source, with the full list in `design.md` (PORT-1) of the c
 
 Not proven: the shutdown hook that ends a peer process when the runner is stopped, the
 order of the release of an upload stream and the answer to a cancel (two steps of one
-fiber that no test can part), any pair with the Scala.js client, a browser, TLS between the pairs, and a
-pair under load. Scala Native has no
+fiber that no test can part), TLS between the pairs, and a pair under load. Stage C adds
+the pairs of the Scala.js client and the browser. Scala Native has no
 network side. `fragments` cannot see whether a peer split a message; it sends one that
 ASP.NET Core splits. A handler that waits for another message of its own client while it
 leaves a full upload unread stops its connection until the transport ends or the hub
-stops, as with ASP.NET Core. Parity of `signalr-compatibility` stays `partial` until
-stage C.
+stops, as with ASP.NET Core.
+
+## J3.3 stage C — the Scala.js client and its pairs
+
+Stage C gives the client its transport on Scala.js (`FetchTransport`, R151 and R157),
+runs the scenario list for it in Node.js, in Bun and in a page of Chromium, and adds the
+silent server leg of the source (R158). The suite now runs sixteen pairs and three
+silent runs. The [network guide](website/docs/journeys/signalr-network.md) tells how to
+use the transport, and the [compatibility guide](website/docs/journeys/signalr-compatibility.md)
+how to run and read the suite.
+
+A local run of 2026-12-30 on commit `615b047` (Windows 11 ARM64, .NET runtimes 10.0.16
+and 11.0.1, Node.js 24.14.1, Bun 1.4.5, Chromium of Playwright 1.66.0) took 244 seconds
+with the builds and the link, and gave:
+
+| Run | Server | Client | Passed | Not run |
+| --- | --- | --- | --- | --- |
+| `ours-jvm` | This port, JVM | This port, JVM | 19 | none |
+| `ours-node` | This port, JVM | This port, Scala.js in Node.js | 19 | none |
+| `ours-bun` | This port, JVM | This port, Scala.js in Bun | 19 | none |
+| `ours-chromium` | This port, JVM | This port, Scala.js in a page of Chromium | 17 | `keep-alive-timeout`, `close-reconnect` |
+| `dotnet10-client` | This port, JVM | `Microsoft.AspNetCore.SignalR.Client` 10.0.14 | 18 | `regular-cancel` |
+| `dotnet11-client` | This port, JVM | `Microsoft.AspNetCore.SignalR.Client` 11.0.0 | 19 | none |
+| `official10-node`, `official10-bun` | This port, JVM | `@microsoft/signalr` 10.0.11 | 18 each | `regular-cancel` |
+| `official11-node`, `official11-bun` | This port, JVM | `@microsoft/signalr` 11.0.0 | 18 each | `regular-cancel` |
+| `aspnet10-jvm`, `aspnet10-node`, `aspnet10-bun` | ASP.NET Core, .NET 10 | This port, JVM and Scala.js | 17 each | `regular-cancel`, `server-stop` |
+| `aspnet11-jvm`, `aspnet11-node`, `aspnet11-bun` | ASP.NET Core, .NET 11 | This port, JVM and Scala.js | 18 each | `server-stop` |
+| `silent-jvm`, `silent-node`, `silent-bun` | The silent server | This port, JVM and Scala.js | 3 checks each | none |
+
+The Scala.js client is one linked script with no module. Node.js, Bun and the page load
+the same file, which is what the source asks of its js client. The page gets the origin
+of the hub, because the hub program serves it through `ServerOptions.fallback`. The hub
+with the short client timeout listens on another port, so the page cannot negotiate with
+it and does not run the two scenarios of that hub.
+
+| Requirement | Without a peer | With peers |
+| --- | --- | --- |
+| R151 client targets | `FetchTransportTest`: a start through a host of the test while the globals `fetch` and `WebSocket` fail | `ours-node`, `ours-bun` and `ours-chromium` with one linked file |
+| R157 web transport | `SocketLifeLaws` over each order of five events; `FetchTransportTest` for each scenario of the requirement | `user` (the token in the URL) on the seven Scala.js pairs |
+| R145 Scala.js client and ASP.NET Core | `CompatLaws` for what the page leaves out | The four pairs of the Scala.js client with the two hubs |
+| R146 sixteen pairs | `CompatLaws`, `RunnerTest`, `signalr_compatibility.feature` | The report lists each pair |
+| R158 silent server | `SilentServerTest` (the JVM client against the silent server, and the checks against the wrong server), `RunnerTest`, `ReportTest`, the feature | `silent-jvm`, `silent-node`, `silent-bun` |
+
+An adversarial review of the design probed Node.js 24.14.1 and Bun 1.4.5 before the
+transport was written, and the transport follows what it measured:
+
+| Measured | What the transport does |
+| --- | --- |
+| `close(1003)` throws in Node.js: a script may close with 1000 or 3000 to 4999 only | A message that is not text closes with 1000, and the reader gets the end |
+| A WebSocket that does not open gives `error` and then `close(1006)`, for a refused upgrade and for no server | One failure, `NotOpened`, with no status |
+| After a close toward a server that sends no Close frame, no `onclose` came in 13 seconds | A close ends the socket at once |
+| Bun keeps `bufferedAmount` of a socket that ended, Node.js resets it | A write looks at the life of the socket before the unsent amount |
+| The error of a rejected `fetch` holds the URL (Bun: `path`; Node.js: `cause` and message) | Only the `name` of an error is read |
+| `process.exit` right after a `fetch` and a WebSocket aborted Node.js on Windows in 5 of 5 runs | The client program sets `process.exitCode` and lets the process end; ten short runs passed |
+
+Differences from the source:
+
+- Sixteen pairs where the source has 24: one server of ours, no native client, and the
+  browser as one pair.
+- The browser pair runs seventeen scenarios where the source completes one invocation in
+  Chromium. It does not run the two scenarios of the hub on another port.
+- The silent leg runs for three clients of ours, not for the clients of Microsoft and
+  not in a browser.
+- The transport waits while more than 1 MiB waits unsent. The source has no such bound.
+- On Scala.js a WebSocket that the server refused gives no status, a received message
+  has no size bound of the transport, and an interrupted negotiate is not stopped.
+- `TransportFailure` has the new case `NotOpened`.
+
+Not proven: a browser other than Chromium, a page of another origin than its hub (the
+server sends no CORS header), the browser pair against ASP.NET Core, the close codes and
+the unsent amount of a real host (the connection core does not use the code, and no
+scenario writes 1 MiB), `chromium.mjs` beyond the one pair that runs it, a silent run in
+a browser, the suite on Linux before its first CI run, and a Scala Native transport.
+Parity of `signalr-compatibility` and of `signalr-client` stays `partial`: the pairs and
+the targets of the source that have no counterpart here are listed above.
 
 ## J4.1 — Authorization evidence
 
