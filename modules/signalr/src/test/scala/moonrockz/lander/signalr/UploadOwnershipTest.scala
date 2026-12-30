@@ -40,9 +40,12 @@ class UploadOwnershipTest extends Test[Any]:
     val end = HubMessage.Completion(InvocationId.fromStreamId(stream), Outcome.Error("cut short"))
     assert(outputs == Vector(Output.Send(end.toFrame)))
     assert(ended.endUpload(stream) == Result.fail(UsageError.UnknownStream(stream)))
-    // The ID of the stream is free only after its end.
+    // A call that starts before the end of the stream gets no ID that the stream still has.
+    val (_, early, _) = must(completed.call(CallMode.Blocking, sum, Vector.empty, uploads = 1))
+    assert(!early.streamIds.contains(stream))
+    assert(early.invocationId.forall(_.value != stream.value))
     val (again, next, _) = must(ended.call(CallMode.Blocking, sum, Vector.empty, uploads = 1))
-    assert(again.isOpen && next.streamIds.nonEmpty)
+    assert(again.isOpen && next.streamIds.length == 1)
   }
 
   "R153 a completion ends only the uploads of its own invocation" in {

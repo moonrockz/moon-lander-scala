@@ -51,4 +51,42 @@ class KeepAliveTest extends Test[Any]:
     // Without a pause there is nothing to resume, so the count keeps its start.
     assert(open.resumed(5000L) == open)
   }
+
+  private enum Step derives CanEqual:
+    case Handshake, Received, Paused, Resumed, Sent
+
+  private def after(state: KeepAlive, step: Step, at: Long): KeepAlive = step match
+    case Step.Handshake => state.handshakeCompleted(at)
+    case Step.Received => state.received(at)
+    case Step.Paused => state.paused
+    case Step.Resumed => state.resumed(at)
+    case Step.Sent => state.sent(at)
+
+  private def orders(length: Int): Vector[Vector[Step]] =
+    if length == 0 then Vector(Vector.empty)
+    else orders(length - 1).flatMap(order => Step.values.toVector.map(order :+ _))
+
+  "R114 R155 after each order of five steps the peer timeout waits for the handshake, counts from a time that passed, or is stopped, and it fires only when it counts" in {
+    val start = KeepAlive.create(0L, interval, peerTimeout, handshake)
+    val holds = orders(5).map { order =>
+      val state = order.zipWithIndex.foldLeft(start) { case (state, (step, index)) =>
+        after(state, step, 100L * (index + 1))
+      }
+      val last = 100L * order.length
+      val late = last + 1000000L
+      val shook = order.contains(Step.Handshake)
+      state.peer match
+        case PeerWatch.AwaitingHandshake =>
+          !shook && state.action(late) == TimerAction.HandshakeTimedOut
+        case PeerWatch.Paused =>
+          shook && state.action(late) == TimerAction.SendPing && state.paused == state
+        case PeerWatch.Counting(since) =>
+          shook && since >= 100L && since <= last &&
+          state.action(since + 299L) != TimerAction.TimedOut &&
+          state.action(since + 300L) == TimerAction.TimedOut &&
+          state.resumed(late) == state
+    }
+    assert(holds.size == 3125)
+    assert(holds.forall(identity))
+  }
 end KeepAliveTest
