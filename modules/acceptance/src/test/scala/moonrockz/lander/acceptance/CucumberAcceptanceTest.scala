@@ -154,11 +154,11 @@ class CucumberAcceptanceTest extends Test[Any]:
       val compatibility = results.filter(_.tags.exists(_.startsWith("@j33.")))
       val compatibilityTags = compatibility.flatMap(_.tags).toSet
       assert(
-        compatibility.size >= 6 && (145 to 150).forall(n => compatibilityTags(s"@R$n")),
+        compatibility.size >= 8 && ((145 to 150) :+ 158).forall(n => compatibilityTags(s"@R$n")),
         s"Missing signalr J3.3 coverage, ran ${compatibility.size} scenarios with $compatibilityTags"
       )
       assert(
-        List("scenarios", "task", "peers", "payloads", "pins").forall(step =>
+        List("scenarios", "task", "peers", "payloads", "pins", "browser", "silent").forall(step =>
           compatibilityTags(s"@j33.$step")
         )
       )

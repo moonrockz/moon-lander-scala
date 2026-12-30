@@ -25,7 +25,7 @@
 
 ## 6. Task, CI and the feature
 
-- [ ] 6.1 Change `mise-tasks/check/signalr` and the CI job `SignalR peers` (RUN-3), and the scenarios of `signalr_compatibility.feature` for sixteen pairs and the silent leg; verify with `mise run lint:ci`, `sbt "acceptance/testFull"` and `mise run check:signalr`.
+- [x] 6.1 Change `mise-tasks/check/signalr` and the CI job `SignalR peers` (RUN-3), and the scenarios of `signalr_compatibility.feature` for sixteen pairs and the silent leg; verify with `mise run lint:ci`, `sbt "acceptance/testFull"` and `mise run check:signalr`.
 
 ## 7. Port parity, review and delivery
 

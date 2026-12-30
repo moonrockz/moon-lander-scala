@@ -8,6 +8,12 @@ export DOTNET_NOLOGO=1
 # versions differ. `dotnet` alone would name only the version that it cannot find.
 sbt "signalrCompatJVM/run --pins"
 npm ci --prefix signalr-peers/js --no-audit --no-fund
+# The browser pair runs in the Chromium of the Playwright that the lock file pins. `--no-install`
+# keeps npx from fetching another Playwright when the install above did not run.
+(
+  cd signalr-peers/js
+  npx --no-install playwright install chromium
+)
 # `dotnet` reads global.json from the working directory upward, so the builds run in the fixture
 # directory. Locked mode fails the restore when a package differs from its lock file.
 (
