@@ -21,6 +21,11 @@ Feature: Judge the SignalR compatibility run of each pair
     When the net10.0 client reports the runtime 11.0.1
     Then the run fails, and its report names the pair and the runtime
 
+  @j33.peers @R147
+  Scenario: Fail an official JavaScript client that loaded a package of another major version
+    When the official client 10 in Node.js reports the package 11.0.0
+    Then the run fails, and its report names the pair and the package
+
   @j33.payloads @R148
   Scenario: Keep the sample record equal through its wire text
     When the sample record is written as JSON and read back

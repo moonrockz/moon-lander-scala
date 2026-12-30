@@ -12,6 +12,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   private val aspnet10: Pair = Pair.OurClientWith(OurClient.Jvm, DotNet.V10)
   private val dotnet10Client: Pair = Pair.OurServerWith(Partner.DotNetClient(DotNet.V10))
   private val dotnet11Client: Pair = Pair.OurServerWith(Partner.DotNetClient(DotNet.V11))
+  private val official10: Pair = Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Node))
   private val ours: Pair = Pair.Ours(OurClient.Jvm)
 
   /** One judged run: the pair, what its client was asked for, and the verdict. */
@@ -25,9 +26,14 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   private def runtime(text: String): ReportLine =
     ReportLine.Runtime(RuntimeVersion.parse(text).getOrElse(sys.error(text)))
 
-  /** The lines of a .NET program of `pair` that reports the runtime of its own version. */
-  private def ownRuntime(pair: Pair): Vector[ReportLine] =
-    pair.partnerVersion.toVector.map(version => runtime(s"${version.major}.0.1"))
+  /** The line in which the partner of `pair` names its own version: a .NET program its runtime, and
+    * the official JavaScript client its package.
+    */
+  private def ownVersion(pair: Pair): Vector[ReportLine] =
+    pair.partnerVersion.toVector.map { version =>
+      val own = RuntimeVersion.parse(s"${version.major}.0.1").getOrElse(sys.error("version"))
+      if pair.officialJsClient then ReportLine.Package(own) else ReportLine.Runtime(own)
+    }
 
   private def judge(
       pair: Pair,
@@ -46,8 +52,8 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     val asked = Support.expected(pair)
     val results = asked.filterNot(without).map(ReportLine.Passed(_)) ++ failed
     pair match
-      case Pair.OurClientWith(_, _) => judge(pair, asked, ownRuntime(pair), results)
-      case _ => judge(pair, asked, Vector.empty, ownRuntime(pair) ++ results)
+      case Pair.OurClientWith(_, _) => judge(pair, asked, ownVersion(pair), results)
+      case _ => judge(pair, asked, Vector.empty, ownVersion(pair) ++ results)
 
   // ---- j33.scenarios ----------------------------------------------------------------------------
 
@@ -179,6 +185,36 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
       judged.head.asked.map(ReportLine.Passed(_))
     )
     assert(silent.verdict.failures == Vector(Failure.NoRuntime(DotNet.V10)))
+  }
+
+  When("the official client 10 in Node.js reports the package 11.0.0") { () =>
+    val asked = Support.expected(official10)
+    val found = RuntimeVersion.parse("11.0.0").getOrElse(sys.error("version"))
+    judged = Vector(
+      judge(
+        official10,
+        asked,
+        Vector.empty,
+        ReportLine.Package(found) +: asked.map(ReportLine.Passed(_))
+      )
+    )
+  }
+
+  Then("the run fails, and its report names the pair and the package") { () =>
+    val found = RuntimeVersion.parse("11.0.0").getOrElse(sys.error("version"))
+    assert(
+      judged.map(_.verdict.failures) == Vector(Vector(Failure.WrongPackage(DotNet.V10, found)))
+    )
+    assert(
+      judged.head.report == Vector(
+        "FAIL official10-node: the official JavaScript client 10 loaded the package 11.0.0"
+      )
+    )
+    assert(Judge.exitCode(judged.map(_.verdict)) != 0)
+    // A client that does not say its package is no proof either.
+    val asked = Support.expected(official10)
+    val silent = judge(official10, asked, Vector.empty, asked.map(ReportLine.Passed(_)))
+    assert(silent.verdict.failures == Vector(Failure.NoPackage(DotNet.V10)))
   }
 
   // ---- j33.payloads -----------------------------------------------------------------------------

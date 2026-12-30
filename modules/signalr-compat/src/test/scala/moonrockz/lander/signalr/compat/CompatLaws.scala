@@ -32,6 +32,34 @@ class CompatLaws extends PropertyTest[Any]:
     )
   }
 
+  "R145 the scenario list has these nineteen names, in the order of a run, with the stop of the server last" in {
+    assert(
+      Scenario.values.toVector.map(_.id.text) == Vector(
+        "invoke",
+        "send",
+        "server-stream",
+        "upload-stream",
+        "stream-cancel",
+        "regular-cancel",
+        "others",
+        "group",
+        "others-in-group",
+        "user",
+        "client-result",
+        "payload-round-trip",
+        "payload-from-server",
+        "invalid-arguments",
+        "unknown-method",
+        "fragments",
+        "keep-alive-timeout",
+        "close-reconnect",
+        "server-stop"
+      )
+    )
+    assert(Scenario.values.forall(scenario => Scenario.named(scenario.id.text).contains(scenario)))
+    assert(Scenario.named("Invoke").isEmpty)
+  }
+
   "R146 a pair is found by its name, and no other text names one" - forAll(genPair) { pair =>
     assert(Pair.named(pair.name) == Some(pair))
     assert(Pair.named(pair.name + "x").isEmpty)
@@ -68,6 +96,14 @@ class CompatLaws extends PropertyTest[Any]:
       val failed = ReportLine.Failed(scenario, reason)
       assert(ReportLine.parse(ReportLine.render(passed)) == passed)
       assert(ReportLine.parse(ReportLine.render(failed)) == failed)
+    }
+
+  "R146 a pass after a failure of the same scenario does not take the failure back" -
+    forAll(genPair, genReason) { (pair, reason) =>
+      val asked = Support.expected(pair)
+      val broken = asked.head
+      val lines = asked.map(ReportLine.Passed(_)) :+ ReportLine.Failed(broken, reason)
+      assert(Judge.scenarios(asked, lines) == Vector(Failure.ScenarioFailed(broken, reason)))
     }
 
   "R146 a pair whose client reports each asked scenario as passed, and nothing else, passes" -

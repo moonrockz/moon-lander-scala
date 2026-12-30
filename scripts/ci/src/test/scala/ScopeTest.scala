@@ -11,6 +11,9 @@ class ScopeTest extends Test[Any]:
   private val linux = Selection(Set(Linux))
   private val onPush = Selection(Set(Linux, Native, Signalr))
   private val withBrowser = Selection(Set(Linux, Browser))
+
+  /** What a pull request runs when its diff cannot be proven: each slice that a path can select. */
+  private val uncertain = Selection(Set(Linux, Browser, Signalr))
   private val all = Selection(Slice.values.toSet)
 
   "select" - {
@@ -65,7 +68,7 @@ class ScopeTest extends Test[Any]:
         Json.encode(event).replace("\"base\":", "\"labels\":[{\"name\":\"ci:macos\"}],\"base\":")
       def select(payload: String, labels: Result[CiError, List[String]]) =
         Ci.select("pull_request", payload, f.repo, "", f.checkout, (_, _) => labels)
-      assert(select(stale, Result.succeed(Nil)) == Result.succeed(withBrowser))
+      assert(select(stale, Result.succeed(Nil)) == Result.succeed(uncertain))
       assert(select(stale, Result.succeed(List("ci:full"))) == Result.succeed(all))
       val unavailable = Result.fail(CiError("API down"))
       assert(select(stale, unavailable) == unavailable)
@@ -84,10 +87,10 @@ class ScopeTest extends Test[Any]:
         assert(f.checkout.compare(linux, "0" * 40, None, f.repo) == linux)
         assert(f.checkout.compare(linux, "1" * 40, None, f.repo) == linux)
         val pr = event.pull_request
-        assert(f.pr(event.copy(pull_request = pr.copy(head = None)), Nil) == withBrowser)
+        assert(f.pr(event.copy(pull_request = pr.copy(head = None)), Nil) == uncertain)
         val wrong = Some(Wire.Revision(Some("2" * 40), None))
-        assert(f.pr(event.copy(pull_request = pr.copy(head = wrong)), Nil) == withBrowser)
-        assert(f.pr(event.copy(pull_request = pr.copy(base = wrong)), Nil) == withBrowser)
+        assert(f.pr(event.copy(pull_request = pr.copy(head = wrong)), Nil) == uncertain)
+        assert(f.pr(event.copy(pull_request = pr.copy(base = wrong)), Nil) == uncertain)
         f.git("mv", "core.scala", "openspec/specs/x/old.md")
         assert(f.pr(f.merge(), Nil).slices == linux.slices)
     }

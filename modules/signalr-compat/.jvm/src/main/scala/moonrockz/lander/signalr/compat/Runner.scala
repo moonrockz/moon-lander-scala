@@ -31,8 +31,33 @@ object Layout:
     )
 end Layout
 
-/** One process to start. */
-final case class Launch(command: Vector[String], directory: Path, environment: Map[String, String])
+/** The two processes of one pair. The client is known when the server said where it listens. */
+final case class PairLaunch(server: Launch, client: ReportLine.Ready => Either[String, Launch])
+
+/** The time limits of the run of one pair. */
+final case class RunLimits(serverStart: Duration, clientRun: Duration, serverStop: Duration)
+
+/** A moment that a step of a run has to end by, on the clock of the JVM that never goes back. */
+opaque type Until = Long
+
+object Until:
+  /** The moment that is `limit` from now. */
+  def after(limit: Duration): Until = java.lang.System.nanoTime() + limit.toNanos
+
+  extension (until: Until)
+    /** The time that is left, and no time when the moment passed. */
+    def remaining: Duration =
+      Duration.fromNanos(math.max(0L, until - java.lang.System.nanoTime()))
+
+/** How the read of the lines of a client ended. */
+enum ClientRead derives CanEqual:
+  /** The client ended. */
+  case Ended(lines: Vector[ReportLine])
+
+  /** The time limit came first. `lines` holds what the client wrote until then. */
+  case TimedOut(lines: Vector[ReportLine])
+
+  def lines: Vector[ReportLine]
 
 /** The command of each side of a pair. Pure. */
 object Launches:
@@ -47,7 +72,8 @@ object Launches:
 
   private def ours(layout: Layout, mainClass: String, arguments: Vector[String]): Launch =
     Launch(
-      Vector(layout.java.toString, mainClass) ++ arguments,
+      layout.java.toString,
+      mainClass +: arguments,
       layout.root,
       // The class path can pass the length that a command line may have on Windows.
       Map("CLASSPATH" -> layout.classpath)
@@ -65,7 +91,7 @@ object Launches:
       .resolve("Release")
       .resolve(s"net${version.major}.0")
       .resolve(s"$project.dll")
-    Launch(Vector("dotnet", assembly.toString) ++ arguments, layout.dotnet, dotnetEnvironment)
+    Launch("dotnet", assembly.toString +: arguments, layout.dotnet, dotnetEnvironment)
 
   /** The server of `pair`. */
   def server(pair: Pair, layout: Layout): Launch =
@@ -110,12 +136,20 @@ object Launches:
       case Pair.OurServerWith(Partner.OfficialJs(version, host)) =>
         Right(
           Launch(
-            Vector(host.command, "client.mjs", s"signalr-${version.major}") ++ arguments,
+            host.command,
+            Vector("client.mjs", s"signalr-${version.major}") ++ arguments,
             layout.js,
             Map.empty
           )
         )
   end client
+
+  /** The two processes of `pair` for a client that is asked for `asked`. */
+  def of(pair: Pair, asked: Vector[Scenario], layout: Layout, runKey: RunKey): PairLaunch =
+    PairLaunch(
+      server(pair, layout),
+      ready => client(pair, layout, clientArguments(pair, ready, runKey, asked))
+    )
 end Launches
 
 /** Starts each pair, reads its lines, and gives its verdict. */
@@ -129,81 +163,105 @@ object Runner extends KyoApp:
   /** Most time for a server to end after its standard input ended. */
   val ServerStopLimit: Duration = 10.seconds
 
-  private def remaining(deadline: Long): Duration =
-    Duration.fromNanos(math.max(0L, deadline - java.lang.System.nanoTime()))
-
-  private def deadlineAfter(limit: Duration): Long = java.lang.System.nanoTime() + limit.toNanos
+  /** The limits of a run that asks its client for `asked`. */
+  def limits(asked: Vector[Scenario]): RunLimits =
+    RunLimits(
+      ServerStartLimit,
+      ClientStartLimit + Driver.ScenarioLimit * asked.length,
+      ServerStopLimit
+    )
 
   /** Read the lines of a server until it says that it listens. */
   private def awaitReady(
       server: Child,
-      deadline: Long,
+      until: Until,
       seen: Vector[ReportLine]
   ): (Vector[ReportLine], Either[Failure, ReportLine.Ready]) < Sync =
-    server.next(remaining(deadline)).map {
+    server.next(until.remaining).map {
       case Absent => (seen, Left(Failure.TimedOut(Step.ServerStart)))
       case Present(Output.End) =>
         server.tail.map(tail => (seen, Left(Failure.ServerNotReady(tail))))
       case Present(Output.Line(text)) =>
         ReportLine.parse(text) match
           case ready: ReportLine.Ready => (seen, Right(ready))
-          case line => awaitReady(server, deadline, seen :+ line)
+          case line => awaitReady(server, until, seen :+ line)
     }
 
-  /** Read the lines of a client until it ends. `false` says that the time limit came first. */
+  /** Read the lines of a client until it ends, or until the time limit. */
   private def readClient(
       client: Child,
-      deadline: Long,
+      until: Until,
       seen: Vector[ReportLine]
-  ): (Vector[ReportLine], Boolean) < Sync =
-    client.next(remaining(deadline)).map {
-      case Absent => (seen, false)
-      case Present(Output.End) => (seen, true)
+  ): ClientRead < Sync =
+    client.next(until.remaining).map {
+      case Absent => ClientRead.TimedOut(seen)
+      case Present(Output.End) => ClientRead.Ended(seen)
       case Present(Output.Line(text)) =>
-        readClient(client, deadline, seen :+ ReportLine.parse(text))
+        readClient(client, until, seen :+ ReportLine.parse(text))
     }
 
-  /** Run `asked` on `pair`. Each process ends with the scope, whatever a step met. */
+  /** Run `asked` on `pair`, with the fixtures of `layout`. */
   def run(pair: Pair, asked: Vector[Scenario], layout: Layout, runKey: RunKey): Verdict < Async =
-    Scope.run {
-      val launch = Launches.server(pair, layout)
+    run(pair, asked, Launches.of(pair, asked, layout, runKey), limits(asked))
+
+  /** Run `asked` on `pair` with the processes of `launch`. Each process ends with the scope,
+    * whatever a step met.
+    */
+  def run(
+      pair: Pair,
+      asked: Vector[Scenario],
+      launch: PairLaunch,
+      limits: RunLimits
+  ): Verdict < Async =
+    def failed(failure: Failure): Verdict = Verdict.of(pair, Vector(failure))
+    def notStarted(side: Side, fault: NotStarted): Verdict =
+      failed(Failure.NotStarted(side, fault.program, fault.reason))
+
+    /** The server listens: run the client, and then end the server. */
+    def withClient(
+        server: Child,
+        serverLines: Vector[ReportLine],
+        client: Child
+    ): Verdict < Sync =
       for
-        server <- Child.start(launch.command, launch.directory, launch.environment)
-        started <- awaitReady(server, deadlineAfter(ServerStartLimit), Vector.empty)
-        verdict <- (started match
-          case (_, Left(failure)) => Verdict.of(pair, Vector(failure))
-          case (serverLines, Right(ready)) =>
-            val arguments = Launches.clientArguments(pair, ready, runKey, asked)
-            Launches.client(pair, layout, arguments) match
-              case Left(reason) => Verdict.of(pair, Vector(Failure.ServerNotReady(reason)))
-              case Right(start) =>
-                val limit = ClientStartLimit + Driver.ScenarioLimit * asked.length
-                for
-                  client <- Child.start(start.command, start.directory, start.environment)
-                  read <- readClient(client, deadlineAfter(limit), Vector.empty)
-                  stopped = read._1.contains(ReportLine.Passed(Scenario.ServerStop))
-                  _ <- server.closeInput
-                  // A server that a scenario stopped ends by itself, with the exit code 0.
-                  ended <- (if stopped then
-                              server.exitCode(ServerStopLimit).map {
-                                case Present(0) => Vector.empty
-                                case Present(code) => Vector(Failure.ServerExit(code))
-                                case Absent => Vector(Failure.TimedOut(Step.ServerStop))
-                              }
-                            else Vector.empty): Vector[Failure] < Sync
-                yield
-                  val late =
-                    if read._2 then Vector.empty else Vector(Failure.TimedOut(Step.ClientRun))
-                  Verdict.of(
-                    pair,
-                    late ++ Judge.verdict(pair, asked, serverLines, read._1).failures ++ ended
-                  )
-                end for
-            end match
-        ): Verdict < (Scope & Sync)
-      yield verdict
-      end for
+        read <- readClient(client, Until.after(limits.clientRun), Vector.empty)
+        stopped = read.lines.contains(ReportLine.Passed(Scenario.ServerStop))
+        _ <- server.closeInput
+        // A server that a scenario stopped ends by itself, with the exit code 0.
+        ended <- (if stopped then
+                    server.exitCode(limits.serverStop).map {
+                      case Present(0) => Vector.empty
+                      case Present(code) => Vector(Failure.ServerExit(code))
+                      case Absent => Vector(Failure.TimedOut(Step.ServerStop))
+                    }
+                  else Vector.empty): Vector[Failure] < Sync
+      yield
+        val late = read match
+          case ClientRead.Ended(_) => Vector.empty
+          case ClientRead.TimedOut(_) => Vector(Failure.TimedOut(Step.ClientRun))
+        Verdict.of(
+          pair,
+          late ++ Judge.verdict(pair, asked, serverLines, read.lines).failures ++ ended
+        )
+
+    Scope.run {
+      Child.start(launch.server).map {
+        case Left(fault) => notStarted(Side.Server, fault)
+        case Right(server) =>
+          awaitReady(server, Until.after(limits.serverStart), Vector.empty).map {
+            case (_, Left(failure)) => failed(failure)
+            case (serverLines, Right(ready)) =>
+              launch.client(ready) match
+                case Left(reason) => failed(Failure.NoClient(reason))
+                case Right(start) =>
+                  Child.start(start).map {
+                    case Left(fault) => notStarted(Side.Client, fault)
+                    case Right(client) => withClient(server, serverLines, client)
+                  }
+          }
+      }
     }
+  end run
 
   /** What the arguments ask for. */
   enum Request derives CanEqual:
@@ -297,8 +355,7 @@ object Runner extends KyoApp:
                     }
                   }
                   .map { verdicts =>
-                    val failed = verdicts.count(_.failures.nonEmpty)
-                    say(s"${verdicts.length - failed} of ${verdicts.length} pairs passed")
+                    say(Judge.summary(verdicts.toVector, scenarios))
                       .andThen(exit(Judge.exitCode(verdicts.toVector)))
                   }
         }

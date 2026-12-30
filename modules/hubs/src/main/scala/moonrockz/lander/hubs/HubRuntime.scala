@@ -10,6 +10,11 @@ import moonrockz.lander.signalr.*
   * closes while it runs. Nothing limits the handler while the session is open.
   * `onDisconnectedTimeout` is the time that an `onDisconnected` handler has. A handler that passes
   * its time is cancelled. A stop of the runtime waits for both, so it can take the sum of the two.
+  *
+  * `parallelCalls` is the number of calls of one connection that run at one time. A call with an
+  * upload stream is not counted: it starts at once, so the session can read its items, and
+  * `maxUploadStreams` bounds how many of them run. `maxUploadItems` is the number of items of one
+  * upload stream that wait for their handler; a client that sends more waits for room.
   */
 final case class HubOptions(
     maxMessageSize: SizeLimit = SizeLimit.DefaultMessageSize,

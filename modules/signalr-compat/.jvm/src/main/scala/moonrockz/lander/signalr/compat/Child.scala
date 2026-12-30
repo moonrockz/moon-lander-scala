@@ -13,6 +13,18 @@ enum Output derives CanEqual:
   /** The process closed its standard output, which a process does when it ends. */
   case End
 
+/** One process to start: a program, which every launch has, and its arguments. */
+final case class Launch(
+    program: String,
+    arguments: Vector[String],
+    directory: Path,
+    environment: Map[String, String]
+):
+  def command: Vector[String] = program +: arguments
+
+/** A program that the system did not start, such as a runtime that is not installed. */
+final case class NotStarted(program: String, reason: String) derives CanEqual
+
 /** A fixture process that the runner started. Its release ends the process and every process it
   * started, whatever the run met, so a failed pair leaves nothing behind.
   */
@@ -78,37 +90,42 @@ object Child:
     thread.setDaemon(true)
     thread.start()
 
-  /** Start `command` in `directory`, with `environment` added to the environment of the runner. The
-    * process lives until the scope ends.
+  /** Start `launch`, with its environment added to the environment of the runner. The process lives
+    * until the scope ends. A program that the system cannot start is a value and no fault, so one
+    * missing runtime fails its pair and not the run.
     */
-  def start(
-      command: Vector[String],
-      directory: Path,
-      environment: Map[String, String]
-  ): Child < (Scope & Sync) =
+  def start(launch: Launch): Either[NotStarted, Child] < (Scope & Sync) =
     Scope.acquireRelease {
       Sync.defer {
-        val builder = new ProcessBuilder(command*)
-        val _ = builder.directory(directory.toFile)
-        environment.foreach { case (name, value) => val _ = builder.environment().put(name, value) }
-        val process = builder.start()
-        val output = new LinkedBlockingQueue[Output]()
-        val recent = new ConcurrentLinkedDeque[String]()
-        def remember(line: String): Unit =
-          recent.addLast(line)
-          while recent.size() > RecentLines do
-            val _ = recent.pollFirst()
-        pump(s"${command.head}-out", process.getInputStream) {
-          case Present(line) =>
-            remember(line)
-            output.put(Output.Line(line))
-          case Absent => output.put(Output.End)
+        val builder = new ProcessBuilder(launch.command*)
+        val _ = builder.directory(launch.directory.toFile)
+        launch.environment.foreach { case (name, value) =>
+          val _ = builder.environment().put(name, value)
         }
-        pump(s"${command.head}-err", process.getErrorStream) {
-          case Present(line) => remember(line)
-          case Absent => ()
-        }
-        new Child(process, output, recent)
+        try
+          val process = builder.start()
+          val output = new LinkedBlockingQueue[Output]()
+          val recent = new ConcurrentLinkedDeque[String]()
+          def remember(line: String): Unit =
+            recent.addLast(line)
+            while recent.size() > RecentLines do
+              val _ = recent.pollFirst()
+          pump(s"${launch.program}-out", process.getInputStream) {
+            case Present(line) =>
+              remember(line)
+              output.put(Output.Line(line))
+            case Absent => output.put(Output.End)
+          }
+          pump(s"${launch.program}-err", process.getErrorStream) {
+            case Present(line) => remember(line)
+            case Absent => ()
+          }
+          Right(new Child(process, output, recent))
+        catch
+          case error: java.io.IOException =>
+            val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
+            Left(NotStarted(launch.program, reason))
+        end try
       }
-    }(child => Sync.defer(child.end()))
+    }(started => Sync.defer(started.foreach(_.end())))
 end Child

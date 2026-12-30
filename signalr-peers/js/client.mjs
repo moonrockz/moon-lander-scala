@@ -1,8 +1,9 @@
 // The official SignalR JavaScript client of the compatibility suite, for Node.js and Bun.
 //
 // Usage: client.mjs <signalr-10 | signalr-11> <hub URL> <URL of the hub with short timeouts>
-// <server> <unique text> <scenario>... It writes `pass <scenario>` or `fail <scenario>: <reason>`
-// for each scenario. It fails when a scenario fails.
+// <server> <unique text> <scenario>... It writes `package <version>` for the package that it
+// loaded, and then `pass <scenario>` or `fail <scenario>: <reason>` for each scenario. It fails
+// when a scenario fails.
 import assert from 'node:assert/strict'
 
 const [library, hub, shortHub, , key, ...ids] = process.argv.slice(2)
@@ -12,6 +13,8 @@ if (!library || !hub || !shortHub || !key) {
 }
 const loaded = await import(library)
 const signalR = loaded.default ?? loaded
+// The runner compares the major version with the one that the pair names.
+console.log(`package ${signalR.VERSION}`)
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
 const build = (url, options = {}) =>

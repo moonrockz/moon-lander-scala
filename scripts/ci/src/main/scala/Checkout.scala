@@ -45,8 +45,12 @@ final class Checkout(directory: Path, environment: Map[String, String]):
     HexFormat.of().formatHex(digest.digest())
 
   def compare(selection: Selection, base: String, pr: Option[Wire.Event], repo: String): Selection =
-    val unknown =
+    val withBrowser =
       if pr.isDefined then selection.copy(slices = selection.slices + Slice.Browser) else selection
+    // A diff that cannot be proven may change any input, so each slice that a path can select runs.
+    val unknown =
+      if pr.isDefined then withBrowser.copy(slices = withBrowser.slices + Slice.Signalr)
+      else selection
     if !base.matches("[0-9a-f]{40}") || base.forall(_ == '0') then unknown
     else
       try
@@ -77,7 +81,7 @@ final class Checkout(directory: Path, environment: Map[String, String]):
                 .flatMap(_.full_name)
                 .contains(repo)
             )
-            val chosen = if browser then unknown else selection
+            val chosen = if browser then withBrowser else selection
             // A pull request that changes a SignalR input also runs the real peers.
             val peers =
               if signalr && pr.isDefined then chosen.copy(slices = chosen.slices + Slice.Signalr)

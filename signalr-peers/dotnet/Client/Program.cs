@@ -328,12 +328,20 @@ internal sealed class Driver(string hub, string shortHub, string key)
             {
                 // The client sends its Pings too late, so the server closes the connection and
                 // permits a reconnect.
-                var (reconnecting, _) = await Ended(
+                var (reconnecting, error) = await Ended(
                     shortHub,
                     TimeSpan.FromSeconds(5),
                     TimeSpan.FromSeconds(30),
                     _ => Task.CompletedTask);
                 Expect(reconnecting, true);
+                // The Close message of the server named an error. A stop of the client, or a
+                // lost transport, gives no error or another one.
+                if (error is not HubException ||
+                    !error.Message.Contains("The server closed the connection with the following error"))
+                {
+                    throw new InvalidOperationException(
+                        $"the connection ended with {error?.GetType().Name ?? "no error"}: {error?.Message}");
+                }
                 break;
             }
             case "server-stop":

@@ -94,13 +94,44 @@ class ReportTest extends Test[Any]:
     assert(Judge.exitCode(Vector(verdict)) == 1)
   }
 
-  "R149 the first result of a scenario counts, and a result for a scenario that was not asked for fails the pair" in {
-    val twice =
-      Vector(ReportLine.Failed(Scenario.Invoke, "first"), ReportLine.Passed(Scenario.Invoke))
+  "R149 a scenario that failed one time failed, before or after a pass, and a result for a scenario that was not asked for fails the pair" in {
+    val failure = ReportLine.Failed(Scenario.Invoke, "first")
+    val pass = ReportLine.Passed(Scenario.Invoke)
+    val expected = Vector(Failure.ScenarioFailed(Scenario.Invoke, "first"))
+    assert(Judge.scenarios(invoke, Vector(failure, pass)) == expected)
+    assert(Judge.scenarios(invoke, Vector(pass, failure)) == expected)
     assert(
-      Judge.scenarios(invoke, twice) == Vector(Failure.ScenarioFailed(Scenario.Invoke, "first"))
+      Judge.scenarios(invoke, Vector(failure, ReportLine.Failed(Scenario.Invoke, "second"))) ==
+        expected
     )
     assert(Judge.scenarios(Vector.empty, passed) == Vector(Failure.NotExpected(Scenario.Invoke)))
+    assert(
+      Judge.scenarios(Vector.empty, Vector(failure)) ==
+        Vector(Failure.NotExpected(Scenario.Invoke))
+    )
+  }
+
+  "R147 an official JavaScript client that loaded a package of another major version, or that names none, fails the pair" in {
+    val official10 = Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Node))
+    def withPackage(text: String): Vector[ReportLine] = ReportLine.Package(version(text)) +: passed
+    assert(Judge.verdict(official10, invoke, Vector.empty, withPackage("10.0.11")).failures.isEmpty)
+    val wrong = Judge.verdict(official10, invoke, Vector.empty, withPackage("11.0.0"))
+    assert(wrong.failures == Vector(Failure.WrongPackage(DotNet.V10, version("11.0.0"))))
+    assert(
+      Judge.report(official10, invoke, wrong) == Vector(
+        "FAIL official10-node: the official JavaScript client 10 loaded the package 11.0.0"
+      )
+    )
+    assert(
+      Judge.verdict(official10, invoke, Vector.empty, passed).failures ==
+        Vector(Failure.NoPackage(DotNet.V10))
+    )
+    // The runtime of a .NET program is no package of the JavaScript client.
+    assert(
+      Judge
+        .verdict(official10, invoke, Vector.empty, ReportLine.Runtime(version("10.0.1")) +: passed)
+        .failures == Vector(Failure.NoPackage(DotNet.V10))
+    )
   }
 
   "R147 a .NET client that runs on a runtime of another major version fails the pair" in {
@@ -134,10 +165,36 @@ class ReportTest extends Test[Any]:
     assert(Judge.exitCode(Vector.empty) == 1)
   }
 
-  "R149 a passed pair reports the number of its scenarios" in
+  "R149 a passed pair reports the number of its scenarios, and a part of them as a part" in {
+    val all = Support.expected(ours)
     assert(
-      Judge.report(ours, invoke, Verdict.Passed(Vector.empty)) == Vector(
-        "pass ours-jvm: 1 scenarios"
-      )
+      Judge.report(ours, all, Verdict.Passed(Vector.empty)) == Vector("pass ours-jvm: 19 scenarios")
     )
+    assert(
+      Judge.report(ours, invoke, Verdict.Passed(Vector.empty)) ==
+        Vector("pass ours-jvm: 1 of 19 scenarios")
+    )
+  }
+
+  "R149 the last line counts the pairs that passed, and names the scenarios of a limited run" in {
+    val pass = Verdict.Passed(Vector.empty)
+    val fail = Verdict.of(ours, Vector(Failure.NoScenario))
+    assert(Judge.summary(Vector(pass, fail, pass), None) == "2 of 3 pairs passed")
+    assert(
+      Judge.summary(Vector(pass), Some(Vector(Scenario.Invoke, Scenario.ServerStop))) ==
+        "1 of 1 pairs passed, with only the scenarios invoke, server-stop"
+    )
+  }
+
+  "R149 a program that did not start, and a pair with no client, say so in the report" in {
+    val missing = Failure.NotStarted(Side.Client, "bun", "the system cannot find the file")
+    assert(
+      missing.text == "the client program 'bun' did not start: the system cannot find the file"
+    )
+    assert(
+      Failure.NotStarted(Side.Server, "dotnet", "no").text ==
+        "the server program 'dotnet' did not start: no"
+    )
+    assert(Failure.NoClient("not yet").text == "the client cannot run: not yet")
+  }
 end ReportTest
