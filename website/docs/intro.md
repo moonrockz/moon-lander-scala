@@ -10,6 +10,11 @@ sidebar_position: 1
 
 [Run a configured greeting](./journeys/hello.md) to try the first JVM application.
 
+For an interactive example, [watch tasks in a terminal](journeys/terminal-progress.md).
+The demo simulates toolchain resolution and includes an editable task plan.
+You can also [compose a terminal app](journeys/terminal-apps.md) and
+[build a grid](journeys/terminal-grids.md) without opening a terminal.
+
 ## Build and Verify Locally
 
 With [mise](https://mise.jdx.dev/) installed:
