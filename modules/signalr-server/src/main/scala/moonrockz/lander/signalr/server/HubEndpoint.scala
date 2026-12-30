@@ -296,7 +296,7 @@ final class HubEndpoint private (
       def down: Unit < Async =
         pipe.receiveFrame.map {
           case Some(frame) =>
-            socket.send(frame).map {
+            socket.send(frame.text).map {
               case true => down
               case false => pipe.closeTransport.andThen(drop)
             }

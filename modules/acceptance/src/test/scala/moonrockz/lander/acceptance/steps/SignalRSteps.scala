@@ -26,7 +26,7 @@ final class SignalRSteps extends ScalaDsl with EN:
     pipe.receiveFrame.map {
       case None => sys.error("unexpected closed pipe")
       case Some(frame) =>
-        val (_, msgs) = FrameBuffer.Empty.push(frame)
+        val (_, msgs) = FrameBuffer.Empty.push(frame.text)
         HubMessage.parse(msgs.head).getOrElse(sys.error(s"bad msg ${msgs.head}"))
     }
 
@@ -39,7 +39,7 @@ final class SignalRSteps extends ScalaDsl with EN:
     val redactedOk = neg.toString.contains("conn-42") && !neg.toString.contains("top-secret-token")
 
     val (pair0, _) = MemoryPair.connect()
-    val twoPings = HubMessage.Ping.toFrame + HubMessage.Ping.toFrame
+    val twoPings = HubMessage.Ping.toFrame.text + HubMessage.Ping.toFrame.text
     val (s1, pingOuts) = pair0.serverState.receive(twoPings)
     val deepPayload = "[" * 63 + "]" * 63
     val deepFrame = Framing.frame(s"""{"type":1,"target":"m","arguments":[$deepPayload]}""")
@@ -130,19 +130,21 @@ final class SignalRSteps extends ScalaDsl with EN:
         rt <- HubRuntime.start(hub)
         alice <- rt.connect(cid("alice"))
         bob <- rt.connect(cid("bob"))
-        _ <- alice.sendChunk(HandshakeRequest.JsonV1.toFrame)
-        _ <- bob.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- alice.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
+        _ <- bob.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         hsA <- alice.receiveFrame
         hsB <- bob.receiveFrame
         _ <- alice.sendChunk(
           HubMessage
             .Invocation(Some(inv("1")), method("joinRoom"), Vector(HubValue.Str("room1")))
             .toFrame
+            .text
         )
         _ <- bob.sendChunk(
           HubMessage
             .Invocation(Some(inv("1")), method("joinRoom"), Vector(HubValue.Str("room1")))
             .toFrame
+            .text
         )
         _ <- nextMsg(alice)
         _ <- nextMsg(bob)
@@ -154,6 +156,7 @@ final class SignalRSteps extends ScalaDsl with EN:
               Vector(HubValue.Str("room1"), HubValue.Str("hello room"))
             )
             .toFrame
+            .text
         )
         aliceDone <- nextMsg(alice)
         bobBroadcast <- nextMsg(bob)
@@ -166,6 +169,7 @@ final class SignalRSteps extends ScalaDsl with EN:
               Vector(HubValue.Int64(99L), HubValue.Str("bad"))
             )
             .toFrame
+            .text
         )
         aliceErr <- nextMsg(alice)
         conns <- rt.connectionCount
@@ -225,14 +229,14 @@ final class SignalRSteps extends ScalaDsl with EN:
         rt <- HubRuntime.start(hub, opts)
         healthy <- rt.connect(cid("healthy"))
         slow <- rt.connect(cid("slow"))
-        _ <- healthy.sendChunk(HandshakeRequest.JsonV1.toFrame)
-        _ <- slow.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- healthy.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
+        _ <- slow.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- healthy.receiveFrame
         _ <- slow.receiveFrame
         // Sequential invocations
         _ <- healthy.sendChunk(
-          HubMessage.Invocation(Some(inv("1")), method("gateCall"), Vector.empty).toFrame +
-            HubMessage.Invocation(Some(inv("2")), method("afterGate"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("1")), method("gateCall"), Vector.empty).toFrame.text +
+            HubMessage.Invocation(Some(inv("2")), method("afterGate"), Vector.empty).toFrame.text
         )
         _ <- entered.get
         midOrder <- order.get
@@ -245,6 +249,7 @@ final class SignalRSteps extends ScalaDsl with EN:
           HubMessage
             .StreamInvocation(inv("3"), method("ticks"), Vector(HubValue.Int64(10L)))
             .toFrame
+            .text
         )
         streamed <- Kyo.foreach((1 to 10).toList)(_ => nextMsg(healthy))
         streamDone <- nextMsg(healthy)

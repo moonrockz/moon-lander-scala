@@ -42,7 +42,7 @@ final class FakeSocket private (
   def push(text: String): Unit < Sync = inbox.offer(ClientSocketEvent.Text(text))
 
   /** Give the client one hub message from the server. */
-  def push(message: HubMessage): Unit < Sync = push(message.toFrame)
+  def push(message: HubMessage): Unit < Sync = push(message.toFrame.text)
 
   /** Make each later `send` wait until the socket is closed, as a server that stopped reading does.
     */
@@ -90,7 +90,7 @@ object FakeSocket:
       waiting <- AtomicInt.init(0)
       never <- Fiber.Promise.init[Boolean, Any]
       socket = new FakeSocket(inbox, written, ended, stalled, waiting, never)
-      _ <- socket.push(HandshakeResponse.Accepted.toFrame)
+      _ <- socket.push(HandshakeResponse.Accepted.toFrame.text)
     yield socket
 
   /** A transport that negotiates the connection `c1` and opens `socket`. */

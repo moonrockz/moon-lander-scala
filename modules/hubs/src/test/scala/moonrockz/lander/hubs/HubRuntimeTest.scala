@@ -20,7 +20,7 @@ class HubRuntimeTest extends Test[Async]:
     pipe.receiveFrame.map {
       case None => fail("unexpected closed pipe")
       case Some(frame) =>
-        val (_, msgs) = FrameBuffer.Empty.push(frame)
+        val (_, msgs) = FrameBuffer.Empty.push(frame.text)
         HubMessage.parse(msgs.head).getOrElse(sys.error(s"bad msg ${msgs.head}"))
     }
 
@@ -50,15 +50,16 @@ class HubRuntimeTest extends Test[Async]:
       for
         rt <- HubRuntime.start(hub)
         pipe <- rt.connect(cid("u1"))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- pipe.receiveFrame
         _ <- pipe.sendChunk(
           HubMessage
             .Invocation(Some(inv("1")), method("sum"), Vector.empty, Vector(sid("up1")))
-            .toFrame +
-            HubMessage.StreamItem(inv("up1"), HubValue.Int64(10L)).toFrame +
-            HubMessage.StreamItem(inv("up1"), HubValue.Int64(32L)).toFrame +
-            HubMessage.Completion(inv("up1"), Outcome.NoResult).toFrame
+            .toFrame
+            .text +
+            HubMessage.StreamItem(inv("up1"), HubValue.Int64(10L)).toFrame.text +
+            HubMessage.StreamItem(inv("up1"), HubValue.Int64(32L)).toFrame.text +
+            HubMessage.Completion(inv("up1"), Outcome.NoResult).toFrame.text
         )
         m1 <- nextMsg(pipe)
         // Early return without reading upload stream must clean up without crashing or hanging.
@@ -66,6 +67,7 @@ class HubRuntimeTest extends Test[Async]:
           HubMessage
             .Invocation(Some(inv("2")), method("ignoreUpload"), Vector.empty, Vector(sid("up2")))
             .toFrame
+            .text
         )
         m2 <- nextMsg(pipe)
       yield
@@ -91,13 +93,14 @@ class HubRuntimeTest extends Test[Async]:
       for
         rt <- HubRuntime.start(hub)
         pipe <- rt.connect(cid("u1"), secrets = Vector("s3cr3t-token"))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- pipe.receiveFrame
         _ <- pipe.sendChunk(
           HubMessage
             .Invocation(Some(inv("1")), method("read"), Vector.empty, Vector(sid("up1")))
-            .toFrame +
-            HubMessage.Completion(inv("up1"), Outcome.Error("bad s3cr3t-token")).toFrame
+            .toFrame
+            .text +
+            HubMessage.Completion(inv("up1"), Outcome.Error("bad s3cr3t-token")).toFrame.text
         )
         answer <- nextMsg(pipe)
       yield answer match
@@ -135,12 +138,13 @@ class HubRuntimeTest extends Test[Async]:
       for
         rt <- HubRuntime.start(hub)
         pipe <- rt.connect(cid("rpc1"))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- pipe.receiveFrame
         _ <- pipe.sendChunk(
           HubMessage
             .Invocation(Some(inv("1")), method("askClient"), Vector(HubValue.Str("proceed?")))
             .toFrame
+            .text
         )
         serverCall <- nextMsg(pipe)
         callId = serverCall match
@@ -149,13 +153,13 @@ class HubRuntimeTest extends Test[Async]:
             id
           case other => fail(s"expected server Invocation, got $other")
         _ <- pipe.sendChunk(
-          HubMessage.Completion(callId, Outcome.Result(HubValue.Bool(true))).toFrame
+          HubMessage.Completion(callId, Outcome.Result(HubValue.Bool(true))).toFrame.text
         )
         reply <- nextMsg(pipe)
         // Drop a second peer mid-SingleClient.invoke -> handler receives ClientCallError.Disconnected.
         dropObserved <- Fiber.Promise.init[String, Any]
         pipe2 <- rt.connect(cid("rpc2"))
-        _ <- pipe2.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe2.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- pipe2.receiveFrame
         dropResFiber <- Fiber.init(
           Abort
@@ -212,7 +216,7 @@ class HubRuntimeTest extends Test[Async]:
 
         // 1. Duplicate ConnectionId closes duplicate pipe without disturbing the live connection.
         p1 <- rt.connect(cid("dup"))
-        _ <- p1.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- p1.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- p1.receiveFrame
         pDup <- rt.connect(cid("dup"))
         dupCause <- pDup.awaitClosed
@@ -220,7 +224,7 @@ class HubRuntimeTest extends Test[Async]:
 
         // 2. Null-message RuntimeException in ClientMethod codec produces non-null Completion error.
         _ <- p1.sendChunk(
-          HubMessage.Invocation(Some(inv("p")), method("badSend"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("p")), method("badSend"), Vector.empty).toFrame.text
         )
         panicReply <- nextMsg(p1)
 
@@ -230,32 +234,36 @@ class HubRuntimeTest extends Test[Async]:
           HubMessage
             .Invocation(Some(inv("1")), method("ignoreUp"), Vector.empty, Vector(sid("u1")))
             .toFrame
+            .text
         )
         _ <- nextMsg(p1)
         _ <- p1.sendChunk(
           HubMessage
             .Invocation(Some(inv("2")), method("ignoreUp"), Vector.empty, Vector(sid("u2")))
             .toFrame
+            .text
         )
         _ <- nextMsg(p1)
         _ <- p1.sendChunk(
           HubMessage
             .Invocation(Some(inv("3")), method("ignoreUp"), Vector.empty, Vector(sid("u3")))
             .toFrame
+            .text
         )
         overStreamsCause <- p1.awaitClosed
 
         // 4. maxUploadItems = 2 closes session on 3rd unread upload item.
         p2 <- rt.connect(cid("items"))
-        _ <- p2.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- p2.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- p2.receiveFrame
         _ <- p2.sendChunk(
           HubMessage
             .Invocation(Some(inv("1")), method("holdUp"), Vector.empty, Vector(sid("b1")))
-            .toFrame +
-            HubMessage.StreamItem(inv("b1"), HubValue.Int64(1L)).toFrame +
-            HubMessage.StreamItem(inv("b1"), HubValue.Int64(2L)).toFrame +
-            HubMessage.StreamItem(inv("b1"), HubValue.Int64(3L)).toFrame
+            .toFrame
+            .text +
+            HubMessage.StreamItem(inv("b1"), HubValue.Int64(1L)).toFrame.text +
+            HubMessage.StreamItem(inv("b1"), HubValue.Int64(2L)).toFrame.text +
+            HubMessage.StreamItem(inv("b1"), HubValue.Int64(3L)).toFrame.text
         )
         overItemsCause <- p2.awaitClosed
         _ <- gate.completeUnitDiscard
@@ -297,7 +305,7 @@ class HubRuntimeTest extends Test[Async]:
           hsCause <- silentHs.awaitClosed
           // 2. Handshaked client receives Ping at +150 ms and times out at +300 ms with onDisconnected.
           silentPeer <- rt.connect(cid("silent"))
-          _ <- silentPeer.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- silentPeer.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           hsReply <- silentPeer.receiveFrame
           _ <- control.awaitPendingSleepers(1)
           _ <- control.advance(150.millis, Duration.Zero)
@@ -347,13 +355,13 @@ class HubRuntimeTest extends Test[Async]:
         rt <- HubRuntime.start(hub)
         _ <- rtRef.set(Some(rt))
         p1 <- rt.connect(cid("reuse-id"))
-        _ <- p1.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- p1.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- p1.receiveFrame
         _ <- p1.sendChunk(
-          HubMessage.Invocation(Some(inv("j")), method("join"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("j")), method("join"), Vector.empty).toFrame.text
         )
         _ <- nextMsg(p1)
-        _ <- p1.sendChunk(HubMessage.Close(None, allowReconnect = false).toFrame)
+        _ <- p1.sendChunk(HubMessage.Close(None, allowReconnect = false).toFrame.text)
         cause1 <- p1.awaitClosed
         eof1 <- p1.receiveFrame
         connsAfter <- rt.connectionCount
@@ -361,12 +369,12 @@ class HubRuntimeTest extends Test[Async]:
         sawDuring <- sawMemberDuringDisc.get
         // Same ConnectionId must be reusable once teardown completes.
         p2 <- rt.connect(cid("reuse-id"))
-        _ <- p2.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- p2.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         hs2 <- p2.receiveFrame
         // The hub registers a connection after it queued the handshake response. An answered
         // invocation proves the registration is done.
         _ <- p2.sendChunk(
-          HubMessage.Invocation(Some(inv("j2")), method("join"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("j2")), method("join"), Vector.empty).toFrame.text
         )
         _ <- nextMsg(p2)
         connsReconnected <- rt.connectionCount
@@ -410,22 +418,24 @@ class HubRuntimeTest extends Test[Async]:
         rt <- HubRuntime.start(hub, opts)
         // Connect slow peer first so Target.All visits it before healthy peer.
         slow <- rt.connect(cid("a-slow"))
-        _ <- slow.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- slow.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- slow.receiveFrame
         healthy <- rt.connect(cid("z-healthy"))
-        _ <- healthy.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- healthy.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- healthy.receiveFrame
         // Healthy peer sends m1 and m2 and drains its own replies; slow never reads (fills limit=2).
         _ <- healthy.sendChunk(
           HubMessage
             .Invocation(Some(inv("1")), method("broadcast"), Vector(HubValue.Str("m1")))
             .toFrame
+            .text
         )
         m1Msgs <- Kyo.fill(2)(nextMsg(healthy))
         _ <- healthy.sendChunk(
           HubMessage
             .Invocation(Some(inv("2")), method("broadcast"), Vector(HubValue.Str("m2")))
             .toFrame
+            .text
         )
         m2Msgs <- Kyo.fill(2)(nextMsg(healthy))
         // Broadcast #3 overflows slow's queue and triggers slow's suspended onDisconnected.
@@ -433,6 +443,7 @@ class HubRuntimeTest extends Test[Async]:
           HubMessage
             .Invocation(Some(inv("3")), method("broadcast"), Vector(HubValue.Str("m3")))
             .toFrame
+            .text
         )
         // Healthy must receive m3 + completion immediately WHILE slow's onDisconnected is still blocked!
         m3Msgs <- Kyo.fill(2)(nextMsg(healthy))
@@ -478,10 +489,10 @@ class HubRuntimeTest extends Test[Async]:
         lost <- Kyo.foreach(1 to rounds) { round =>
           for
             pipe <- rt.connect(cid(s"r$round"))
-            _ <- pipe.sendChunk(HandshakeRequest("messagepack", 1).toFrame)
+            _ <- pipe.sendChunk(HandshakeRequest("messagepack", 1).toFrame.text)
             frame <- pipe.receiveFrame
             _ <- pipe.awaitClosed
-          yield if frame.exists(_.contains("messagepack")) then 0 else 1
+          yield if frame.exists(_.text.contains("messagepack")) then 0 else 1
         }
       yield assert(lost.sum == 0)
     }
@@ -503,7 +514,7 @@ class HubRuntimeTest extends Test[Async]:
         )
         rt <- HubRuntime.start(hub)
         pipe <- rt.connect(cid("bad-msg"))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         hs <- pipe.receiveFrame
         // Send invalid SignalR message type 8 after handshake.
         _ <- pipe.sendChunk("{\"type\":8}\u001e")
@@ -567,7 +578,7 @@ class HubRuntimeTest extends Test[Async]:
           pipe <- rt.connect(cid("fast-hs"))
           // Ensure pre-handshake timer is genuinely parked on the 60s sleep before handshake arrives.
           _ <- control.awaitPendingSleepers(1)
-          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           hsReply <- pipe.receiveFrame
           _ <- control.awaitPendingSleepers(1)
           // At +14,999ms: no ping yet; at +15,000ms (well before 60s): Ping arrives.
@@ -630,7 +641,7 @@ class HubRuntimeTest extends Test[Async]:
   private def connected(rt: HubRuntime, id: String): FramePipe < Async =
     for
       pipe <- rt.connect(cid(id))
-      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
       _ <- pipe.receiveFrame
     yield pipe
 
@@ -649,7 +660,7 @@ class HubRuntimeTest extends Test[Async]:
           rt <- HubRuntime.start(hub)
           pipe <- connected(rt, "d1")
           _ <- pipe.sendChunk(
-            HubMessage.Invocation(Some(inv("1")), method("sleepy"), Vector.empty).toFrame
+            HubMessage.Invocation(Some(inv("1")), method("sleepy"), Vector.empty).toFrame.text
           )
           // The keep-alive timer and the handler sleep.
           _ <- control.awaitPendingSleepers(2)
@@ -685,10 +696,10 @@ class HubRuntimeTest extends Test[Async]:
           pipe <- connected(rt, "d2")
           idle <- connected(rt, "d3")
           _ <- pipe.sendChunk(
-            HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+            HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame.text
           )
           // A queued call with no invocation ID is open too.
-          _ <- pipe.sendChunk(HubMessage.Invocation(None, method("log"), Vector.empty).toFrame)
+          _ <- pipe.sendChunk(HubMessage.Invocation(None, method("log"), Vector.empty).toFrame.text)
           _ <- awaitOpen(rt, 2)
           _ <- control.awaitPendingSleepers(2)
           drain <- Fiber.init(rt.drain(fiveSeconds))
@@ -718,7 +729,7 @@ class HubRuntimeTest extends Test[Async]:
         rt <- HubRuntime.start(drainHub(gate, runs))
         pipe <- connected(rt, "d4")
         _ <- pipe.sendChunk(
-          HubMessage.StreamInvocation(inv("s"), method("count"), Vector.empty).toFrame
+          HubMessage.StreamInvocation(inv("s"), method("count"), Vector.empty).toFrame.text
         )
         first <- nextMsg(pipe)
         drain <- Fiber.init(rt.drain(fiveSeconds))
@@ -756,8 +767,8 @@ class HubRuntimeTest extends Test[Async]:
         )
         pipe <- connected(rt, "two")
         _ <- pipe.sendChunk(
-          HubMessage.StreamInvocation(inv("a"), method("count"), Vector.empty).toFrame +
-            HubMessage.StreamInvocation(inv("b"), method("count"), Vector.empty).toFrame
+          HubMessage.StreamInvocation(inv("a"), method("count"), Vector.empty).toFrame.text +
+            HubMessage.StreamInvocation(inv("b"), method("count"), Vector.empty).toFrame.text
         )
         // The client reads nothing yet, so both streams fill the queue and wait for space.
         _ <- awaitOpen(rt, 2)
@@ -791,20 +802,20 @@ class HubRuntimeTest extends Test[Async]:
           rt <- HubRuntime.start(drainHub(gate, runs))
           pipe <- connected(rt, "d5")
           _ <- pipe.sendChunk(
-            HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+            HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame.text
           )
           // Accepted before the drain and queued behind `hold`: it must still run.
-          _ <- pipe.sendChunk(HubMessage.Invocation(None, method("log"), Vector.empty).toFrame)
+          _ <- pipe.sendChunk(HubMessage.Invocation(None, method("log"), Vector.empty).toFrame.text)
           _ <- awaitOpen(rt, 2)
           _ <- control.awaitPendingSleepers(1)
           drain <- Fiber.init(rt.drain(fiveSeconds))
           _ <- control.awaitPendingSleepers(2)
           _ <- pipe.sendChunk(
-            HubMessage.Invocation(Some(inv("2")), method("noop"), Vector.empty).toFrame
+            HubMessage.Invocation(Some(inv("2")), method("noop"), Vector.empty).toFrame.text
           )
           refused <- nextMsg(pipe)
           _ <- pipe.sendChunk(
-            HubMessage.StreamInvocation(inv("3"), method("count"), Vector.empty).toFrame
+            HubMessage.StreamInvocation(inv("3"), method("count"), Vector.empty).toFrame.text
           )
           refusedStream <- nextMsg(pipe)
           runsWhileDraining <- runs.get
@@ -883,14 +894,14 @@ class HubRuntimeTest extends Test[Async]:
         rt <- HubRuntime.start(interruptHub(gate, started, interrupts))
         pipe <- connected(rt, "i1")
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame.text
         )
         running <- awaitCount(started, 1)
-        _ <- pipe.sendChunk(HubMessage.CancelInvocation(inv("1")).toFrame)
+        _ <- pipe.sendChunk(HubMessage.CancelInvocation(inv("1")).toFrame.text)
         seen <- awaitCount(interrupts, 1)
         cancelled <- nextMsg(pipe)
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("2")), method("noop"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("2")), method("noop"), Vector.empty).toFrame.text
         )
         next <- nextMsg(pipe)
       yield
@@ -910,7 +921,7 @@ class HubRuntimeTest extends Test[Async]:
         rt <- HubRuntime.start(interruptHub(gate, started, interrupts))
         pipe <- connected(rt, "i2")
         _ <- pipe.sendChunk(
-          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame
+          HubMessage.Invocation(Some(inv("1")), method("hold"), Vector.empty).toFrame.text
         )
         running <- awaitCount(started, 1)
         _ <- pipe.closeTransport

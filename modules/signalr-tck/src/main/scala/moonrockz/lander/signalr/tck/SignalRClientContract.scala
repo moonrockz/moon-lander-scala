@@ -118,7 +118,7 @@ abstract class SignalRClientContract extends Test[Async]:
       link <- MemoryLink.init()
       transport <- ScriptedTransport.init((_, _) => Right(link), negotiate, headerAuthorization)
       server <- RawPeer.over(link.serverSide)
-      _ <- server.sendText(HandshakeResponse.Accepted.toFrame)
+      _ <- server.sendText(HandshakeResponse.Accepted.toFrame.text)
       connection <- started(HubConnection.connect(url, handlers, options)(using transport))
       request <- server.nextText
     yield request match
@@ -157,7 +157,7 @@ abstract class SignalRClientContract extends Test[Async]:
   /** A link whose server already refused the handshake with `text`. */
   private def refusing(text: String): MemoryLink < Async =
     MemoryLink.init().map { link =>
-      link.serverSide.send(HandshakeResponse.Refused(text).toFrame).andThen(link)
+      link.serverSide.send(HandshakeResponse.Refused(text).toFrame.text).andThen(link)
     }
 
   /** Invoke `add(1, 2)` and answer it by hand: proof that the connection still works. */

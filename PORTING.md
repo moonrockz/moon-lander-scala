@@ -2160,6 +2160,9 @@ runs after all calls ended and has 5 seconds. The source at once cancels an
 1,024 calls of one connection can wait for their turn, and then the session reads no new
 message until a call starts.
 
+The source passes an encoded message as a plain string. Here `toFrame` gives a `HubFrame`,
+which only the encoders can make, so a text without its `0x1E` cannot take its place.
+
 Parity is partial. No Scala.js or Scala Native network evidence, no TLS, no CORS, no
 automatic reconnect, no MessagePack, no Server-Sent Events and no long polling are
 claimed. Live peer runs remain `not-started` for J3.3.

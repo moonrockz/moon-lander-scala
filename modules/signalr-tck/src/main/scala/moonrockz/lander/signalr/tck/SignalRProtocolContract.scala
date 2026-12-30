@@ -108,25 +108,25 @@ abstract class SignalRProtocolContract extends Test[Async]:
     assert(sClosed.isClosed)
     assert(outs.contains(Output.Violation(ProtocolError.MessageTooLarge(40, 41))))
     assert(outs.exists {
-      case Output.Send(f) => f.contains("40") && !f.contains("\"allowReconnect\":true")
+      case Output.Send(f) => f.text.contains("40") && !f.text.contains("\"allowReconnect\":true")
       case _ => false
     })
   }
 
   "R111 handshake accepts json v1, refuses other protocols, closes on early hub frame, and redacts negotiate secrets" in {
     val s0 = driver.serverState()
-    val (sOk, okOuts) = s0.receive(HandshakeRequest.JsonV1.toFrame)
+    val (sOk, okOuts) = s0.receive(HandshakeRequest.JsonV1.toFrame.text)
     assert(sOk.isOpen && okOuts.contains(Output.Send(HandshakeResponse.Accepted.toFrame)))
     assert(okOuts.contains(Output.HandshakeCompleted))
 
-    val (sRefused, refOuts) = s0.receive(HandshakeRequest("messagepack", 1).toFrame)
+    val (sRefused, refOuts) = s0.receive(HandshakeRequest("messagepack", 1).toFrame.text)
     assert(sRefused.isClosed)
     assert(refOuts.exists {
-      case Output.Send(f) => f.contains("messagepack")
+      case Output.Send(f) => f.text.contains("messagepack")
       case _ => false
     })
 
-    val (sEarly, earlyOuts) = s0.receive(HubMessage.Ping.toFrame)
+    val (sEarly, earlyOuts) = s0.receive(HubMessage.Ping.toFrame.text)
     assert(
       sEarly.isClosed && earlyOuts.contains(Output.Violation(ProtocolError.MessageBeforeHandshake))
     )
@@ -220,11 +220,11 @@ abstract class SignalRProtocolContract extends Test[Async]:
     // Opposite sides may independently use invocation ID "4".
     val clientInv4 =
       HubMessage.Invocation(Some(invId("4")), method("echo"), Vector(HubValue.Int64(1L)))
-    val (s1, sOuts1) = pair0.serverState.receive(clientInv4.toFrame)
+    val (s1, sOuts1) = pair0.serverState.receive(clientInv4.toFrame.text)
     assert(s1.isOpen && sOuts1.exists(_.isInstanceOf[Output.Dispatch]))
 
     // Duplicate open ID "4" from same side violates protocol.
-    val (sDup, dupOuts) = s1.receive(clientInv4.toFrame)
+    val (sDup, dupOuts) = s1.receive(clientInv4.toFrame.text)
     assert(
       sDup.isClosed && dupOuts.contains(
         Output.Violation(ProtocolError.InvocationIdInUse(invId("4")))
@@ -238,7 +238,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
     val collidingSid = streamId(srvId.value)
     val hostileUpload =
       HubMessage.Invocation(Some(invId("55")), method("upload"), Vector.empty, Vector(collidingSid))
-    val (sCollision, colOuts) = s2.receive(hostileUpload.toFrame)
+    val (sCollision, colOuts) = s2.receive(hostileUpload.toFrame.text)
     assert(
       sCollision.isClosed && colOuts.contains(
         Output.Violation(ProtocolError.StreamIdInUse(collidingSid))
@@ -265,7 +265,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
     assert(evDone.contains(PairEvent(Role.Client, Output.Completed(sInvId, Outcome.NoResult))))
     // Unknown cancel keeps connection open.
     val (sAfterUnknown, unknownCancelOuts) =
-      pair5.serverState.receive(HubMessage.CancelInvocation(invId("does-not-exist")).toFrame)
+      pair5.serverState.receive(HubMessage.CancelInvocation(invId("does-not-exist")).toFrame.text)
     assert(sAfterUnknown.isOpen && unknownCancelOuts.isEmpty)
 
     // Upload stream: items + completion + duplicate streamId violation.
@@ -289,7 +289,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
     val badSid = badUpInvoked.streamIds.head
     val illegalUploadResult =
       HubMessage.Completion(invId(badSid.value), Outcome.Result(HubValue.Int64(42L)))
-    val (sBadUp, badUpOuts) = pair9.serverState.receive(illegalUploadResult.toFrame)
+    val (sBadUp, badUpOuts) = pair9.serverState.receive(illegalUploadResult.toFrame.text)
     assert(sBadUp.isClosed)
     assert(
       badUpOuts.contains(
@@ -297,7 +297,8 @@ abstract class SignalRProtocolContract extends Test[Async]:
       )
     )
     assert(badUpOuts.exists {
-      case Output.Send(f) => f.contains("\"type\":7") && !f.contains("\"allowReconnect\":true")
+      case Output.Send(f) =>
+        f.text.contains("\"type\":7") && !f.text.contains("\"allowReconnect\":true")
       case _ => false
     })
   }

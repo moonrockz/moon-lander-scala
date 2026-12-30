@@ -48,13 +48,13 @@ class HubSessionLifecycleTest extends Test[Async]:
     )
 
   private def call(id: Option[InvocationId]): String =
-    HubMessage.Invocation(id, workName, Vector.empty).toFrame
+    HubMessage.Invocation(id, workName, Vector.empty).toFrame.text
 
   /** Connect, and return after `onConnected` succeeded: an answered call proves it. */
   private def ready(rt: HubRuntime, id: String): FramePipe < Async =
     for
       pipe <- rt.connect(must(ConnectionId.parse(id)))
-      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
       _ <- pipe.receiveFrame
       _ <- pipe.sendChunk(call(Some(must(InvocationId.parse("ready")))))
       _ <- pipe.receiveFrame
@@ -77,7 +77,7 @@ class HubSessionLifecycleTest extends Test[Async]:
           rt <- HubRuntime.start(hub)
           pipe <- rt.connect(must(ConnectionId.parse("c")))
           _ <- pipeRef.completeDiscard(Result.succeed(pipe))
-          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           _ <- pipe.awaitClosed
           _ <- yieldOften(20)
           up <- ups.get
@@ -105,7 +105,7 @@ class HubSessionLifecycleTest extends Test[Async]:
         )
         rt <- HubRuntime.start(hub)
         pipe <- rt.connect(must(ConnectionId.parse("c")))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- await(started)
         _ <- rt.stop
         seen <- log.get
@@ -138,7 +138,7 @@ class HubSessionLifecycleTest extends Test[Async]:
           )
           rt <- HubRuntime.start(hub, options)
           pipe <- rt.connect(must(ConnectionId.parse("c")))
-          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           _ <- await(started)
           stop <- Fiber.init(rt.stop)
           _ <- yieldOften()
@@ -179,7 +179,7 @@ class HubSessionLifecycleTest extends Test[Async]:
           )
           rt <- HubRuntime.start(hub)
           pipe <- rt.connect(must(ConnectionId.parse("c")))
-          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+          _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           _ <- await(started)
           stop <- Fiber.init(rt.stop)
           _ <- yieldOften()
@@ -404,7 +404,7 @@ class HubSessionLifecycleTest extends Test[Async]:
       )
       rt <- HubRuntime.start(hub, HubOptions(parallelCalls = must(CountLimit.of(limit))))
       pipe <- rt.connect(must(ConnectionId.parse("c")))
-      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
       _ <- pipe.receiveFrame
       _ <- pipe.sendChunk((1 to 10).map(_ => call(None)).mkString)
       _ <- await(full)
@@ -427,8 +427,12 @@ class HubSessionLifecycleTest extends Test[Async]:
           .map(_.clientCall(confirm))
       )
       val waiting = 1000
-      def parse(frame: Option[String]): HubMessage =
-        must(HubMessage.parse(FrameBuffer.Empty.push(frame.getOrElse(sys.error("closed")))._2.head))
+      def parse(frame: Option[HubFrame]): HubMessage =
+        must(
+          HubMessage.parse(
+            FrameBuffer.Empty.push(frame.getOrElse(sys.error("closed")).text)._2.head
+          )
+        )
       for
         ran <- AtomicInt.init(0)
         hub = must(
@@ -440,14 +444,14 @@ class HubSessionLifecycleTest extends Test[Async]:
         )
         rt <- HubRuntime.start(must(hub), HubOptions(parallelCalls = must(CountLimit.of(2))))
         pipe <- rt.connect(must(ConnectionId.parse("c")))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- pipe.receiveFrame
         _ <- pipe.sendChunk(
           Vector("1", "2")
             .map(id =>
               HubMessage.Invocation(Some(must(InvocationId.parse(id))), ask.name, Vector.empty)
             )
-            .map(_.toFrame)
+            .map(_.toFrame.text)
             .mkString
         )
         asked <- Kyo.fill(2)(pipe.receiveFrame.map(parse))
@@ -455,7 +459,7 @@ class HubSessionLifecycleTest extends Test[Async]:
         _ <- pipe.sendChunk(call(None) * waiting)
         _ <- pipe.sendChunk(
           asked.collect { case HubMessage.Invocation(Some(id), _, _, _, _) =>
-            HubMessage.Completion(id, Outcome.Result(HubValue.Bool(true))).toFrame
+            HubMessage.Completion(id, Outcome.Result(HubValue.Bool(true))).toFrame.text
           }.mkString
         )
         answers <- Abort.run[Timeout](
@@ -482,7 +486,7 @@ class HubSessionLifecycleTest extends Test[Async]:
           )
         )
         pipe <- rt.connect(must(ConnectionId.parse("c")))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- pipe.receiveFrame
         _ <- pipe.sendChunk(call(None) * burst)
         // The first call holds the only lane while the others fill the queue.
