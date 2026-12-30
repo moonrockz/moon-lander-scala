@@ -63,10 +63,9 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
     * the file set can fail before that event or after it. An event that comes after the failure has
     * no destination and is not accepted. Each accepted event is lost.
     */
-  private def assertRefused(closed: LogClose, stem: String)(using AssertScope): Unit =
+  private def assertRefused(closed: LogClose, target: SinkName)(using AssertScope): Unit =
     closed match
       case LogClose.Acknowledged(delivery, counts) =>
-        val target = fileSink(stem)
         assert(delivery.accepted == 1L || delivery.accepted == 2L, delivery.toString)
         assert(delivery.failures == Vector(SinkFailure(target, Operation.Write)))
         assert(delivery.undelivered == Map(target -> delivery.accepted), delivery.toString)
@@ -592,7 +591,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
           last <- names(root)
           end <- read(root, "acme-20261027.log")
         yield
-          assertRefused(second, "acme")
+          assertRefused(second, fileSink("acme"))
           // The refused session left the marker and the file of the first one.
           assert(held == Some(Vector("acme-20261027.log", "acme.log.lock")), held.toString)
           assert(during == Some(line("first")))
@@ -634,7 +633,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
               text <- read(root, "acme-20261027.log")
               left <- read(root, "acme.log.lock")
             yield
-              assertRefused(closed, "acme")
+              assertRefused(closed, fileSink("acme"))
               assert(all == Some(Vector("acme-20261027.log", "acme.log.lock")))
               assert(text == Some("old\n") && left == Some("left by a crash"))
         }
