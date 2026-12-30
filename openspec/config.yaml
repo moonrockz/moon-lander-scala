@@ -50,6 +50,11 @@ rules:
       classes) and workflow signatures with explicit Kyo effects and typed
       errors following Domain Modeling Made Functional.
     - >-
+      For each part with a lifecycle, list its states, the steps between them, the
+      data that each state holds and the one owner. Name the combinations that must
+      not occur and show why the types cannot express them. Do not model a lifecycle
+      as boolean flags or separate references (CODING_STANDARDS.md, State over time).
+    - >-
       State performance characteristics (allocations, hot-path discipline,
       zero-copy/opaque wrappers) and user ergonomics explicitly.
     - >-
@@ -57,6 +62,9 @@ rules:
       Compatibility Kit (TCK) module and conformance harness up front.
   tasks:
     - Group tasks into story-sized units with a `Bead:` line once a bead exists.
+    - >-
+      When the change has a lifecycle, make its state enum and the laws of its steps
+      a task that comes before the effects that use them.
     - Make the first task group a vertical tracer bullet through the journey.
     - >-
       Place unit tests in `src/test/scala`, algebraic/property laws in `*Laws`

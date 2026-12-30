@@ -65,6 +65,7 @@ run = [
   'sbt "scalafmtAll; scalafmtSbt"',
   "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf",
   "scala-cli fmt scripts/tck --scalafmt-conf .scalafmt.conf",
+  "scala-cli fmt scripts/standards --scalafmt-conf .scalafmt.conf",
 ]
 
 [tasks."lint:scala"]
@@ -99,9 +100,17 @@ run = [
   "mise run tck:verify",
 ]
 
+[tasks."lint:standards"]
+description = "Refuse new mutable boolean state in main sources that has no stated reason"
+run = [
+  "scala-cli fmt scripts/standards --scalafmt-conf .scalafmt.conf --check",
+  "scala-cli test scripts/standards --server=false --require-tests",
+  "scala-cli run scripts/standards --server=false",
+]
+
 [tasks.lint]
 description = "Run every lint check"
-depends = ["lint:scala", "lint:yaml", "lint:ci", "lint:tck"]
+depends = ["lint:scala", "lint:yaml", "lint:ci", "lint:tck", "lint:standards"]
 
 [tasks."openspec:check"]
 description = "Verify the installed moonrockz-design OpenSpec schema and lock"

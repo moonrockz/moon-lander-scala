@@ -9,6 +9,11 @@ conventions of this repository. [SOFTWARE_FACTORY.md](SOFTWARE_FACTORY.md) is th
 factory and delivery flows. Never claim a module implements a contract that its tests and TCK do
 not prove.
 
+**Make invalid states impossible to express**, both when you write code and when you review it. Name
+the states of anything with a lifecycle, and put them into one `enum` or typestate. Never spread them
+over boolean flags or separate atomic references. Read
+[State over time](CODING_STANDARDS.md#state-over-time) before you write or review Scala.
+
 ## Read on demand (progressive disclosure)
 
 | When your task involves | Read |
@@ -42,6 +47,7 @@ not prove.
 | `mise run check` | Full `Strict` gate: `sbt shutdown`, `lint`, `validate`, `build`, `test`, `check:docs` |
 | `mise run format` | Format Scala and sbt sources |
 | `mise run lint` | `scalafmt` checks, Kyo JMH exclusion and zero-test guards, `yamllint`, and CI scope checks |
+| `mise run lint:standards` | Refuse new mutable boolean state that has no stated reason |
 | `mise run lint:ci` | Check Actions syntax and local CI selection, reuse and gate fixtures |
 | `mise run validate` | OpenSpec schema/specs, Mission Control factory bundle, and `port:status` |
 | `mise run build` | Compile all main and test sources (JVM, Scala.js, Scala Native) |
@@ -50,6 +56,14 @@ not prove.
 | `mise run check:docs` | Type-check and build the Docusaurus site (`website/`) |
 | `mise run factory:converge` | Report Git delivery convergence facts against `origin/main` |
 | `mise run port:status` | Verify `openspec/port.yaml` offline |
+
+## Code Review Rules
+
+- Report as `P1` any change where fields, `var`s, atomic references or promises that describe one
+  lifecycle can contradict each other. Name the contradiction and the steps that lead to it. Follow
+  the state modelling gate in [.agents/factory/local.md](.agents/factory/local.md).
+- Report as `P1` an acquire whose release another path can skip, run twice or interrupt.
+- Report as `P1` a `two-state:` comment whose claim is false.
 
 ## Working documents (`.dev/`)
 
