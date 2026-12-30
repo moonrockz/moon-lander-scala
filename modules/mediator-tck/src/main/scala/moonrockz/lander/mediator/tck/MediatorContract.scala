@@ -3,7 +3,7 @@ package moonrockz.lander.mediator.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
-import moonrockz.lander.logging.Logger
+import moonrockz.lander.logging.{LogEvent, Logger}
 import moonrockz.lander.mediator.*
 
 /** Extend with a factory to exercise a mediator through its public operations. */
@@ -310,6 +310,84 @@ abstract class MediatorContract extends Test[Async]:
         assert(seen == Vector("handler", "inner", "outer"))
     }
   }
+
+  /** Fail a call whose pipeline runs a check at its end. Return whether the call failed, and for
+    * each check whether the caller already had that failure.
+    *
+    * The handler waits until the test holds the call, so the check can ask the call itself. That
+    * shows the order on every run, and not only when the caller wins a race.
+    */
+  private def answeredBefore(
+      start: (Unit < Async, Unit < Sync) => Dispatch[Closed, Unit],
+      expire: Unit < Async = ()
+  ): (Boolean, Vector[Boolean]) < Async =
+    for
+      entered <- Fiber.Promise.init[Unit, Any]
+      go <- Fiber.Promise.init[Unit, Any]
+      held <- AtomicRef.init(Maybe.empty[Fiber[Unit, Abort[Closed | MediatorError]]])
+      seen <- AtomicRef.init(Vector.empty[Boolean])
+      check = held.get.map {
+        case Present(call) => call.done.map(done => seen.updateAndGet(_ :+ done).unit)
+        case Absent => ()
+      }
+      call <- Fiber.initUnscoped(start(entered.completeUnitDiscard.andThen(go.get), check))
+      _ <- entered.get
+      _ <- held.set(Present(call))
+      _ <- go.completeUnitDiscard
+      _ <- expire
+      out <- call.getResult
+      // A late check can also come after the result. Wait for it, so it counts as late.
+      _ <- untilNonEmpty(seen)
+      answered <- seen.get
+    yield (out.isFailure, answered)
+
+  private def untilNonEmpty(seen: AtomicRef[Vector[Boolean]]): Unit < Async =
+    seen.get.map { now =>
+      if now.nonEmpty then ()
+      else Fiber.initUnscoped(()).map(_.get).andThen(untilNonEmpty(seen))
+    }
+
+  "R74 R523 a finally hook runs before the caller has the failure of a send" in
+    answeredBefore((ready, check) =>
+      mediator
+        .sender[Unit, Unit, Unit, Closed]((_, _) => ready.andThen(Abort.fail(Closed("send"))))
+        .use(Middleware.ensuring((_, _) => check))
+        .send((), ())
+    ).map(result => assert(result == (true, Vector(false))))
+
+  "R74 R523 a finally hook runs before the caller has the failure of a publish" in
+    Kyo.foreachDiscard(Vector(false, true)) { concurrent =>
+      answeredBefore { (ready, check) =>
+        val topic = mediator
+          .topic[Unit, Unit, Closed]((_, _) => ready.andThen(Abort.fail(Closed("publish"))))
+          .add((_, _) => ())
+          .use(Middleware.ensuring((_, _) => check))
+        if concurrent then topic.publishConcurrent((), ()) else topic.publish((), ())
+      }.map(result => assert(result == (true, Vector(false))))
+    }
+
+  "R74 R75 R523 a finally hook around a deadline runs before the caller has the timeout" in Clock
+    .withTimeControl { time =>
+      answeredBefore(
+        (ready, check) =>
+          mediator
+            .sender[Unit, Unit, Unit, Closed]((_, _) => ready.andThen(Async.never[Unit]))
+            .use(Middleware.ensuring((_, _) => check))
+            .use(Middleware.timeout(limit))
+            .send((), ()),
+        expire = time.advance(50.millis, Duration.Zero)
+      ).map(result => assert(result == (true, Vector(false))))
+    }
+
+  "R70 logging writes the outcome before the caller has the failure" in
+    answeredBefore { (ready, check) =>
+      val log = new Logger:
+        def receive(event: LogEvent) = check
+      mediator
+        .sender[Unit, Unit, Unit, Closed]((_, _) => ready.andThen(Abort.fail(Closed("send"))))
+        .use(Middleware.logging(log))
+        .send((), ())
+    }.map(result => assert(result == (true, Vector(false))))
 
   "R75 fast reply and an immediate topic complete under the limit" in Clock.withTimeControl { _ =>
     val sender =
