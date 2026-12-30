@@ -190,13 +190,13 @@ capabilities:
       - moon-lander-mediator-tck
   - source: mediator-async
     target: mediator-async
-    status: partial
+    status: ported
     note: >-
-      R514-R531 cover public wrapping, overlap, cancellation and virtual time on
-      JVM, Scala.js and Native. The owner accepts external interruption winning
-      over cleanup failure. Cooperative send preserves the handler's typed error.
-      Concurrent subscriber start order remains open. See PORTING.md J2.7
-      for the rule 4 decision and MoonBit-only host cases.
+      R514-R531 map 37 pinned scenarios to JVM, Scala.js and Native evidence
+      or MoonBit-only hosts. Under rule 4 the owner accepts external interruption
+      taking precedence over cleanup errors and variable start order only for
+      concurrent delivery. Sequential delivery and failure reports in both modes
+      retain registration order. See PORTING.md J2.7 for both decisions.
       MoonBit JS and Scala JVM share @case.j2.publish, @case.j2.concurrent,
       @case.j2.local-limit, @case.j2.call-limit, @case.j2.cancel-send and
       @case.j2.cancel-publish. Concurrent cancellation has local Scala evidence.

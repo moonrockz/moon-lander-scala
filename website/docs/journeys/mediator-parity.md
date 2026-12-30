@@ -72,7 +72,7 @@ and `PublishLaws` test generated layer orders and failure positions.
 | Typed async sender registration | Scala binds suspended and immediate handlers with one typed sender. Local R69 and R73 exercise both. |
 | Async send passes a handler error out unchanged | Local R69 and R74 preserve the failure object through a deadline and cleanup. R515 also waits before raising the original error. |
 | Sequential publish runs every handler and reports every failure | Shared `publish` checks delivery and failure order. R73 waits for the previous subscriber. |
-| Concurrent publish runs every handler at the same time | Shared `concurrent` forces overlap and checks registration order independently of completion order. |
+| Concurrent publish runs every handler at the same time | Shared `concurrent` checks overlap and ordered failure reports. Scala permits variable start order only for concurrent delivery. R516 checks sequential delivery in registration order. |
 | No publish returns before its handlers end | Local R73 holds the last successful handler behind a gate. Cancellation tests await cleanup separately. |
 | Caller cancellation stops the call and passes out unchanged | Shared `cancel-send` and `cancel-publish` check interruption. R74 also interrupts concurrent delivery locally. |
 | A timeout inside a handler is an ordinary failure | Shared `local-limit` and R256 exercise a real inner deadline and continuation to the next slot. |
@@ -83,14 +83,14 @@ and `PublishLaws` test generated layer orders and failure positions.
 | Core senders and topics work as async ones | Local R71 and R73 compose an existing publish as one slot. A single Scala dispatch type serves both modes. |
 | Same async behavior on wasm, js and native | Local JVM, JS and Native tests do not establish Wasm or WasmGC behavior. |
 | Core wrapping uses a typed alternative | R527 preserves the original failure until add and then nests it at position one. |
-| Event-loop-free embedded async composition | Open. There is no equivalent embedded Wasm host test. |
+| Event-loop-free embedded async composition | MoonBit-only embedded Wasm host. No equivalent Scala target. |
 | Real asynchronous completion remains enclosed | R529 checks a real JavaScript Promise on Scala.js and suspended failure, cancellation and expiry on all three targets. |
-| Timeout and topic operations run on wasm-gc without an event loop | Open. No Scala WasmGC event-loop-free execution evidence. |
-| Timeout and topic operations wait under a driver on wasm-gc | Open. No Scala WasmGC driver-backed execution evidence. |
+| Timeout and topic operations run on wasm-gc without an event loop | MoonBit-only WasmGC host. No Scala claim for event-loop-free execution. |
+| Timeout and topic operations wait under a driver on wasm-gc | MoonBit-only WasmGC driver. No Scala claim for driver-backed execution. |
 
-[J2.7](mediator-composition.md#distinguish-cleanup-from-recovery) explains the
-accepted difference for external interruption and how to receive a cleanup
-error through cooperative cancellation. Explicit wiring in MoonBit and typed
+[J2.7](mediator-composition.md) documents the two accepted differences for
+concurrent starts and external interruption. It also shows how to receive a
+cleanup error through cooperative cancellation. Explicit wiring in MoonBit and typed
 composition in Scala are implementation choices. The portable rule is to
 resolve a typed handler before dispatch. Compile-time generation can preserve
 that rule. These checks provide no GraalVM Native Image or performance result.

@@ -1883,9 +1883,9 @@ and exact representation equivalence remain outside the evidence.
 [Add audit to a shipment](website/docs/journeys/mediator-composition.md) uses
 the [Suite ML-2 contract](https://github.com/moonrockz/moon-lander-suite/blob/d55936432beeacdf5d67e75aaa917d6f35f085a6/kb/contracts.md).
 The comparison below uses [MoonBit at the framework pin](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator).
-The immediate mediator is **ported**. The async mediator is **partial** pending
-a decision on concurrent start order. The owner accepted the external interruption
-difference under rule 4 below. The ten shared mediator examples remain separate
+Both `mediator` and `mediator-async` are **ported**. The two owner decisions
+below cover external interruption and concurrent subscriber start order under
+rule 4. The ten shared mediator examples remain separate
 evidence from MoonBit JS and Scala JVM. J2.7 does not change any fixture or lock.
 
 ### Targets and scenario index
@@ -2009,15 +2009,23 @@ also faulted InvokeAsync. Kyo's ensuring hook preserves the original outcome.
 Use the context for cooperative cancellation when cleanup must return a typed
 failure. The parity baseline remains the pinned MoonBit revision.
 
-### Concurrent subscriber start order
+### Owner decision under rule 4 — Concurrent subscriber starts (2026-12-29)
 
+The owner accepts variable subscriber start order **only for concurrent
+delivery**. Kyo schedules these subscribers independently, so a later
+subscriber can start first.
 The pinned [topic tests](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator/async/topic_test.mbt#L93-L120)
 and [cancellation test](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/mediator/async/cancel_test.mbt#L89-L104)
-observe subscribers starting in registration order. Kyo schedules concurrent
-subscribers independently. R517 tests overlap and registration-ordered failure
-reports. R519 tests that both active subscribers stop. Neither requires a
-particular start order. Sequential publish still runs in registration order
-(R516). This difference remains open under rule 4.
+observe subscribers starting in registration order, as do the MoonBit
+acceptance cases [Handlers overlap](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/mediator-async-acceptance/acceptance_wbtest.mbt#L178-L187)
+and [Cancel a concurrent publish](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/mediator-async-acceptance/acceptance_wbtest.mbt#L251-L263).
+
+Sequential `publish` must still run each subscriber to completion in
+registration order (R516). Both modes must report failures in registration
+order, retaining their original positions regardless of start or completion
+order (Suite ML-2b). R517 and R518 check overlap, out-of-order completion
+and waiting for all subscribers. R519 checks that cancellation stops both
+active subscribers.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

@@ -54,10 +54,13 @@ def notifyShipment(id: String): Dispatch[String, Unit] =
 | `extended.publish` or `extended.publishConcurrent` | 2 | 1 for the group, 2 for audit |
 | `core.add(audit)` directly | 4 | 2 and 4 |
 
-The wrapper always runs the original group sequentially. Concurrent delivery
-lets audit overlap that group. With sequential delivery, audit waits for all
-three original subscribers. Both operations wait for every admitted subscriber
-on ordinary completion. The original middleware stays inside the group.
+The wrapper always runs the original group sequentially. With
+`publishConcurrent`, audit can start before the first original subscriber
+and finish before the group. Its failure still appears at position 2, after
+the group's failure. Both modes report failures in registration order.
+Use `publish` when audit must wait for all three original subscribers.
+Both operations wait for every admitted subscriber on ordinary completion.
+The original middleware stays inside the group.
 Middleware attached to the wrapper surrounds the whole extended publication.
 
 ## Inspect a failure
