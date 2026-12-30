@@ -15,6 +15,21 @@ The demo simulates toolchain resolution and includes an editable task plan.
 You can also [compose a terminal app](journeys/terminal-apps.md) and
 [build a grid](journeys/terminal-grids.md) without opening a terminal.
 
+## Use the library
+
+For a Scala 3.9.0 JVM project, choose the modules you need in `build.sbt`.
+
+```scala
+libraryDependencies ++= Seq(
+  "io.github.moonrockz" %% "moon-lander-core" % "0.1.0",
+  "io.github.moonrockz" %% "moon-lander-tui-terminal" % "0.1.0"
+)
+```
+
+The optional JVM terminal driver brings in `moon-lander-tui`. For pure views and reports
+on Scala.js or Scala Native, use `"io.github.moonrockz" %%% "moon-lander-tui" % "0.1.0"`
+with the corresponding sbt platform plugin.
+
 ## Build and Verify Locally
 
 With [mise](https://mise.jdx.dev/) installed:
