@@ -4,6 +4,34 @@ import kyo.*
 
 private[actors] trait LocalRuntime extends ActorRuntime:
   private[actors] def observation: Option[EventHub]
+  def startTimed[S, M, K](initial: S, mailbox: MailboxPolicy)(
+      handle: (ActorTimers[K, M], S, M) => Next[S] < (Async & Abort[Throwable])
+  ): Actor[M] < (Sync & Scope) =
+    Actors.spawn[S, M, Any](
+      initial,
+      mailbox,
+      () => (),
+      observation,
+      PayloadPolicy.omit,
+      ActorTask.single
+    ) { inbox =>
+      val timers = inbox.timers[K]
+      (s, m) => handle(timers, s, m)
+    }
+
+  def receive[M, K](mailbox: MailboxPolicy, cleanup: ActorCleanup)(
+      program: ActorInbox[M, K] => Unit < (Scope & Async & Abort[Throwable])
+  ): Actor[M] < (Scope & Sync) =
+    Actors.launchProgram[M, Scope](
+      mailbox,
+      () => (),
+      observation,
+      PayloadPolicy.omit,
+      loop => ActorTask.supervised(loop, cleanup)
+    ) { inbox =>
+      program(inbox.reader[K])
+    }
+
   def start[S, M](
       initial: S,
       mailbox: MailboxPolicy,
@@ -50,15 +78,31 @@ private[actors] object ActorTask:
       new ActorTask(worker, { val _ = worker.unsafe.interrupt() })
     }
 
-  def family(loop: Loop[Scope]): ActorTask < Sync =
+  def family(loop: Loop[Scope]): ActorTask < Sync = supervised(loop, ActorCleanup.None)
+
+  def supervised(loop: Loop[Scope], cleanup: ActorCleanup): ActorTask < Sync =
     Fiber.Promise.init[Unit, Any].map { cancel =>
       Fiber
         .initUnscoped {
-          Scope.run {
+          def body = Scope.run {
             Fiber.init(loop).map { handler =>
               Async.raceFirst(handler.get, cancel.get)
             }
           }
+          cleanup match
+            case ActorCleanup.None => body
+            case ActorCleanup.Within(limit, run) =>
+              Abort.run[Throwable](body).map { result =>
+                ActorClock.current.map { clock =>
+                  Abort
+                    .run[Throwable](
+                      clock.within[Throwable, Unit](limit, CleanupTimedOut(limit))(run())
+                    )
+                    .map { cleaned =>
+                      Abort.get(result).andThen(Abort.get(cleaned))
+                    }
+                }
+              }
         }
         .ensureMap { supervisor =>
           new ActorTask(supervisor, cancel.unsafe.completeUnitDiscard())

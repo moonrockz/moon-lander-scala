@@ -134,8 +134,11 @@ state machine, cleanup and ordered reduction. Actor coordination is ported.
 [J2.10 — Trace missing orders](runtime-events.md) covers scoped actor
 subscribers, parent and child lifetimes, dead letters and payload redaction.
 Runtime events are ported. Only a send racing cleanup after close may
-report rejection on either side of the end event. Base actors, scheduling,
-workers and eventing bridges remain partial.
+report rejection on either side of the end event.
+[J2.11 — Poll and renew a session](actor-scheduling.md) covers ordered
+virtual deadlines, admission, bounded cleanup and keyed timers. Scheduling is ported. Tests use
+explicit completion signals when subsequent deadlines depend on handler work.
+Base actors, workers and eventing bridges remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

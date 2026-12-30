@@ -2,6 +2,7 @@ package moonrockz.lander.actors
 
 import kyo.{Admission as _, *}
 import scala.collection.immutable.Queue
+import moonrockz.lander.core.TimeLimit
 
 /** Short synchronized transitions protect the FIFO, wait registrations and shutdown together.
   * Promise notifications are internal scheduler signals. User handlers run outside the lock.
@@ -10,7 +11,8 @@ final private class Mailbox[M](
     policy: MailboxPolicy,
     ended: Fiber.Promise[ActorEnd, Any],
     hub: Option[EventHub],
-    payload: PayloadPolicy[M]
+    payload: PayloadPolicy[M],
+    clock: ActorClock
 ) extends ActorRef[M]:
   val address = new ActorAddress
 
@@ -31,17 +33,19 @@ final private class Mailbox[M](
 
   // A generation stays cancellable while a fired tick remains in the FIFO.
   final private class Generation(val remove: Generation => Unit):
-    var stale = false
-    var queued = 0
-    var task = Option.empty[Fiber[Boolean, Any]]
-    def retireIfDone(): Unit =
-      if queued == 0 && task.isEmpty then remove(this)
+    var state: TimerState = TimerState.Inactive
+    def completed(): Unit =
+      state = state.completed
+      if state == TimerState.Inactive then remove(this)
+    def taken(): Unit =
+      state = state.taken
+      if state == TimerState.Inactive then remove(this)
     def invalidate()(using AllowUnsafe): Unit =
-      stale = true
-      task.foreach { f =>
-        val _ = f.unsafe.interrupt()
-      }
-      task = None
+      val previous = state
+      state = TimerState.Inactive
+      previous match
+        case TimerState.Running(stop, _) => stop()
+        case _ => ()
 
   private enum Origin:
     case Application, Observation
@@ -49,14 +53,15 @@ final private class Mailbox[M](
     case Tick(generation: Generation)
     case LastTick(marker: AdmissionMarker)
 
-  final private case class Entry(message: M, origin: Origin = Origin.Application):
+  final private class Entry(val message: M, val origin: Origin = Origin.Application):
     def request: Option[Request] = origin match
       case Origin.Asked(port) => Some(port)
       case _ => None
     def timer: Option[Generation] = origin match
       case Origin.Tick(generation) => Some(generation)
       case _ => None
-    def expired(using AllowUnsafe): Boolean = timer.exists(_.stale) || request.exists(_.abandoned)
+    def expired(using AllowUnsafe): Boolean =
+      timer.exists(_.state == TimerState.Inactive) || request.exists(_.abandoned)
 
   private var stopTimers: AllowUnsafe ?=> Unit = ()
   def timers[K]: ActorTimers[K, M] = new ActorTimers[K, M]:
@@ -64,39 +69,47 @@ final private class Mailbox[M](
     private def replace(key: K)(using AllowUnsafe): Unit =
       table.get(key).foreach { old =>
         table -= key
+        val count = old.state.queued.fold(0)(_.value)
         old.invalidate()
-        if old.queued > 0 then
+        if count > 0 then
           queue = queue.filterNot(_.timer.contains(old))
-          size -= old.queued
+          size -= count
           wakeProducers()
       }
     def cancel(key: K) = atomic(replace(key))
-    def startRepeated(key: K, schedule: ActorSchedule, message: M) = Sync.defer {
+    def keyCount = atomic(ActorCount.sizeOf(table))
+    def tryStartRepeated(key: K, schedule: ActorSchedule, message: M) = Sync.defer {
       val generation = new Generation(g => if table.get(key).contains(g) then table -= key)
-      Scheduled.prepare(schedule)(_ => admit(Entry(message, Origin.Tick(generation)))).map { run =>
-        Fiber.Promise.init[Unit, Any].map { ready =>
-          // Installing ownership must run inside ensureMap itself. Returning a deferred
-          // registration here would allow interruption to strand a task on ready.
+      Scheduled
+        .prepare(clock, schedule)((_, alarm) =>
+          admit(Entry(message, Origin.Tick(generation)), alarm)
+        )
+        .map { plan =>
           Sync.Unsafe.defer {
-            Fiber.initUnscoped(ready.get.andThen(run())).ensureMap { task =>
+            Fiber.initUnscoped(plan.run).ensureMap { task =>
               Mailbox.this.synchronized {
                 try
                   if phase != Phase.Open then
                     val _ = task.unsafe.interrupt()
+                    TimerStart.Closed
                   else
                     replace(key)
-                    generation.task = Some(task)
+                    generation.state = TimerState.Running(
+                      () =>
+                        plan.stop();
+                        val _ = task.unsafe.interrupt()
+                      ,
+                      None
+                    )
                     table = table.updated(key, generation)
                     stopTimers =
                       table.valuesIterator.foreach(_.invalidate())
                       table = Map.empty
                     task.unsafe.onComplete { _ =>
-                      Mailbox.this.synchronized {
-                        generation.task = None
-                        generation.retireIfDone()
-                      }
+                      Mailbox.this.synchronized(generation.completed())
                     }
-                    ready.unsafe.completeUnitDiscard()
+                    plan.activate(task)
+                    TimerStart.Started
                 catch
                   case scala.util.control.NonFatal(error) =>
                     val _ = task.unsafe.interrupt()
@@ -105,7 +118,6 @@ final private class Mailbox[M](
             }
           }
         }
-      }
     }
 
   private enum Phase:
@@ -117,7 +129,11 @@ final private class Mailbox[M](
   private var queue = Queue.empty[Entry]
   private var size = 0
   private var requests = Set.empty[Request]
-  private var consumer = Option.empty[Wake]
+  private enum Consumer:
+    case Waiting(gate: Wake)
+    case Timed(port: Fiber.Promise[Delivery[M], Any], alarm: Option[Alarm])
+
+  private var consumer = Option.empty[Consumer]
   private var producers = Set.empty[Wake]
 
   // Keep registration and notification in the same Sync step as the condition change.
@@ -174,8 +190,17 @@ final private class Mailbox[M](
   def join: ActorEnd < Async = ended.uninterruptible.map(_.get)
 
   private def wakeConsumer()(using AllowUnsafe): Unit =
-    consumer.foreach(_.unsafe.completeUnitDiscard())
+    val waiting = consumer
     consumer = None
+    waiting.foreach {
+      case Consumer.Waiting(gate) => gate.unsafe.completeUnitDiscard()
+      case Consumer.Timed(port, alarm) =>
+        // Admission transfers the tick to this waiting reader in the same transition.
+        // A later cancellation cannot retract a message that has already been claimed.
+        val delivery = if queue.nonEmpty then Delivery.Message(dequeue()) else Delivery.Closed
+        port.unsafe.completeDiscard(Result.succeed(delivery))
+        alarm.foreach(_.release())
+    }
 
   private def wakeProducers()(using AllowUnsafe): Unit =
     producers.foreach(_.unsafe.completeUnitDiscard())
@@ -192,7 +217,7 @@ final private class Mailbox[M](
           entry.origin match
             case Origin.LastTick(marker) => marker.record()
             case _ => ()
-          entry.timer.foreach(_.queued += 1)
+          entry.timer.foreach(g => g.state = g.state.admitted)
           entry.request.foreach(r => requests += r)
           wakeConsumer()
           Admission.Accepted
@@ -231,10 +256,13 @@ final private class Mailbox[M](
     }
 
   def send(message: M) = admit(Entry(message))
-  override private[actors] def sendFinal(message: M, marker: AdmissionMarker) =
-    admit(Entry(message, Origin.LastTick(marker)))
+  def sendTick(message: M, admission: TimerAdmission) =
+    admit(
+      Entry(message, admission.marker.fold[Origin](Origin.Application)(Origin.LastTick(_))),
+      admission.alarm
+    )
 
-  private def admit(entry: Entry): Unit < (Async & Abort[ActorError]) =
+  private def admit(entry: Entry, alarm: Option[Alarm] = None): Unit < (Async & Abort[ActorError]) =
     attempt(entry, None).map {
       case Admission.Accepted => ()
       case Admission.Closed => Abort.fail(ActorError.Closed)
@@ -246,33 +274,150 @@ final private class Mailbox[M](
               attempt(entry, Some(gate)).map {
                 case Admission.Accepted => false
                 case Admission.Closed => Abort.fail(ActorError.Closed)
-                case Admission.Full => gate.get.andThen(true)
+                case Admission.Full =>
+                  Sync.defer(alarm.foreach(_.release())).andThen(gate.get).andThen(true)
               }
             }
-            .map(retry => if retry then admit(entry) else ())
+            .map(retry => if retry then admit(entry, alarm) else ())
         }
     }
 
+  private def consumed(entry: Entry)(using AllowUnsafe): Unit =
+    size -= 1
+    entry.timer.foreach(_.taken())
+    wakeProducers()
+
+  /** Recheck the predicate under the lock so a send between inspection and parking cannot be lost.
+    * Install the release in the same step as the conditional park.
+    */
+  private def waitForChange(stillWaiting: => Boolean): Unit < Async =
+    Sync.acquireReleaseWith(atomic {
+      if phase != Phase.Open || !stillWaiting then None
+      else
+        require(consumer.isEmpty, "one reader per actor")
+        val gate = Fiber.Promise.Unsafe.init[Unit, Any]().safe
+        consumer = Some(Consumer.Waiting(gate))
+        Some(gate)
+    })(gate =>
+      atomic {
+        gate.foreach(g => if consumer.contains(Consumer.Waiting(g)) then consumer = None)
+      }
+    )[Unit, Nothing, Async] {
+      case None => ()
+      case Some(gate) => gate.get
+    }
+
+  private def dequeue()(using AllowUnsafe): M =
+    val (entry, rest) = queue.dequeue
+    queue = rest
+    consumed(entry)
+    entry.message
+
+  private def timed(limit: TimeLimit): Delivery[M] < Async =
+    Fiber.Promise.init[Delivery[M], Any].map { port =>
+      def expire: Unit < Sync = atomic {
+        consumer match
+          case Some(Consumer.Timed(current, _)) if current == port =>
+            consumer = None
+            port.unsafe.completeDiscard(Result.succeed(Delivery.TimedOut(limit)))
+          case _ => ()
+      }
+      def install: Either[Delivery[M], Consumer.Timed] < Sync = atomic {
+        require(consumer.isEmpty, "one reader per actor")
+        if queue.nonEmpty then Left(Delivery.Message(dequeue()))
+        else if phase != Phase.Open then Left(Delivery.Closed)
+        else
+          val registration: Consumer.Timed =
+            Consumer.Timed(port, clock.control.map(_.register(limit)))
+          consumer = Some(registration)
+          Right(registration)
+      }
+      Sync.acquireReleaseWith(install) {
+        case Right(registration) =>
+          atomic {
+            if consumer.contains(registration) then consumer = None
+            registration.alarm.foreach(_.release())
+          }
+        case Left(_) => ()
+      }[Delivery[M], Nothing, Async] {
+        case Left(outcome) => outcome
+        case Right(registration) =>
+          def received = port.uninterruptible.map(_.get)
+          registration.alarm match
+            case Some(alarm) =>
+              Async.raceFirst[Nothing, Delivery[M], Any](
+                received,
+                alarm.await.andThen(expire).andThen(received)
+              )
+            case None =>
+              Abort
+                .run[Delivery.TimedOut](
+                  clock.within[Delivery.TimedOut, Delivery[M]](limit, Delivery.TimedOut(limit))(
+                    received
+                  )
+                )
+                .map {
+                  case Result.Failure(_) => expire.andThen(received)
+                  case Result.Panic(error) => throw error
+                  case Result.Success(value) => value
+                }
+          end match
+      }
+    }
+
+  def reader[K]: ActorInbox[M, K] = new ActorInbox[M, K]:
+    val timers = Mailbox.this.timers[K]
+    def queuedCount = atomic(ActorCount.sizeOf(queue))
+    def receive = take
+    def within(limit: TimeLimit) = timed(limit)
+
+    def select(matches: M => Boolean < (Sync & Abort[Throwable])) =
+      def scan(skipped: Set[Entry]): Maybe[M] < (Async & Abort[Throwable]) =
+        atomic {
+          val candidates = queue.filterNot(skipped)
+          if candidates.nonEmpty then Right((candidates, skipped.intersect(queue.toSet)))
+          else if phase != Phase.Open then Left(None)
+          else Left(Some(queue.toSet))
+        }.map {
+          case Left(Some(seen)) => waitForChange(queue.forall(seen)).andThen(scan(seen))
+          case Left(None) => Absent
+          case Right((candidates, seen)) => visit(candidates, seen)
+        }
+
+      def visit(batch: Queue[Entry], seen: Set[Entry]): Maybe[M] < (Async & Abort[Throwable]) =
+        batch.dequeueOption match
+          case None => scan(seen)
+          case Some((entry, rest)) =>
+            atomic(
+              !entry.timer.exists(
+                _.state == TimerState.Inactive
+              ) && phase != Phase.Closed && phase != Phase.Cancelling
+            ).map {
+              case false => scan(seen)
+              case true =>
+                matches(entry.message).map {
+                  case false => visit(rest, seen + entry)
+                  case true =>
+                    atomic {
+                      if queue.contains(entry) then
+                        queue = queue.filterNot(_ eq entry)
+                        consumed(entry)
+                        true
+                      else false
+                    }.map(ok => if ok then Present(entry.message) else scan(seen))
+                }
+            }
+      scan(Set.empty)
+    end select
+
   def take: Maybe[M] < Async =
     atomic {
-      if queue.nonEmpty then
-        val (entry, rest) = queue.dequeue
-        queue = rest
-        size -= 1
-        entry.timer.foreach { g =>
-          g.queued -= 1
-          g.retireIfDone()
-        }
-        wakeProducers()
-        Right(Present(entry.message))
+      if queue.nonEmpty then Right(Present(dequeue()))
       else if phase != Phase.Open then Right(Absent)
-      else
-        val gate = Fiber.Promise.Unsafe.init[Unit, Any]().safe
-        consumer = Some(gate)
-        Left(gate)
+      else Left(())
     }.map {
       case Right(message) => message
-      case Left(gate) => gate.get.andThen(take)
+      case Left(_) => waitForChange(queue.isEmpty).andThen(take)
     }
 
   def ask[A](build: Reply[A] => M, wait: WaitPolicy): A < (Async & Abort[ActorError]) =
@@ -291,12 +436,11 @@ final private class Mailbox[M](
         wait match
           case WaitPolicy.UntilStopped => request
           case WaitPolicy.Within(limit) =>
-            Async.timeoutWithError[ActorError, A, Any](
-              limit.toKyoDuration,
-              Result.Failure(ActorError.TimedOut(limit))
-            )(request)
+            clock.within[ActorError, A](limit, ActorError.TimedOut(limit))(request)
       }
     }
+
+  def finishReading: Unit < Sync = seal.andThen(atomic(stopTimers))
 
   def seal: Unit < Sync = atomic {
     if phase == Phase.Open then
@@ -343,7 +487,9 @@ final private class Mailbox[M](
       phase match
         case Phase.Finishing | Phase.Ended(_) => None
         case _ =>
-          val primary = if phase == Phase.Cancelling then ActorEnd.Cancelled else outcome
+          val primary = outcome match
+            case ActorEnd.Completed if phase == Phase.Cancelling => ActorEnd.Cancelled
+            case _ => outcome
           phase = Phase.Finishing
           val removed = discardQueue()
           val error = primary match

@@ -23,11 +23,6 @@ trait ActorPlatform extends ActorRuntime with Coordinator:
   ): ActorTimer < (Sync & Scope) =
     sendRepeated(ref, ActorSchedule.fixed(delay).upTo(MessageCount.one), message)
 
-  /** Start an actor with one typed timer table bound to its lifetime. */
-  def startTimed[S, M, K](initial: S, mailbox: MailboxPolicy = MailboxPolicy.default)(
-      handle: (ActorTimers[K, M], S, M) => Next[S] < (Async & Abort[Throwable])
-  ): Actor[M] < (Sync & Scope)
-
   /** Choose one existing reference per attempt. The caller keeps ownership. */
   def router[M](
       members: Vector[ActorRef[M]],

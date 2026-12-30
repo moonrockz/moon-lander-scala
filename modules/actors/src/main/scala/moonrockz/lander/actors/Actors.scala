@@ -11,15 +11,6 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
   def sendRepeated[M](ref: ActorRef[M], schedule: ActorSchedule, message: M) =
     Scheduled.scoped(ref, schedule, message)
 
-  def startTimed[S, M, K](initial: S, mailbox: MailboxPolicy)(
-      handle: (ActorTimers[K, M], S, M) => Next[S] < (Async & Abort[Throwable])
-  ): Actor[M] < (Sync & Scope) =
-    spawn[S, M, Any](initial, mailbox, () => (), None, PayloadPolicy.omit, ActorTask.single) {
-      inbox =>
-        val timers = inbox.timers[K]
-        (s, m) => handle(timers, s, m)
-    }
-
   def router[M](members: Vector[ActorRef[M]], routing: Routing[M]) =
     LocalWorkers.router(members, routing)
 
@@ -43,8 +34,7 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
   )(
       make: Mailbox[M] => ((S, M) => Next[S] < (Async & Abort[Throwable] & E))
   ): Actor[M] < (Scope & Sync) =
-    Fiber.Promise.init[ActorEnd, Any].map { ended =>
-      val inbox = new Mailbox[M](mailbox, ended, hub, payload)
+    launchProgram[M, E](mailbox, onStop, hub, payload, launch) { inbox =>
       val handle = make(inbox)
       def loop(state: S, remaining: Int): Unit < (Async & Abort[Throwable] & E) =
         inbox.take.map {
@@ -58,37 +48,52 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
             }
         }
 
-      def finish(result: Result[Throwable, Unit]): Unit < Sync =
-        val outcome = result.foldError(
-          _ => ActorEnd.Completed,
-          error =>
-            error.failureOrPanic match
-              case _: Interrupted => ActorEnd.Cancelled
-              case cause => ActorEnd.Failed(cause)
-        )
-        inbox.finish(outcome, onStop)
+      loop(initial, 64)
+    }
 
-      // Register ownership before publishing the handle. A scope can close even between
-      // acquisition and installation of the completion hook, so release also calls finish.
-      Scope
-        .acquireRelease(Sync.Unsafe.defer {
-          launch(Sync.ensure(inbox.seal)(loop(initial, 64))).ensureMap { task =>
-            inbox.started()
-            task
+  private[actors] def launchProgram[M, E](
+      mailbox: MailboxPolicy,
+      onStop: () => Unit < Sync,
+      hub: Option[EventHub],
+      payload: PayloadPolicy[M],
+      launch: ActorTask.Loop[E] => ActorTask < Sync
+  )(program: Mailbox[M] => ActorTask.Loop[E]): Actor[M] < (Scope & Sync) =
+    ActorClock.current.map { clock =>
+      Fiber.Promise.init[ActorEnd, Any].map { ended =>
+        val inbox = new Mailbox[M](mailbox, ended, hub, payload, clock)
+        def finish(result: Result[Throwable, Unit]): Unit < Sync =
+          val outcome = result.foldError(
+            _ => ActorEnd.Completed,
+            error =>
+              error.failureOrPanic match
+                case _: Interrupted => ActorEnd.Cancelled
+                case cause => ActorEnd.Failed(cause)
+          )
+          inbox.finish(outcome, onStop)
+
+        // Register ownership before publishing the handle. A scope can close even between
+        // acquisition and installation of the completion hook, so release also calls finish.
+        Scope
+          .acquireRelease(Sync.Unsafe.defer {
+            launch(Sync.ensure(inbox.finishReading)(Async.defer(program(inbox)))).ensureMap {
+              task =>
+                inbox.started()
+                task
+            }
+          }) { task =>
+            inbox.cancel(task).andThen(task.worker.getResult).map(finish).andThen(inbox.join)
           }
-        }) { task =>
-          inbox.cancel(task).andThen(task.worker.getResult).map(finish).andThen(inbox.join)
-        }
-        .map { task =>
-          task.worker.onComplete(result => finish(result.unit)).andThen {
-            new Actor[M]:
-              def ref: ActorRef[M] = inbox
-              def status = inbox.status
-              def join = inbox.join
-              def close = inbox.close
-              def drain = inbox.seal.andThen(join)
-              def cancel = inbox.cancel(task).andThen(join)
+          .map { task =>
+            task.worker.onComplete(result => finish(result.unit)).andThen {
+              new Actor[M]:
+                def ref: ActorRef[M] = inbox
+                def status = inbox.status
+                def join = inbox.join
+                def close = inbox.close
+                def drain = inbox.seal.andThen(join)
+                def cancel = inbox.cancel(task).andThen(join)
+            }
           }
-        }
+      }
     }
 end Actors

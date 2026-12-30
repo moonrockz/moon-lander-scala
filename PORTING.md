@@ -1814,9 +1814,9 @@ shared MoonSpec score.
 
 Parity is partial. Scala uses typed message constructors and exhaustive handlers,
 with a send-only reference and a separate owner handle. Join returns an explicit
-outcome. A failed actor leaves siblings running. Async initialization, bounded async
-cleanup, supervision, names, directories, receive programs, services, responders,
-general destinations and topics remain open. Coordination, runtime events, scheduling,
+outcome. A failed actor leaves siblings running. J2.11 adds bounded cleanup for receive programs and timer destinations.
+Full base-actor qualification including the pure receive runner, supervision,
+names, directories, general destinations and topics remains open. Coordination, runtime events, scheduling,
 workers and eventing bridges have separate entries. J2.5 pairs a counter example. Wasm, GraalVM Native Image and performance remain unqualified.
 
 ## J2.3 — Refresh a workspace board
@@ -1830,7 +1830,7 @@ process transport or GraalVM Native Image qualification is claimed.
 | --- | --- |
 | `actor-coordination`, `tests/actors-acceptance/coordination.mbt` | R90–93 cover checked IDs, bounded fan-out, all four policies, shared monotonic deadlines, cancellation and ordered map-reduce. J2.9 proves cancellation at the owning scope boundary and adds the pure state machine. |
 | `actor-runtime-events`, `tests/actors-acceptance/events.mbt` | R94–96 cover opt-in observation, lifecycle order, rejected and discarded work, subscriber loss and scope exit. J2.10 adds typed actor destinations, child ownership and optional Ion or JSON disclosure. |
-| `actor-scheduling`, `pkgs/actors/runtime/timer_test.mbt` and `keyed_timer_test.mbt` | R97–99 cover fixed and capped doubling delays, counts, backpressure, cancellation and stale keyed ticks with virtual time. No receive runner, global timer tie ordering or general destinations. |
+| `actor-scheduling`, `pkgs/actors/runtime/timer_test.mbt` and `keyed_timer_test.mbt` | R97–99 cover fixed and capped doubling delays, counts, backpressure, cancellation and stale keyed ticks with virtual time. J2.11 adds ordered actor deadlines, receive programs and supervised timer destinations. |
 | `actor-workers`, `tests/actors-acceptance/workers.mbt` | R100–103 cover fixed routes, bounded rejection, priority, cancellation, local session isolation, expiry and shutdown. J2.8 extends these with first-available dispatch and bounded producer waiting. |
 
 Run `ActorPlatformContract` alongside `ActorContract` on each target. The new
@@ -2193,6 +2193,108 @@ send would leave observers waiting on idle actors. R564 requires both events
 exactly once for the ungated send of 7. With a handler held open, it requires
 Started, Closed(7), Ended in order. After join, only Closed can follow Ended.
 The decision preserves the order of all discards and the final status.
+
+## J2.11 — Actor scheduling parity
+
+[Poll and renew a session](website/docs/journeys/actor-scheduling.md) follows
+[the pinned scheduling contract](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actor-scheduling/spec.md).
+The table names all 21 scenarios. The actor module exercises pure rules in
+`ScheduleTest`, `ScheduleLaws` and `TimerStateLaws`. The public
+`ActorPlatformContract` runs `ClockCases`, `ScheduleParityCases`, `KeyedCases`
+and `SchedulingBoundaryCases` alongside the existing `SchedulingCases`.
+
+| Pinned scenario | Scala assertion |
+| --- | --- |
+| Receive time limit on the test clock | R573 expires at 5 s and receives “in time” at 4,999 ms. |
+| Ask deadline on the test clock | R573 advances a separate caller clock, verifies no reply at 9 s, then observes the typed 10 s deadline. |
+| Ordered firing | R574 registers 3, 1, 2, 1, 1 and 6 s. Advancing five seconds gives the three one-second waits in registration order, then two and three. |
+| No advance | R574 stays at zero for 200 yields with 1 ms and 1 s alarms. |
+| Send after a delay | R575 observes one expiry at 29,999 + 1 ms, still one after 300 s. |
+| Cancel before the send | R575 cancels twice at 29 s and immediately after a second start. Both timers stay stopped. |
+| Cancel after the send | R575 keeps the admitted tick behind hold and reports AlreadyFired. |
+| Scope exit | R575 stops the inner timer and rejects both kinds of late start. |
+| Full mailbox | R576 forwards to a capacity-one mailbox, retains hold, queued and tick in order or cancels the parked tick. |
+| Closed target | R576 keeps two ticks, ends both timers cleanly and reports one closed rejection on an observed repeat. |
+| Exponential schedule | R577 checks 1, 2, 4, 5 and 5 s. |
+| No count limit | R577 takes 1,000 one-second delays and the next one. |
+| Schedule on all targets | R577 checks the portable integer boundaries on JVM, Scala.js and Scala Native. MoonBit Wasm and Wasm GC are outside this build. |
+| Count limit | R578 admits exactly three one-second ticks in one ten-second advance. TimerBoundaryTest also checks the 2 + 8 s split. |
+| Backpressure delays the next send | R578 waits two seconds for space at second ten, then checks 9,999 + 1 ms from admission. |
+| Replace by key | R579 replaces Poll at 5 s by Poll at 2 s and retains the independent 3 s expiry. |
+| Stale message after replacement | R579 replaces four queued ticks and sees a, new, new. |
+| Stale message after cancel | R579 removes shutdown from four entries and sees a, b, poll. |
+| Scheduled sends keep admitted messages | R579 cancels plain and keyed sends due together. Only plain survives. |
+| Actor end stops timers | R579 stops both keys, advances 60 s without rejection and refuses a late start. |
+| Typed keys | R579 compiles the correct key and rejects a key of the wrong type. |
+
+Local macOS verification ran actors and actorsTck with testFull on JVM,
+Scala.js (Node) and Scala Native. All 127 TCK tests passed on each target.
+JVM Cucumber-Scala exercises the two session journeys. The shared
+`@case.j2.schedule` still compares only the delay sequence. These results
+make no GraalVM Native Image or Wasm claim.
+
+### Pinned fixtures and API choices
+
+The source comparison uses
+[the runtime tests](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/actors/runtime)
+and [schedule_test.mbt](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/actors/schedule_test.mbt)
+by inspection.
+
+- R573–574 cover `clock_test.mbt` and the waits in `clock_wbtest.mbt`.
+  Cleanup is still closing at 59 s and times out at 60 s. A child inherits
+  the 3 s deadline. Nested waits produce 2, 3 and 4 s. Forty actors yield
+  five times each before the 1,001 ms wait. An early a consumes the first
+  wait and b completes the second. Two concurrent two-second advances reach
+  4 s. Registrations move from two to one to zero on interruption and expiry.
+  Scope exit clears the last wait. The clock reads 0, 2,000 and 2,001 ms.
+- R575–578 cover `timer_test.mbt`. A receive deadline falls between sends
+  at 1 and 3 s. The callback reports “no tick” through `Abort[ActorError]`.
+  A channel receives “number 7” twice through contramap at 1 ms on live time.
+  Doubling up to 4 s gives attempts at 1, 3, 7, 11 and 15 s. Cancellation
+  and scope exit leave a, a, b. A handler stops its own repeat after two ticks.
+  For the 50 pairs of starts and immediate cancellations in `clock_wbtest.mbt`,
+  `TimerScope.active` counts 50 live jobs. MoonBit counts 100 internal exit
+  entries including cancelled ones. Scala releases registrations on completion.
+  Both reach zero live waits and stop a final pair on exit.
+- R577 checks fresh iterators, fixed versus doubling equality, tighter counts
+  in both orders, doubling 100 against 199, 200 and 201, capping 101 at 100,
+  and values on both sides of half the maximum signed 32-bit delay.
+- R579 covers `keyed_timer_test.mbt` and the remaining white-box rows. Polls
+  every 2 s span expiry at 5 s. Selection skips three removed ticks, frees
+  bounded space, rejects a self-cancelled candidate and leaves the text
+  queued on selector error. Close returns only the surviving tick. Drain
+  reports one rejection. Only the live blocked key enters. The batch cases
+  gate cancellation after 61 through 66 messages. Twenty singles and twenty
+  two-tick keys keep 40 keys for 60 messages, drop to 58 messages on cancel,
+  then release every key. Fifty replacements retain one alarm. A missing
+  key is harmless.
+
+Kyo programs use `ActorTestClock.run` with `Actors.receive` and scoped
+fibers for controlled receives. The separate pure list runner belongs to
+base actors. Scala has no unscoped actor constructor. Ordinary asks follow
+the destination's clock. `ActorCleanup.Within` reports failure through the
+actor's joined outcome. `TimerScope.run` supervises custom destinations and
+has a typed closed-owner error. The existing convenience methods use Kyo
+scope ownership. For a retained key table `tryStartRepeated` exposes closure,
+including a schedule capped at one. Reference implementers forward
+`sendTick` with its `TimerAdmission` so a parked producer releases advancement.
+
+R580 adds isolated nested Kyo controls, nonnegative count snapshots, a cancellable registration wait, atomic
+transfer to a waiting timed reader, interrupted reader reuse, and a cleanup
+timeout that survives cancellation while preserving a primary program error.
+These choices protect ownership when multiple fibers run at once.
+
+### Owner decision under rule 4 — application completion on controlled time
+
+On 2026-12-30 the owner accepted explicit barriers for application effects.
+The [pinned clock](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/actors/runtime/clock.mbt)
+infers settlement from 16 quiet scheduler rounds. That heuristic cannot
+establish completion across parallel fibers. Scala automatically orders actor
+alarms, waits for admission or a registered blocked sender and rearms after
+admission. The 40-hop test waits for the final actor, and nested receive tests
+await registration before moving on. Use `advanceAndAwait` when subsequent
+deadlines depend on those effects. This decision does not relax deadline
+order, tie order, backpressure, cleanup or cancellation.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

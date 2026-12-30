@@ -241,10 +241,11 @@ capabilities:
       - moon-lander-actors-tck
   - source: actor-scheduling
     target: actor-scheduling
-    status: partial
+    status: ported
     note: >-
-      Virtual-clock sends, capped schedules and keyed invalidation on JVM, JS and Native.
-      No global tie ordering, receive runner or general destinations.
+      J2.11 R573–580 covers all 21 pinned scenarios on JVM, Scala.js and Scala Native.
+      The owner accepted explicit application completion barriers on the test clock.
+      Deadlines and admission remain ordered. See PORTING.md.
       MoonBit JS and Scala JVM share @case.j2.schedule.
     wave: J2
     modules:
