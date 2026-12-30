@@ -53,7 +53,14 @@ class NotebooksUnitTest extends Test[Any]:
     // Huge exponent in nbformat version fields rejected (never wraps to 4/5)
     val hugeNbVer =
       """{"nbformat":4e99999999999999999999,"nbformat_minor":5e99999999999999999999,"metadata":{},"cells":[]}"""
-    assert(err(nb.NbFormat.parse(hugeNbVer)).isInstanceOf[nb.FormatError.InvalidField])
+    assert(err(nb.NbFormat.parse(hugeNbVer)).isInstanceOf[nb.FormatError.InvalidJson])
+    val hugeNbJson = JsonValue.obj(
+      "nbformat" -> JsonValue.Num(overflowMinLong),
+      "nbformat_minor" -> JsonValue.fromInt(5),
+      "metadata" -> JsonValue.emptyObject,
+      "cells" -> JsonValue.emptyArray
+    )
+    assert(err(nb.NbFormat.fromJson(hugeNbJson)).isInstanceOf[nb.FormatError.InvalidField])
 
     val hugeZero = ok(JsonNumber.parse("0e99999999999999999999"))
     assert(hugeZero.isZero && hugeZero.isNonNegativeInteger && hugeZero.toExactInt.contains(0))
@@ -85,7 +92,7 @@ class NotebooksUnitTest extends Test[Any]:
         JsonValue.fromStructureValue(
           Structure.Value.Record(Chunk("a" -> Structure.Value.Null, "a" -> Structure.Value.Null))
         )
-      ).isInstanceOf[JsonError.UnsupportedStructure]
+      ).isInstanceOf[JsonError.DuplicateKey]
     )
 
     // Depth limit enforced identically across parse, toStructureValue, and fromStructureValue (P1-1)
@@ -110,7 +117,17 @@ class NotebooksUnitTest extends Test[Any]:
       nested = JsonValue.arr(nested)
       d += 1
     val deepSv = ok(nested.toStructureValue(deepLimits))
-    assert(ok(JsonValue.fromStructureValue(deepSv, deepLimits)).render == nested.render)
+    val roundTrippedDeep = ok(JsonValue.fromStructureValue(deepSv, deepLimits))
+    var cur = roundTrippedDeep
+    var unwrapped = 0
+    while cur match
+        case JsonValue.Arr(items) if items.size == 1 =>
+          cur = items.head
+          unwrapped += 1
+          true
+        case _ => false
+    do ()
+    assert(unwrapped == 2000 && cur == JsonValue.fromInt(1))
 
     // Unpaired UTF-16 surrogates rejected consistently across TreePath, Metadata, and nbformat (P1-3)
     assert(

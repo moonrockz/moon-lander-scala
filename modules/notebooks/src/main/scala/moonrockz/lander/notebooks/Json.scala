@@ -1,6 +1,6 @@
 package moonrockz.lander.notebooks
 
-import kyo.{Chunk, Result, Structure}
+import kyo.{Chunk, Json, LimitExceededException, Result, Structure}
 import scala.collection.immutable.ListMap
 import scala.collection.mutable
 
@@ -70,23 +70,23 @@ object JsonLimits:
 
 /** Typed JSON parsing or Kyo `Structure.Value` conversion failure. */
 enum JsonError derives CanEqual:
-  case SyntaxError(detail: String, offset: Int)
-  case DuplicateKey(key: String, offset: Int)
+  case SyntaxError(detail: String)
+  case DuplicateKey(key: String, path: JsonPath)
   case InvalidNumber(token: String)
-  case InvalidUnicode(detail: String, offset: Int)
+  case InvalidUnicode(detail: String)
   case LimitExceeded(detail: String)
   case UnsupportedStructure(path: JsonPath, reason: String)
 
   def message: String = this match
-    case SyntaxError(msg, off) => s"$msg at offset $off"
-    case DuplicateKey(key, off) => s"duplicate JSON object key '$key' at offset $off"
+    case SyntaxError(msg) => msg
+    case DuplicateKey(key, path) => s"${path.value}: duplicate JSON object key '$key'"
     case InvalidNumber(token) => s"invalid JSON number: $token"
-    case InvalidUnicode(msg, off) => s"$msg at offset $off"
+    case InvalidUnicode(msg) => msg
     case LimitExceeded(msg) => msg
     case UnsupportedStructure(path, reason) => s"${path.value}: $reason"
 end JsonError
 
-/** Validated exact RFC 8259 JSON number preserving its original lexical token.
+/** Validated exact RFC 8259 JSON number preserving its lexical token.
   *
   * Mathematical predicates (`isNonNegativeInteger`, `toExactInt`, `toExactLong`) operate
   * algebraically on the parsed decimal mantissa and exponent, never expanding unbounded exponents
@@ -149,6 +149,14 @@ final class JsonNumber private[notebooks] (
   def toFiniteDouble: Option[Double] =
     val parsed = token.toDouble
     if parsed.isNaN || parsed.isInfinite then None else Some(parsed)
+
+  /** Convert to `BigDecimal` when the exponent scale is safely bounded (`|scale| <= 1000`). */
+  def toBoundedBigDecimal: Option[BigDecimal] =
+    if isZero then Some(BigDecimal(0))
+    else if scale < -1000L || scale > 1000L then None
+    else
+      try Some(BigDecimal(token))
+      catch case _: NumberFormatException => None
 
   override def equals(that: Any): Boolean =
     that match
@@ -303,7 +311,7 @@ object JsonNumber:
   end fromNormalized
 end JsonNumber
 
-/** Immutable RFC 8259 JSON value preserving key order and exact numeric tokens. */
+/** Immutable RFC 8259 JSON value preserving key order and exact numeric values. */
 enum JsonValue derives CanEqual:
   case Null
   case Bool(value: Boolean)
@@ -346,16 +354,10 @@ object JsonValue:
     JsonCodec.fromStructureValue(value, limits)
 end JsonValue
 
-/** Strict iterative RFC 8259 JSON parser, canonical renderer, and Kyo `Structure.Value` bridge. */
+/** JSON codec backed directly by `kyo.Json` (`kyo-schema-json`) with duplicate-key, Unicode-scalar,
+  * and explicit depth/size bounds validation.
+  */
 object JsonCodec:
-  sealed private trait Frame
-  final private class ArrFrame(val items: mutable.ArrayBuffer[JsonValue]) extends Frame
-  final private class ObjFrame(
-      val fields: mutable.Builder[(String, JsonValue), ListMap[String, JsonValue]],
-      val seen: mutable.HashSet[String],
-      var pendingKey: String
-  ) extends Frame
-
   /** True when `text` contains an unpaired UTF-16 high or low surrogate code unit. */
   def hasUnpairedSurrogate(text: String): Boolean =
     val len = text.length
@@ -369,348 +371,62 @@ object JsonCodec:
       else i += 1
     false
 
+  /** Parse strict RFC 8259 JSON via `kyo.Json`, enforcing bounds, scalar Unicode, and unique keys.
+    */
   def parse(
       source: String,
       limits: JsonLimits = JsonLimits.Default
   ): Result[JsonError, JsonValue] =
     if source.length > limits.maxSource.value then
-      return Result.fail(
+      Result.fail(
         JsonError.LimitExceeded(
           s"JSON source length ${source.length} exceeds limit ${limits.maxSource.value}"
         )
       )
-    val len = source.length
-    var i = 0
-    var nodes = 0
-    val stack = mutable.ArrayBuffer.empty[Frame]
-
-    def skipWs(): Unit =
-      while i < len && {
-          val c = source.charAt(i)
-          c == ' ' || c == '\t' || c == '\n' || c == '\r'
-        }
-      do i += 1
-
-    def countNode(): Option[JsonError] =
-      nodes += 1
-      if nodes > limits.maxNodes.value then
-        Some(JsonError.LimitExceeded(s"JSON node count exceeds limit ${limits.maxNodes.value}"))
-      else None
-
-    def readString(): Result[JsonError, String] =
-      val start = i
-      if i >= len || source.charAt(i) != '"' then
-        return Result.fail(JsonError.SyntaxError("expected '\"'", i))
-      i += 1
-      val sb = new StringBuilder
-      while i < len do
-        val c = source.charAt(i)
-        if c == '"' then
-          i += 1
-          return Result.succeed(sb.toString)
-        else if c == '\\' then
-          i += 1
-          if i >= len then
-            return Result.fail(JsonError.SyntaxError("unterminated escape sequence", i))
-          source.charAt(i) match
-            case '"' => sb.append('"'); i += 1
-            case '\\' => sb.append('\\'); i += 1
-            case '/' => sb.append('/'); i += 1
-            case 'b' => sb.append('\b'); i += 1
-            case 'f' => sb.append('\f'); i += 1
-            case 'n' => sb.append('\n'); i += 1
-            case 'r' => sb.append('\r'); i += 1
-            case 't' => sb.append('\t'); i += 1
-            case 'u' =>
-              i += 1
-              parseHex4(source, i) match
-                case None =>
-                  return Result.fail(JsonError.SyntaxError("invalid \\uXXXX escape", i))
-                case Some(cu) =>
-                  i += 4
-                  val ch = cu.toChar
-                  if Character.isHighSurrogate(ch) then
-                    if i + 6 <= len && source.charAt(i) == '\\' && source.charAt(i + 1) == 'u' then
-                      parseHex4(source, i + 2) match
-                        case Some(low) if Character.isLowSurrogate(low.toChar) =>
-                          sb.append(ch).append(low.toChar)
-                          i += 6
-                        case _ =>
-                          return Result.fail(
-                            JsonError
-                              .InvalidUnicode("unpaired high surrogate in JSON string", i - 6)
-                          )
-                    else
-                      return Result.fail(
-                        JsonError.InvalidUnicode("unpaired high surrogate in JSON string", i - 6)
-                      )
-                  else if Character.isLowSurrogate(ch) then
-                    return Result.fail(
-                      JsonError.InvalidUnicode("unpaired low surrogate in JSON string", i - 6)
-                    )
-                  else sb.append(ch)
-                  end if
-              end match
-            case other =>
-              return Result.fail(JsonError.SyntaxError(s"invalid escape '\\$other'", i))
-          end match
-        else if c < 0x20 then
-          return Result.fail(JsonError.SyntaxError("unescaped control character in string", i))
-        else if Character.isHighSurrogate(c) then
-          if i + 1 < len && Character.isLowSurrogate(source.charAt(i + 1)) then
-            sb.append(c).append(source.charAt(i + 1))
-            i += 2
-          else return Result.fail(JsonError.InvalidUnicode("unpaired high surrogate in string", i))
-        else if Character.isLowSurrogate(c) then
-          return Result.fail(JsonError.InvalidUnicode("unpaired low surrogate in string", i))
-        else
-          sb.append(c)
-          i += 1
-        end if
-      end while
-      Result.fail(JsonError.SyntaxError("unterminated string", start))
-    end readString
-
-    def readNumber(): Result[JsonError, JsonValue] =
-      val start = i
-      while i < len && {
-          val c = source.charAt(i)
-          (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E'
-        }
-      do i += 1
-      val token = source.substring(start, i)
-      JsonNumber.parse(token, limits.maxNumberLength).map(JsonValue.Num.apply)
-
-    def readScalarOrOpen(): Result[JsonError, Option[JsonValue]] =
-      skipWs()
-      if i >= len then return Result.fail(JsonError.SyntaxError("unexpected end of JSON input", i))
-      countNode() match
-        case Some(err) => return Result.fail(err)
-        case None => ()
-      source.charAt(i) match
-        case '{' =>
-          if stack.size + 1 > limits.maxDepth.value then
-            return Result.fail(
-              JsonError.LimitExceeded(s"JSON nesting depth exceeds limit ${limits.maxDepth.value}")
-            )
-          i += 1
-          skipWs()
-          if i < len && source.charAt(i) == '}' then
-            i += 1
-            Result.succeed(Some(JsonValue.emptyObject))
-          else
-            readString() match
-              case Result.Failure(err) => Result.fail(err)
-              case Result.Panic(ex) => Result.Panic(ex)
-              case Result.Success(key) =>
-                skipWs()
-                if i >= len || source.charAt(i) != ':' then
-                  Result.fail(JsonError.SyntaxError("expected ':' after object key", i))
-                else
-                  i += 1
-                  val seen = mutable.HashSet(key)
-                  stack += new ObjFrame(ListMap.newBuilder, seen, key)
-                  Result.succeed(None)
-          end if
-        case '[' =>
-          if stack.size + 1 > limits.maxDepth.value then
-            return Result.fail(
-              JsonError.LimitExceeded(s"JSON nesting depth exceeds limit ${limits.maxDepth.value}")
-            )
-          i += 1
-          skipWs()
-          if i < len && source.charAt(i) == ']' then
-            i += 1
-            Result.succeed(Some(JsonValue.emptyArray))
-          else
-            stack += new ArrFrame(mutable.ArrayBuffer.empty)
-            Result.succeed(None)
-        case '"' =>
-          readString().map(s => Some(JsonValue.Str(s)))
-        case 't' =>
-          if source.startsWith("true", i) then
-            i += 4
-            Result.succeed(Some(JsonValue.Bool(true)))
-          else Result.fail(JsonError.SyntaxError("invalid literal", i))
-        case 'f' =>
-          if source.startsWith("false", i) then
-            i += 5
-            Result.succeed(Some(JsonValue.Bool(false)))
-          else Result.fail(JsonError.SyntaxError("invalid literal", i))
-        case 'n' =>
-          if source.startsWith("null", i) then
-            i += 4
-            Result.succeed(Some(JsonValue.Null))
-          else Result.fail(JsonError.SyntaxError("invalid literal", i))
-        case c if c == '-' || (c >= '0' && c <= '9') =>
-          readNumber().map(Some.apply)
-        case other =>
-          Result.fail(JsonError.SyntaxError(s"unexpected character '$other'", i))
-      end match
-    end readScalarOrOpen
-
-    var result: Option[JsonValue] = None
-    while result.isEmpty do
-      readScalarOrOpen() match
-        case Result.Failure(err) => return Result.fail(err)
-        case Result.Panic(ex) => return Result.Panic(ex)
-        case Result.Success(None) => ()
-        case Result.Success(Some(initialValue)) =>
-          var completed: Option[JsonValue] = Some(initialValue)
-          while completed.isDefined do
-            val v = completed.get
-            if stack.isEmpty then
-              result = Some(v)
-              completed = None
-            else
-              stack.last match
-                case arr: ArrFrame =>
-                  arr.items += v
-                  skipWs()
-                  if i < len && source.charAt(i) == ',' then
-                    i += 1
-                    completed = None
-                  else if i < len && source.charAt(i) == ']' then
-                    i += 1
-                    stack.remove(stack.size - 1)
-                    completed = Some(JsonValue.Arr(arr.items.toVector))
-                  else return Result.fail(JsonError.SyntaxError("expected ',' or ']'", i))
-                case obj: ObjFrame =>
-                  obj.fields += (obj.pendingKey -> v)
-                  skipWs()
-                  if i < len && source.charAt(i) == ',' then
-                    i += 1
-                    skipWs()
-                    val keyOff = i
-                    readString() match
-                      case Result.Failure(err) => return Result.fail(err)
-                      case Result.Panic(ex) => return Result.Panic(ex)
-                      case Result.Success(nextKey) =>
-                        skipWs()
-                        if i >= len || source.charAt(i) != ':' then
-                          return Result.fail(
-                            JsonError.SyntaxError("expected ':' after object key", i)
-                          )
-                        i += 1
-                        if !obj.seen.add(nextKey) then
-                          return Result.fail(JsonError.DuplicateKey(nextKey, keyOff))
-                        obj.pendingKey = nextKey
-                        completed = None
-                  else if i < len && source.charAt(i) == '}' then
-                    i += 1
-                    stack.remove(stack.size - 1)
-                    completed = Some(JsonValue.Obj(obj.fields.result()))
-                  else return Result.fail(JsonError.SyntaxError("expected ',' or '}'", i))
-                  end if
-            end if
-          end while
-    end while
-
-    skipWs()
-    if i != len then Result.fail(JsonError.SyntaxError("unexpected trailing content", i))
-    else Result.succeed(result.get)
-  end parse
-
-  def render(value: JsonValue): String =
-    val sb = new StringBuilder
-    renderInto(value, sb)
-    sb.toString
-
-  def quoteString(value: String): String =
-    val sb = new StringBuilder(value.length + 2)
-    appendQuoted(value, sb)
-    sb.toString
-
-  private def renderInto(root: JsonValue, sb: StringBuilder): Unit =
-    sealed trait RenderOp
-    case class EmitValue(v: JsonValue) extends RenderOp
-    case class EmitRaw(text: String) extends RenderOp
-    case class EmitKey(key: String) extends RenderOp
-
-    val stack = mutable.ArrayBuffer[RenderOp](EmitValue(root))
-    while stack.nonEmpty do
-      stack.remove(stack.size - 1) match
-        case EmitRaw(text) => sb.append(text)
-        case EmitKey(key) =>
-          appendQuoted(key, sb)
-          sb.append(':')
-        case EmitValue(v) =>
-          v match
-            case JsonValue.Null => sb.append("null")
-            case JsonValue.Bool(b) => sb.append(if b then "true" else "false")
-            case JsonValue.Num(n) => sb.append(n.token)
-            case JsonValue.Str(s) => appendQuoted(s, sb)
-            case JsonValue.Arr(items) =>
-              if items.isEmpty then sb.append("[]")
-              else
-                sb.append('[')
-                stack += EmitRaw("]")
-                var idx = items.size - 1
-                while idx >= 0 do
-                  stack += EmitValue(items(idx))
-                  if idx > 0 then stack += EmitRaw(",")
-                  idx -= 1
-            case JsonValue.Obj(fields) =>
-              if fields.isEmpty then sb.append("{}")
-              else
-                sb.append('{')
-                stack += EmitRaw("}")
-                val entries = fields.toVector
-                var idx = entries.size - 1
-                while idx >= 0 do
-                  val (k, fv) = entries(idx)
-                  stack += EmitValue(fv)
-                  stack += EmitKey(k)
-                  if idx > 0 then stack += EmitRaw(",")
-                  idx -= 1
-    end while
-  end renderInto
-
-  private def appendQuoted(s: String, sb: StringBuilder): Unit =
-    sb.append('"')
-    var i = 0
-    while i < s.length do
-      s.charAt(i) match
-        case '"' => sb.append("\\\"")
-        case '\\' => sb.append("\\\\")
-        case '\b' => sb.append("\\b")
-        case '\f' => sb.append("\\f")
-        case '\n' => sb.append("\\n")
-        case '\r' => sb.append("\\r")
-        case '\t' => sb.append("\\t")
-        case c if c < 0x20 =>
-          sb.append("\\u00")
-          sb.append(hexDigit((c >> 4) & 0xf))
-          sb.append(hexDigit(c & 0xf))
-        case c => sb.append(c)
-      i += 1
-    end while
-    sb.append('"')
-  end appendQuoted
-
-  private def hexDigit(n: Int): Char =
-    if n < 10 then ('0' + n).toChar else ('a' + (n - 10)).toChar
-
-  private def parseHex4(s: String, offset: Int): Option[Int] =
-    if offset + 4 > s.length then None
+    else if hasUnpairedSurrogate(source) then
+      Result.fail(JsonError.InvalidUnicode("unpaired UTF-16 surrogate in JSON input"))
     else
-      var acc = 0
-      var j = 0
-      while j < 4 do
-        val c = s.charAt(offset + j)
-        val v =
-          if c >= '0' && c <= '9' then c - '0'
-          else if c >= 'a' && c <= 'f' then 10 + (c - 'a')
-          else if c >= 'A' && c <= 'F' then 10 + (c - 'A')
-          else return None
-        acc = (acc << 4) | v
-        j += 1
-      Some(acc)
+      Json.decode[Structure.Value](source, maxDepth = limits.maxDepth.value) match
+        case Result.Success(sv) =>
+          fromStructureValue(sv, limits)
+        case Result.Failure(err: LimitExceededException) =>
+          Result.fail(JsonError.LimitExceeded(err.getMessage))
+        case Result.Failure(err) =>
+          val msg = Option(err.getMessage).getOrElse(err.toString)
+          if msg.toLowerCase(java.util.Locale.ROOT).contains("surrogate") then
+            Result.fail(JsonError.InvalidUnicode(msg))
+          else Result.fail(JsonError.SyntaxError(msg))
+        case Result.Panic(ex: NumberFormatException) =>
+          Result.fail(JsonError.InvalidNumber(Option(ex.getMessage).getOrElse("number overflow")))
+        case Result.Panic(ex) =>
+          Result.Panic(ex)
+
+  /** Render a `JsonValue` via `kyo.Json.encode`. */
+  def render(value: JsonValue): String =
+    toStructureValueUnchecked(value) match
+      case Result.Success(sv) => Json.encode(sv)
+      case _ =>
+        throw new IllegalArgumentException(
+          "JsonValue contains a number outside kyo.Json Structure.Value range"
+        )
+
+  /** Render a JSON-quoted string literal via `kyo.Json.encode`. */
+  def quoteString(value: String): String =
+    Json.encode(value)
 
   private enum ToSvFrame:
     case Enter(value: JsonValue, path: JsonPath, depth: Int)
     case FinishArr(count: Int)
     case FinishObj(keys: Vector[String])
+
+  private def toStructureValueUnchecked(value: JsonValue): Result[JsonError, Structure.Value] =
+    toStructureValue(
+      value,
+      JsonLimits(
+        maxNodes = MaxJsonNodes.parse(Int.MaxValue).getOrElse(MaxJsonNodes.Default),
+        maxDepth = MaxJsonDepth.parse(Int.MaxValue).getOrElse(MaxJsonDepth.Default)
+      )
+    )
 
   /** Iterative bounded conversion from `JsonValue` to Kyo `Structure.Value`. */
   def toStructureValue(
@@ -737,15 +453,18 @@ object JsonCodec:
               n.toExactLong match
                 case Some(l) => out += Structure.Value.Integer(l)
                 case None =>
-                  n.toFiniteDouble match
-                    case Some(d) => out += Structure.Value.Decimal(d)
+                  n.toBoundedBigDecimal match
+                    case Some(bd) => out += Structure.Value.BigNum(bd)
                     case None =>
-                      return Result.fail(
-                        JsonError.UnsupportedStructure(
-                          path,
-                          s"number ${n.token} cannot be represented as a finite Double"
-                        )
-                      )
+                      n.toFiniteDouble match
+                        case Some(d) => out += Structure.Value.Decimal(d)
+                        case None =>
+                          return Result.fail(
+                            JsonError.UnsupportedStructure(
+                              path,
+                              s"number ${n.token} cannot be represented as a finite JSON number"
+                            )
+                          )
             case JsonValue.Arr(items) =>
               if depth + 1 > maxDepth then
                 return Result.fail(JsonError.LimitExceeded(s"depth exceeds limit $maxDepth"))
@@ -841,10 +560,7 @@ object JsonCodec:
               var idx = 0
               while idx < fields.size do
                 val k = fields(idx)._1
-                if !seen.add(k) then
-                  return Result.fail(
-                    JsonError.UnsupportedStructure(path.field(k), s"duplicate record field: $k")
-                  )
+                if !seen.add(k) then return Result.fail(JsonError.DuplicateKey(k, path.field(k)))
                 keys += k
                 idx += 1
               work += FromSvFrame.FinishObj(keys.result())
@@ -863,9 +579,7 @@ object JsonCodec:
                 entries(idx)._1 match
                   case Structure.Value.Str(k) =>
                     if !seen.add(k) then
-                      return Result.fail(
-                        JsonError.UnsupportedStructure(path.field(k), s"duplicate map key: $k")
-                      )
+                      return Result.fail(JsonError.DuplicateKey(k, path.field(k)))
                     keys += k
                   case _ =>
                     return Result.fail(
