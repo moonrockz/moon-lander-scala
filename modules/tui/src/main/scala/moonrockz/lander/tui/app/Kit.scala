@@ -16,30 +16,24 @@ object Kit:
       .height(Rows(1))
 
   /** A fixed-width field, or share remaining space with other flexible fields. */
-  final case class Column[A](heading: String, value: A => String, width: Option[Columns] = None)
+  type Column[A] = Table.Column[A]
+  val Column: Table.Column.type = Table.Column
 
-  /** The focused row stays in the visible window. A missing selection defaults to the first row. */
   def table[A, M](id: Id, items: Vector[A], selected: A, columns: Vector[Column[A]])(
       select: A => M,
       activate: A => M
-  ): View[M] =
-    def cells(item: Option[A], tone: Tone, size: Viewport): Line =
-      val fields = columns.map { field =>
-        val text = View.text(item.fold(field.heading)(field.value), tone)
-        field.width.fold(text)(text.width)
-      }
-      View.row(fields*).layout(size).draw(None).lines.headOption.getOrElse(Line.plain(""))
-    val cursor = Rows(items.indexOf(selected))
-    View.control(id)(key => navigate(items, cursor, key, select, activate)) { (size, focus) =>
-      val width = Viewport(Columns(size.columns.count - 2), Rows(1))
-      val heading = if size.rows.count < 2 then Vector.empty
-      else Vector(Line.plain("  ") ++ cells(None, Tone.Heading, width))
-      val body = window(items, cursor, Rows(size.rows.count - heading.size), focus) { (item, tone) =>
-        cells(Some(item), tone, width)
-      }
-      Block(heading ++ body)
+  ): View[M] = table(id, Table(items, columns), selected)(select, activate)
+
+  /** A missing selection defaults to the first row. */
+  def table[A, M](id: Id, report: Table[A], selected: A)(
+      select: A => M,
+      activate: A => M
+  ): View[M] = View.themed { theme =>
+    val cursor = Rows(report.rows.indexOf(selected))
+    View.control(id)(key => navigate(report.rows, cursor, key, select, activate)) { (size, focus) =>
+      report.draw(size, theme, Some(cursor -> focus))
     }
-  end table
+  }
 
   /** Emit a new model on interaction and activate the current row with Enter. An editor owns the
     * routing scope until submission or cancellation.
@@ -48,13 +42,16 @@ object Kit:
       change: Grid[A, K] => M,
       activate: A => M
   ): View[M] =
-    val control = View.control(id)(key => model.handle(key, change, activate)) { (size, focus) =>
-      GridView.draw(model, size, focus)
+    val control = View.themed { theme =>
+      View.control(id)(key => model.handle(key, change, activate)) { (size, focus) =>
+        GridView.draw(model, size, focus, theme)
+      }
     }
     if model.draft.isDefined then control.modal else control
 
   /** A node can have children even when none are currently expanded. */
-  final case class Node[+A](value: A, children: Vector[Node[A]] = Vector.empty)
+  type Node[+A] = Tree[A]
+  val Node: Tree.type = Tree
 
   /** Move through visible branches with up/down. Left collapses and right expands. */
   def tree[A, M](id: Id, roots: Vector[Node[A]], expanded: Set[A], selected: A)(
@@ -62,32 +59,43 @@ object Kit:
       select: A => M,
       toggle: A => M
   ): View[M] =
-    def flatten(nodes: Vector[Node[A]], indent: Columns): Vector[(Node[A], Columns)] =
-      nodes.flatMap { node =>
-        val nested = if expanded(node.value) then flatten(node.children, Columns(indent.count + 2))
-        else Vector.empty
-        (node, indent) +: nested
+    styledTree(id, roots, expanded, selected)(a => Tree.Label(label(a)), select, toggle)
+
+  /** Use distinct values for independently selectable occurrences, even with identical labels. */
+  def styledTree[A, M](id: Id, roots: Vector[Tree[A]], expanded: Set[A], selected: A)(
+      describe: A => Tree.Label,
+      select: A => M,
+      toggle: A => M
+  ): View[M] =
+    val visible = Tree.walk(roots, expanded).toVector
+    val values = visible.map(_.node.value)
+    val cursor = Rows(values.indexOf(selected))
+    View.themed { theme =>
+      View.control(id) { key =>
+        visible.lift(cursor.count).flatMap { row =>
+          val node = row.node
+          key match
+            case Key.Left | Key.Right =>
+              Option.when(node.children.nonEmpty && (key == Key.Left) == expanded(node.value))(
+                toggle(node.value)
+              )
+            case Key.Enter if node.children.nonEmpty => Some(toggle(node.value))
+            case _ => navigate(values, cursor, key, select, select)
+        }
+      } { (size, focus) =>
+        val marker = Columns(if size.columns.count >= 3 then 2 else 0)
+        val flags = size.columns.count >= 5
+        val width = Columns(size.columns.count - marker.count - (if flags then 2 else 0))
+        Block(window(visible, cursor, size.rows, focus, marker) { (row, tone) =>
+          val flag = if !flags then ""
+          else if row.node.children.isEmpty then "  "
+          else if expanded(row.node.value) then "- "
+          else "+ "
+          Line.plain(flag, tone) ++ row.draw(describe(row.node.value), width, theme, tone)
+        })
       }
-    val visible = flatten(roots, Columns(0))
-    val cursor = Rows(visible.indexWhere(_._1.value == selected))
-    View.control(id) { key =>
-      visible.lift(cursor.count).flatMap { (node, _) =>
-        key match
-          case Key.Left | Key.Right =>
-            Option.when(node.children.nonEmpty && (key == Key.Left) == expanded(node.value))(
-              toggle(node.value)
-            )
-          case Key.Enter if node.children.nonEmpty => Some(toggle(node.value))
-          case _ => navigate(visible.map(_._1.value), cursor, key, select, select)
-      }
-    } { (size, focus) =>
-      Block(window(visible, cursor, size.rows, focus) { case ((node, indent), tone) =>
-        val flag =
-          if node.children.isEmpty then "  " else if expanded(node.value) then "- " else "+ "
-        Line.plain(" " * indent.count + flag + label(node.value), tone)
-      })
     }
-  end tree
+  end styledTree
 
   /** A determinate progress bar for a batch. The count and bar use the same outcomes. */
   def progress(statuses: Vector[Status]): View[Nothing] = View
@@ -188,7 +196,13 @@ object Kit:
       case Key.Enter => items.lift(cursor.count).map(activate)
       case _ => None
 
-  private def window[A](items: Vector[A], cursor: Rows, height: Rows, focus: Focus)(
+  private def window[A](
+      items: Vector[A],
+      cursor: Rows,
+      height: Rows,
+      focus: Focus,
+      markerWidth: Columns = Columns(2)
+  )(
       draw: (A, Tone) => Line
   ): Vector[Line] =
     val start = (cursor.count - height.count / 2).min(items.size - height.count).max(0)
@@ -196,6 +210,7 @@ object Kit:
       val selected = index + start == cursor.count
       val marker = if !selected then "  " else if focus == Focus.Active then "> " else "* "
       val tone = if selected then Tone.Active else Tone.Normal
-      Line.plain(marker, tone) ++ draw(item, tone)
+      Line.plain(marker.take(markerWidth.count), tone) ++ draw(item, tone)
     }
+  end window
 end Kit

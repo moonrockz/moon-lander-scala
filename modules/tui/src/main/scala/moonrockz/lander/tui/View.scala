@@ -20,13 +20,26 @@ enum Tone:
   case Normal, Heading, Active, Success, Failure, Hint
 
 /** A sanitized run of cells with one semantic style. */
-final case class TextRun private[tui] (text: PrintableCells, tone: Tone)
+final case class TextRun private[tui] (
+    text: PrintableCells,
+    tone: Tone,
+    private val resolved: Option[Style] = None
+):
+  private[tui] def explicitStyle: Style = resolved.getOrElse(Style.default)
+  def style: Style = resolved.getOrElse(Theme.dark(tone))
+  private[tui] def styled(theme: Theme): TextRun =
+    if resolved.isDefined then this else copy(resolved = Some(theme(tone)))
 
 /** Each cell occupies one column. Only plain constructs runs from application strings. */
 final case class Line private (spans: Vector[TextRun]):
   def text: String = spans.iterator.map(_.text.value).mkString
   def tone: Tone = spans.headOption.fold(Tone.Normal)(_.tone)
   def ++(other: Line): Line = Line(spans ++ other.spans)
+  private[tui] def resolve(theme: Theme): Line = Line(spans.map(_.styled(theme)))
+  private[tui] def mapStyle(f: TextRun => Style): Line =
+    Line(spans.map(span => TextRun(span.text, span.tone, Some(f(span)))))
+  private[tui] def paint(style: Style): Line =
+    Line(spans.map(span => TextRun(span.text, span.tone, Some(style))))
   def clip(columns: Columns): Line =
     val (kept, _) = spans.foldLeft((Vector.empty[TextRun], columns.count)) {
       case ((parts, left), part) =>
@@ -52,12 +65,17 @@ final case class Line private (spans: Vector[TextRun]):
 end Line
 
 object Line:
+  def styled(raw: String, style: Style): Line = plain(raw).paint(style)
+  private[tui] def border(glyph: BorderGlyph, style: Style, count: Columns = Columns(1)): Line =
+    Line(Vector(TextRun(PrintableCells.border(glyph, count), Tone.Normal, Some(style))))
   def plain(raw: String, tone: Tone = Tone.Normal): Line =
     Line(Vector(TextRun(PrintableCells.sanitize(raw), tone)))
 
 /** Compose vertical sections with ++ before clipping to the viewport. */
 final case class View(lines: Vector[Line]):
   def ++(other: View): View = View(lines ++ other.lines)
+  private[tui] def resolve(theme: Theme): View =
+    View(lines.map(line => line.resolve(theme)))
   def fit(size: Viewport): View =
     View(lines.take(size.rows.count).map(_.clip(size.columns)))
   def text: String = lines.map(_.text).mkString("\n")

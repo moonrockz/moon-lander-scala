@@ -37,8 +37,44 @@ object Tui:
       poll: => Option[M] < Async
   ): S < Async = Sync.defer {
     val mode = policy(output, color, sys.env)
-    drive(app, mode, open(), summary => System.err.println(summary.text))(poll)
+    drive(app, mode, open(), summary => printLines(summary, Palette.Mono))(poll)
   }
+
+  /** One report on stderr. Probe dimensions without acquiring a raw terminal. */
+  def printReport(
+      output: Output = Output.Auto,
+      color: Color = Color.Auto,
+      fallback: Columns = Columns(120)
+  )(
+      render: Columns => View
+  ): Unit < Sync = Sync.defer {
+    policy(output, color, sys.env) match
+      case Mode.Silent => ()
+      case Mode.Plain => printLines(render(fallback), Palette.Mono)
+      case Mode.Interactive(palette) =>
+        val width = try
+          if !classOf[CLibrary].getModule.isNativeAccessEnabled then None
+          else
+            val provider = TerminalProvider.load("jni")
+            Option
+              .when(SystemStream.values().forall(provider.isSystemStream))(
+                CLibrary.getTerminalWidth(2)
+              )
+              .filter(_ > 0)
+        catch case NonFatal(_) | _: LinkageError => None
+        width match
+          case Some(n) => printLines(render(Columns(n)), palette)
+          case None => printLines(render(fallback), Palette.Mono)
+  }
+
+  private def printLines(view: View, palette: Palette): Unit =
+    val out = System.err
+    val writer = new java.io.PrintWriter(out, false, out.charset())
+    view.lines.foreach { line =>
+      line.spans.foreach(span => TerminalStyle.write(span, palette, out.charset(), writer))
+      writer.println()
+    }
+    writer.flush()
 
   private[tui] enum Mode:
     case Silent, Plain
@@ -212,18 +248,10 @@ object Tui:
         case _ => Some(Key.Escape)
     end escape
 
+    private lazy val charset = terminal.encoding()
+
     private def write(span: TextRun): Unit =
-      val out = terminal.writer()
-      if palette == Palette.Mono || span.tone == Tone.Normal then out.print(span.text.value)
-      else
-        val style = span.tone match
-          case Tone.Heading => "1;36"
-          case Tone.Active => "33"
-          case Tone.Success => "32"
-          case Tone.Failure => "1;31"
-          case Tone.Hint => "2"
-          case Tone.Normal => "0"
-        out.print(s"\u001b[${style}m${span.text.value}\u001b[0m")
+      TerminalStyle.write(span, palette, charset, terminal.writer())
 
     def draw(damage: Damage): Unit =
       val out = terminal.writer()

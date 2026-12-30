@@ -26,7 +26,8 @@ final case class App[S, M](
     view: S => View[M],
     finished: S => Boolean,
     summary: S => Block,
-    shortcut: (S, Key) => Option[M] = (_: S, _: Key) => None
+    shortcut: (S, Key) => Option[M] = (_: S, _: Key) => None,
+    theme: Theme = Theme.dark
 )
 
 /** An application-chosen name, stable across frames. Duplicate names are disabled. */
@@ -122,7 +123,7 @@ object TestApp:
       size: Viewport,
       prior: Option[Id]
   ): TestApp[S, M] =
-    val layout = app.view(state).layout(size)
+    val layout = app.view(state).layout(size, app.theme)
     val active = layout.targets.find(b => prior.contains(b.id)).orElse(layout.targets.headOption)
     paint(app, state, size, layout, active)
 
@@ -133,6 +134,6 @@ object TestApp:
       layout: Layout[M],
       active: Option[Binding[M]]
   ): TestApp[S, M] =
-    val frame = layout.draw(active.map(_.id)).fit(size)
+    val frame = layout.draw(active.map(_.id)).fit(size).resolve(app.theme)
     new TestApp(app, Phase.Running(state, layout, active), Snapshot(size, frame))
 end TestApp

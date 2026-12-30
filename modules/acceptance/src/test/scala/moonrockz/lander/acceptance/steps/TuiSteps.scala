@@ -36,6 +36,39 @@ final class TuiSteps extends ScalaDsl with EN:
   Then("the fixture emits no UI output") { () =>
     assert(result.contains(Output(0, "", "")), result)
   }
+
+  When("I print the example tree in plain mode")(() => capture(Vector("--tree", "--plain")))
+  When("I print the example tree with ASCII connectors")(() => capture(Vector("--tree", "--ascii")))
+  When("I capture the example tree in machine mode")(() => capture(Vector("--tree", "--machine")))
+
+  Then("stderr shows the package plan with target details and aligned branches") { () =>
+    val expected = Vector(
+      "server:package [linux, x64]",
+      "└── server:compile [native, release]",
+      "    ├── web:bundle",
+      "    │   ├── web:compile [js, release]",
+      "    │   ├── web:assets",
+      "    │   └── project:version",
+      "    └── server:sources"
+    )
+    assert(
+      result.exists(r =>
+        r.status == 0 && r.out.isEmpty && r.err.linesIterator.toVector == expected
+      ),
+      result
+    )
+  }
+  Then("the plan uses only printable ASCII cells and line breaks") { () =>
+    assert(
+      result.exists { r =>
+        val lines = r.err.linesIterator.toVector
+        r.status == 0 && r.out.isEmpty && lines.size == 7 &&
+        lines.forall(_.forall(c => c >= ' ' && c <= '~')) &&
+        lines.contains("    |   \\-- project:version") && lines.last == "    \\-- server:sources"
+      },
+      result
+    )
+  }
 end TuiSteps
 
 final class TerminalAppSteps extends ScalaDsl with EN:
@@ -117,3 +150,58 @@ final class GridSteps extends ScalaDsl with EN:
     assert(screen.text.linesIterator.drop(2).next().startsWith("* Test   [A"))
   }
 end GridSteps
+
+final class ThemeSteps extends ScalaDsl with EN:
+  private var results = Vector.empty[Output]
+
+  private def run(text: String, args: String*): Output =
+    HelloProcess.inDirectory { dir =>
+      val _ = java.nio.file.Files.writeString(dir.resolve("theme.toml"), text)
+      HelloProcess(
+        dir,
+        Vector("--theme-file", "theme.toml") ++ args,
+        env = Map("TERM" -> "xterm"),
+        main = "moonrockz.lander.tui.demo.Toolchain"
+      )
+    }
+
+  When("I capture the table with a custom TOML theme") { () =>
+    results = Vector(
+      run(
+        """[tui.table]
+preset = "moonrockz"
+padding = 0
+separators = "every"
+[tui.table.header]
+foreground = "#00D7FF"
+bold = true
+""",
+        "--table"
+      )
+    )
+  }
+  Then("the indexed report uses the requested frame without terminal escapes") { () =>
+    val report = results.head
+    assert(report.status == 0 && report.out.isEmpty && !report.err.contains(27.toChar), report)
+    assert(
+      report.err.startsWith("╭─┬") && report.err.contains("│2│sbt") &&
+        report.err.contains("failed - checksum mismatch") && report.err.count(_ == '├') == 3,
+      report
+    )
+  }
+  When("I supply a hostile theme key and an unknown preset") { () =>
+    val hostile = "[tui.table]\n\"\\u001b[2J\\n\" = true"
+    val missing = "[tui.table]\npreset = \"absent\""
+    results =
+      Vector(run(hostile), run(missing), run(hostile, "--machine"), run(missing, "--machine"))
+  }
+  Then("the demo fails safely and machine mode stays silent") { () =>
+    assert(results.forall(r => r.status == 2 && r.out.isEmpty), results)
+    assert(
+      results.take(2).forall(r => r.err.linesIterator.size == 1 && !r.err.contains(27.toChar)),
+      results
+    )
+    assert(results.head.err.contains("?[2J?") && results(1).err.contains("preset"), results)
+    assert(results.drop(2).forall(_.err.isEmpty), results)
+  }
+end ThemeSteps

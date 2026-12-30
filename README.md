@@ -60,7 +60,9 @@ mise exec -- java @target/tui.args
 
 The [terminal module guide](modules/tui/README.md) covers dependencies,
 headless tests and output modes. See the website guides to
-[compose an application](website/docs/journeys/terminal-apps.md) or
+[compose an application](website/docs/journeys/terminal-apps.md),
+[style a report](website/docs/journeys/terminal-themes.md),
+[render a tree](website/docs/journeys/terminal-trees.md) or
 [build an editable grid](website/docs/journeys/terminal-grids.md).
 
 The [settings check](website/docs/journeys/check.md) binds a typed record,

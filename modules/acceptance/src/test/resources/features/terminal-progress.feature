@@ -19,3 +19,28 @@ Feature: Watch work without interfering with scripts
     When I mark two tasks and sort their priorities
     And I edit the selected priority in a narrow dashboard
     Then the selected task moves first and both marks remain
+
+  @JT.read @JT.adjust @R13 @R14
+  Scenario: Customize the standalone report
+    When I capture the table with a custom TOML theme
+    Then the indexed report uses the requested frame without terminal escapes
+
+  @JT.choose @JT.adjust @R12 @R14
+  Scenario: Reject unsafe theme settings before terminal startup
+    When I supply a hostile theme key and an unknown preset
+    Then the demo fails safely and machine mode stays silent
+
+  @JR.plan @JR.read @JR.output @R15 @R16 @R17
+  Scenario: Read a nested package plan without starting an interactive session
+    When I print the example tree in plain mode
+    Then stderr shows the package plan with target details and aligned branches
+
+  @JR.output @R17
+  Scenario: Request ASCII connectors
+    When I print the example tree with ASCII connectors
+    Then the plan uses only printable ASCII cells and line breaks
+
+  @JR.output @R17
+  Scenario: Omit the plan in machine mode
+    When I capture the example tree in machine mode
+    Then the fixture emits no UI output

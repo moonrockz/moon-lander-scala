@@ -109,7 +109,8 @@ execution and decides whether to stop work after an early return.
 - Narrow layouts clip lines and keep the selection visible. The fixture
   hides version and provider columns first. The compact progress list
   shortens status labels to initials. The renderer replaces controls and non-ASCII
-  characters with `?` to keep each cell one column. Full Unicode width
+  characters in application text with `?`. [Table themes](terminal-themes.md)
+  also support checked box-drawing characters for borders. Full Unicode width
   handling, mouse input and scrolling long detail text are outside this slice.
 - The live adapter targets POSIX terminals. It uses a scoped alternate
   screen, disables signal processing for Ctrl-C and restores the native

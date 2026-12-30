@@ -1,6 +1,6 @@
 package moonrockz.lander.tui.app
 
-import moonrockz.lander.tui.{Columns, Rows}
+import moonrockz.lander.tui.{Columns, Rows, Style}
 
 /** Immutable data grid. Row keys survive sorting and data refreshes. */
 final case class Grid[A, K] private (
@@ -124,16 +124,25 @@ object Grid:
       heading: String,
       value: A => String,
       width: Columns,
+      private[app] val appearance: A => Style,
       private[app] val ordering: Ordering[A],
       private[app] val writer: Option[(A, String) => Either[String, A]]
   ):
+    def style(f: A => Style): Field[A] = copy(appearance = f)
     def sortBy[B: Ordering](read: A => B): Field[A] = copy(ordering = Ordering.by(read))
     def editable(write: (A, String) => Either[String, A]): Field[A] = copy(writer = Some(write))
     private[app] def sized(size: Columns): Field[A] = copy(width = Columns(size.count.max(4)))
 
   object Field:
     def apply[A](heading: String, value: A => String, width: Columns): Field[A] =
-      new Field(heading, value, Columns(width.count.max(4)), Ordering.by(value), None)
+      new Field(
+        heading,
+        value,
+        Columns(width.count.max(4)),
+        _ => Style.default,
+        Ordering.by(value),
+        None
+      )
 
   def apply[A, K](items: Vector[A], key: A => K)(first: Field[A], rest: Field[A]*): Grid[A, K] =
     new Grid(

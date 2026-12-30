@@ -4,6 +4,9 @@ Use `View.grid` to align panels across rows and columns. Use `Kit.grid`
 inside a panel when the user needs to work with individual cells. For
 simple row selection and activation, [use a table](terminal-apps.md#choose-a-control).
 
+Use [table themes](terminal-themes.md) to customize the data grid's borders,
+header, index and selection. Dashboard tracks keep their assigned sizes.
+
 ## Try the task grid
 
 [Launch the toolchain demo](terminal-progress.md#try-the-toolchain-fixture)
