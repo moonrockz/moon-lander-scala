@@ -66,4 +66,3 @@ object MemoryLink:
       state <- AtomicRef.init[Flow](Flow.Reading)
       unblocked <- Fiber.Promise.init[Unit, Any]
     yield new MemoryLink(inbox, writes, state, unblocked)
-end MemoryLink

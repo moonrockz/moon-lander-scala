@@ -11,8 +11,8 @@ import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
 import moonrockz.lander.signalr.wire.WebSocketWire
 
-/** The network contracts on a loopback socket: a bound `HubServer`, a `KyoNetTransport` client,
-  * and a plain socket for the requests a typed client never sends.
+/** The network contracts on a loopback socket: a bound `HubServer`, a `KyoNetTransport` client, and
+  * a plain socket for the requests a typed client never sends.
   */
 object LiveNetwork extends NetworkFixture:
   private val loopback: BindAddress =

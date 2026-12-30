@@ -25,6 +25,7 @@ object Upgrade:
       * byte of the answer.
       */
     case Invalid(reason: Fault)
+  end Answer
 
   /** The rule that an answer broke. */
   enum Fault derives CanEqual:
@@ -82,7 +83,8 @@ object Upgrade:
     */
   def read(bytes: Chunk[Byte], key: HandshakeKey, maxHead: Int): Answer =
     val end = endOfHead(bytes)
-    if end < 0 then if bytes.length > maxHead then Answer.Invalid(Fault.HeadTooLong) else Answer.Incomplete
+    if end < 0 then
+      if bytes.length > maxHead then Answer.Invalid(Fault.HeadTooLong) else Answer.Incomplete
     else if end > maxHead then Answer.Invalid(Fault.HeadTooLong)
     else
       val head = new String(bytes.take(end).toArray.map(b => (b & 0xff).toChar))
@@ -120,5 +122,6 @@ object HandshakeKey:
 
   /** Make the key from sixteen random bytes. */
   def of(nonce: Chunk[Byte]): Maybe[HandshakeKey] =
-    if nonce.length == Bytes then Present(HandshakeKey(moonrockz.lander.signalr.Base64.encode(nonce)))
+    if nonce.length == Bytes then
+      Present(HandshakeKey(moonrockz.lander.signalr.Base64.encode(nonce)))
     else Absent

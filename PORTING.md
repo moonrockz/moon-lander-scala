@@ -2336,12 +2336,12 @@ outside the 50 shared MoonSpec cases in the J1 and J2 inventories.
 | `pkgs/signalr/server/routing_test.mbt`, `http_test.mbt`, `http_hostile_test.mbt` | `RequestTest` and `RequestLaws` cover the target split, route totality and `HttpResponse` validation (R128), and `SignalRServerContract` R120, R126 and R127 cover routing, the admission check and the fallback. `Http1Test`, `WebSocketWireTest`, `WireLaws`, `ConnectionLoopTest` and `HubServerTest` R129–R130 cover the HTTP/1.1 and RFC 6455 codec that this port owns. |
 | `pkgs/signalr/server/server_test.mbt`, `behavior_test.mbt`, `order_test.mbt`, `manual_clock_test.mbt`, `hostile_test.mbt` | `SignalRServerContract` R121–R125 cover negotiate versions with fixed entropy, attach once by token, expiry one millisecond before and at the limit on Kyo virtual time, session limits, and drain with `503` during a stop. |
 | `pkgs/signalr/server/auth_test.mbt` | `SignalRAuthContract` R131–R135 cover the bearer header and the `access_token` query, the authenticator result, user addressing, hub policies, and redaction of tokens in events, failures and `toString`. `SignalRAuthContract`, `SignalRClientContract` and `HubRuntimeTest` R135 cover a text that the peer sends after the handshake: the server and the client replace each token of the connection in the error of a Close message, a Completion or an upload stream, and in the detail of a protocol violation. `HubRuntimeTest` R135 covers the error of a client result or an upload item that does not decode on the server, with the secrets given to `HubRuntime.connect`, and `SignalRClientContract` R135 covers the same error on the client. Both include a codec whose error holds the text in its cause and a codec that throws. |
-| `pkgs/signalr/client/client_native_test.mbt`, `calls_native_test.mbt`, `manual_clock_native_test.mbt`, `urls_test.mbt` | `SignalRClientContract` R136–R143, `ClientModelTest`, `MailboxTest`, `HubConnectionTest` and `KyoHttpTransportTest` cover start with and without negotiation, redirects, invoke, send, streams, client methods, cancellation, keep-alive and close on virtual time, the access token, and limits. |
+| `pkgs/signalr/client/client_native_test.mbt`, `calls_native_test.mbt`, `manual_clock_native_test.mbt`, `urls_test.mbt` | `SignalRClientContract` R136–R143, `ClientModelTest`, `MailboxTest`, `HubConnectionTest`, `WireSocketTest`, `UpgradeTest` and `KyoNetTransportTest` cover start with and without negotiation, redirects, invoke, send, streams, client methods, cancellation, keep-alive and close on virtual time, the access token, and limits. |
 | `pkgs/hubs/hosting/hosting_test.mbt` | `HubHostingTest` R144 covers a stop request that drains two connected clients and a bind failure that fails the start hook. |
 
 `SignalRNetworkContract` runs one set of 19 cases through two fixtures: `MemoryNetwork`
 on JVM, Scala.js and Scala Native, and `LiveNetwork` (a loopback `HubServer` and
-`KyoHttpTransport`) on the JVM. `signalr_network.feature` runs six JVM scenarios over
+`KyoNetTransport`) on the JVM. `signalr_network.feature` runs six JVM scenarios over
 loopback sockets.
 
 | Part | JVM | Scala.js (Node) | Scala Native |
@@ -2350,7 +2350,7 @@ loopback sockets.
 | `HubEndpoint`, the codec and `ConnectionLoop` over an in-memory link | Run locally | Run locally | Compiled locally; run in CI on Linux |
 | `HubConnection` over a scripted transport | Run locally | Run locally | Compiled locally; run in CI on Linux |
 | The four TCK contracts over `MemoryNetwork` | Run locally | Run locally | Compiled locally; run in CI on Linux |
-| `HubServer`, `HubHosting`, `KyoHttpTransport`, `LiveNetwork`, the acceptance feature | Run locally over loopback sockets on the NIO backend | No listener and no transport in this slice | No listener and no transport in this slice |
+| `HubServer`, `HubHosting`, `KyoNetTransport`, `LiveNetwork`, the acceptance feature | Run locally over loopback sockets on the NIO backend | No listener and no transport in this slice | No listener and no transport in this slice |
 
 The timers of R124 and R141 have memory evidence only, on a virtual clock. R123
 (expiry), R137 (redirect), R140 (cancellation) and R143 (limits) have their boundary
@@ -2364,9 +2364,10 @@ Scala Native job of CI on Linux. The wire tests ran locally on Windows and in th
 JVM job of CI. The R130 check that a closed connection gives
 its descriptor back reads the open-descriptor count of the process, which Windows does
 not give, so that check asserts nothing there and runs on Linux in CI. The raw socket
-client of the wire tests writes and reads frames with the codec of this port; the
-frame bytes of RFC 6455 in `WebSocketWireTest` and the `kyo-http` client in
-`LiveNetwork` and the acceptance feature are the checks that do not share it.
+client of the wire tests writes and reads frames with the codec of this port, and since
+J3.3 the client transport does too. The checks that do not share it are the frame bytes
+of RFC 6455 in `WebSocketWireTest`, and `KyoNetTransportTest`, whose server writes and
+reads frame bytes by hand and takes SHA-1 and Base64 from the JDK.
 
 Differences from the pinned MoonBit packages:
 
@@ -2386,6 +2387,7 @@ Differences from the pinned MoonBit packages:
 14. **Policy failure:** a hub policy that throws gives `500`, as a failed authenticator does.
 15. **Header values:** `HttpResponse.make` and `HttpRequest.parse` refuse a header value with a character beyond U+00FF, because a header is written as one byte for each character.
 16. **Redirect token:** a redirect with no token keeps the token function of the program, as in the source and in the .NET and JavaScript clients, so the redirect host gets that token.
+17. **Client WebSocket:** on the JVM the client reads and writes WebSocket frames itself over `kyo-net`, with the codec of the listener, because a `kyo-http` WebSocket cannot read a message in fragments ([getkyo/kyo#2302](https://github.com/getkyo/kyo/issues/2302)). `kyo-http` sends the negotiate request only.
 
 This slice also corrected six J3.1 defects in `moon-lander-hubs`. A cancelled
 invocation was not interrupted, because `interruptDiscard` with no argument is only a
@@ -2424,6 +2426,39 @@ which only the encoders can make, so a text without its `0x1E` cannot take its p
 Parity is partial. No Scala.js or Scala Native network evidence, no TLS, no CORS, no
 automatic reconnect, no MessagePack, no Server-Sent Events and no long polling are
 claimed. Live peer runs remain `not-started` for J3.3.
+
+## J3.3 stage A — fragmented messages and TLS for the JVM client
+
+J3.3 has three stages. Stage A changes the JVM client transport; the compatibility suite
+with real peers (`signalr-compatibility`) is stage B and stays `not-started` until then.
+
+A trial of 2026-12-30 ran the J3.2 sample hub and a scratch ASP.NET Core hub of the same
+shape against real peers, by hand, on one Windows ARM64 host. The server of this port
+passed eleven checks with `@microsoft/signalr` 10.0.11 and 11.0.0 in Node.js and Bun and
+with the .NET clients 10.0.14 and 11.0.0. The JVM client lost its socket to ASP.NET Core
+10 and 11 at the first message of a few kilobytes: ASP.NET Core sends such a message in
+two WebSocket frames, and a `kyo-http` 1.0.0-RC7 WebSocket ends on a continuation frame
+([getkyo/kyo#2302](https://github.com/getkyo/kyo/issues/2302)).
+
+`KyoNetTransport` replaces `KyoHttpTransport`. `kyo-http` still sends the negotiate
+request. The WebSocket is `wire.WireSocket` of `moon-lander-signalr-client`, a shared
+source, over a `kyo-net` connection on the JVM. It uses the frame codec that the
+listener already had, which moved to `moon-lander-signalr` (`wire.WebSocketWire`). With
+it the JVM client passed the same eleven checks against ASP.NET Core 10 and 11, by hand.
+That run is not automated and is no parity claim; stage B makes it one.
+
+| Requirement | Evidence |
+| --- | --- |
+| R152 fragmented messages | `WireSocketTest` over an in-memory link on JVM, Scala.js and Scala Native: two fragments, bytes one at a time, a Ping between fragments, the message bound over all fragments, and a close that the server never answers. `KyoNetTransportTest` on the JVM: two fragments on a real socket. |
+| R154 WebSocket over TLS | `KyoNetTransportTest` on the JVM against a `SSLServerSocket` of the JDK with a certificate that `keytool` makes for the test: a trusted certificate connects, an unknown one fails, and a trusted one for another host fails. |
+
+Six mutations of the socket and of the handshake reader each failed a test: a close that
+keeps the link, no Pong, no accept key check, a failed handshake that keeps the link, no
+joining of fragments, and no answer to a Close frame.
+
+Not proven: `wss` through an HTTP proxy (not supported), a custom trust store (not an
+option yet), and the `epoll` backend, which nothing here ran. `kyo-http` decides the
+trust of an `https` negotiate request, and no test covers that path.
 
 ## J4.1 — Authorization evidence
 

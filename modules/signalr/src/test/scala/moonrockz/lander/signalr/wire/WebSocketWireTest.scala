@@ -247,9 +247,8 @@ class WebSocketWireTest extends Test[Any]:
     assert(rest == Vector(Inbound.TextMessage("Hey")))
   }
 
-  "R129 the accept key of RFC 6455 for the sample client key" in {
+  "R129 the accept key of RFC 6455 for the sample client key" in
     assert(WebSocketWire.acceptKey("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
-  }
 
   "R129 SHA-1 gives the digests of the standard test vectors" in {
     assert(hex(Sha1.digest(Array.emptyByteArray)) == "da39a3ee5e6b4b0d3255bfef95601890afd80709")

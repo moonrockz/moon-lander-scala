@@ -19,7 +19,7 @@ Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
 | `HubEndpoint`: one request in, one response or one upgrade out | yes | yes | yes |
 | `HubConnection`: the typed client over a `ClientTransport` | yes | yes | yes |
 | `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | no |
-| `KyoHttpTransport`: the client transport on `kyo-http` | yes | no | no |
+| `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | no |
 
 `HubEndpoint` and `HubConnection` hold the SignalR rules and do no network I/O.
 On Scala.js and Scala Native you give them a transport of your own: a function
@@ -59,7 +59,7 @@ val sum: Int < (Scope & Async & Abort[ServerError] & Abort[ClientError]) =
   for
     server <- HubServer.bind(address, hub, options)
     url = HubUrl.parse(s"http://${server.address}/chat").getOrElse(sys.error("url"))
-    connection <- HubConnection.connect(url)(using KyoHttpTransport())
+    connection <- HubConnection.connect(url)(using KyoNetTransport())
     result <- connection.invoke(add, (1, 2))
   yield result // 3
 ```
@@ -237,7 +237,7 @@ val connection: HubConnection < (Scope & Async & Abort[ClientError]) =
     url,
     handlers,
     ClientOptions(accessToken = Some(() => Some(token)))
-  )(using KyoHttpTransport())
+  )(using KyoNetTransport())
 ```
 
 The handlers are a value that is complete before the start, so no early call
@@ -246,7 +246,7 @@ the order the server sent the calls.
 
 `accessToken` runs before each negotiate request and before the WebSocket
 start. A transport that can send headers on the upgrade, such as
-`KyoHttpTransport`, sends the token as a bearer header and puts it in no URL.
+`KyoNetTransport`, sends the token as a bearer header and puts it in no URL.
 A negotiate redirect that holds its own token replaces the token of the
 program from then on. A redirect with no token keeps the token function, so
 the host of the redirect URL gets the token of the program, as with the .NET
@@ -426,7 +426,7 @@ a failure.
 ### What the listener does not do
 
 - **No TLS.** Put a proxy that ends TLS in front of the server. A client then
-  uses an `https` hub URL, and `KyoHttpTransport` opens `wss`.
+  uses an `https` hub URL, and `KyoNetTransport` connects with TLS.
 - **No CORS.** See [Admit requests](#admit-requests).
 - **No lingering close.** When the listener closes a connection that still has
   unread bytes of the client, for example after a `400`, the operating system
@@ -441,13 +441,28 @@ a failure.
 
 ### The client transport
 
-`KyoHttpTransport` runs on the JVM. It does not follow an HTTP redirect,
-because the connection follows a SignalR redirect itself. Its failures hold
-the class name of the `kyo-http` error and never its text, which can hold the
-request URL.
+`KyoNetTransport` runs on the JVM. `kyo-http` sends the negotiate request,
+and the WebSocket is a client of this module over a `kyo-net` connection.
+
+- **Fragments.** A server can send one message in several WebSocket frames.
+  ASP.NET Core does so for a message of a few kilobytes. The transport joins
+  the frames and gives the connection one text. `maxMessage` (1 MiB) bounds a
+  message over all its frames; a larger one ends the socket with the close
+  code `1009`.
+- **TLS.** An `https` or `wss` hub URL connects with TLS. The trust store of
+  the platform decides whether the certificate is trusted, and the host name
+  must match. A trust store of your own is not an option yet.
+- **No proxy.** The WebSocket connects to the host of the URL directly.
+- **No redirect following.** The connection follows a SignalR redirect itself.
+- **Failures hold no text of an error.** They hold the class name of the
+  error, a status, or the name of the handshake rule that the answer broke,
+  because an error text can hold the request URL.
+- **Backend.** Like the listener, the WebSocket runs on the NIO backend of
+  `kyo-net`, and on `epoll` when the program forces it by name.
 
 `ClientSocket.close` sends a Close frame and waits up to `closeWait` (5
-seconds) for the server to end the socket.
+seconds) for the Close frame of the server. The transport answers a Ping of
+the server with a Pong.
 
 ## What is not in this slice
 

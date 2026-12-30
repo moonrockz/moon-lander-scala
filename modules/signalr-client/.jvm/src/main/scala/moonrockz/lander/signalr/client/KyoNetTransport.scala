@@ -17,8 +17,8 @@ import moonrockz.lander.signalr.client.wire.{ClientLink, WireEntropy, WireSocket
   *
   * The transport does not follow a redirect and has no request time limit of its own, because the
   * connection core follows a SignalR redirect itself and bounds each step with
-  * `ClientOptions.handshakeTimeout`. A failure holds the class name of an error and never its
-  * text, because that text can hold the request URL.
+  * `ClientOptions.handshakeTimeout`. A failure holds the class name of an error and never its text,
+  * because that text can hold the request URL.
   *
   * The WebSocket runs on the NIO backend of `kyo-net`, and on `epoll` when the program forced it by
   * name, as the listener of `moon-lander-signalr-server` does.
@@ -57,7 +57,6 @@ final class KyoNetTransport private[client] (
       case Result.Failure(error) => Abort.fail(failure(error))
       case Result.Panic(error) => Abort.fail(TransportFailure.Unreachable(nameOf(error)))
     }
-  end negotiate
 
   def open(
       url: HubUrl,
@@ -130,7 +129,6 @@ object KyoNetTransport:
         random.nextBytes(buffer)
         Chunk.from(buffer)
       }
-  end SecureWireEntropy
 
   /** One `kyo-net` connection as a `ClientLink`.
     *
@@ -188,8 +186,6 @@ object KyoNetTransport:
           attempt.unsafe.onComplete(_.foreach(late => late.eval.close()))
           val _ = attempt.unsafe.interrupt()
         case State.Closed => ()
-      end match
-    end closeNow
 
     /** Take the connection that arrived. A link that was closed meanwhile closes it. */
     def connected(arrived: Connection): Boolean =
@@ -203,8 +199,6 @@ object KyoNetTransport:
         case _ =>
           arrived.close()
           false
-      end match
-    end connected
 
     def connecting: Boolean = state.get() match
       case _: State.Connecting => true

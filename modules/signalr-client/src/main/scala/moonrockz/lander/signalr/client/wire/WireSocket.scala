@@ -30,8 +30,8 @@ trait ClientLink:
   def close: Unit < Sync
 end ClientLink
 
-/** Random bytes for the handshake key and for the masking key of each frame. A masking key must
-  * not be predictable (RFC 6455, section 10.3), so a platform gives a secure source.
+/** Random bytes for the handshake key and for the masking key of each frame. A masking key must not
+  * be predictable (RFC 6455, section 10.3), so a platform gives a secure source.
   */
 trait WireEntropy:
   def bytes(count: Int): Chunk[Byte] < Sync
@@ -127,7 +127,6 @@ final class WireSocket private (
           // The JSON hub protocol has text messages only.
           case Inbound.BinaryMessage => fail(WebSocketWire.UnsupportedData)
           case Inbound.Invalid(code, _) => fail(code)
-        end match
       case Decoded.Invalid(code, _) => fail(code)
 
   def receive: ClientSocketEvent < Async =
@@ -182,10 +181,10 @@ object WireSocket:
     case Closing
 
     /** The socket ended. `code` is the close code that ended it: the one of the server, or the one
-      * this side sent for a broken rule. It is `None` when the connection ended with no Close frame.
+      * this side sent for a broken rule. It is `None` when the connection ended with no Close
+      * frame.
       */
     case Ended(code: Option[Int])
-  end Phase
 
   /** What the reader holds between two calls of `receive`: the bytes that are not a whole frame
     * yet, and the fragments of the message in progress.

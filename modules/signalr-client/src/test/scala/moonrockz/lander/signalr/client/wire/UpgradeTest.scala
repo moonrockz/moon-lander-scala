@@ -29,7 +29,8 @@ class UpgradeTest extends Test[Any]:
     s"Sec-WebSocket-Accept: $accept"
   )
 
-  private def read(bytes: Chunk[Byte], maxHead: Int = 16384): Answer = Upgrade.read(bytes, key, maxHead)
+  private def read(bytes: Chunk[Byte], maxHead: Int = 16384): Answer =
+    Upgrade.read(bytes, key, maxHead)
 
   "R136 a key is the Base64 text of sixteen bytes, and no other count makes one" in {
     assert(key.text == "BwcHBwcHBwcHBwcHBwcHBw==")
@@ -51,9 +52,8 @@ class UpgradeTest extends Test[Any]:
     assert(read(good.concat(Chunk[Byte](1, 2, 3))) == Answer.Switched(Chunk[Byte](1, 2, 3)))
   }
 
-  "R136 each strict prefix of an answer is incomplete" in {
+  "R136 each strict prefix of an answer is incomplete" in
     assert((0 until good.length).forall(length => read(good.take(length)) == Answer.Incomplete))
-  }
 
   "R136 header names and the values of Upgrade and Connection match in any case, and Connection can list more" in {
     val mixed = answer(
@@ -67,7 +67,9 @@ class UpgradeTest extends Test[Any]:
   }
 
   "R136 another status than 101 is a refusal with that status, whatever its headers" in {
-    assert(read(answer("HTTP/1.1 401 Unauthorized", "WWW-Authenticate: Bearer")) == Answer.Refused(401))
+    assert(
+      read(answer("HTTP/1.1 401 Unauthorized", "WWW-Authenticate: Bearer")) == Answer.Refused(401)
+    )
     assert(read(answer("HTTP/1.0 503 Service Unavailable")) == Answer.Refused(503))
     assert(read(answer("HTTP/1.1 200")) == Answer.Refused(200))
   }
@@ -80,14 +82,17 @@ class UpgradeTest extends Test[Any]:
   }
 
   "R136 a 101 answer that breaks a rule of the handshake names that rule" in {
-    def with101(lines: String*): Answer = read(answer(("HTTP/1.1 101 Switching Protocols" +: lines)*))
+    def with101(lines: String*): Answer =
+      read(answer(("HTTP/1.1 101 Switching Protocols" +: lines)*))
     val upgrade = "Upgrade: websocket"
     val connection = "Connection: Upgrade"
     val acceptLine = s"Sec-WebSocket-Accept: $accept"
     assert(with101(connection, acceptLine) == Answer.Invalid(Fault.UpgradeHeader))
     assert(with101("Upgrade: h2c", connection, acceptLine) == Answer.Invalid(Fault.UpgradeHeader))
     assert(with101(upgrade, acceptLine) == Answer.Invalid(Fault.ConnectionHeader))
-    assert(with101(upgrade, "Connection: close", acceptLine) == Answer.Invalid(Fault.ConnectionHeader))
+    assert(
+      with101(upgrade, "Connection: close", acceptLine) == Answer.Invalid(Fault.ConnectionHeader)
+    )
     assert(with101(upgrade, connection) == Answer.Invalid(Fault.AcceptKey))
     assert(
       with101(upgrade, connection, "Sec-WebSocket-Accept: AAAA") == Answer.Invalid(Fault.AcceptKey)
@@ -107,7 +112,9 @@ class UpgradeTest extends Test[Any]:
 
   "R136 a head beyond the bound is invalid, whether its end came or not" in {
     assert(read(good, maxHead = good.length - 5) == Answer.Invalid(Fault.HeadTooLong))
-    assert(read(ascii("HTTP/1.1 101 " + "x" * 40), maxHead = 32) == Answer.Invalid(Fault.HeadTooLong))
+    assert(
+      read(ascii("HTTP/1.1 101 " + "x" * 40), maxHead = 32) == Answer.Invalid(Fault.HeadTooLong)
+    )
     assert(read(ascii("HTTP/1.1 101 "), maxHead = 32) == Answer.Incomplete)
   }
 end UpgradeTest

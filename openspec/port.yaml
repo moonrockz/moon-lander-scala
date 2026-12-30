@@ -374,8 +374,10 @@ capabilities:
       R136-R143 cover start with and without negotiation, redirects, invoke, send,
       streams, client methods, cancellation, keep-alive, close, the access token and
       limits. HubConnection runs on JVM, JS and Native over a supplied ClientTransport.
-      KyoHttpTransport is JVM-only with loopback evidence. The timers of R141 have
-      memory evidence only. No JS or Native transport and no automatic reconnect.
+      KyoNetTransport is JVM-only: kyo-http sends negotiate, and a WebSocket of this
+      port over kyo-net reads messages in fragments (R152) and connects with TLS (R154),
+      with loopback evidence. The timers of R141 have memory evidence only. No JS or
+      Native transport, no automatic reconnect, and no client upload streams.
     wave: J3
     modules:
       - moon-lander-signalr

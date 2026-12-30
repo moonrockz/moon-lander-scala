@@ -19,8 +19,8 @@ import moonrockz.lander.signalr.server.*
 /** What a scenario saw of one behavior, with the values to show when it is not as expected. */
 final private case class Fact(name: String, holds: Boolean, detail: Any)
 
-/** The J3.2 journey over a loopback `HubServer`, with `KyoNetTransport` as the typed client and
-  * the HTTP client of the JDK for the requests a typed client never sends.
+/** The J3.2 journey over a loopback `HubServer`, with `KyoNetTransport` as the typed client and the
+  * HTTP client of the JDK for the requests a typed client never sends.
   */
 final class SignalRNetworkSteps extends ScalaDsl with EN:
   private var facts = Vector.empty[Fact]
