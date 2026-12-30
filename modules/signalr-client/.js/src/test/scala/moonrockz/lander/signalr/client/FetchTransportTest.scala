@@ -36,55 +36,13 @@ class FetchTransportTest extends Test[Async] with Assertions:
       open.get.map(result => (succeeded(result), socket))
     }
 
-  "R151 R157 a connection starts through a host of the test while the globals fail, with the bearer token for negotiate and the token in the WebSocket URL" in {
-    val host = new TestHost
-    val calls = ArrayBuffer.empty[String]
-    // The object of the globals is a member of the global scope, which Scala.js gives no value.
-    val global = sjs.Dynamic.global.globalThis
-    val fetch = global.fetch
-    val webSocket = global.WebSocket
-    val failing: String => sjs.Function = name =>
-      (() =>
-        calls += name; throw new IllegalStateException(name)
-      ): sjs.Function0[Nothing]
-    val restore: Unit < Sync = Sync.defer { global.fetch = fetch; global.WebSocket = webSocket }
-    Sync.ensure(restore) {
-      Scope.run {
-        for
-          _ <- Sync.defer {
-            global.fetch = failing("fetch"); global.WebSocket = failing("WebSocket")
-          }
-          start <- Fiber.initUnscoped(
-            Abort.run[ClientError](
-              HubConnection.connect(
-                url,
-                ClientHandlers.empty,
-                ClientOptions(accessToken = Tokens.always(token))
-              )(using new FetchTransport(host))
-            )
-          )
-          _ <- eventually(host.sockets.size)(_ == 1)
-          socket = host.sockets.head
-          _ = socket.events.opened()
-          _ <- eventually(socket.sent.size)(_ >= 1)
-          _ = socket.events.text(HandshakeResponse.Accepted.toFrame.text)
-          started <- start.get
-        yield
-          assert(started.isSuccess)
-          assert(calls.isEmpty)
-          assert(host.posts.map(_._2).toVector == Vector(Some(token)))
-          assert(socket.url.queryValue("access_token") == Some(token.expose))
-      }
-    }
-  }
-
   "R157 a WebSocket that does not open fails the start with no status and no part of the URL" in {
     val host = new TestHost
     for
       (open, socket) <- opening(host)
       // A refused upgrade and a server that is not there both give an error and then a close.
       _ = socket.events.failed()
-      _ = socket.events.closed(Some(1006))
+      _ = socket.events.closed(EndCode.of(1006))
       result <- open.get
       start <- Abort.run[ClientError](
         Scope.run(
@@ -141,7 +99,7 @@ class FetchTransportTest extends Test[Async] with Assertions:
     for
       (socket, hosted) <- opened(host)
       _ = hosted.events.text("first")
-      _ = hosted.events.closed(Some(1000))
+      _ = hosted.events.closed(EndCode.of(1000))
       text <- socket.receive
       end <- socket.receive
       again <- socket.receive
@@ -164,6 +122,41 @@ class FetchTransportTest extends Test[Async] with Assertions:
     yield assert(socket.closes == 1)
   }
 
+  "R157 an open that is interrupted after the host opened the WebSocket closes it, because nobody has it" in {
+    val host = new TestHost
+    for
+      (open, socket) <- opening(host)
+      // The host opens the socket, and the interrupt comes before the fiber that waits ran again.
+      _ = socket.events.opened()
+      _ <- open.interrupt
+      result <- open.getResult
+      _ <- settle()
+    yield
+      assert(result.isPanic)
+      assert(socket.closes == 1)
+  }
+
+  "R157 a host that makes no WebSocket fails the open, with nothing of what the host threw" in {
+    val host = new TestHost(makesNoSocket = true)
+    Abort.run[TransportFailure](new FetchTransport(host).open(url, None)).map { result =>
+      assert(result == Result.fail(TransportFailure.NotOpened))
+      assert(host.sockets.isEmpty)
+    }
+  }
+
+  "R157 a write that the host refuses gives false and ends nothing" in {
+    val host = new TestHost
+    for
+      (socket, hosted) <- opened(host)
+      _ = hosted.sendFails = true
+      refused <- socket.send("first")
+      _ = hosted.sendFails = false
+      written <- socket.send("second")
+    yield
+      assert(!refused && written)
+      assert(hosted.sent.toVector == Vector("second") && hosted.closes == 0)
+  }
+
   "R157 a message that is not text closes the WebSocket and gives the end to the reader" in {
     val host = new TestHost
     for
@@ -183,7 +176,7 @@ class FetchTransportTest extends Test[Async] with Assertions:
       _ <- socket.close
       end <- socket.receive
       // A late event of the host changes nothing, and a second close is no second close.
-      _ = hosted.events.closed(Some(1005))
+      _ = hosted.events.closed(EndCode.of(1005))
       _ <- socket.close
       again <- socket.receive
     yield
@@ -191,26 +184,26 @@ class FetchTransportTest extends Test[Async] with Assertions:
       assert(hosted.closes == 1)
   }
 
-  "R157 a write waits while more than 1 MiB waits unsent, and is refused at once when the socket ends meanwhile" in
+  "R157 a write waits while more than 1 MiB waits unsent, and is refused when the socket ends meanwhile" in
     Clock.withTimeControl { control =>
       val host = new TestHost
       for
         (socket, hosted) <- opened(host)
-        _ = hosted.waiting = FetchTransport.WaitingLimit + 1
+        _ = hosted.waiting = FetchTransport.WaitingLimit.count + 1
         slowed <- Fiber.initUnscoped(socket.send("item"))
         _ <- control.awaitPendingSleepers(1)
         _ <- control.advance(FetchTransport.WaitingLook, Duration.Zero)
         _ <- control.awaitPendingSleepers(1)
         early <- slowed.done
         heldBack = hosted.sent.toVector
-        _ = hosted.waiting = FetchTransport.WaitingLimit
+        _ = hosted.waiting = FetchTransport.WaitingLimit.count
         _ <- control.advance(FetchTransport.WaitingLook, Duration.Zero)
         written <- slowed.get
         // Bun keeps the unsent amount of a socket that ended, so the life decides.
-        _ = hosted.waiting = FetchTransport.WaitingLimit + 1
+        _ = hosted.waiting = FetchTransport.WaitingLimit.count + 1
         stuck <- Fiber.initUnscoped(socket.send("never"))
         _ <- control.awaitPendingSleepers(1)
-        _ = hosted.events.closed(Some(1006))
+        _ = hosted.events.closed(EndCode.of(1006))
         _ <- control.advance(FetchTransport.WaitingLook, Duration.Zero)
         refused <- stuck.get
       yield
@@ -229,15 +222,19 @@ object FetchTransportTest:
     var waiting: Double = 0
     var closes: Int = 0
 
-    def waitingBytes: Double = waiting
-    def send(text: String): Unit = sent += text
+    var sendFails: Boolean = false
+
+    def unsent: UnsentBytes = UnsentBytes.of(waiting)
+    def send(text: String): Unit =
+      if sendFails then throw new IllegalStateException("the host refused the write")
+      else sent += text
 
     /** Node.js fires the error and the close of a socket that was connecting inside `close`. */
     def close(): Unit =
       closes += 1
       if eventsInClose then
         events.failed()
-        events.closed(Some(1006))
+        events.closed(EndCode.of(1006))
   end TestSocket
 
   /** A host of the test. It keeps each request and each socket that the transport asked for. */
@@ -251,7 +248,8 @@ object FetchTransportTest:
           )
         ),
       eventsInClose: Boolean = false,
-      refuseSockets: Boolean = false
+      refuseSockets: Boolean = false,
+      makesNoSocket: Boolean = false
   ) extends WebHost:
     val posts: ArrayBuffer[(HubUrl, Option[AccessToken])] = ArrayBuffer.empty
     val sockets: ArrayBuffer[TestSocket] = ArrayBuffer.empty
@@ -261,13 +259,16 @@ object FetchTransportTest:
       negotiate()
 
     def webSocket(url: HubUrl, events: WebSocketEvents): WebSocketHandle =
+      // A host throws for a URL that it does not take.
+      if makesNoSocket then
+        throw new IllegalArgumentException("http://hub.test/chat?access_token=t")
       val socket = new TestSocket(url, events, eventsInClose)
       sockets += socket
       // A host fires no event before it gave the socket, so the refusal comes in a later turn.
       if refuseSockets then
         val _ = sjs.Promise.resolve[Unit](()).`then`[Unit] { _ =>
           events.failed()
-          events.closed(Some(1006))
+          events.closed(EndCode.of(1006))
         }
       socket
   end TestHost

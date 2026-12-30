@@ -3,20 +3,49 @@ package moonrockz.lander.signalr.client
 import moonrockz.lander.signalr.{AccessToken, HubUrl}
 import scala.scalajs.js
 
-/** What a WebSocket of the host tells the transport. A host calls these from its own callbacks, and
-  * none of them throws.
+/** The close code that a host reports for a WebSocket that ended: 1000 to 4999. It can be a code
+  * that no Close frame holds, such as 1006 for a connection that was lost. Only `of` makes one, so
+  * an HTTP status or another number is no close code.
+  */
+final case class EndCode private (value: Int) derives CanEqual
+
+object EndCode:
+  /** The code with this number, when it is a close code. */
+  def of(value: Int): Option[EndCode] =
+    if value >= 1000 && value <= 4999 then Some(new EndCode(value)) else None
+
+/** The bytes that a WebSocket took and has not sent: zero or more. Only `of` makes one, so a number
+  * that is no amount is none.
+  */
+final case class UnsentBytes private (count: Double) derives CanEqual:
+  def isMoreThan(limit: UnsentBytes): Boolean = count > limit.count
+
+object UnsentBytes:
+  /** The amount for what a host reports as `bufferedAmount`. A value that is no number, or one
+    * below zero, counts as nothing unsent.
+    */
+  def of(reported: Double): UnsentBytes =
+    new UnsentBytes(if reported.isNaN || reported < 0 then 0 else reported)
+
+/** The `name` of an error of the host, such as `TypeError`. Only `WebHost.nameOf` makes one: the
+  * message of an error can hold the URL with its token, and must never stand in its place.
+  */
+final case class ErrorName private[client] (text: String) derives CanEqual
+
+/** What a WebSocket of the host tells the transport. A host calls these from its own callbacks.
+  * None of them throws: the transport ends the socket when one of its own steps fails.
   */
 trait WebSocketEvents:
   def opened(): Unit
   def text(text: String): Unit
   def notText(): Unit
   def failed(): Unit
-  def closed(code: Option[Int]): Unit
+  def closed(code: Option[EndCode]): Unit
 
 /** One WebSocket of the host. */
 trait WebSocketHandle:
-  /** The bytes that the socket took and has not sent. */
-  def waitingBytes: Double
+  /** What the socket took and has not sent. */
+  def unsent: UnsentBytes
 
   /** Write one text message. */
   def send(text: String): Unit
@@ -38,11 +67,24 @@ trait WebHost:
 
 object WebHost:
   /** Run a callback of the host. What it throws ends there: an exception in a callback of a
-    * WebSocket ends a Node.js process.
+    * WebSocket ends a Node.js process. The events of the transport throw nothing, so this covers
+    * the read of the event object.
     */
   private def guarded(body: => Unit): Unit =
     try body
     catch case _: Throwable => ()
+
+  /** The `name` of what a promise of the host was rejected with, or of what a call of the host
+    * threw. Its message, its `cause` and each other property can hold the URL, so none is read.
+    */
+  def nameOf(error: Any): ErrorName =
+    error match
+      case js.JavaScriptException(thrown) => nameOf(thrown)
+      case _ =>
+        val value = error.asInstanceOf[js.Dynamic]
+        if js.typeOf(value) != "object" || value == null then ErrorName("Error")
+        else if js.typeOf(value.name) == "string" then ErrorName(value.name.asInstanceOf[String])
+        else ErrorName("Error")
 
   /** The globals `fetch` and `WebSocket` of a browser, of Node.js or of Bun. The one place of the
     * transport that reads a global.
@@ -86,10 +128,15 @@ object WebHost:
       socket.onclose = (event: js.Dynamic) =>
         guarded {
           val code = event.code
-          events.closed(if js.typeOf(code) == "number" then Some(code.asInstanceOf[Int]) else None)
+          events.closed(
+            if js.typeOf(code) == "number" then EndCode.of(code.asInstanceOf[Double].toInt)
+            else None
+          )
         }
       new WebSocketHandle:
-        def waitingBytes: Double = socket.bufferedAmount.asInstanceOf[Double]
+        def unsent: UnsentBytes =
+          val amount = socket.bufferedAmount
+          UnsentBytes.of(if js.typeOf(amount) == "number" then amount.asInstanceOf[Double] else 0)
         def send(text: String): Unit =
           val _ = socket.send(text)
         def close(): Unit =

@@ -3,77 +3,140 @@ package moonrockz.lander.signalr.client
 import kyo.test.*
 
 /** Laws of the life of a WebSocket of the web transport (`R157`): each event has one answer in each
-  * state, and no order of events gives a second answer to the open or a second end.
+  * state, and no order of events gives a second answer to the open, a second end, or a socket of
+  * the host that is closed two times or left open with nobody to close it.
   */
 class SocketLifeLaws extends Test[Any]:
   import SocketEffect.*
-  import SocketLife.{step, Ended, Open, Opening}
+  import SocketLife.{step, Ended, Open, Opened, Opening, Unmade}
 
-  private val events: Vector[SocketEvent] = Vector(
-    SocketEvent.Opened,
-    SocketEvent.Text("a"),
-    SocketEvent.NotText,
-    SocketEvent.Failed,
-    SocketEvent.Closed(Some(1000)),
-    SocketEvent.CloseAsked,
-    SocketEvent.OpenWaitEnded
-  )
+  private type Life = SocketLife[Int]
+  private type Event = SocketEvent[Int]
+
+  private val gone: Option[EndCode] = EndCode.of(1006)
+  private val normal: Option[EndCode] = EndCode.of(1000)
+
+  private def after(life: Life, event: Event): (Life, Vector[SocketEffect[Int]]) = step(life, event)
+
+  "R157 a close code is a number from 1000 to 4999, and an amount of unsent bytes is zero or more" in {
+    assert(EndCode.of(1000).map(_.value) == Some(1000) && EndCode.of(4999).nonEmpty)
+    assert(EndCode.of(999).isEmpty && EndCode.of(5000).isEmpty && EndCode.of(401).isEmpty)
+    assert(
+      UnsentBytes.of(Double.NaN) == UnsentBytes.of(0) && UnsentBytes.of(-1) == UnsentBytes.of(0)
+    )
+    assert(
+      UnsentBytes.of(2).isMoreThan(UnsentBytes.of(1)) && !UnsentBytes
+        .of(1)
+        .isMoreThan(UnsentBytes.of(1))
+    )
+    assert(UnsentBytes.of(Double.PositiveInfinity).isMoreThan(UnsentBytes.of(1)))
+  }
+
+  "R157 before the host made a socket, a close or a host with no socket fails the open and closes nothing" in {
+    assert(after(Unmade, SocketEvent.Made(1)) == (Opening(1), Vector.empty))
+    assert(after(Unmade, SocketEvent.CloseAsked) == (Ended(None), Vector(OpenFailed)))
+    assert(after(Unmade, SocketEvent.WaitEnded) == (Ended(None), Vector(OpenFailed)))
+    assert(after(Unmade, SocketEvent.Closed(None)) == (Ended(None), Vector(OpenFailed)))
+    assert(after(Unmade, SocketEvent.Taken) == (Unmade, Vector.empty))
+    assert(after(Unmade, SocketEvent.Opened) == (Unmade, Vector.empty))
+    assert(after(Unmade, SocketEvent.Text("a")) == (Unmade, Vector.empty))
+    assert(after(Unmade, SocketEvent.NotText) == (Unmade, Vector.empty))
+    assert(after(Unmade, SocketEvent.Failed) == (Unmade, Vector.empty))
+  }
 
   "R157 a socket that is not open yet answers its open one time and gives nothing to a reader" in {
-    assert(step(Opening, SocketEvent.Opened) == (Open, Vector(OpenSucceeded)))
-    assert(step(Opening, SocketEvent.Closed(Some(1006))) == (Ended(Some(1006)), Vector(OpenFailed)))
-    assert(step(Opening, SocketEvent.Closed(None)) == (Ended(None), Vector(OpenFailed)))
-    // The wait that ends without an open socket closes it, and so does a close of the program.
-    assert(
-      step(Opening, SocketEvent.OpenWaitEnded) == (Ended(None), Vector(CloseSocket, OpenFailed))
-    )
-    assert(step(Opening, SocketEvent.CloseAsked) == (Ended(None), Vector(CloseSocket, OpenFailed)))
+    assert(after(Opening(1), SocketEvent.Opened) == (Opened(1), Vector(OpenSucceeded)))
+    assert(after(Opening(1), SocketEvent.Closed(gone)) == (Ended(gone), Vector(OpenFailed)))
+    // The wait that ends closes the socket, as a close of the program does.
+    val closed = (Ended(None), Vector(CloseSocket(1), OpenFailed))
+    assert(after(Opening(1), SocketEvent.WaitEnded) == closed)
+    assert(after(Opening(1), SocketEvent.CloseAsked) == closed)
+    assert(after(Opening(1), SocketEvent.Taken) == (Opening(1), Vector.empty))
     // An error says nothing by itself: the close that follows ends the socket.
-    assert(step(Opening, SocketEvent.Failed) == (Opening, Vector.empty))
-    assert(step(Opening, SocketEvent.Text("a")) == (Opening, Vector.empty))
-    assert(step(Opening, SocketEvent.NotText) == (Opening, Vector.empty))
+    assert(after(Opening(1), SocketEvent.Failed) == (Opening(1), Vector.empty))
+    assert(after(Opening(1), SocketEvent.Text("a")) == (Opening(1), Vector.empty))
+    assert(after(Opening(1), SocketEvent.NotText) == (Opening(1), Vector.empty))
+    assert(after(Opening(1), SocketEvent.Made(2)) == (Opening(1), Vector(CloseSocket(2))))
   }
 
-  "R157 an open socket gives each text and one end to its reader, and closes for a message that is not text" in {
-    assert(step(Open, SocketEvent.Text("a")) == (Open, Vector(Deliver("a"))))
+  "R157 a socket that the host opened and nobody took yet is taken by the fiber that waited, and closes when the wait ends without that" in {
+    assert(after(Opened(1), SocketEvent.Taken) == (Open(1), Vector.empty))
+    val closed = (Ended(None), Vector(CloseSocket(1), DeliverEnd(None)))
+    // An interrupt of the wait after the host opened the socket: nobody has it, so it closes.
+    assert(after(Opened(1), SocketEvent.WaitEnded) == closed)
+    assert(after(Opened(1), SocketEvent.CloseAsked) == closed)
+    assert(after(Opened(1), SocketEvent.NotText) == closed)
+    // What the host gives meanwhile waits for the reader.
+    assert(after(Opened(1), SocketEvent.Text("a")) == (Opened(1), Vector(Deliver("a"))))
+    assert(after(Opened(1), SocketEvent.Closed(gone)) == (Ended(gone), Vector(DeliverEnd(gone))))
+    assert(after(Opened(1), SocketEvent.Opened) == (Opened(1), Vector.empty))
+    assert(after(Opened(1), SocketEvent.Failed) == (Opened(1), Vector.empty))
+    assert(after(Opened(1), SocketEvent.Made(2)) == (Opened(1), Vector(CloseSocket(2))))
+  }
+
+  "R157 an open socket gives each text and one end to its reader, closes for a message that is not text, and stays open when the wait for it ends" in {
+    assert(after(Open(1), SocketEvent.Text("a")) == (Open(1), Vector(Deliver("a"))))
     assert(
-      step(Open, SocketEvent.Closed(Some(1000))) == (
-        Ended(Some(1000)),
-        Vector(DeliverEnd(Some(1000)))
-      )
+      after(Open(1), SocketEvent.Closed(normal)) == (Ended(normal), Vector(DeliverEnd(normal)))
     )
-    assert(step(Open, SocketEvent.NotText) == (Ended(None), Vector(CloseSocket, DeliverEnd(None))))
-    assert(
-      step(Open, SocketEvent.CloseAsked) == (Ended(None), Vector(CloseSocket, DeliverEnd(None)))
-    )
-    // The wait for the open is over with an open socket: the caller has it.
-    assert(step(Open, SocketEvent.OpenWaitEnded) == (Open, Vector.empty))
-    assert(step(Open, SocketEvent.Opened) == (Open, Vector.empty))
-    assert(step(Open, SocketEvent.Failed) == (Open, Vector.empty))
+    val closed = (Ended(None), Vector(CloseSocket(1), DeliverEnd(None)))
+    assert(after(Open(1), SocketEvent.NotText) == closed)
+    assert(after(Open(1), SocketEvent.CloseAsked) == closed)
+    // The program has the socket.
+    assert(after(Open(1), SocketEvent.WaitEnded) == (Open(1), Vector.empty))
+    assert(after(Open(1), SocketEvent.Taken) == (Open(1), Vector.empty))
+    assert(after(Open(1), SocketEvent.Opened) == (Open(1), Vector.empty))
+    assert(after(Open(1), SocketEvent.Failed) == (Open(1), Vector.empty))
+    assert(after(Open(1), SocketEvent.Made(2)) == (Open(1), Vector(CloseSocket(2))))
   }
 
-  "R157 an ended socket takes no event" in {
-    val ended = Vector(Ended(None), Ended(Some(1000)))
-    assert(ended.forall(life => events.forall(event => step(life, event) == (life, Vector.empty))))
+  "R157 an ended socket takes no event, and closes a socket that the host makes for it" in {
+    val ended: Vector[Life] = Vector(Ended(None), Ended(normal))
+    val quiet: Vector[Event] = Vector(
+      SocketEvent.Opened,
+      SocketEvent.Text("a"),
+      SocketEvent.NotText,
+      SocketEvent.Failed,
+      SocketEvent.Closed(gone),
+      SocketEvent.CloseAsked,
+      SocketEvent.Taken,
+      SocketEvent.WaitEnded
+    )
+    assert(ended.forall(life => quiet.forall(event => after(life, event) == (life, Vector.empty))))
+    assert(ended.forall(life => after(life, SocketEvent.Made(7)) == (life, Vector(CloseSocket(7)))))
   }
 
-  private def orders(length: Int): Vector[Vector[SocketEvent]] =
+  private enum Kind derives CanEqual:
+    case Made, Opened, Text, NotText, Failed, Closed, CloseAsked, Taken, WaitEnded
+
+  private def eventOf(kind: Kind, index: Int): Event = kind match
+    case Kind.Made => SocketEvent.Made(index)
+    case Kind.Opened => SocketEvent.Opened
+    case Kind.Text => SocketEvent.Text("a")
+    case Kind.NotText => SocketEvent.NotText
+    case Kind.Failed => SocketEvent.Failed
+    case Kind.Closed => SocketEvent.Closed(normal)
+    case Kind.CloseAsked => SocketEvent.CloseAsked
+    case Kind.Taken => SocketEvent.Taken
+    case Kind.WaitEnded => SocketEvent.WaitEnded
+
+  private def orders(length: Int): Vector[Vector[Kind]] =
     if length == 0 then Vector(Vector.empty)
-    else orders(length - 1).flatMap(order => events.map(order :+ _))
+    else orders(length - 1).flatMap(order => Kind.values.toVector.map(order :+ _))
 
-  "R157 after each order of five events the open has at most one answer, the reader at most one end behind its texts, and the socket at most one close" in {
+  "R157 after each order of five of the nine events the open has at most one answer, the reader at most one end behind its texts, and each socket of the host is held, was closed one time, or was ended by the host" in {
     val holds = orders(5).map { order =>
-      val (last, effects) = order.foldLeft((Opening: SocketLife, Vector.empty[SocketEffect])) {
+      val events = order.zipWithIndex.map((kind, index) => eventOf(kind, index))
+      val (last, effects) = events.foldLeft((Unmade: Life, Vector.empty[SocketEffect[Int]])) {
         case ((life, done), event) =>
           val (next, more) = step(life, event)
           (next, done ++ more)
       }
       val answers = effects.count(effect => effect == OpenSucceeded || effect == OpenFailed)
-      val ends = effects.collect { case end: DeliverEnd => end }
-      val closes = effects.count(_ == CloseSocket)
+      val ends = effects.collect { case end @ DeliverEnd(_) => end }
       val succeeded = effects.indexOf(OpenSucceeded)
       val firstEnd = effects.indexWhere {
-        case _: DeliverEnd => true
+        case DeliverEnd(_) => true
         case _ => false
       }
       val texts = effects.zipWithIndex.collect { case (Deliver(_), at) => at }
@@ -81,15 +144,33 @@ class SocketLifeLaws extends Test[Any]:
       val readerInOrder =
         texts.forall(at => succeeded >= 0 && at > succeeded && (firstEnd < 0 || at < firstEnd)) &&
           (ends.isEmpty || (succeeded >= 0 && firstEnd > succeeded))
+      val made = events.collect { case SocketEvent.Made(socket) => socket }
+      val closed = effects.collect { case CloseSocket(socket) => socket }
+      val open = made.toSet -- closed.toSet
+      val socketsAgree = closed.distinct == closed && (last match
+        case Unmade => made.isEmpty
+        case Opening(socket) => open == Set(socket)
+        case Opened(socket) => open == Set(socket)
+        // Only the fiber that waited takes a socket, so the wait had not ended before.
+        case Open(socket) =>
+          open == Set(socket) && order.indexOf(Kind.Taken) >= 0 &&
+          (order.indexOf(Kind.WaitEnded) < 0 || order
+            .indexOf(Kind.WaitEnded) > order.indexOf(Kind.Opened))
+        // The transport ended the socket itself, so it closed each one that the host made.
+        case Ended(None) => open.isEmpty
+        // The host ended the one socket of the life, and each other one was closed.
+        case Ended(Some(_)) => open.size <= 1)
       val lifeAgrees = last match
-        case Opening => effects.isEmpty
-        case Open => answers == 1 && succeeded >= 0 && ends.isEmpty && closes == 0
+        case Unmade => effects.isEmpty
+        case Opening(_) => answers == 0 && ends.isEmpty
+        case Opened(_) => answers == 1 && succeeded >= 0 && ends.isEmpty
+        case Open(_) => answers == 1 && succeeded >= 0 && ends.isEmpty
         case Ended(code) =>
           answers == 1 && (if succeeded >= 0 then ends == Vector(DeliverEnd(code))
                            else ends.isEmpty && effects.contains(OpenFailed))
-      answers <= 1 && ends.size <= 1 && closes <= 1 && readerInOrder && lifeAgrees
+      answers <= 1 && ends.size <= 1 && readerInOrder && socketsAgree && lifeAgrees
     }
-    assert(holds.size == 16807)
+    assert(holds.size == 59049)
     assert(holds.forall(identity))
   }
 end SocketLifeLaws

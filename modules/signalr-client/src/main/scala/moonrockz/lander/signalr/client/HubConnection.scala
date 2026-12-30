@@ -17,21 +17,27 @@ final private[client] class Mailbox[A] private (private val ref: AtomicRef[Mailb
     }
 
   /** Take the oldest item, or wait for one. */
-  def take: A < Async =
+  def take: A < Async = takeKeeping(_ => false)
+
+  /** Give the oldest item, or wait for one. An item that `stays` holds for is given and stays the
+    * oldest, in the same step: each later read gives it again, and no interrupt can lose it.
+    */
+  def takeKeeping(stays: A => Boolean): A < Async =
     ref.get.map { state =>
       state.items.dequeueOption match
         case Some((head, rest)) =>
-          ref.compareAndSet(state, state.copy(items = rest)).map {
+          val next = if stays(head) then state else state.copy(items = rest)
+          ref.compareAndSet(state, next).map {
             case true => head
-            case false => take
+            case false => takeKeeping(stays)
           }
         case None =>
           // The fresh promise is installed only while the queue is still empty, so an offer that
           // came in between makes the exchange fail and the item is read on the next turn.
           Fiber.Promise.init[Unit, Any].map { fresh =>
             ref.compareAndSet(state, state.copy(wake = fresh)).map {
-              case true => fresh.get.andThen(take)
-              case false => take
+              case true => fresh.get.andThen(takeKeeping(stays))
+              case false => takeKeeping(stays)
             }
           }
     }
