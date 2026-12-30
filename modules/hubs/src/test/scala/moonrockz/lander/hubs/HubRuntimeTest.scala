@@ -111,6 +111,152 @@ class HubRuntimeTest extends Test[Async]:
     }
   }
 
+  "R135 a client result that does not decode reaches the hub with each secret of the answering connection replaced" in {
+    // Three ways a codec can fail: an error with the text of the value, an error whose cause holds
+    // the text, and a throw.
+    val userId = Codec.string.parse(UserId.parse, (id: UserId) => id.value)
+    val thrower = Codec.make[String](
+      (text, _) => Result.succeed(HubValue.Str(text)),
+      (value, _) => throw new IllegalArgumentException(s"cannot read $value")
+    )
+    val clock = ClientCall(method("clock"), Arguments.args0, Codec.timestamp)
+    val owner = ClientCall(method("owner"), Arguments.args0, userId)
+    val broken = ClientCall(method("broken"), Arguments.args0, thrower)
+    val askTime = HubMethod.call(method("askTime"), Arguments.args0, Codec.string)
+    val contract = (for
+      c1 <- HubContract.create(hubName("clocks")).server(askTime)
+      c2 <- c1.clientCall(clock)
+      c3 <- c2.clientCall(owner)
+      c4 <- c3.clientCall(broken)
+    yield c4).getOrElse(sys.error("contract"))
+    val hub = Hub
+      .bind(contract)
+      .on(askTime) { (ctx, _) =>
+        Abort.run[ClientCallError](ctx.clients.caller.invoke(clock, ())).map {
+          case Result.Success(time) => s"time: $time"
+          case Result.Failure(error) => s"failed: $error"
+          case Result.Panic(error) => s"panic: $error"
+        }
+      }
+      .getOrElse(sys.error("bind"))
+      .build
+      .getOrElse(sys.error("hub"))
+
+    def opened(rt: HubRuntime, id: String, secrets: Vector[String]): FramePipe < Async =
+      for
+        pipe <- rt.connect(cid(id), secrets = secrets)
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
+        _ <- pipe.receiveFrame
+      yield pipe
+
+    /** Answer the next client call that `pipe` gets with `result`. */
+    def answer(pipe: FramePipe, result: HubValue): Unit < Async =
+      nextMsg(pipe).map {
+        case HubMessage.Invocation(Some(call), _, _, _, _) =>
+          pipe.sendChunk(HubMessage.Completion(call, Outcome.Result(result)).toFrame.text)
+        case other => fail(s"The hub did not ask the client: $other")
+      }
+
+    /** Ask for the time through the handler of `pipe` and answer its client call with `result`. */
+    def answered(pipe: FramePipe, id: String, result: HubValue): String < Async =
+      for
+        _ <- pipe.sendChunk(
+          HubMessage.Invocation(Some(inv(id)), method("askTime"), Vector.empty).toFrame.text
+        )
+        _ <- answer(pipe, result)
+        reply <- nextMsg(pipe)
+      yield reply match
+        case HubMessage.Completion(_, Outcome.Result(HubValue.Str(text)), _) => text
+        case other => fail(s"The handler gave no text: $other")
+
+    /** Call `call` on the connection of `pipe` from outside a handler, so the caller has no secret
+      * of its own, and answer it with `result`.
+      */
+    def outside[R](
+        rt: HubRuntime,
+        pipe: FramePipe,
+        call: ClientCall[Unit, R],
+        result: HubValue
+    ): String < (Scope & Async) =
+      for
+        asking <- Fiber.init(
+          Abort.run[ClientCallError](rt.clients.client(pipe.connectionId).invoke(call, ()))
+        )
+        _ <- answer(pipe, result)
+        outcome <- asking.get
+      yield outcome.toString
+
+    val token = "s3cr3t-token"
+    Scope.run {
+      for
+        rt <- HubRuntime.start(hub)
+        secret <- opened(rt, "t1", Vector(token))
+        plain <- opened(rt, "t2", Vector.empty)
+        hidden <- answered(secret, "1", HubValue.Str(s"at $token"))
+        shown <- answered(plain, "1", HubValue.Str("at noon"))
+        text <- outside(rt, secret, clock, HubValue.Str(s"at $token"))
+        cause <- outside(rt, secret, owner, HubValue.Str(s"$token " * 40))
+        thrown <- outside(rt, secret, broken, HubValue.Str(s"at $token"))
+      yield
+        assert(hidden.contains("at [REDACTED]"))
+        assert(!hidden.contains(token))
+        // A connection with no secret keeps the text of the value.
+        assert(shown.contains("at noon"))
+        assert(text.contains("DecodeFailed") && text.contains("at [REDACTED]"))
+        assert(cause.contains("DecodeFailed") && cause.contains("[REDACTED]"))
+        assert(thrown.contains("ClientFailed") && thrown.contains("at [REDACTED]"))
+        assert(Vector(text, cause, thrown).forall(!_.contains(token)))
+    }
+  }
+
+  "R135 an upload item that does not decode reaches the handler with each secret of the connection replaced" in {
+    val read = HubMethod.call(method("read"), Arguments.args0, Codec.string)
+    val thrower = Codec.make[String](
+      (text, _) => Result.succeed(HubValue.Str(text)),
+      (value, _) => throw new IllegalArgumentException(s"cannot read $value")
+    )
+    def reader(name: String, item: Codec[?]): Hub =
+      val contract =
+        HubContract.create(hubName(name)).server(read).getOrElse(sys.error("contract"))
+      Hub
+        .bind(contract)
+        .on(read) { (ctx, _) =>
+          Abort.run[HubFailure](ctx.readUpload(ctx.uploads.head, item)).map(_.toString)
+        }
+        .getOrElse(sys.error("bind"))
+        .build
+        .getOrElse(sys.error("hub"))
+
+    /** Upload one item to the handler of `hub` and give the text that the handler read. */
+    def uploaded(hub: Hub, id: String, item: HubValue): String < (Scope & Async) =
+      for
+        rt <- HubRuntime.start(hub)
+        pipe <- rt.connect(cid(id), secrets = Vector("s3cr3t-token"))
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
+        _ <- pipe.receiveFrame
+        _ <- pipe.sendChunk(
+          HubMessage
+            .Invocation(Some(inv("1")), method("read"), Vector.empty, Vector(sid("up1")))
+            .toFrame
+            .text +
+            HubMessage.StreamItem(inv("up1"), item).toFrame.text
+        )
+        answer <- nextMsg(pipe)
+      yield answer match
+        case HubMessage.Completion(_, Outcome.Result(HubValue.Str(text)), _) => text
+        case other => fail(s"The handler gave no text: $other")
+
+    Scope.run {
+      for
+        text <- uploaded(reader("stamps", Codec.timestamp), "u2", HubValue.Str("at s3cr3t-token"))
+        thrown <- uploaded(reader("throws", thrower), "u3", HubValue.Str("at s3cr3t-token"))
+      yield
+        assert(text.contains("at [REDACTED]"))
+        assert(thrown.contains("at [REDACTED]"))
+        assert(!text.contains("s3cr3t-token") && !thrown.contains("s3cr3t-token"))
+    }
+  }
+
   "R118 SingleClient.invoke over FramePipe returns typed result and reports Disconnected on drop" in {
     val confirm = ClientCall(method("confirm"), Arguments.args1(Codec.string), Codec.bool)
     val askClient = HubMethod.call(method("askClient"), Arguments.args1(Codec.string), Codec.string)
@@ -878,6 +1024,14 @@ class HubRuntimeTest extends Test[Async]:
     yield built).getOrElse(sys.error("hub"))
   end interruptHub
 
+  /** Read `count` until it is above `floor`, without a clock. */
+  private def awaitAbove(count: Int < Sync, floor: Int, tries: Int = 100000): Boolean < Async =
+    count.map { now =>
+      if now > floor then true
+      else if tries <= 0 then false
+      else Fiber.initUnscoped(()).map(_.get).andThen(awaitAbove(count, floor, tries - 1))
+    }
+
   /** Read `counter` until it holds `count`, without a clock. */
   private def awaitCount(counter: AtomicInt, count: Int, tries: Int = 100000): Int < Async =
     counter.get.map { now =>
@@ -944,12 +1098,15 @@ class HubRuntimeTest extends Test[Async]:
         interrupts <- AtomicInt.init(0)
         rt <- HubRuntime.start(interruptHub(gate, started, interrupts))
         pipe <- connected(rt, "i3")
+        before <- pipe.closeWaits
         waiter <- Fiber.init(pipe.awaitClosed)
-        // The waiter is parked on the end of the session when the interrupt comes.
-        _ <- Async.sleep(50.millis)
+        // The waiter started its wait for the end of the session when the interrupt comes.
+        waiting <- awaitAbove(pipe.closeWaits, before)
         _ <- waiter.interruptAwait
         _ <- pipe.closeTransport
         cause <- Abort.run[Throwable](pipe.awaitClosed)
-      yield assert(cause.isSuccess)
+      yield
+        assert(waiting)
+        assert(cause.isSuccess)
     }
 end HubRuntimeTest

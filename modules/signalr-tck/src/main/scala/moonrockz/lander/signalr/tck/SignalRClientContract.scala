@@ -2,6 +2,7 @@ package moonrockz.lander.signalr.tck
 
 import kyo.*
 import kyo.test.*
+import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
@@ -841,6 +842,82 @@ abstract class SignalRClientContract extends Test[Async]:
         assert(count == 1)
     }
 
+  "R142 a token function that gives no answer fails the negotiate step and the WebSocket step at the handshake timeout, and no request is sent" in
+    Clock.withTimeControl { control =>
+      Scope.run {
+
+        /** Start with a token function that never answers, and look at `millis - 1` and at `millis`
+          * milliseconds.
+          */
+        def timed(
+            options: ClientOptions,
+            millis: Int
+        ): (Boolean, ClientError, Vector[Sent]) < (Scope & Async) =
+          for
+            never <- Fiber.Promise.init[Option[AccessToken], Any]
+            transport <- ScriptedTransport.init(noWebSocket, firstConnection)
+            asking = options.copy(accessToken = Some(() => never.get))
+            start <- Fiber.init(startFailure(ChatUrl, asking, transport))
+            _ <- control.awaitPendingSleepers(1)
+            _ <- settle()
+            _ <- control.advance((millis - 1).millis, Duration.Zero)
+            _ <- settle()
+            early <- start.poll
+            _ <- control.advance(1.millis, Duration.Zero)
+            error <- start.get
+            sent <- transport.sent
+          yield (early.isEmpty, error, sent)
+        val sevenSeconds = must(TimeLimit.ofSeconds(7))
+        for
+          negotiate <- timed(ClientOptions(), 15000)
+          socket <- timed(ClientOptions(skipNegotiation = true), 15000)
+          // The bound is the handshake timeout of the program, not a constant.
+          shorter <- timed(ClientOptions(handshakeTimeout = sevenSeconds), 7000)
+        yield
+          assert(negotiate._1 && socket._1 && shorter._1)
+          assert(negotiate._3.isEmpty && socket._3.isEmpty && shorter._3.isEmpty)
+          assert(shorter._2.ordinal == negotiate._2.ordinal)
+          negotiate._2 match
+            case ClientError.NegotiateFailed(detail) =>
+              assert(detail.contains("access token function") && detail.endsWith(TimedOut))
+            case other => fail(s"The failure names another step: $other")
+          socket._2 match
+            case ClientError.WebSocketFailed(status, detail) =>
+              assert(status.isEmpty)
+              assert(detail.contains("access token function") && detail.endsWith(TimedOut))
+            case other => fail(s"The failure names another step: $other")
+        end for
+      }
+    }
+
+  "R142 a token function that fails gives a failure that names the step and its error type, without the text of the error" in {
+    def failing(options: ClientOptions, ask: () => Option[AccessToken] < Async) =
+      for
+        transport <- ScriptedTransport.init(noWebSocket, firstConnection)
+        error <- startFailure(ChatUrl, options.copy(accessToken = Some(ask)), transport)
+        sent <- transport.sent
+      yield (error, sent)
+    val text = s"The vault refused $SecretToken"
+    for
+      atCall <- failing(ClientOptions(), () => throw new IllegalStateException(text))
+      inside <- failing(
+        ClientOptions(skipNegotiation = true),
+        () => Sync.defer(throw new IllegalStateException(text))
+      )
+    yield
+      assert(atCall._2.isEmpty && inside._2.isEmpty)
+      atCall._1 match
+        case ClientError.NegotiateFailed(detail) =>
+          assert(detail == "The access token function failed with IllegalStateException.")
+        case other => fail(s"The failure names another step: $other")
+      inside._1 match
+        case ClientError.WebSocketFailed(status, detail) =>
+          assert(status.isEmpty)
+          assert(detail == "The access token function failed with IllegalStateException.")
+        case other => fail(s"The failure names another step: $other")
+    end for
+  }
+
   // ---- R143 -----------------------------------------------------------------------------------
 
   "R143 a Completion 64 levels deep is read, and one 65 levels deep closes with an error that names 64" in
@@ -984,6 +1061,20 @@ abstract class SignalRClientContract extends Test[Async]:
         Arguments.args1(moonrockz.lander.signalr.Codec.string),
         moonrockz.lander.signalr.Codec.timestamp
       )
+      // A codec whose error holds the text of the value in its cause, and a codec that throws.
+      val owner: HubMethod[String, UserId] = HubMethod.call(
+        must(MethodName.parse("owner")),
+        Arguments.args1(moonrockz.lander.signalr.Codec.string),
+        moonrockz.lander.signalr.Codec.string.parse(UserId.parse, (id: UserId) => id.value)
+      )
+      val broken: HubMethod[String, String] = HubMethod.call(
+        must(MethodName.parse("broken")),
+        Arguments.args1(moonrockz.lander.signalr.Codec.string),
+        moonrockz.lander.signalr.Codec.make[String](
+          (text, _) => Result.succeed(HubValue.Str(text)),
+          (value, _) => throw new IllegalArgumentException(s"cannot read $value")
+        )
+      )
 
       /** Start `work`, complete its invocation with `outcome`, and give the failure of `work`. */
       def answer[A](
@@ -1007,6 +1098,13 @@ abstract class SignalRClientContract extends Test[Async]:
           Outcome.Error(leaking)
         )
         notDecoded <- answer(client, connection.invoke(stamp, "now"), Outcome.Result(str(leaking)))
+        // 300 characters and more are too long for a user ID, so the cause holds the text.
+        causeHeld <- answer(
+          client,
+          connection.invoke(owner, "who"),
+          Outcome.Result(str(leaking * 6))
+        )
+        thrown <- answer(client, connection.invoke(broken, "x"), Outcome.Result(str(leaking)))
         pending <- Fiber.init(Abort.run[ClientError](connection.invoke(ChatSample.echo, "open")))
         _ <- client.server.message
         _ <- client.server.send(HubMessage.Close(Some(leaking), allowReconnect = true))
@@ -1014,12 +1112,15 @@ abstract class SignalRClientContract extends Test[Async]:
         info <- connection.closed
         sent <- client.transport.sent
       yield
-        val failures = Vector(hubError, streamError, notDecoded, failure(outcome))
+        val failures =
+          Vector(hubError, streamError, notDecoded, causeHeld, thrown, failure(outcome))
         assert(hubError == ClientError.HubError(hidden))
         assert(streamError == ClientError.HubError(hidden))
-        notDecoded match
+        Vector(notDecoded, causeHeld, thrown).foreach {
           case ClientError.DecodeFailed(_) => ()
           case other => fail(s"The value decoded, or the call failed in another way: $other")
+        }
+        assert(thrown.message.contains(s"cannot read") && thrown.message.contains(hidden))
         assert(info == CloseInfo(CloseCause.ServerClosed, Some(hidden), allowReconnect = true))
         assert(failure(outcome) == ClientError.Disconnected(info))
         assert(!failures.exists(error => secrets.exists(error.toString.contains)))

@@ -12,7 +12,13 @@ enum HubFailure derives CanEqual:
   case HubError(clientMessage: String)
   case Unexpected(detail: String)
 
-/** Error raised when a hub invokes a client method expecting a result and fails. */
+/** Error raised when a hub invokes a client method expecting a result and fails.
+  *
+  * A text that the client sent holds `[REDACTED]` in place of each secret of its connection: the
+  * message of `ClientFailed`, and the text of the value in the codec error of `DecodeFailed`. The
+  * `cause` of a `CodecError.Rejected` is dropped when its text holds a secret. A result codec that
+  * throws gives `ClientFailed` with the text of its error.
+  */
 enum ClientCallError derives CanEqual:
   case Disconnected(connectionId: ConnectionId)
   case ClientFailed(errorMessage: String)
@@ -23,12 +29,17 @@ trait Backend:
   /** Send a non-blocking client method invocation to `target`. */
   def send(target: Target, method: MethodName, arguments: Vector[HubValue]): Unit < Async
 
-  /** Invoke a client method on one connection and await its `Outcome`. */
-  def invoke(
+  /** Invoke a client method on one connection, await its `Outcome`, and read it with `read`.
+    *
+    * The backend runs `read`, because only the backend can hold secrets of that connection. A
+    * backend that holds them replaces each one in a `DecodeFailed` or a `ClientFailed` that `read`
+    * gives, so a value that does not decode cannot carry a token into the error of a handler.
+    */
+  def invoke[R](
       connectionId: ConnectionId,
       method: MethodName,
       arguments: Vector[HubValue]
-  ): Outcome < (Async & Abort[ClientCallError])
+  )(read: Outcome => R < Abort[ClientCallError]): R < (Async & Abort[ClientCallError])
 
   /** Add `connectionId` to `group`. */
   def join(connectionId: ConnectionId, group: GroupName): Unit < Async
@@ -36,9 +47,27 @@ trait Backend:
   /** Remove `connectionId` from `group`. */
   def leave(connectionId: ConnectionId, group: GroupName): Unit < Async
 
-  /** Read the next uploaded item from `streamId`, or `None` at clean stream end. */
-  def readUpload(streamId: StreamId): Option[HubValue] < (Async & Abort[HubFailure])
+  /** Read the next uploaded item from `streamId` with `read`, or give `None` at clean stream end.
+    *
+    * The backend runs `read` for the same reason as in `invoke`: a backend that holds secrets of
+    * the connection replaces each one in a failure that `read` gives.
+    */
+  def readUpload[A](streamId: StreamId)(
+      read: HubValue => A < Abort[HubFailure]
+  ): Option[A] < (Async & Abort[HubFailure])
 end Backend
+
+private[hubs] object Decoding:
+  /** Decode `value`, and give a codec that throws as a panic result, so each caller turns it into a
+    * typed failure whose text the backend can redact.
+    */
+  def run[A](codec: Codec[A], value: HubValue, path: ValuePath): Result[CodecError, A] =
+    try codec.decode(value, path)
+    catch case scala.util.control.NonFatal(error) => Result.panic(error)
+
+  /** The text of an error of a codec: its message, or its type when it has none. */
+  def describe(error: Throwable): String =
+    Option(error.getMessage).getOrElse(error.getClass.getName)
 
 /** Target paired with a `Backend` for sending typed client method calls. */
 final class ClientProxy(val target: Target, private val backend: Backend):
@@ -70,21 +99,17 @@ final class SingleClient(
       case Result.Panic(ex) =>
         Abort.fail(ClientCallError.ClientFailed(Option(ex.getMessage).getOrElse("encode panic")))
       case Result.Success(encoded) =>
-        backend.invoke(connectionId, call.name, encoded).map { outcome =>
-          outcome match
-            case Outcome.Error(msg) => Abort.fail(ClientCallError.ClientFailed(msg))
-            case Outcome.NoResult =>
-              decodeResult(call.result, HubValue.Null)
-            case Outcome.Result(v) =>
-              decodeResult(call.result, v)
+        backend.invoke(connectionId, call.name, encoded) {
+          case Outcome.Error(msg) => Abort.fail(ClientCallError.ClientFailed(msg))
+          case Outcome.NoResult => decodeResult(call.result, HubValue.Null)
+          case Outcome.Result(v) => decodeResult(call.result, v)
         }
 
   private def decodeResult[R](codec: Codec[R], hv: HubValue): R < Abort[ClientCallError] =
-    codec.decode(hv, ValuePath.named("result")) match
+    Decoding.run(codec, hv, ValuePath.named("result")) match
       case Result.Success(r) => r
       case Result.Failure(err) => Abort.fail(ClientCallError.DecodeFailed(err))
-      case Result.Panic(ex) =>
-        Abort.fail(ClientCallError.ClientFailed(Option(ex.getMessage).getOrElse("decode panic")))
+      case Result.Panic(ex) => Abort.fail(ClientCallError.ClientFailed(Decoding.describe(ex)))
 end SingleClient
 
 /** Hub-wide client addressing entry point (usable inside or outside hub handlers). */
@@ -184,14 +209,11 @@ final class HubContext(
       streamId: StreamId,
       itemCodec: Codec[T]
   ): Option[T] < (Async & Abort[HubFailure]) =
-    backend.readUpload(streamId).map {
-      case None => None
-      case Some(hv) =>
-        itemCodec.decode(hv, ValuePath.named("item")) match
-          case Result.Success(v) => Some(v)
-          case Result.Failure(err) => Abort.fail(HubFailure.HubError(err.message))
-          case Result.Panic(ex) =>
-            Abort.fail(HubFailure.Unexpected(Option(ex.getMessage).getOrElse("decode panic")))
+    backend.readUpload(streamId) { hv =>
+      Decoding.run(itemCodec, hv, ValuePath.named("item")) match
+        case Result.Success(v) => v
+        case Result.Failure(err) => Abort.fail(HubFailure.HubError(err.message))
+        case Result.Panic(ex) => Abort.fail(HubFailure.Unexpected(Decoding.describe(ex)))
     }
 end HubContext
 
@@ -220,11 +242,12 @@ final class Recorder private (
     def send(target: Target, method: MethodName, arguments: Vector[HubValue]): Unit < Async =
       KeepAliveLoop.updateRef(sentRef)(_ :+ Sent(target, method, arguments))
 
-    def invoke(
+    // A recorder holds no secret, so `read` runs on the canned outcome as it is.
+    def invoke[R](
         connectionId: ConnectionId,
         method: MethodName,
         arguments: Vector[HubValue]
-    ): Outcome < (Async & Abort[ClientCallError]) =
+    )(read: Outcome => R < Abort[ClientCallError]): R < (Async & Abort[ClientCallError]) =
       KeepAliveLoop
         .updateRef(sentRef)(_ :+ Sent(Target.Connections(Vector(connectionId)), method, arguments))
         .andThen {
@@ -234,7 +257,7 @@ final class Recorder private (
           }
         }
         .map {
-          case Right(outcome) => outcome
+          case Right(outcome) => read(outcome)
           case Left(err) => Abort.fail(err)
         }
 
@@ -244,7 +267,9 @@ final class Recorder private (
     def leave(connectionId: ConnectionId, group: GroupName): Unit < Async =
       KeepAliveLoop.updateRef(groupsRef)(_ :+ GroupChange.Removed(connectionId, group))
 
-    def readUpload(streamId: StreamId): Option[HubValue] < (Async & Abort[HubFailure]) =
+    def readUpload[A](streamId: StreamId)(
+        read: HubValue => A < Abort[HubFailure]
+    ): Option[A] < (Async & Abort[HubFailure]) =
       KeepAliveLoop
         .modifyRef(uploadsRef) { map =>
           map.get(streamId) match
@@ -258,7 +283,9 @@ final class Recorder private (
               (map, Right(None))
         }
         .map {
-          case Right(opt) => opt
+          // A recorder holds no secret, so `read` runs on the canned item as it is.
+          case Right(Some(item)) => read(item).map(Some(_))
+          case Right(None) => None
           case Left(err) => Abort.fail(err)
         }
 
@@ -291,3 +318,4 @@ object Recorder:
       invokeRef <- AtomicRef.init(invokeResults.toList)
       uploadsRef <- AtomicRef.init(uploads.map { case (k, (vs, err)) => k -> (vs.toList, err) })
     yield new Recorder(sentRef, groupsRef, invokeRef, uploadsRef)
+end Recorder

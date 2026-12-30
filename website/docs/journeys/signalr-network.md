@@ -203,7 +203,9 @@ The library itself reads the text only to write a token on the wire.
 - No response body holds a reason.
 - A text that a client sends after the handshake reaches the hub with each
   token of its request replaced: the error of a Close message, of a client
-  result, or of an upload stream, and the detail of a protocol violation.
+  result, or of an upload stream, the error of a client result or an upload
+  item that does not decode, and the detail of a protocol violation. This
+  holds also when a codec of the program throws.
 - No text of a `ClientError` or a `CloseInfo` holds an access token or a
   connection token, also when the server sends a token back in an error
   after the handshake.
@@ -255,6 +257,16 @@ connection then has no connection ID.
 
 Each negotiate request, and the WebSocket start together with the handshake
 response, must end within `handshakeTimeout`, which is 15 seconds by default.
+The same limit holds for each call of `accessToken`. A token function that
+gives no answer in that time, or that fails, fails the start with the failure
+of the step that needed the token. That failure names the type of the error
+and never its text, because the text can hold a token.
+
+When the time passes, the client interrupts the call of `accessToken`. An
+interrupt in Kyo completes the promise that the interrupted call waits on. So
+a token function that waits on a promise it shares, such as one refresh for
+several connections, must wait through `uninterruptible`, or one start that
+times out ends the refresh for each of them.
 A start failure names its step: `NegotiateFailed`, `TooManyRedirects`,
 `WebSocketFailed` with the HTTP status of a refused upgrade, or
 `HandshakeFailed`.

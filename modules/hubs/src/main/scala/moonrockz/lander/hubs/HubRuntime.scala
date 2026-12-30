@@ -69,6 +69,11 @@ final class FramePipe private[hubs] (
     // The wait goes through a fiber that an interrupt cannot reach: an interrupt of a fiber that
     // waits on the promise itself would complete it for every other waiter.
     closedPromise.uninterruptible.map(_.get)
+
+  /** How many waits for the end of the session were started. A test reads it to know that a waiter
+    * reached its wait, where a clock could only guess.
+    */
+  private[hubs] def closeWaits: Int < Sync = closedPromise.waiters
 end FramePipe
 
 /** Scoped in-memory Kyo runtime hosting a compiled `Hub` over `FramePipe` connections. */
@@ -93,14 +98,22 @@ final class HubRuntime private (
         }
       yield ()
 
-    def invoke(
+    def invoke[R](
         connectionId: ConnectionId,
         method: MethodName,
         arguments: Vector[HubValue]
-    ): Outcome < (Async & Abort[ClientCallError]) =
+    )(read: Outcome => R < Abort[ClientCallError]): R < (Async & Abort[ClientCallError]) =
       stateRef.get.map(_.sessions.get(connectionId)).map {
         case None => Abort.fail(ClientCallError.Disconnected(connectionId))
-        case Some(session) => session.invokeClient(method, arguments)
+        case Some(session) =>
+          // The session that answered holds the secrets, also after it closed, so no second
+          // lookup can miss them.
+          session.invokeClient(method, arguments).map { outcome =>
+            Abort.run[ClientCallError](read(outcome)).map {
+              case Result.Failure(error) => Abort.fail(session.redactCallError(error))
+              case other => Abort.get(other)
+            }
+          }
       }
 
     def join(connectionId: ConnectionId, group: GroupName): Unit < Async =
@@ -109,7 +122,9 @@ final class HubRuntime private (
     def leave(connectionId: ConnectionId, group: GroupName): Unit < Async =
       updateRef(stateRef)(s => s.copy(membership = s.membership.leave(connectionId, group)))
 
-    def readUpload(streamId: StreamId): Option[HubValue] < (Async & Abort[HubFailure]) =
+    def readUpload[A](streamId: StreamId)(
+        read: HubValue => A < Abort[HubFailure]
+    ): Option[A] < (Async & Abort[HubFailure]) =
       Abort.fail(HubFailure.Unexpected("readUpload is only valid within an active session context"))
 
   /** Wake a waiting drain so it reads the sessions again. A no-op outside a drain. */
@@ -145,7 +160,8 @@ final class HubRuntime private (
     *
     * `secrets` are the tokens of the connection. Each of them is replaced in a text of the client
     * that reaches the hub program: the error of a Close message, of a client result, or of an
-    * upload stream, and the detail of a protocol violation.
+    * upload stream, the error of a client result or an upload item that does not decode, and the
+    * detail of a protocol violation.
     */
   def connect(
       connectionId: ConnectionId,
@@ -458,16 +474,29 @@ object HubRuntime:
         case Outcome.Error(text) => Outcome.Error(redact(text))
         case other => other
 
+    private def redactFailure(failure: HubFailure): HubFailure =
+      failure match
+        case HubFailure.HubError(text) => HubFailure.HubError(redact(text))
+        case HubFailure.Unexpected(detail) => HubFailure.Unexpected(redact(detail))
+
+    /** Replace each secret of this connection in the error of a client call that it answered. */
+    def redactCallError(error: ClientCallError): ClientCallError =
+      error match
+        case ClientCallError.ClientFailed(text) => ClientCallError.ClientFailed(redact(text))
+        case ClientCallError.DecodeFailed(codec) =>
+          ClientCallError.DecodeFailed(Redaction.codecError(codec, secrets))
+        case disconnected: ClientCallError.Disconnected => disconnected
+
     private val sessionBackend: Backend = new Backend:
       def send(target: Target, method: MethodName, arguments: Vector[HubValue]): Unit < Async =
         hubBackend.send(target, method, arguments)
 
-      def invoke(
+      def invoke[R](
           cid: ConnectionId,
           method: MethodName,
           arguments: Vector[HubValue]
-      ): Outcome < (Async & Abort[ClientCallError]) =
-        hubBackend.invoke(cid, method, arguments)
+      )(read: Outcome => R < Abort[ClientCallError]): R < (Async & Abort[ClientCallError]) =
+        hubBackend.invoke(cid, method, arguments)(read)
 
       def join(cid: ConnectionId, group: GroupName): Unit < Async =
         hubBackend.join(cid, group)
@@ -475,13 +504,21 @@ object HubRuntime:
       def leave(cid: ConnectionId, group: GroupName): Unit < Async =
         hubBackend.leave(cid, group)
 
-      def readUpload(streamId: StreamId): Option[HubValue] < (Async & Abort[HubFailure]) =
+      def readUpload[A](streamId: StreamId)(
+          read: HubValue => A < Abort[HubFailure]
+      ): Option[A] < (Async & Abort[HubFailure]) =
         uploadsRef.get.map(_.get(streamId)).map {
           case None => None
           case Some(buf) =>
             Abort.run[Closed](buf.channel.take).map {
               case Result.Success(Right(hv)) =>
-                buf.bufferedCount.decrementAndGet.andThen(Some(hv))
+                // The uploads of a session are its own, so its secrets are the ones to replace.
+                buf.bufferedCount.decrementAndGet.andThen {
+                  Abort.run[HubFailure](read(hv)).map {
+                    case Result.Failure(failure) => Abort.fail(redactFailure(failure))
+                    case other => Abort.get(other).map(Some(_))
+                  }
+                }
               case Result.Success(Left(Some(errMsg))) =>
                 Abort.fail(HubFailure.HubError(errMsg))
               case _ => None
