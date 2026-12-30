@@ -771,6 +771,7 @@ object HubConnection:
         s"The server answered with the status $status."
       case TransportFailure.Rejected(None) => "The server refused the request."
       case TransportFailure.Malformed(detail) => Redaction.text(detail, secrets)
+      case TransportFailure.NotOpened => "The WebSocket did not open."
 
   /** Negotiate, following redirects. Each request runs under the handshake timeout. */
   private def negotiate(
