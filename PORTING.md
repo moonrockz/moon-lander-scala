@@ -2583,9 +2583,12 @@ silent runs. The [network guide](website/docs/journeys/signalr-network.md) tells
 use the transport, and the [compatibility guide](website/docs/journeys/signalr-compatibility.md)
 how to run and read the suite.
 
-A local run of 2026-12-30 on commit `21bfaa9` (Windows 11 ARM64, .NET runtimes 10.0.16
-and 11.0.1, Node.js 24.14.1, Bun 1.4.5, Chromium of Playwright 1.66.0) took about 200
-seconds with the builds and the link, and gave:
+The CI job `signalr` ran the suite on 2026-12-30 on commit `ef435b8` (Ubuntu on x64, run
+52831807636 of the workflow `CI`, the tools of the pins, Chromium of Playwright 1.66.0).
+The sixteen pairs and the three silent runs took 191 seconds after the builds and gave
+the table below. A local run on Windows 11 ARM64 (.NET runtimes 10.0.16 and 11.0.1,
+Node.js 24.14.1, Bun 1.4.5) gave the same table in about 200 seconds with the builds and
+the link.
 
 | Run | Server | Client | Passed | Not run |
 | --- | --- | --- | --- | --- |
@@ -2649,7 +2652,7 @@ binary message and the unsent amount of a real host (the connection core does no
 the code, no hub of the suite sends binary data, and no scenario writes 1 MiB; tests
 with a host of the test cover the three), the end of a socket whose own step throws (no
 test can make a step throw), `chromium.mjs` beyond the one pair that runs it, a silent run in
-a browser, the suite on Linux before its first CI run, and a Scala Native transport.
+a browser, and a Scala Native transport.
 Parity of `signalr-compatibility` and of `signalr-client` stays `partial`: the pairs and
 the targets of the source that have no counterpart here are listed above.
 
