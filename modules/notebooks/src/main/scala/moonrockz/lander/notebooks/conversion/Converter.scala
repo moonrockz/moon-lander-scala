@@ -81,11 +81,11 @@ final class Converter private[conversion] (
   /** Convert every DIB source cell to a v4.5 Jupyter notebook preserving kernel metadata. */
   def toJupyter(notebook: sourceDib.Notebook): Result[ConversionError, Conversion[nb.Notebook]] =
     val losses = mutable.ArrayBuffer.empty[Loss]
-    val rootFields = notebook.metadata.fields
-    val polyglotFields: ListMap[String, JsonValue] =
-      rootFields.get("polyglot_notebook") match
-        case None => ListMap.empty
-        case Some(JsonValue.Obj(fs)) => fs
+    val rootObj = notebook.metadata.toJson
+    val polyglotObj: JsonValue.Obj =
+      rootObj.get("polyglot_notebook") match
+        case None => JsonValue.emptyObject
+        case Some(obj: JsonValue.Obj) => obj
         case Some(_) =>
           return Result.fail(
             ConversionError.InvalidKernelMetadata(
@@ -93,16 +93,22 @@ final class Converter private[conversion] (
             )
           )
 
-    val registration = Converter.registryJson(notebook.registry)
-    polyglotFields.get("kernelInfo") match
-      case Some(previous) if previous != registration =>
-        losses += Loss.NotebookKernelMetadata
-      case _ => ()
+    val registration = Converter.registryJson(notebook.registry) match
+      case Result.Success(reg) => reg
+      case Result.Failure(err) => return Result.fail(err)
+      case Result.Panic(ex) => return Result.Panic(ex)
+    val prevTopLevel = rootObj.get("kernelInfo")
+    val prevPolyglot = polyglotObj.get("kernelInfo")
+    val topLevelChanged = prevTopLevel.exists(_ != registration)
+    val polyglotChanged = prevPolyglot.exists(_ != registration)
+    if topLevelChanged || polyglotChanged then losses += Loss.NotebookKernelMetadata
 
-    val updatedPolyglot = JsonValue.Obj(polyglotFields.updated("kernelInfo", registration))
-    val updatedRootMeta = Metadata.fromObject(
-      JsonValue.Obj(rootFields.updated("polyglot_notebook", updatedPolyglot))
-    )
+    val updatedPolyglot = polyglotObj.updatedLiteral("kernelInfo", registration)
+    val withPolyglot = rootObj.updatedLiteral("polyglot_notebook", updatedPolyglot)
+    val updatedRootObj =
+      if prevTopLevel.isDefined then withPolyglot.updatedLiteral("kernelInfo", registration)
+      else withPolyglot
+    val updatedRootMeta = Metadata.fromObject(updatedRootObj)
 
     val cells = Vector.newBuilder[nb.Cell]
     var index = 0
@@ -115,8 +121,8 @@ final class Converter private[conversion] (
         else if c.kernel == sourceDib.KernelName.Text then nb.CellContent.Raw(src, None)
         else nb.CellContent.Code(src, None, Vector.empty)
       val cellMeta = Metadata.fromObject(
-        JsonValue.obj(
-          "polyglot_notebook" -> JsonValue.obj("kernelName" -> JsonValue.Str(kernelStr))
+        JsonValue.unsafeObj(
+          "polyglot_notebook" -> JsonValue.unsafeObj("kernelName" -> JsonValue.unsafeStr(kernelStr))
         )
       )
       val cellResult = for
@@ -263,20 +269,49 @@ object Converter:
   ): Converter < Abort[sourceDib.FormatError] =
     Abort.get(withDefault(default, policy))
 
-  private[conversion] def registryJson(registry: sourceDib.KernelRegistry): JsonValue.Obj =
-    val items = registry.kernels.map { info =>
-      val base = ListMap(
-        "name" -> JsonValue.Str(info.name.value),
-        "aliases" -> JsonValue.Arr(info.aliases.map(a => JsonValue.Str(a.value)))
+  private[conversion] def registryJson(
+      registry: sourceDib.KernelRegistry
+  ): Result[ConversionError, JsonValue.Obj] =
+    val itemsBuilder = Vector.newBuilder[JsonValue]
+    val kernels = registry.kernels
+    var i = 0
+    while i < kernels.size do
+      val info = kernels(i)
+      val base = ListMap[ScalarString, JsonValue](
+        ScalarString.unsafe("name") -> JsonValue.unsafeStr(info.name.value),
+        ScalarString.unsafe("aliases") -> JsonValue.Arr(
+          info.aliases.map(a => JsonValue.unsafeStr(a.value))
+        )
       )
-      val withLang =
-        info.language.fold(base)(l => base.updated("languageName", JsonValue.Str(l.value)))
-      JsonValue.Obj(withLang)
-    }
-    JsonValue.obj(
-      "defaultKernelName" -> JsonValue.Str(registry.defaultKernel.value),
-      "items" -> JsonValue.Arr(items)
+      val withLang = info.language match
+        case None => base
+        case Some(l) =>
+          ScalarString.parse(l.value) match
+            case Result.Success(ss) =>
+              base.updated(ScalarString.unsafe("languageName"), JsonValue.Str(ss))
+            case Result.Failure(_) =>
+              return Result.fail(
+                ConversionError.InvalidKernelMetadata(
+                  JsonPath.Root
+                    .field("metadata")
+                    .field("polyglot_notebook")
+                    .field("kernelInfo")
+                    .field("items")
+                    .index(i)
+                    .field("languageName")
+                )
+              )
+            case Result.Panic(ex) => return Result.Panic(ex)
+      itemsBuilder += JsonValue.Obj(withLang)
+      i += 1
+    end while
+    Result.succeed(
+      JsonValue.unsafeObj(
+        "defaultKernelName" -> JsonValue.unsafeStr(registry.defaultKernel.value),
+        "items" -> JsonValue.Arr(itemsBuilder.result())
+      )
     )
+  end registryJson
 
   private[conversion] def hasExtraCellMetadata(cell: nb.Cell): Boolean =
     val keys = cell.metadata.keys
@@ -284,14 +319,14 @@ object Converter:
     else if keys.size != 1 || keys.head != "polyglot_notebook" then true
     else
       cell.metadata.get("polyglot_notebook") match
-        case Some(JsonValue.Obj(fields)) =>
-          if fields.size != 1 then true
+        case Some(obj: JsonValue.Obj) =>
+          if obj.fields.size != 1 then true
           else
-            fields.get("kernelName") match
+            obj.get("kernelName") match
               case Some(JsonValue.Str(name)) =>
                 cell.kind match
-                  case CellKind.Markdown => name != "markdown"
-                  case CellKind.Raw => name != "text"
+                  case CellKind.Markdown => name.value != "markdown"
+                  case CellKind.Raw => name.value != "text"
                   case CellKind.Code | CellKind.Unknown(_) => false
               case _ => true
         case _ => true
@@ -316,13 +351,15 @@ object Converter:
             .field("polyglot_notebook")
         cell.metadata.get("polyglot_notebook") match
           case None => Result.succeed(defaultKernel)
-          case Some(JsonValue.Obj(fields)) =>
-            fields.get("kernelName") match
+          case Some(obj: JsonValue.Obj) =>
+            obj.get("kernelName") match
               case Some(JsonValue.Str(name)) =>
-                registry.resolve(name) match
+                registry.resolve(name.value) match
                   case Some(canonical) => Result.succeed(canonical)
                   case None =>
-                    Result.fail(ConversionError.Dib(sourceDib.FormatError.UnknownKernel(name)))
+                    Result.fail(
+                      ConversionError.Dib(sourceDib.FormatError.UnknownKernel(name.value))
+                    )
               case _ =>
                 Result.fail(
                   ConversionError.InvalidKernelMetadata(cellPolyglotPath.field("kernelName"))
@@ -338,27 +375,29 @@ object Converter:
     if notebook.metadata.get("kernelInfo").isDefined then Result.succeed(registry.defaultKernel)
     else
       val hasNestedKernelInfo = notebook.metadata.get("polyglot_notebook") match
-        case Some(JsonValue.Obj(info)) => info.contains("kernelInfo")
+        case Some(info: JsonValue.Obj) => info.contains("kernelInfo")
         case _ => false
       if hasNestedKernelInfo then Result.succeed(registry.defaultKernel)
       else
         notebook.metadata.get("kernelspec") match
-          case Some(JsonValue.Obj(fields)) =>
-            fields.get("name") match
+          case Some(obj: JsonValue.Obj) =>
+            obj.get("name") match
               case Some(JsonValue.Str(name)) =>
-                registry.resolve(name) match
+                registry.resolve(name.value) match
                   case Some(kernel) => Result.succeed(kernel)
                   case None =>
                     val langMatch = notebook.metadata.get("language_info") match
-                      case Some(JsonValue.Obj(langFields)) =>
-                        langFields.get("name") match
-                          case Some(JsonValue.Str(langName)) => registry.resolve(langName)
+                      case Some(langObj: JsonValue.Obj) =>
+                        langObj.get("name") match
+                          case Some(JsonValue.Str(langName)) => registry.resolve(langName.value)
                           case _ => None
                       case _ => None
                     langMatch match
                       case Some(kernel) => Result.succeed(kernel)
                       case None =>
-                        Result.fail(ConversionError.Dib(sourceDib.FormatError.UnknownKernel(name)))
+                        Result.fail(
+                          ConversionError.Dib(sourceDib.FormatError.UnknownKernel(name.value))
+                        )
               case _ => Result.succeed(registry.defaultKernel)
           case _ => Result.succeed(registry.defaultKernel)
       end if

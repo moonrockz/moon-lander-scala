@@ -69,7 +69,8 @@ object KernelName:
       value.startsWith("#") ||
       DibInternals.headerFormat("#!" + value).isDefined ||
       value.indexOf('\n') >= 0 ||
-      value.indexOf('\r') >= 0
+      value.indexOf('\r') >= 0 ||
+      JsonCodec.hasUnpairedSurrogate(value)
     then Result.fail(FormatError.InvalidKernelName(value))
     else Result.succeed(value)
 
@@ -680,23 +681,23 @@ private[dib] object DibInternals:
         case None =>
           val ns = metadata.get("polyglot_notebook").orElse(metadata.get("dotnet_interactive"))
           ns match
-            case Some(JsonValue.Obj(fields)) =>
-              fields.get("kernelInfo").orElse(ns)
+            case Some(obj: JsonValue.Obj) =>
+              obj.get("kernelInfo").orElse(ns)
             case other => other
 
     rawInfo match
       case None => ()
-      case Some(JsonValue.Obj(fields)) =>
-        fields.get("items") match
+      case Some(obj: JsonValue.Obj) =>
+        obj.get("items") match
           case None => ()
           case Some(JsonValue.Arr(items)) =>
             val declared = mutable.ArrayBuffer.empty[KernelInfo]
             val it = items.iterator
             while it.hasNext do
               it.next() match
-                case JsonValue.Obj(itemFields) =>
-                  val nameStr = itemFields.get("name") match
-                    case Some(JsonValue.Str(n)) => n
+                case itemObj: JsonValue.Obj =>
+                  val nameStr = itemObj.get("name") match
+                    case Some(JsonValue.Str(n)) => n.value
                     case _ =>
                       return Result.fail(
                         FormatError.InvalidMetadata(LineNumber.First, "each kernel needs a name")
@@ -705,7 +706,7 @@ private[dib] object DibInternals:
                     case Result.Success(kn) => kn
                     case Result.Failure(err) => return Result.fail(err)
                     case Result.Panic(ex) => return Result.Panic(ex)
-                  val aliases = itemFields.get("aliases") match
+                  val aliases = itemObj.get("aliases") match
                     case None | Some(JsonValue.Null) => Vector.empty[KernelName]
                     case Some(JsonValue.Arr(altItems)) =>
                       val buf = Vector.newBuilder[KernelName]
@@ -713,7 +714,7 @@ private[dib] object DibInternals:
                       while ait.hasNext do
                         ait.next() match
                           case JsonValue.Str(altStr) =>
-                            KernelName.parse(altStr) match
+                            KernelName.parse(altStr.value) match
                               case Result.Success(ak) => buf += ak
                               case Result.Failure(err) => return Result.fail(err)
                               case Result.Panic(ex) => return Result.Panic(ex)
@@ -732,9 +733,9 @@ private[dib] object DibInternals:
                           "kernel aliases must be an array"
                         )
                       )
-                  val language = itemFields.get("languageName") match
+                  val language = itemObj.get("languageName") match
                     case None | Some(JsonValue.Null) => None
-                    case Some(JsonValue.Str(lang)) => Some(LanguageName.of(lang))
+                    case Some(JsonValue.Str(lang)) => Some(LanguageName.of(lang.value))
                     case _ =>
                       return Result.fail(
                         FormatError.InvalidMetadata(
@@ -759,9 +760,9 @@ private[dib] object DibInternals:
               FormatError.InvalidMetadata(LineNumber.First, "kernelInfo.items must be an array")
             )
         end match
-        fields.get("defaultKernelName") match
+        obj.get("defaultKernelName") match
           case Some(JsonValue.Str(name)) =>
-            KernelName.parse(name) match
+            KernelName.parse(name.value) match
               case Result.Success(kn) => defaultKernel = kn
               case Result.Failure(err) => return Result.fail(err)
               case Result.Panic(ex) => return Result.Panic(ex)

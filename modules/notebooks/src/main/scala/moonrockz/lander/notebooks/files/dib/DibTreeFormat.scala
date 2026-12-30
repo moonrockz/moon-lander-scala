@@ -220,7 +220,7 @@ object Format:
       val rawResult: Result[DibTreeError, String] =
         if argument.startsWith("\"") then
           JsonValue.parse(argument) match
-            case Result.Success(JsonValue.Str(value)) => Result.succeed(value)
+            case Result.Success(JsonValue.Str(value)) => Result.succeed(value.value)
             case _ =>
               Result.fail(
                 DibTreeError.Declaration(DeclarationError.InvalidDeclaration(cell, line, text))

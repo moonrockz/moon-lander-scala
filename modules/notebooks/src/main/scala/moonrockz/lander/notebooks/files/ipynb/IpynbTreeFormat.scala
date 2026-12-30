@@ -39,23 +39,23 @@ final class Format private () extends TreeFormat[IpynbTreeError]:
     val vfsRootPath = JsonPath.Root.field("metadata").field("vfs")
     notebook.metadata.get("vfs") match
       case None => ()
-      case Some(JsonValue.Obj(fields)) =>
-        fields.get("version") match
-          case Some(JsonValue.Num(n)) if n.toFiniteDouble.contains(1.0) => ()
+      case Some(obj: JsonValue.Obj) =>
+        obj.get("version") match
+          case Some(JsonValue.Num(n)) if n.toExactInt.contains(1) => ()
           case _ =>
             return Result.fail(
               IpynbTreeError.Mapping(
                 MappingError.InvalidMetadata(vfsRootPath.field("version"), "VFS version 1")
               )
             )
-        fields.get("directories") match
+        obj.get("directories") match
           case None => ()
           case Some(JsonValue.Arr(items)) =>
             var i = 0
             while i < items.size do
               items(i) match
                 case JsonValue.Str(pathStr) =>
-                  TreePath.parse(pathStr) match
+                  TreePath.parse(pathStr.value) match
                     case Result.Success(tp) => directories += tp
                     case Result.Failure(err) => return Result.fail(IpynbTreeError.Tree(err))
                     case Result.Panic(ex) => return Result.Panic(ex)
@@ -94,8 +94,8 @@ final class Format private () extends TreeFormat[IpynbTreeError]:
       val location = JsonPath.Root.field("cells").index(index).field("metadata").field("vfs")
       cell.metadata.get("vfs") match
         case None => ()
-        case Some(JsonValue.Obj(fields)) =>
-          val rawPath = Format.requiredString(fields, "path", location) match
+        case Some(obj: JsonValue.Obj) =>
+          val rawPath = Format.requiredString(obj, "path", location) match
             case Result.Success(s) => s
             case Result.Failure(err) => return Result.fail(err)
             case Result.Panic(ex) => return Result.Panic(ex)
@@ -103,7 +103,7 @@ final class Format private () extends TreeFormat[IpynbTreeError]:
             case Result.Success(tp) => tp
             case Result.Failure(err) => return Result.fail(IpynbTreeError.Tree(err))
             case Result.Panic(ex) => return Result.Panic(ex)
-          val rawKernel = Format.requiredString(fields, "kernel", location) match
+          val rawKernel = Format.requiredString(obj, "kernel", location) match
             case Result.Success(s) => s
             case Result.Failure(err) => return Result.fail(err)
             case Result.Panic(ex) => return Result.Panic(ex)
@@ -147,10 +147,10 @@ final class Format private () extends TreeFormat[IpynbTreeError]:
 
   /** Create a fresh v4.5 notebook with stable `file-<index>` IDs and `metadata.vfs` version 1. */
   def toNotebook(tree: FileTree): Result[IpynbTreeError, nb.Notebook] =
-    val dirsJson = JsonValue.Arr(tree.explicitDirectories.map(p => JsonValue.Str(p.value)))
+    val dirsJson = JsonValue.Arr(tree.explicitDirectories.map(p => JsonValue.unsafeStr(p.value)))
     val rootMeta = Metadata.fromObject(
-      JsonValue.obj(
-        "vfs" -> JsonValue.obj(
+      JsonValue.unsafeObj(
+        "vfs" -> JsonValue.unsafeObj(
           "version" -> JsonValue.fromInt(1),
           "directories" -> dirsJson
         )
@@ -161,10 +161,10 @@ final class Format private () extends TreeFormat[IpynbTreeError]:
     while index < tree.files.size do
       val f = tree.files(index)
       val cellMeta = Metadata.fromObject(
-        JsonValue.obj(
-          "vfs" -> JsonValue.obj(
-            "path" -> JsonValue.Str(f.path.value),
-            "kernel" -> JsonValue.Str(f.kernel.value)
+        JsonValue.unsafeObj(
+          "vfs" -> JsonValue.unsafeObj(
+            "path" -> JsonValue.unsafeStr(f.path.value),
+            "kernel" -> JsonValue.unsafeStr(f.kernel.value)
           )
         )
       )
@@ -214,12 +214,12 @@ object Format:
   def apply(): Format = default
 
   private[ipynb] def requiredString(
-      fields: Map[String, JsonValue],
+      obj: JsonValue.Obj,
       name: String,
       path: JsonPath
   ): Result[IpynbTreeError, String] =
-    fields.get(name) match
-      case Some(JsonValue.Str(value)) => Result.succeed(value)
+    obj.get(name) match
+      case Some(JsonValue.Str(value)) => Result.succeed(value.value)
       case _ =>
         Result.fail(
           IpynbTreeError.Mapping(MappingError.InvalidMetadata(path.field(name), "required string"))

@@ -25,7 +25,15 @@ enum FormatError derives CanEqual:
 opaque type CellId = String
 object CellId:
   def parse(value: String): Result[FormatError, CellId] =
-    NbInternals.cellIdAt(JsonValue.Str(value), JsonPath.Root.field("id"))
+    ScalarString.parse(value) match
+      case Result.Success(ss) =>
+        NbInternals.cellIdAt(JsonValue.Str(ss), JsonPath.Root.field("id"))
+      case Result.Failure(_) =>
+        NbInternals.invalid(
+          JsonPath.Root.field("id"),
+          "cell ID of 1 to 64 ASCII letters, digits, '-' or '_'"
+        )
+      case Result.Panic(ex) => Result.Panic(ex)
 
   def parseKyo(value: String): CellId < Abort[FormatError] =
     Abort.get(parse(value))
@@ -35,6 +43,7 @@ object CellId:
   given CanEqual[CellId, CellId] = CanEqual.derived
 
   extension (self: CellId) def value: String = self
+end CellId
 
 /** Validated non-negative integral JSON number preserving its exact lexical token. */
 final class ExecutionCount private[nbformat] (val number: JsonNumber):
@@ -65,11 +74,15 @@ object ExecutionCount:
 
 /** Immutable JSON object wrapper preserving key order and exact numeric tokens. */
 final class JsonObject private[nbformat] (
-    private[nbformat] val fields: ListMap[String, JsonValue]
+    private[nbformat] val fields: ListMap[ScalarString, JsonValue]
 ):
-  def get(key: String): Option[JsonValue] = fields.get(key)
+  def get(key: String): Option[JsonValue] =
+    if JsonCodec.hasUnpairedSurrogate(key) then None
+    else fields.get(ScalarString.unsafe(key))
 
-  def keys: Vector[String] = fields.keysIterator.toVector
+  def contains(key: String): Boolean = get(key).isDefined
+
+  def keys: Vector[String] = fields.keysIterator.map(_.value).toVector
 
   def isEmpty: Boolean = fields.isEmpty
 
@@ -96,26 +109,21 @@ object JsonObject:
     NbInternals.objectAt(value, JsonPath.Root)
 
   def of(entries: (String, JsonValue)*): Result[FormatError, JsonObject] =
-    val builder = ListMap.newBuilder[String, JsonValue]
+    val builder = ListMap.newBuilder[ScalarString, JsonValue]
     val seen = mutable.HashSet.empty[String]
     val it = entries.iterator
     while it.hasNext do
       val (k, v) = it.next()
-      if JsonCodec.hasUnpairedSurrogate(k) then
-        return Result.fail(
-          FormatError.InvalidField(JsonPath.Root, "valid Unicode scalar object key")
-        )
+      val scalarKey = ScalarString.parse(k) match
+        case Result.Success(sk) => sk
+        case Result.Failure(_) =>
+          return Result.fail(
+            FormatError.InvalidField(JsonPath.Root, "valid Unicode scalar object key")
+          )
+        case Result.Panic(ex) => return Result.Panic(ex)
       if !seen.add(k) then
         return Result.fail(FormatError.InvalidField(JsonPath.Root.field(k), "unique object key"))
-      Metadata.validateNoUnpairedSurrogates(v, JsonPath.Root.field(k)) match
-        case Result.Failure(MetadataError.NotJson(p, reason)) =>
-          return Result.fail(FormatError.InvalidField(p, reason))
-        case Result.Failure(err) =>
-          return Result.fail(FormatError.InvalidField(JsonPath.Root.field(k), err.message))
-        case Result.Panic(ex) => return Result.Panic(ex)
-        case _ => ()
-      builder += (k -> v)
-    end while
+      builder += (scalarKey -> v)
     Result.succeed(new JsonObject(builder.result()))
   end of
 end JsonObject
@@ -126,7 +134,7 @@ final class MimeBundle private[nbformat] (
 ):
   def get(mimeType: MimeType): Option[JsonValue] = underlying.get(mimeType.value)
 
-  def contains(mimeType: MimeType): Boolean = underlying.fields.contains(mimeType.value)
+  def contains(mimeType: MimeType): Boolean = underlying.contains(mimeType.value)
 
   def mimeTypes: Vector[MimeType] = underlying.keys.map(MimeType.of)
 
@@ -161,7 +169,7 @@ final class Attachments private[nbformat] (
     entries.find(_._1 == name).map(_._2)
 
   def toJson: JsonValue.Obj =
-    JsonValue.Obj(ListMap.from(entries.map((n, b) => n.value -> b.toJson)))
+    JsonValue.Obj(ListMap.from(entries.map((n, b) => ScalarString.unsafe(n.value) -> b.toJson)))
 
   override def equals(that: Any): Boolean =
     that match
@@ -207,26 +215,33 @@ final class Output private[nbformat] (
     val base = content match
       case OutputContent.Unknown(_, fs) => fs.fields
       case _ => extensions.fields
-    val updated = base.updated("output_type", JsonValue.Str(outputType.wireName))
+    val updated =
+      base.updated(ScalarString.unsafe("output_type"), JsonValue.unsafeStr(outputType.wireName))
     val complete = content match
       case OutputContent.Stream(name, text) =>
         updated
-          .updated("name", JsonValue.Str(name.value))
-          .updated("text", JsonValue.Str(text))
+          .updated(ScalarString.unsafe("name"), JsonValue.unsafeStr(name.value))
+          .updated(ScalarString.unsafe("text"), JsonValue.unsafeStr(text))
       case OutputContent.DisplayData(data, metadata) =>
         updated
-          .updated("data", data.toJson)
-          .updated("metadata", metadata.toJson)
+          .updated(ScalarString.unsafe("data"), data.toJson)
+          .updated(ScalarString.unsafe("metadata"), metadata.toJson)
       case OutputContent.ExecuteResult(data, metadata, executionCount) =>
         updated
-          .updated("data", data.toJson)
-          .updated("metadata", metadata.toJson)
-          .updated("execution_count", executionCount.fold[JsonValue](JsonValue.Null)(_.toJson))
+          .updated(ScalarString.unsafe("data"), data.toJson)
+          .updated(ScalarString.unsafe("metadata"), metadata.toJson)
+          .updated(
+            ScalarString.unsafe("execution_count"),
+            executionCount.fold[JsonValue](JsonValue.Null)(_.toJson)
+          )
       case OutputContent.Error(ename, evalue, traceback) =>
         updated
-          .updated("ename", JsonValue.Str(ename.value))
-          .updated("evalue", JsonValue.Str(evalue.value))
-          .updated("traceback", JsonValue.Arr(traceback.map(JsonValue.Str.apply)))
+          .updated(ScalarString.unsafe("ename"), JsonValue.unsafeStr(ename.value))
+          .updated(ScalarString.unsafe("evalue"), JsonValue.unsafeStr(evalue.value))
+          .updated(
+            ScalarString.unsafe("traceback"),
+            JsonValue.Arr(traceback.map(JsonValue.unsafeStr))
+          )
       case OutputContent.Unknown(_, _) => updated
     JsonValue.Obj(complete)
   end toJson
@@ -247,16 +262,42 @@ object Output:
 
   def create(content: OutputContent): Result[FormatError, Output] =
     content match
-      case OutputContent.Unknown(_, fields) if fields.fields.contains("output_type") =>
-        Result.fail(
-          FormatError.InvalidField(
+      case OutputContent.Stream(name, text) =>
+        if JsonCodec.hasUnpairedSurrogate(name.value) then
+          return NbInternals.invalid(JsonPath.Root.field("name"), "valid Unicode scalar string")
+        if JsonCodec.hasUnpairedSurrogate(text) then
+          return NbInternals.invalid(JsonPath.Root.field("text"), "valid Unicode scalar string")
+      case OutputContent.Error(ename, evalue, traceback) =>
+        if JsonCodec.hasUnpairedSurrogate(ename.value) then
+          return NbInternals.invalid(JsonPath.Root.field("ename"), "valid Unicode scalar string")
+        if JsonCodec.hasUnpairedSurrogate(evalue.value) then
+          return NbInternals.invalid(JsonPath.Root.field("evalue"), "valid Unicode scalar string")
+        var i = 0
+        while i < traceback.size do
+          if JsonCodec.hasUnpairedSurrogate(traceback(i)) then
+            return NbInternals.invalid(
+              JsonPath.Root.field("traceback").index(i),
+              "valid Unicode scalar string"
+            )
+          i += 1
+      case OutputContent.Unknown(ot, fields) =>
+        if JsonCodec.hasUnpairedSurrogate(ot.value) then
+          return NbInternals.invalid(
             JsonPath.Root.field("output_type"),
-            "output_type supplied separately"
+            "valid Unicode scalar string"
           )
-        )
-      case _ =>
-        val candidate = new Output(content, JsonObject.empty)
-        NbInternals.outputAt(candidate.toJson, JsonPath.Root)
+        if fields.contains("output_type") then
+          return Result.fail(
+            FormatError.InvalidField(
+              JsonPath.Root.field("output_type"),
+              "output_type supplied separately"
+            )
+          )
+      case OutputContent.DisplayData(_, _) | OutputContent.ExecuteResult(_, _, _) => ()
+    end match
+    val candidate = new Output(content, JsonObject.empty)
+    NbInternals.outputAt(candidate.toJson, JsonPath.Root)
+  end create
 
   def createKyo(content: OutputContent): Output < Abort[FormatError] =
     Abort.get(create(content))
@@ -332,23 +373,27 @@ final class Cell private[nbformat] (
       case CellContent.Unknown(_, fs) => fs.fields
       case _ => extensions.fields
     val withCommon = base
-      .updated("cell_type", JsonValue.Str(cellType))
-      .updated("metadata", metadata.toJson)
+      .updated(ScalarString.unsafe("cell_type"), JsonValue.unsafeStr(cellType))
+      .updated(ScalarString.unsafe("metadata"), metadata.toJson)
     val withId = id match
-      case Some(cid) => withCommon.updated("id", JsonValue.Str(cid.value))
+      case Some(cid) =>
+        withCommon.updated(ScalarString.unsafe("id"), JsonValue.unsafeStr(cid.value))
       case None => withCommon
     val complete = content match
       case CellContent.Markdown(src, att) =>
-        val s = withId.updated("source", JsonValue.Str(src))
-        att.fold(s)(a => s.updated("attachments", a.toJson))
+        val s = withId.updated(ScalarString.unsafe("source"), JsonValue.unsafeStr(src))
+        att.fold(s)(a => s.updated(ScalarString.unsafe("attachments"), a.toJson))
       case CellContent.Raw(src, att) =>
-        val s = withId.updated("source", JsonValue.Str(src))
-        att.fold(s)(a => s.updated("attachments", a.toJson))
+        val s = withId.updated(ScalarString.unsafe("source"), JsonValue.unsafeStr(src))
+        att.fold(s)(a => s.updated(ScalarString.unsafe("attachments"), a.toJson))
       case CellContent.Code(src, ec, outs) =>
         withId
-          .updated("source", JsonValue.Str(src))
-          .updated("execution_count", ec.fold[JsonValue](JsonValue.Null)(_.toJson))
-          .updated("outputs", JsonValue.Arr(outs.map(_.toJson)))
+          .updated(ScalarString.unsafe("source"), JsonValue.unsafeStr(src))
+          .updated(
+            ScalarString.unsafe("execution_count"),
+            ec.fold[JsonValue](JsonValue.Null)(_.toJson)
+          )
+          .updated(ScalarString.unsafe("outputs"), JsonValue.Arr(outs.map(_.toJson)))
       case CellContent.Unknown(_, _) => withId
     JsonValue.Obj(complete)
   end toJson
@@ -378,18 +423,32 @@ object Cell:
       metadata: Metadata = Metadata.empty
   ): Result[FormatError, Cell] =
     content match
-      case CellContent.Unknown(_, fields) =>
+      case CellContent.Markdown(src, _) =>
+        if JsonCodec.hasUnpairedSurrogate(src) then
+          return NbInternals.invalid(JsonPath.Root.field("source"), "valid Unicode scalar string")
+      case CellContent.Raw(src, _) =>
+        if JsonCodec.hasUnpairedSurrogate(src) then
+          return NbInternals.invalid(JsonPath.Root.field("source"), "valid Unicode scalar string")
+      case CellContent.Code(src, _, _) =>
+        if JsonCodec.hasUnpairedSurrogate(src) then
+          return NbInternals.invalid(JsonPath.Root.field("source"), "valid Unicode scalar string")
+      case CellContent.Unknown(ct, fields) =>
+        if JsonCodec.hasUnpairedSurrogate(ct.value) then
+          return NbInternals.invalid(
+            JsonPath.Root.field("cell_type"),
+            "valid Unicode scalar string"
+          )
         val kit = CommonCellKeys.iterator
         while kit.hasNext do
           val key = kit.next()
-          if fields.fields.contains(key) then
+          if fields.contains(key) then
             return Result.fail(
               FormatError.InvalidField(
                 JsonPath.Root.field(key),
                 "common cell field supplied separately"
               )
             )
-      case _ => ()
+    end match
     val candidate = new Cell(id, metadata, content, JsonObject.empty)
     NbInternals.cellAt(candidate.toJson, JsonPath.Root, NbMinorVersion.V0)
   end create
@@ -477,10 +536,10 @@ final class Notebook private[nbformat] (
 
   def toJson: JsonValue.Obj =
     val fields = extensions.fields
-      .updated("nbformat", JsonValue.fromInt(4))
-      .updated("nbformat_minor", JsonValue.fromInt(minor.value))
-      .updated("metadata", metadata.toJson)
-      .updated("cells", JsonValue.Arr(cells.map(_.toJson)))
+      .updated(ScalarString.unsafe("nbformat"), JsonValue.fromInt(4))
+      .updated(ScalarString.unsafe("nbformat_minor"), JsonValue.fromInt(minor.value))
+      .updated(ScalarString.unsafe("metadata"), metadata.toJson)
+      .updated(ScalarString.unsafe("cells"), JsonValue.Arr(cells.map(_.toJson)))
     JsonValue.Obj(fields)
 
   def render: String = toJson.render
@@ -599,15 +658,13 @@ private[nbformat] object NbInternals:
       case Result.Panic(ex) => Result.Panic(ex)
 
   def field(obj: JsonObject, key: String, path: JsonPath): Result[FormatError, JsonValue] =
-    obj.fields.get(key) match
+    obj.get(key) match
       case Some(v) => Result.succeed(v)
       case None => invalid(path.field(key), "required field")
 
   def stringAt(value: JsonValue, path: JsonPath): Result[FormatError, String] =
     value match
-      case JsonValue.Str(s) =>
-        if JsonCodec.hasUnpairedSurrogate(s) then invalid(path, "valid Unicode scalar string")
-        else Result.succeed(s)
+      case JsonValue.Str(s) => Result.succeed(s.value)
       case _ => invalid(path, "string")
 
   def arrayAt(value: JsonValue, path: JsonPath): Result[FormatError, Vector[JsonValue]] =
@@ -675,14 +732,14 @@ private[nbformat] object NbInternals:
 
   def mimeAt(value: JsonValue, path: JsonPath): Result[FormatError, MimeBundle] =
     objectAt(value, path).flatMap { obj =>
-      val builder = ListMap.newBuilder[String, JsonValue]
+      val builder = ListMap.newBuilder[ScalarString, JsonValue]
       val it = obj.fields.iterator
       while it.hasNext do
         val (k, item) = it.next()
-        if MimeType.of(k).isJsonMime then builder += (k -> item)
+        if MimeType.of(k.value).isJsonMime then builder += (k -> item)
         else
-          multiline(item, path.field(k)) match
-            case Result.Success(s) => builder += (k -> JsonValue.Str(s))
+          multiline(item, path.field(k.value)) match
+            case Result.Success(s) => builder += (k -> JsonValue.unsafeStr(s))
             case Result.Failure(err) => return Result.fail(err)
             case Result.Panic(ex) => return Result.Panic(ex)
       Result.succeed(new MimeBundle(new JsonObject(builder.result())))
@@ -694,8 +751,8 @@ private[nbformat] object NbInternals:
       val it = obj.fields.iterator
       while it.hasNext do
         val (name, bundleVal) = it.next()
-        mimeAt(bundleVal, path.field(name)) match
-          case Result.Success(bundle) => buf += (AttachmentName.of(name) -> bundle)
+        mimeAt(bundleVal, path.field(name.value)) match
+          case Result.Success(bundle) => buf += (AttachmentName.of(name.value) -> bundle)
           case Result.Failure(err) => return Result.fail(err)
           case Result.Panic(ex) => return Result.Panic(ex)
       val sorted = buf.sortBy(_._1)(using summon[Ordering[AttachmentName]]).toVector
@@ -703,7 +760,7 @@ private[nbformat] object NbInternals:
     }
 
   def remaining(obj: JsonObject, keys: Set[String]): JsonObject =
-    new JsonObject(obj.fields.filterNot((k, _) => keys.contains(k)))
+    new JsonObject(obj.fields.filterNot((k, _) => keys.contains(k.value)))
 
   private[nbformat] enum ExpectedJsonType(val label: String):
     case Str extends ExpectedJsonType("string")
@@ -717,7 +774,7 @@ private[nbformat] object NbInternals:
       expected: ExpectedJsonType,
       path: JsonPath
   ): Result[FormatError, Unit] =
-    obj.fields.get(key) match
+    obj.get(key) match
       case None => Result.succeed(())
       case Some(v) =>
         val valid = (expected, v) match
@@ -735,7 +792,7 @@ private[nbformat] object NbInternals:
     var ki = 0
     while ki < kernelMetaKeys.size do
       val key = kernelMetaKeys(ki)
-      obj.fields.get(key) match
+      obj.get(key) match
         case None => ()
         case Some(value) =>
           val nestedPath = path.field(key)
@@ -762,7 +819,7 @@ private[nbformat] object NbInternals:
                 case Result.Failure(err) => return Result.fail(err)
                 case Result.Panic(ex) => return Result.Panic(ex)
               si += 1
-            nestedObj.fields.get("codemirror_mode") match
+            nestedObj.get("codemirror_mode") match
               case None | Some(JsonValue.Str(_)) | Some(JsonValue.Obj(_)) => ()
               case Some(_) =>
                 return invalid(nestedPath.field("codemirror_mode"), "string or object")
@@ -775,7 +832,7 @@ private[nbformat] object NbInternals:
       case Result.Failure(err) => return Result.fail(err)
       case Result.Panic(ex) => return Result.Panic(ex)
 
-    obj.fields.get("orig_nbformat") match
+    obj.get("orig_nbformat") match
       case None => ()
       case Some(v) =>
         integerAt(v, path.field("orig_nbformat")) match
@@ -785,7 +842,7 @@ private[nbformat] object NbInternals:
           case Result.Failure(err) => return Result.fail(err)
           case Result.Panic(ex) => return Result.Panic(ex)
 
-    obj.fields.get("authors") match
+    obj.get("authors") match
       case None => ()
       case Some(v) =>
         val authors = arrayAt(v, path.field("authors")) match
@@ -824,7 +881,7 @@ private[nbformat] object NbInternals:
         case Result.Panic(ex) => return Result.Panic(ex)
       bi += 1
 
-    obj.fields.get("name") match
+    obj.get("name") match
       case None => ()
       case Some(v) =>
         stringAt(v, path.field("name")) match
@@ -833,7 +890,7 @@ private[nbformat] object NbInternals:
           case Result.Failure(err) => return Result.fail(err)
           case Result.Panic(ex) => return Result.Panic(ex)
 
-    obj.fields.get("tags") match
+    obj.get("tags") match
       case None => ()
       case Some(v) =>
         val tags = stringsAt(v, path.field("tags")) match
@@ -848,7 +905,7 @@ private[nbformat] object NbInternals:
             return invalid(path.field("tags").index(ti), "unique nonempty tag without commas")
           ti += 1
 
-    obj.fields.get("jupyter") match
+    obj.get("jupyter") match
       case None => ()
       case Some(v) =>
         val jPath = path.field("jupyter")
@@ -877,10 +934,11 @@ private[nbformat] object NbInternals:
         case Result.Success(_) => ()
         case Result.Failure(err) => return Result.fail(err)
         case Result.Panic(ex) => return Result.Panic(ex)
-      obj.fields.get("scrolled") match
-        case None | Some(JsonValue.Bool(_)) | Some(JsonValue.Str("auto")) => ()
+      obj.get("scrolled") match
+        case None | Some(JsonValue.Bool(_)) => ()
+        case Some(JsonValue.Str(s)) if s.value == "auto" => ()
         case Some(_) => return invalid(path.field("scrolled"), "boolean or 'auto'")
-      obj.fields.get("execution") match
+      obj.get("execution") match
         case None => ()
         case Some(v) =>
           val execPath = path.field("execution")
@@ -891,7 +949,7 @@ private[nbformat] object NbInternals:
           val eit = execObj.fields.iterator
           while eit.hasNext do
             val (ek, ev) = eit.next()
-            stringAt(ev, execPath.field(ek)) match
+            stringAt(ev, execPath.field(ek.value)) match
               case Result.Success(_) => ()
               case Result.Failure(err) => return Result.fail(err)
               case Result.Panic(ex) => return Result.Panic(ex)
@@ -918,8 +976,8 @@ private[nbformat] object NbInternals:
         case None => ()
       c.metadata.get("name") match
         case Some(JsonValue.Str(name)) =>
-          if !names.add(name) then
-            return Result.fail(FormatError.DuplicateCellName(CellName.unsafe(name)))
+          if !names.add(name.value) then
+            return Result.fail(FormatError.DuplicateCellName(CellName.unsafe(name.value)))
         case _ => ()
       i += 1
     end while
@@ -950,7 +1008,7 @@ private[nbformat] object NbInternals:
         case "raw" => CellKind.Raw
         case "code" => CellKind.Code
         case other => CellKind.Unknown(UnknownCellType.unsafe(other))
-      id <- obj.fields.get("id") match
+      id <- obj.get("id") match
         case Some(idVal) => cellIdAt(idVal, path.field("id")).map(Some.apply)
         case None if minor.requiresCellIds =>
           invalid(path.field("id"), "required cell ID in nbformat 4.5 and later")
@@ -963,7 +1021,7 @@ private[nbformat] object NbInternals:
           for
             srcVal <- field(obj, "source", path)
             src <- multiline(srcVal, path.field("source"))
-            att <- obj.fields.get("attachments") match
+            att <- obj.get("attachments") match
               case Some(av) => attachmentsAt(av, path.field("attachments")).map(Some.apply)
               case None => Result.succeed(None)
           yield

@@ -33,7 +33,7 @@ object TreePath:
     var i = 0
     while i < input.length do
       val c = input.charAt(i)
-      if c == 0 || c == '\n' || c == '\r' then return true
+      if c < 0x20 || c == 0x7f then return true
       i += 1
     false
 

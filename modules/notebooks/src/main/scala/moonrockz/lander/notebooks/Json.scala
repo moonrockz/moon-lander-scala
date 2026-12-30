@@ -4,6 +4,22 @@ import kyo.{Chunk, Json, LimitExceededException, Result, Structure}
 import scala.collection.immutable.ListMap
 import scala.collection.mutable
 
+/** Validated UTF-16 string containing only Unicode scalar values (no unpaired surrogates). */
+opaque type ScalarString = String
+object ScalarString:
+  val Empty: ScalarString = ""
+
+  def parse(raw: String): Result[JsonError, ScalarString] =
+    if JsonCodec.hasUnpairedSurrogate(raw) then
+      Result.fail(JsonError.InvalidUnicode("unpaired UTF-16 surrogate in JSON string"))
+    else Result.succeed(raw)
+
+  private[notebooks] def unsafe(raw: String): ScalarString = raw
+
+  given CanEqual[ScalarString, ScalarString] = CanEqual.derived
+
+  extension (self: ScalarString) def value: String = self
+
 /** Validated positive byte/character limit for JSON source text. */
 opaque type MaxSourceBytes = Int
 object MaxSourceBytes:
@@ -311,14 +327,14 @@ object JsonNumber:
   end fromNormalized
 end JsonNumber
 
-/** Immutable RFC 8259 JSON value preserving key order and exact numeric values. */
+/** Immutable RFC 8259 JSON value preserving key order, Unicode scalars, and exact numbers. */
 enum JsonValue derives CanEqual:
   case Null
   case Bool(value: Boolean)
   case Num(value: JsonNumber)
-  case Str(value: String)
+  case Str(value: ScalarString)
   case Arr(items: Vector[JsonValue])
-  case Obj(fields: ListMap[String, JsonValue])
+  case Obj(fields: ListMap[ScalarString, JsonValue])
 
   def render: String = JsonCodec.render(this)
 
@@ -328,11 +344,42 @@ enum JsonValue derives CanEqual:
     JsonCodec.toStructureValue(this, limits)
 
 object JsonValue:
-  val emptyObject: JsonValue = JsonValue.Obj(ListMap.empty)
-  val emptyArray: JsonValue = JsonValue.Arr(Vector.empty)
+  val emptyObject: JsonValue.Obj = JsonValue.Obj(ListMap.empty)
+  val emptyArray: JsonValue.Arr = JsonValue.Arr(Vector.empty)
 
-  def obj(entries: (String, JsonValue)*): JsonValue.Obj =
-    JsonValue.Obj(ListMap.from(entries))
+  extension (self: JsonValue.Obj)
+    def get(key: String): Option[JsonValue] =
+      if JsonCodec.hasUnpairedSurrogate(key) then None
+      else self.fields.get(ScalarString.unsafe(key))
+
+    def contains(key: String): Boolean =
+      get(key).isDefined
+
+    private[notebooks] def updatedLiteral(key: String, value: JsonValue): JsonValue.Obj =
+      JsonValue.Obj(self.fields.updated(ScalarString.unsafe(key), value))
+
+  def str(raw: String): Result[JsonError, JsonValue.Str] =
+    ScalarString.parse(raw).map(JsonValue.Str.apply)
+
+  def obj(entries: (String, JsonValue)*): Result[JsonError, JsonValue.Obj] =
+    val builder = ListMap.newBuilder[ScalarString, JsonValue]
+    val seen = mutable.HashSet.empty[String]
+    val it = entries.iterator
+    while it.hasNext do
+      val (k, v) = it.next()
+      ScalarString.parse(k) match
+        case Result.Failure(err) => return Result.fail(err)
+        case Result.Panic(ex) => return Result.Panic(ex)
+        case Result.Success(sk) =>
+          if !seen.add(k) then return Result.fail(JsonError.DuplicateKey(k, JsonPath.Root.field(k)))
+          builder += (sk -> v)
+    Result.succeed(JsonValue.Obj(builder.result()))
+
+  private[notebooks] def unsafeStr(raw: String): JsonValue.Str =
+    JsonValue.Str(ScalarString.unsafe(raw))
+
+  private[notebooks] def unsafeObj(entries: (String, JsonValue)*): JsonValue.Obj =
+    JsonValue.Obj(ListMap.from(entries.map((k, v) => ScalarString.unsafe(k) -> v)))
 
   def arr(items: JsonValue*): JsonValue.Arr =
     JsonValue.Arr(items.toVector)
@@ -448,7 +495,7 @@ object JsonCodec:
           v match
             case JsonValue.Null => out += Structure.Value.Null
             case JsonValue.Bool(b) => out += Structure.Value.Bool(b)
-            case JsonValue.Str(s) => out += Structure.Value.Str(s)
+            case JsonValue.Str(s) => out += Structure.Value.Str(s.value)
             case JsonValue.Num(n) =>
               n.toExactLong match
                 case Some(l) => out += Structure.Value.Integer(l)
@@ -477,11 +524,11 @@ object JsonCodec:
               if depth + 1 > maxDepth then
                 return Result.fail(JsonError.LimitExceeded(s"depth exceeds limit $maxDepth"))
               val entries = fields.toVector
-              work += ToSvFrame.FinishObj(entries.map(_._1))
+              work += ToSvFrame.FinishObj(entries.map(_._1.value))
               var idx = entries.size - 1
               while idx >= 0 do
                 val (k, fv) = entries(idx)
-                work += ToSvFrame.Enter(fv, path.field(k), depth + 1)
+                work += ToSvFrame.Enter(fv, path.field(k.value), depth + 1)
                 idx -= 1
           end match
         case ToSvFrame.FinishArr(count) =>
@@ -506,7 +553,7 @@ object JsonCodec:
   private enum FromSvFrame:
     case Enter(value: Structure.Value, path: JsonPath, depth: Int)
     case FinishArr(count: Int)
-    case FinishObj(keys: Vector[String])
+    case FinishObj(keys: Vector[ScalarString])
 
   /** Iterative bounded conversion from Kyo `Structure.Value` to `JsonValue`. */
   def fromStructureValue(
@@ -528,7 +575,11 @@ object JsonCodec:
           v match
             case Structure.Value.Null => out += JsonValue.Null
             case Structure.Value.Bool(b) => out += JsonValue.Bool(b)
-            case Structure.Value.Str(s) => out += JsonValue.Str(s)
+            case Structure.Value.Str(s) =>
+              ScalarString.parse(s) match
+                case Result.Success(ss) => out += JsonValue.Str(ss)
+                case Result.Failure(err) => return Result.fail(err)
+                case Result.Panic(ex) => return Result.Panic(ex)
             case Structure.Value.Integer(l) =>
               JsonNumber.parse(l.toString, limits.maxNumberLength) match
                 case Result.Success(n) => out += JsonValue.Num(n)
@@ -555,13 +606,18 @@ object JsonCodec:
             case Structure.Value.Record(fields) =>
               if depth + 1 > maxDepth then
                 return Result.fail(JsonError.LimitExceeded(s"depth exceeds limit $maxDepth"))
-              val keys = Vector.newBuilder[String]
+              val keys = Vector.newBuilder[ScalarString]
               val seen = mutable.HashSet.empty[String]
               var idx = 0
               while idx < fields.size do
                 val k = fields(idx)._1
-                if !seen.add(k) then return Result.fail(JsonError.DuplicateKey(k, path.field(k)))
-                keys += k
+                ScalarString.parse(k) match
+                  case Result.Failure(err) => return Result.fail(err)
+                  case Result.Panic(ex) => return Result.Panic(ex)
+                  case Result.Success(sk) =>
+                    if !seen.add(k) then
+                      return Result.fail(JsonError.DuplicateKey(k, path.field(k)))
+                    keys += sk
                 idx += 1
               work += FromSvFrame.FinishObj(keys.result())
               var j = fields.size - 1
@@ -572,20 +628,25 @@ object JsonCodec:
             case Structure.Value.MapEntries(entries) =>
               if depth + 1 > maxDepth then
                 return Result.fail(JsonError.LimitExceeded(s"depth exceeds limit $maxDepth"))
-              val keys = Vector.newBuilder[String]
+              val keys = Vector.newBuilder[ScalarString]
               val seen = mutable.HashSet.empty[String]
               var idx = 0
               while idx < entries.size do
                 entries(idx)._1 match
                   case Structure.Value.Str(k) =>
-                    if !seen.add(k) then
-                      return Result.fail(JsonError.DuplicateKey(k, path.field(k)))
-                    keys += k
+                    ScalarString.parse(k) match
+                      case Result.Failure(err) => return Result.fail(err)
+                      case Result.Panic(ex) => return Result.Panic(ex)
+                      case Result.Success(sk) =>
+                        if !seen.add(k) then
+                          return Result.fail(JsonError.DuplicateKey(k, path.field(k)))
+                        keys += sk
                   case _ =>
                     return Result.fail(
                       JsonError.UnsupportedStructure(path, "non-string map key cannot be JSON")
                     )
                 idx += 1
+              end while
               work += FromSvFrame.FinishObj(keys.result())
               var j = entries.size - 1
               while j >= 0 do
@@ -612,7 +673,7 @@ object JsonCodec:
           out += JsonValue.Arr(arr.toVector)
         case FromSvFrame.FinishObj(keys) =>
           val count = keys.size
-          val pairs = new Array[(String, JsonValue)](count)
+          val pairs = new Array[(ScalarString, JsonValue)](count)
           var idx = count - 1
           while idx >= 0 do
             pairs(idx) = (keys(idx), out.remove(out.size - 1))

@@ -115,6 +115,8 @@ object UnknownCellType:
 
   def parse(raw: String): Result[String, UnknownCellType] =
     if Reserved.contains(raw) then Result.fail(s"unrecognized cell type required, got '$raw'")
+    else if JsonCodec.hasUnpairedSurrogate(raw) then
+      Result.fail("cell type must be a valid Unicode scalar string")
     else Result.succeed(raw)
 
   private[notebooks] def unsafe(raw: String): UnknownCellType = raw
@@ -132,6 +134,8 @@ object UnknownOutputType:
 
   def parse(raw: String): Result[String, UnknownOutputType] =
     if Reserved.contains(raw) then Result.fail(s"unrecognized output type required, got '$raw'")
+    else if JsonCodec.hasUnpairedSurrogate(raw) then
+      Result.fail("output type must be a valid Unicode scalar string")
     else Result.succeed(raw)
 
   private[notebooks] def unsafe(raw: String): UnknownOutputType = raw
@@ -250,11 +254,13 @@ enum MetadataError derives CanEqual:
 
 /** Immutable JSON-object metadata with unique top-level field names. */
 final class Metadata private[notebooks] (
-    private[notebooks] val fields: ListMap[String, JsonValue]
+    private[notebooks] val fields: ListMap[ScalarString, JsonValue]
 ):
-  def get(key: String): Option[JsonValue] = fields.get(key)
+  def get(key: String): Option[JsonValue] =
+    if JsonCodec.hasUnpairedSurrogate(key) then None
+    else fields.get(ScalarString.unsafe(key))
 
-  def keys: Vector[String] = fields.keysIterator.toVector
+  def keys: Vector[String] = fields.keysIterator.map(_.value).toVector
 
   def isEmpty: Boolean = fields.isEmpty
 
@@ -286,58 +292,28 @@ object Metadata:
 
   def fromJson(value: JsonValue): Result[MetadataError, Metadata] =
     value match
-      case JsonValue.Obj(fields) =>
-        validateNoUnpairedSurrogates(value, JsonPath.Root).map(_ => new Metadata(fields))
+      case JsonValue.Obj(fields) => Result.succeed(new Metadata(fields))
       case _ => Result.fail(MetadataError.ExpectedObject)
 
   def fromObject(obj: JsonValue.Obj): Metadata =
     new Metadata(obj.fields)
 
   def of(entries: (String, JsonValue)*): Result[MetadataError, Metadata] =
-    val builder = ListMap.newBuilder[String, JsonValue]
+    val builder = ListMap.newBuilder[ScalarString, JsonValue]
     val seen = mutable.HashSet.empty[String]
     val it = entries.iterator
     while it.hasNext do
       val (k, v) = it.next()
-      if JsonCodec.hasUnpairedSurrogate(k) then
-        return Result.fail(MetadataError.InvalidKey(s"unpaired surrogate in metadata key"))
+      val scalarKey = ScalarString.parse(k) match
+        case Result.Success(sk) => sk
+        case Result.Failure(_) =>
+          return Result.fail(MetadataError.InvalidKey("unpaired surrogate in metadata key"))
+        case Result.Panic(ex) => return Result.Panic(ex)
       if !seen.add(k) then
         return Result.fail(MetadataError.InvalidKey(s"duplicate metadata field: $k"))
-      validateNoUnpairedSurrogates(v, JsonPath.Root.field(k)) match
-        case Result.Failure(err) => return Result.fail(err)
-        case Result.Panic(ex) => return Result.Panic(ex)
-        case _ => ()
-      builder += (k -> v)
+      builder += (scalarKey -> v)
     Result.succeed(new Metadata(builder.result()))
   end of
-
-  private[notebooks] def validateNoUnpairedSurrogates(
-      root: JsonValue,
-      rootPath: JsonPath
-  ): Result[MetadataError, Unit] =
-    val stack = mutable.ArrayBuffer[(JsonValue, JsonPath)](root -> rootPath)
-    while stack.nonEmpty do
-      val (v, path) = stack.remove(stack.size - 1)
-      v match
-        case JsonValue.Str(s) if JsonCodec.hasUnpairedSurrogate(s) =>
-          return Result.fail(MetadataError.NotJson(path, "unpaired UTF-16 surrogate in string"))
-        case JsonValue.Arr(items) =>
-          var idx = items.size - 1
-          while idx >= 0 do
-            stack += (items(idx) -> path.index(idx))
-            idx -= 1
-        case JsonValue.Obj(fields) =>
-          val it = fields.iterator
-          while it.hasNext do
-            val (k, fv) = it.next()
-            if JsonCodec.hasUnpairedSurrogate(k) then
-              return Result.fail(MetadataError.NotJson(path, "unpaired UTF-16 surrogate in key"))
-            stack += (fv -> path.field(k))
-        case _ => ()
-      end match
-    end while
-    Result.succeed(())
-  end validateNoUnpairedSurrogates
 
   def parse(
       source: String,

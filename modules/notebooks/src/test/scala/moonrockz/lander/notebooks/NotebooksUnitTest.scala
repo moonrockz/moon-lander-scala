@@ -28,7 +28,22 @@ class NotebooksUnitTest extends Test[Any]:
     assert(err(JsonValue.parse("\"\\uDC00\"")).isInstanceOf[JsonError.InvalidUnicode])
     assert(err(JsonValue.parse("\"\uD800\"")).isInstanceOf[JsonError.InvalidUnicode])
     // Valid surrogate pair accepted
-    assert(ok(JsonValue.parse("\"\\uD83D\\uDE80\"")) == JsonValue.Str("\uD83D\uDE80"))
+    assert(ok(JsonValue.parse("\"\\uD83D\\uDE80\"")) == ok(JsonValue.str("\uD83D\uDE80")))
+
+    // Unpaired surrogates cannot be constructed via JsonValue.str/obj or fromStructureValue
+    assert(err(JsonValue.str("\uD800")).isInstanceOf[JsonError.InvalidUnicode])
+    assert(err(JsonValue.obj("k\uD800" -> JsonValue.Null)).isInstanceOf[JsonError.InvalidUnicode])
+    assert(
+      err(JsonValue.fromStructureValue(Structure.Value.Str("\uD800")))
+        .isInstanceOf[JsonError.InvalidUnicode]
+    )
+    assert(
+      err(
+        JsonValue.fromStructureValue(
+          Structure.Value.Record(Chunk("k\uD800" -> Structure.Value.Null))
+        )
+      ).isInstanceOf[JsonError.InvalidUnicode]
+    )
 
     // Extreme exponents checked algebraically without OOM or signed Long overflow (P0-1)
     val huge = ok(JsonNumber.parse("1e9999999999"))
@@ -54,11 +69,13 @@ class NotebooksUnitTest extends Test[Any]:
     val hugeNbVer =
       """{"nbformat":4e99999999999999999999,"nbformat_minor":5e99999999999999999999,"metadata":{},"cells":[]}"""
     assert(err(nb.NbFormat.parse(hugeNbVer)).isInstanceOf[nb.FormatError.InvalidJson])
-    val hugeNbJson = JsonValue.obj(
-      "nbformat" -> JsonValue.Num(overflowMinLong),
-      "nbformat_minor" -> JsonValue.fromInt(5),
-      "metadata" -> JsonValue.emptyObject,
-      "cells" -> JsonValue.emptyArray
+    val hugeNbJson = ok(
+      JsonValue.obj(
+        "nbformat" -> JsonValue.Num(overflowMinLong),
+        "nbformat_minor" -> JsonValue.fromInt(5),
+        "metadata" -> JsonValue.emptyObject,
+        "cells" -> JsonValue.emptyArray
+      )
     )
     assert(err(nb.NbFormat.fromJson(hugeNbJson)).isInstanceOf[nb.FormatError.InvalidField])
 
@@ -70,11 +87,13 @@ class NotebooksUnitTest extends Test[Any]:
 
     // Structure.Value round-trip preserves exact 64-bit Long integers (P1-2) and rejects non-finite values
     val bigLong = 9007199254740993L
-    val sample = JsonValue.obj(
-      "n" -> JsonValue.fromInt(42),
-      "big" -> JsonValue.fromLong(bigLong),
-      "b" -> JsonValue.Bool(true),
-      "s" -> JsonValue.Str("ok")
+    val sample = ok(
+      JsonValue.obj(
+        "n" -> JsonValue.fromInt(42),
+        "big" -> JsonValue.fromLong(bigLong),
+        "b" -> JsonValue.Bool(true),
+        "s" -> ok(JsonValue.str("ok"))
+      )
     )
     val sv = ok(sample.toStructureValue())
     sv match
@@ -129,19 +148,30 @@ class NotebooksUnitTest extends Test[Any]:
     do ()
     assert(unwrapped == 2000 && cur == JsonValue.fromInt(1))
 
-    // Unpaired UTF-16 surrogates rejected consistently across TreePath, Metadata, and nbformat (P1-3)
-    assert(
-      err(TreePath.parse("a\uD800b")) == TreeError.InvalidPath(
-        "a\uD800b",
-        PathRule.ControlCharacter
+    // Unpaired UTF-16 surrogates and all ASCII control chars rejected across TreePath, Metadata, KernelName, and nbformat
+    Vector("a\uD800b", "a\tb", "a\bb", "a\u001Fb", "a\u007Fb").foreach { badPath =>
+      assert(
+        err(TreePath.parse(badPath)) == TreeError.InvalidPath(
+          badPath,
+          PathRule.ControlCharacter
+        )
       )
-    )
+    }
     assert(
-      err(Metadata.of("k" -> JsonValue.Str("bad\uD800"))).isInstanceOf[MetadataError.NotJson]
+      err(Metadata.of("k\uD800" -> JsonValue.Null)).isInstanceOf[MetadataError.InvalidKey]
     )
     assert(
       err(nb.Cell.create(nb.CellContent.Markdown("\uD800"), Some(ok(nb.CellId.parse("c0")))))
         .isInstanceOf[nb.FormatError.InvalidField]
+    )
+    assert(
+      err(nb.Output.create(nb.OutputContent.Stream(StreamName.Stdout, "\uD800")))
+        .isInstanceOf[nb.FormatError.InvalidField]
+    )
+    assert(
+      err(sourceDib.KernelName.parse("a\uD800")) == sourceDib.FormatError.InvalidKernelName(
+        "a\uD800"
+      )
     )
 
     // Unicode White_Space rejected in KernelName (P2-1)
@@ -343,14 +373,14 @@ class NotebooksUnitTest extends Test[Any]:
     val badUnknownCell = nb.Cell.create(
       nb.CellContent.Unknown(
         ok(UnknownCellType.parse("custom")),
-        ok(nb.JsonObject.of("cell_type" -> JsonValue.Str("custom")))
+        ok(nb.JsonObject.of("cell_type" -> ok(JsonValue.str("custom"))))
       )
     )
     assert(err(badUnknownCell).isInstanceOf[nb.FormatError.InvalidField])
     val badUnknownOut = nb.Output.create(
       nb.OutputContent.Unknown(
         ok(UnknownOutputType.parse("custom_out")),
-        ok(nb.JsonObject.of("output_type" -> JsonValue.Str("custom_out")))
+        ok(nb.JsonObject.of("output_type" -> ok(JsonValue.str("custom_out"))))
       )
     )
     assert(err(badUnknownOut).isInstanceOf[nb.FormatError.InvalidField])
@@ -394,7 +424,7 @@ class NotebooksUnitTest extends Test[Any]:
         dibTree.DibTreeError.Tree(TreeError.InvalidPath("", PathRule.Empty))
     )
 
-    // Jupyter VFS errors: wrong version, marked unknown cell
+    // Jupyter VFS errors: wrong version, near-1 fractional version (exact check, no Double rounding), marked unknown cell
     val badVfsVer =
       """{"nbformat":4,"nbformat_minor":5,"metadata":{"vfs":{"version":2}},"cells":[]}"""
     assert(
@@ -404,6 +434,18 @@ class NotebooksUnitTest extends Test[Any]:
             .InvalidMetadata(ok(JsonPath.parse("$.metadata.vfs.version")), "VFS version 1")
         )
     )
+    val fractionalVfsVer =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{"vfs":{"version":1.00000000000000000001}},"cells":[]}"""
+    assert(
+      err(ipynbTree.Format.default.read(fractionalVfsVer)) ==
+        ipynbTree.IpynbTreeError.Mapping(
+          ipynbTree.MappingError
+            .InvalidMetadata(ok(JsonPath.parse("$.metadata.vfs.version")), "VFS version 1")
+        )
+    )
+    val exactFloatVfsVer =
+      """{"nbformat":4,"nbformat_minor":5,"metadata":{"vfs":{"version":1.0}},"cells":[]}"""
+    assert(ok(ipynbTree.Format.default.read(exactFloatVfsVer)).files.isEmpty)
     val markedUnknown =
       """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"mystery","id":"m0","metadata":{"vfs":{"path":"a.txt","kernel":"text"}}}]}"""
     assert(
@@ -491,6 +533,37 @@ class NotebooksUnitTest extends Test[Any]:
       err(convStrict.toJupyter(dibWithOldInfo)) ==
         ConversionError.Lossy(NonEmptyChunk.one(Loss.NotebookKernelMetadata))
     )
+
+    // toJupyter updates authoritative top-level kernelInfo when present so round-trip resolves custom kernels
+    val scalaKernel = sourceDib.KernelInfo(
+      ok(sourceDib.KernelName.parse("scala")),
+      Vector(ok(sourceDib.KernelName.parse("sc"))),
+      Some(sourceDib.LanguageName.of("Scala"))
+    )
+    val scalaCodec = ok(sourceDib.Codec.lossless.withKernel(scalaKernel))
+    val dibWithTopLevel = ok(
+      scalaCodec.parse(
+        """#!meta
+          |{"kernelInfo":{"defaultKernelName":"csharp"}}
+          |
+          |#!scala
+          |val answer = 42
+          |""".stripMargin
+      )
+    )
+    val scalaConv = ok(Converter.standard(LossPolicy.SourceOnly).withKernel(scalaKernel))
+    val jupyterExport = ok(scalaConv.toJupyter(dibWithTopLevel))
+    assert(jupyterExport.losses == Vector(Loss.NotebookKernelMetadata))
+    assert(
+      jupyterExport.notebook.metadata.get("kernelInfo") ==
+        jupyterExport.notebook.metadata
+          .get("polyglot_notebook")
+          .collect { case obj: JsonValue.Obj => obj.get("kernelInfo") }
+          .flatten
+    )
+    val roundTripped = ok(Converter.standard(LossPolicy.SourceOnly).toDib(jupyterExport.notebook))
+    assert(roundTripped.notebook.cells.map(_.kernel) == Vector(scalaKernel.name))
+    assert(roundTripped.notebook.cells.map(_.source) == Vector("val answer = 42"))
 
     // Custom text default kernel works on Converter.withDefault
     val textConv = ok(
