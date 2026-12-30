@@ -22,5 +22,5 @@
 
 - [x] 4.1 Update `website/docs/journeys/signalr-network.md` (the client transport section, the platform table, the examples), `PORTING.md` (the stage A section, the J3.2 rows, difference 17) and `openspec/port.yaml`; verify with `mise run check:docs` and `mise run validate`.
 - [x] 4.2 Run the independent code review and fix its findings: the request head refuses text beyond visible ASCII, one finalizer of the open ends the socket, an interrupted read ends the socket, `MaskKey` has a type, and the tests end real connections.
-- [ ] 4.3 Run the `Strict` gate (`mise run format`, `lint`, `validate`, `build`, `test:jvm`, `test:js`, `check:docs`) and check the changed Scala files with `scala-cli fmt --check`; Scala Native runs in CI.
-- [ ] 4.4 Sync the specs, archive the change, and open the pull request against `main` with the labels `ci:js` and `ci:native`; close issue #29 when it merges.
+- [x] 4.3 Run the `Strict` gate (`mise run format`, `lint`, `validate`, `build`, `test:jvm`, `test:js`, `check:docs`) and check the changed Scala files with `scala-cli fmt --check`; Scala Native runs in CI.
+- [x] 4.4 Sync the specs, archive the change, and open the pull request against `main` with the labels `ci:js` and `ci:native`; close issue #29 when it merges.

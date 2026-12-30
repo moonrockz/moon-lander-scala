@@ -15,7 +15,7 @@ import moonrockz.lander.signalr.client.wire.{ClientLink, WireEntropy, WireSocket
   * ASP.NET Core does for a message of a few kilobytes. A `https` or `wss` URL connects with TLS,
   * with the trust store of the platform and with host name verification.
   *
-  * The transport does not follow a redirect and has no request time limit of its own, because the
+  * The transport does not follow a redirect and sets no time limit of its own, because the
   * connection core follows a SignalR redirect itself and bounds each step with
   * `ClientOptions.handshakeTimeout`. A failure holds the class name of an error and never its text,
   * because that text can hold the request URL.
@@ -120,7 +120,7 @@ object KyoNetTransport:
       transportClass: String,
       forced: Option[String]
   ): Maybe[TransportFailure] =
-    val forcedName = forced.map(_.trim.toLowerCase).filter(_.nonEmpty)
+    val forcedName = forced.map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty)
     if transportClass == NioTransportClass then Absent
     else if forcedName.contains("nio") || forcedName.contains("epoll") then Absent
     else Present(TransportFailure.Unreachable("UnsupportedNetBackend"))
@@ -145,37 +145,39 @@ object KyoNetTransport:
   final private class NetLink(state: AtomicReference[NetLink.State]) extends ClientLink:
     import NetLink.State
 
-    private def connection: Maybe[Connection] = state.get() match
-      case State.Connected(connection) => Present(connection)
-      case _ => Absent
+    /** Run `use` with the connection, or give `absent` when the link has none. The state is read
+      * when the effect runs, not when it is made.
+      */
+    private def withConnection[A](absent: A)(use: Connection => A < Async): A < Async =
+      Sync.defer(state.get()).map {
+        case State.Connected(connection) => use(connection)
+        case _ => absent
+      }
 
     def take: Maybe[Chunk[Byte]] < Async =
-      connection match
-        case Absent => Absent
-        case Present(open) =>
-          Abort.run[Closed](open.inbound.safe.take).map {
-            case Result.Success(bytes) =>
-              if bytes.isEmpty then take else Present(Chunk.from(bytes.toArray))
-            case _ => Absent
-          }
+      withConnection(Maybe.empty[Chunk[Byte]]) { open =>
+        Abort.run[Closed](open.inbound.safe.take).map {
+          case Result.Success(bytes) =>
+            if bytes.isEmpty then take else Present(Chunk.from(bytes.toArray))
+          case _ => Absent
+        }
+      }
 
     def put(bytes: Chunk[Byte]): Boolean < Async =
-      connection match
-        case Absent => false
-        case Present(open) =>
-          Abort.run[Closed](open.outbound.safe.put(Span.fromUnsafe(bytes.toArray))).map(_.isSuccess)
+      withConnection(false) { open =>
+        Abort.run[Closed](open.outbound.safe.put(Span.fromUnsafe(bytes.toArray))).map(_.isSuccess)
+      }
 
     // The second empty span is taken only once every byte before the first one is with the
     // operating system.
     def flushed: Boolean < Async =
-      connection match
-        case Absent => false
-        case Present(open) =>
-          Abort.run[Closed](open.outbound.safe.put(Span.empty[Byte])).map {
-            case Result.Success(_) =>
-              Abort.run[Closed](open.outbound.safe.put(Span.empty[Byte])).map(_.isSuccess)
-            case _ => false
-          }
+      withConnection(false) { open =>
+        Abort.run[Closed](open.outbound.safe.put(Span.empty[Byte])).map {
+          case Result.Success(_) =>
+            Abort.run[Closed](open.outbound.safe.put(Span.empty[Byte])).map(_.isSuccess)
+          case _ => false
+        }
+      }
 
     def close: Unit < Sync = Sync.defer(closeNow())
 
@@ -211,7 +213,9 @@ object KyoNetTransport:
         .map {
           case None => Abort.fail(TransportFailure.Unreachable("ConnectionClosed"))
           case Some(attempt) =>
-            Abort.run[NetException](attempt.get).map {
+            // The wait is masked: an interrupt of this fiber then leaves the attempt alone, and
+            // `closeNow` shuts the connection when the attempt gives one.
+            Abort.run[NetException](attempt.uninterruptible.map(_.get)).map {
               case Result.Success(arrived) =>
                 Sync.defer(connected(arrived)).map {
                   case true => ()

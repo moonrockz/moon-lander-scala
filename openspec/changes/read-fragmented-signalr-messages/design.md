@@ -69,7 +69,8 @@ enum Phase derives CanEqual:
 object WireSocket:
   def open(
       link: ClientLink, url: HubUrl, bearer: Option[AccessToken], entropy: WireEntropy,
-      closeWait: TimeLimit, maxMessage: SizeLimit, maxHead: SizeLimit = SizeLimit.DefaultRequestHead
+      closeWait: TimeLimit, maxMessage: SizeLimit, maxHead: SizeLimit = SizeLimit.DefaultRequestHead,
+      prepare: Unit < (Async & Abort[TransportFailure]) = ()
   ): ClientSocket < (Async & Abort[TransportFailure])
 ```
 
@@ -78,7 +79,7 @@ object WireSocket:
 | `Handshaking` | The link; no caller has the socket | The answer `101` with the right accept key moves to `Open`. Another status, a broken rule, the end of the connection, and an interrupt move to `Ended` and close the link. |
 | `Open` | The link | `close` moves to `Closing` and sends a Close frame. A Close frame of the server moves to `Ended` and is answered with the same code. A broken rule, a binary message and a message above the bound move to `Ended` and send a Close frame with the code of the rule. The end of the connection moves to `Ended`. |
 | `Closing` | The link | The Close frame of the server, the end of the connection, and the close wait move to `Ended`. |
-| `Ended(code)` | Nothing; the link is closed | None. `receive` gives `Closed(code)` each time, and `send` gives `false`. |
+| `Ended(code)` | Nothing; the link is closed once the answer to a Close frame is written, for the close wait at most | None. `receive` gives `Closed(code)` each time, and `send` gives `false`. |
 
 The state is one `AtomicRef[Phase]`. Each step into `Ended` is one `getAndUpdate` that keeps an earlier `Ended`, and the step that follows closes the link and wakes a waiting `close`. There is no flag. A socket cannot be `Open` with a closed link, because only the move to `Ended` closes it.
 
@@ -106,7 +107,7 @@ enum State:
   case Closed
 ```
 
-The link is made in `Idle`, with no connection, and given to `WireSocket.open`, whose finalizer closes it at each later step. `connect` is the `prepare` effect: it starts the attempt and stores it in `Connecting` in one step, waits, and moves to `Connected`. A close of a link that still connects does not interrupt the attempt, because an interrupted attempt has no place left where a late connection is seen; it shuts the connection when the attempt gives one. The attempt ends by itself at the connect timeout of `kyo-net`. No flag records who has the connection.
+The link is made in `Idle`, with no connection, and given to `WireSocket.open`, whose finalizer closes it at each later step. `connect` is the `prepare` effect: it starts the attempt and stores it in `Connecting` in one step, waits, and moves to `Connected`. The wait for the attempt is masked, so an interrupt of the fiber that opens does not reach the attempt. A close of a link that still connects does not interrupt it either, because an interrupted attempt has no place left where a late connection is seen; it shuts the connection when the attempt gives one. The attempt ends by itself at the connect timeout of `kyo-net` (30 seconds, and 30 more for a TLS handshake). No flag records who has the connection.
 
 The link uses a channel capacity of 1, so `flushed` (two empty spans) means what it means in the listener. The transport refuses a `kyo-net` backend other than NIO, or `epoll` forced by name, for the reason the listener does: a close does not free the descriptor at once on `io_uring`.
 
@@ -143,13 +144,14 @@ No Gherkin scenario carries `@j33.fragments` or `@j33.secure`. The listener of t
 
 ## Risks / Trade-offs
 
-- [We own a WebSocket client] → It is small, pure where it can be, and shares its codec with the listener. Six mutations each failed a test.
+- [We own a WebSocket client] → It is small, pure where it can be, and shares its codec with the listener. Nine mutations each failed a test.
 - [Both sides now share one codec, so a codec defect could hide] → `WebSocketWireTest` holds frame bytes of RFC 6455, and the server of `KyoNetTransportTest` writes and reads frame bytes by hand and takes SHA-1 and Base64 from the JDK. Stage B adds real peers in CI.
 - [The run against ASP.NET Core was by hand] → It is recorded as a trial, not as parity. Stage B automates it.
 - [`epoll` is allowed but was not run] → As for the listener, where the J3.2 spike ran it on Linux. The transport test pins the NIO class name.
 - [A custom trust store is missing] → Stated in the guide. It needs one option that sets both `kyo-http` and `kyo-net`.
 - [Not run: an IPv6 host, whose brackets the transport removes for the connect, and a connection that arrives after its link was closed] → Stated in `PORTING.md`. The second needs a server that accepts late, which a loopback test cannot make on demand.
-- [The independent review found a header injection, three interrupt windows and a reader state that an interrupt could split] → All fixed, each with a test; see the pull request.
+- [The independent review found a header injection, three interrupt windows and a reader state that an interrupt could split] → Fixed, each with a test, except one window: an interrupt after the last step of `open` and before the caller holds the socket leaves an open socket. `KyoHttpTransport` had the same window. Closing it needs `ClientTransport.open` to give the socket in a `Scope`, which is a change of that port and of `HubConnection` and is left to a later change.
+- [Close codes and opcodes are `Int`] → A wrong call such as `endWith(WebSocketWire.Close)` compiles. The plain type gate asks for a type; this change keeps the `Int` values of the codec that the listener uses, and asks the owner to accept that until the codec gets `Opcode` and `CloseCode` for both sides.
 
 ## Open Questions
 

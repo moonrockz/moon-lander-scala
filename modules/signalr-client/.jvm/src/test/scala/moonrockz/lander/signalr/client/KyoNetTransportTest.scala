@@ -408,6 +408,9 @@ object KyoNetTransportTest:
       val input = Files.newInputStream(store)
       try keys.load(input, password)
       finally input.close()
+      // The key is in memory now. The certificate stays for the client until the tests end.
+      Files.delete(store)
+      certificate.toFile.deleteOnExit()
       val managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm)
       managers.init(keys, password)
       val context = SSLContext.getInstance("TLS")

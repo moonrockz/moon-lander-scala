@@ -86,7 +86,10 @@ private[client] object Upgrade:
     else
       val digits = line.substring(9, 12)
       val ends = line.length == 12 || line.charAt(12) == ' '
-      if ends && digits.forall(c => c >= '0' && c <= '9') then Some(digits.toInt) else None
+      // A status has three digits, and the first one is 1 to 5.
+      val known = digits.forall(c => c >= '0' && c <= '9') && digits.charAt(0) >= '1' &&
+        digits.charAt(0) <= '5'
+      if ends && known then Some(digits.toInt) else None
 
   private def headers(lines: Array[String]): Option[Vector[(String, String)]] =
     val parsed = lines.toVector.map { line =>

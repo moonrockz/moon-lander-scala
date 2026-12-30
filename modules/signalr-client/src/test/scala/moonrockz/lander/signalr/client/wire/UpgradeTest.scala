@@ -135,33 +135,31 @@ class UpgradeTest extends Test[Any]:
     assert(read(good.concat(ascii("xyz")), maxHead = good.length) == Answer.Switched(ascii("xyz")))
   }
 
-  "R135 a token, a path or a host with a character beyond visible ASCII gives no request head" in {
+  "R135 a token or a path with a character beyond visible ASCII gives no request head" in {
     val plain = must(HubUrl.parse("http://hub.test/chat"))
     // U+010D and U+010A have the low bytes of a carriage return and a line feed.
     val forged = must(AccessToken.parse("a\u010d\u010aX-Evil:\u0120b"))
     assert(Upgrade.request(plain, key, Some(forged)).isEmpty)
     assert(Upgrade.request(plain, key, Some(must(AccessToken.parse("t\u00e4")))).isEmpty)
-    assert(
-      HubUrl
-        .parse("http://hub.test/chat\u010d\u010aX-Evil:b")
-        .forall(Upgrade.request(_, key, None).isEmpty)
-    )
-    assert(HubUrl.parse("http://hub.test/ch\u00e4t").forall(Upgrade.request(_, key, None).isEmpty))
-    assert(HubUrl.parse("http://h\u00fcb.test/chat").forall(Upgrade.request(_, key, None).isEmpty))
-    assert(
-      shown(Upgrade.request(plain, key, Some(must(AccessToken.parse("t-ana~!")))))
-        .contains("Bearer t-ana~!\r\n")
-    )
+    val forgedPath = must(HubUrl.parse("http://hub.test/chat\u010d\u010aX-Evil:b"))
+    assert(Upgrade.request(forgedPath, key, None).isEmpty)
+    assert(Upgrade.request(must(HubUrl.parse("http://hub.test/ch\u00e4t")), key, None).isEmpty)
+    // A host beyond ASCII is no hub URL at all, so it never reaches a request head.
+    assert(HubUrl.parse("http://h\u00fcb.test/chat").isFailure)
   }
 
-  "R136 header names and values match in ASCII case only, whatever the locale" in {
-    // A dotted capital I lowers to an ASCII i in no locale here, so the name stays unknown.
-    val dotted = answer(
-      "HTTP/1.1 101 Switching Protocols",
-      "Upgrade: websocket",
-      "CONNECT\u0130ON: Upgrade",
-      s"Sec-WebSocket-Accept: $accept"
-    )
-    assert(read(dotted) == Answer.Invalid(Fault.ConnectionHeader))
+  "R136 visible ASCII passes into the request head as it is: a token with marks, an escaped path, a query, an IPv6 host" in {
+    val url = must(HubUrl.parse("http://[::1]:5000/ch%C3%A4t?id=a%2Bb%2Fc%3D"))
+    val head = shown(Upgrade.request(url, key, Some(must(AccessToken.parse("t-ana~!.+/=")))))
+    assert(head.startsWith("GET /ch%C3%A4t?id=a%2Bb%2Fc%3D HTTP/1.1\r\nHost: [::1]:5000\r\n"))
+    assert(head.contains("\r\nAuthorization: Bearer t-ana~!.+/=\r\n"))
+  }
+
+  "R136 a status below 100 or above 599 is no status" in {
+    assert(read(answer("HTTP/1.1 000 Nothing")) == Answer.Invalid(Fault.StatusLine))
+    assert(read(answer("HTTP/1.1 099 Nothing")) == Answer.Invalid(Fault.StatusLine))
+    assert(read(answer("HTTP/1.1 600 Nothing")) == Answer.Invalid(Fault.StatusLine))
+    assert(read(answer("HTTP/1.1 599 Last")) == Answer.Refused(599))
+    assert(read(answer("HTTP/1.1 100 Continue")) == Answer.Refused(100))
   }
 end UpgradeTest

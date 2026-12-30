@@ -403,6 +403,8 @@ class WireSocketTest extends Test[Async]:
         (link, socket) <- opened()
         first <- Fiber.initUnscoped(socket.close)
         second <- Fiber.initUnscoped(socket.close)
+        // The timer of a close is set before its work starts, so the frame is waited for too.
+        _ <- eventually(clientFrames(link))(_.nonEmpty)
         _ <- control.awaitPendingSleepers(2)
         _ <- control.advance(5.seconds, Duration.Zero)
         _ <- first.get

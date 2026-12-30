@@ -4,7 +4,7 @@
 
 ### Requirement: R152 Fragmented WebSocket messages
 
-When a hub message arrives in more than one WebSocket fragment, the client SHALL join the fragments and SHALL handle the message as one text. The client SHALL bound a received message over all its fragments, and if a message passes the bound, then the client SHALL end the WebSocket with the close code `1009`. When the program closes a connection and the server sends no Close frame, the close SHALL end within the close wait.
+When a hub message arrives in more than one WebSocket fragment, the client SHALL join the fragments and SHALL handle the message as one text. The client SHALL bound a received message over all its fragments, and if a message passes the bound, then the client SHALL end the WebSocket with the close code `1009`. When the server sends no Close frame, a close SHALL end within the close wait. If a read was interrupted, then the next read SHALL end the WebSocket.
 
 #### Scenario: @j33.fragments @R152 Message in two fragments
 - **WHEN** a server sends one message as a text frame without the final flag and a continuation frame with it

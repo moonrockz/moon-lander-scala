@@ -106,17 +106,18 @@ final private[client] class WireSocket private (
     * for the close wait at most; the link is freed whatever that write met.
     */
   private def endWith(code: Int): ClientSocketEvent < Async =
-    end(Some(code)).map {
-      case Phase.Open =>
-        Sync
-          .ensure(release) {
-            Deadline.within(closeWait)(write(Out.Close(Some(code))).andThen(link.flushed))
-          }
-          .andThen(report)
-      case _ => release.andThen(report)
-    }
+    Sync
+      .ensure(release) {
+        end(Some(code)).map {
+          case Phase.Open =>
+            Deadline.within(closeWait)(write(Out.Close(Some(code))).andThen(link.flushed)).unit
+          case _ => ()
+        }
+      }
+      .andThen(report)
 
-  private def lost: ClientSocketEvent < Sync = end(None).andThen(release).andThen(report)
+  private def lost: ClientSocketEvent < Sync =
+    Sync.ensure(release)(end(None)).andThen(report)
 
   /** Read frames until one gives an event. The state is given back to `reading` only with a text,
     * which is the one result after which the next `receive` reads on.
@@ -143,9 +144,16 @@ final private[client] class WireSocket private (
           case Inbound.Invalid(code, _) => endWith(code)
       case Decoded.Invalid(code, _) => endWith(code)
 
+  /** Wait for the next text, or for the end of the socket.
+    *
+    * An interrupt of a fiber that waits here can lose bytes of the server, so it ends the socket
+    * for the next `receive`. An interrupt in the last step, after a text was read, loses that text
+    * only.
+    */
   def receive: ClientSocketEvent < Async =
     phase.get.map {
-      case Phase.Ended(code) => ClientSocketEvent.Closed(code)
+      // The link is freed here too, for a reader that was interrupted while it ended the socket.
+      case Phase.Ended(code) => release.andThen(ClientSocketEvent.Closed(code))
       case _ =>
         reading.getAndSet(Absent).map {
           case Present(state) => next(state)
@@ -228,8 +236,12 @@ private[client] object WireSocket:
   /** Make `link` ready with `prepare`, run the opening handshake on it, and give the open socket.
     *
     * The socket owns the link from the first step: the link is closed when `prepare` or the
-    * handshake fails, and when the fiber is interrupted before this call ends. After that the
-    * caller ends the socket with `ClientSocket.close`.
+    * handshake fails, and when the fiber is interrupted while they run. After that the caller ends
+    * the socket with `ClientSocket.close`.
+    *
+    * One gap is left. An interrupt that comes after the last step of this call, and before the
+    * caller holds the socket, leaves an open socket that nobody ends. The port `ClientTransport`
+    * gives a socket as a plain value, so only a scope in that port can close the gap.
     */
   def open(
       link: ClientLink,
@@ -241,7 +253,8 @@ private[client] object WireSocket:
       maxHead: SizeLimit = SizeLimit.DefaultRequestHead,
       prepare: Unit < (Async & Abort[TransportFailure]) = ()
   ): ClientSocket < (Async & Abort[TransportFailure]) =
-    val handshake: Chunk[Byte] < (Async & Abort[TransportFailure]) =
+    // A method, and deferred below: no step of the handshake may run before `prepare` did.
+    def handshake: Chunk[Byte] < (Async & Abort[TransportFailure]) =
       entropy.bytes(HandshakeKey.Bytes).map(HandshakeKey.of).map {
         case Absent => Abort.fail(TransportFailure.Malformed("Upgrade.HandshakeKey"))
         case Present(key) =>
@@ -275,7 +288,7 @@ private[client] object WireSocket:
           case _ => socket.end(None).andThen(socket.release)
         }
       ) {
-        Abort.run[TransportFailure](prepare.andThen(handshake)).map {
+        Abort.run[TransportFailure](prepare.andThen(Sync.defer(handshake))).map {
           case Result.Success(rest) =>
             reading
               .set(Present(Reading(rest, Assembler.empty(maxMessage.toBytes))))
