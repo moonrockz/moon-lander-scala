@@ -27,6 +27,13 @@ class HubSessionLifecycleTest extends Test[Async]:
     if turns <= 0 then ()
     else Fiber.initUnscoped(()).map(_.get).andThen(yieldOften(turns - 1))
 
+  /** Wait until `count` reaches `target`, and return what it is then or after many turns. */
+  private def reaches(count: AtomicInt, target: Int, turns: Int = 1000): Int < Async =
+    count.get.map { now =>
+      if now >= target || turns <= 0 then now
+      else yieldOften(100).andThen(reaches(count, target, turns - 1))
+    }
+
   private def hubOf(
       onWork: HubContext => Unit < Async = _ => (),
       onConnected: HubContext => Unit < Async = _ => (),
@@ -293,6 +300,84 @@ class HubSessionLifecycleTest extends Test[Async]:
       assert(left == 0)
     end for
   }
+
+  "R119 calls that wait for a lane never keep the answers of the client from the calls that run" in
+    Scope.run {
+      val confirm = ClientCall(must(MethodName.parse("confirm")), Arguments.args0, Codec.bool)
+      val ask = HubMethod.call(must(MethodName.parse("ask")), Arguments.args0, Codec.bool)
+      val asking = must(
+        must(HubContract.create(must(HubName.parse("asking"))).server(work).map(_.server(ask)))
+          .map(_.clientCall(confirm))
+      )
+      val waiting = 1000
+      def parse(frame: Option[String]): HubMessage =
+        must(HubMessage.parse(FrameBuffer.Empty.push(frame.getOrElse(sys.error("closed")))._2.head))
+      for
+        ran <- AtomicInt.init(0)
+        hub = must(
+          must(Hub.bind(must(asking)).on(work)((_, _) => ran.incrementAndGet.unit))
+            .on(ask)((ctx, _) =>
+              Abort.run[ClientCallError](ctx.clients.caller.invoke(confirm, ())).map(_.isSuccess)
+            )
+            .map(_.build)
+        )
+        rt <- HubRuntime.start(must(hub), HubOptions(parallelCalls = must(CountLimit.of(2))))
+        pipe <- rt.connect(must(ConnectionId.parse("c")))
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.receiveFrame
+        _ <- pipe.sendChunk(
+          Vector("1", "2")
+            .map(id =>
+              HubMessage.Invocation(Some(must(InvocationId.parse(id))), ask.name, Vector.empty)
+            )
+            .map(_.toFrame)
+            .mkString
+        )
+        asked <- Kyo.fill(2)(pipe.receiveFrame.map(parse))
+        // Both lanes wait for the client now, and many more calls arrive before its answers.
+        _ <- pipe.sendChunk(call(None) * waiting)
+        _ <- pipe.sendChunk(
+          asked.collect { case HubMessage.Invocation(Some(id), _, _, _, _) =>
+            HubMessage.Completion(id, Outcome.Result(HubValue.Bool(true))).toFrame
+          }.mkString
+        )
+        answers <- Abort.run[Timeout](
+          Async.timeout(5.seconds)(Kyo.fill(2)(pipe.receiveFrame.map(parse)))
+        )
+        runs <- reaches(ran, waiting)
+      yield
+        assert(asked.size == 2)
+        assert(answers.map(_.size) == Result.succeed(2))
+        assert(runs == waiting)
+      end for
+    }
+
+  "R119 a burst of more calls than can wait loses none" in
+    Scope.run {
+      val burst = 3000
+      for
+        ran <- AtomicInt.init(0)
+        gate <- signal
+        rt <- HubRuntime.start(
+          hubOf(
+            onWork = _ => await(gate).andThen(ran.incrementAndGet.unit),
+            onDisconnected = (_, _) => ()
+          )
+        )
+        pipe <- rt.connect(must(ConnectionId.parse("c")))
+        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame)
+        _ <- pipe.receiveFrame
+        _ <- pipe.sendChunk(call(None) * burst)
+        // The first call holds the only lane while the others fill the queue.
+        _ <- yieldOften(5000)
+        before <- ran.get
+        _ <- gate.completeUnitDiscard
+        after <- reaches(ran, burst)
+      yield
+        assert(before == 0)
+        assert(after == burst)
+      end for
+    }
 
   "R533 a session outlives the scope and the fiber that connected it, and ends with the runtime" in
     Scope.run {

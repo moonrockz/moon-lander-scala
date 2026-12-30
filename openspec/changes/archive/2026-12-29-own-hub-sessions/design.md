@@ -42,7 +42,13 @@ of the session. An empty scope around the start of the owner fiber prevents that
 A lane runs calls one after another, and the first call of a lane starts the next lane
 up to `parallelCalls`. A lane waits for the lane it started, so the end of the first
 lane is the end of all calls, with no set of worker fibers. Accepted calls wait in one
-queue of 256. Before, parallel calls could wait without a bound.
+queue of 1,024, the limit of the source.
+
+Before, parallel calls could wait without a bound, and a sequential session let 256
+wait. Up to the limit the reader goes on, so the answers, upload items and cancels of
+the client reach the calls that run. Past it the reader stops, as in the source, and
+no call is lost. The other choices are to refuse a call, which a call without an ID
+cannot report, or to keep calls without a bound.
 
 ### Call: Close all sessions at once
 
@@ -54,3 +60,7 @@ holds for the stop and not for each session in turn.
 A close now waits for the handlers. A handler that never yields to an interrupt holds
 its session open, as in the source. An `onDisconnected` that calls `stop` waits for
 itself until its 5 seconds pass.
+
+When more than 1,024 calls wait and each call that runs needs the client, the reader
+cannot take the answer. The connection then ends at its client timeout. The source has
+the same limit.

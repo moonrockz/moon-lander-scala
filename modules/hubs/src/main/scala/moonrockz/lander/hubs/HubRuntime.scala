@@ -357,8 +357,13 @@ object HubRuntime:
   private val DisconnectLimit: TimeLimit =
     TimeLimit.ofSeconds(5).getOrElse(sys.error("five seconds is a valid limit"))
 
-  /** Accepted calls of one session that wait for their turn before its reader waits too. */
-  private val WaitingCalls = 256
+  /** The calls of one session that can wait for their turn, as in the source.
+    *
+    * When more wait, the reader stops until a call starts, so no call is lost and the memory stays
+    * bounded. Up to this limit the reader goes on, because a call that runs can need an answer, an
+    * upload item or a cancel from the client.
+    */
+  private val WaitingCalls = 1024
 
   final private[hubs] class UploadBuffer(
       val channel: Channel[Either[Option[String], HubValue]],

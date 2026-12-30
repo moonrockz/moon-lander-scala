@@ -75,15 +75,18 @@ abstract class SignalRAuthContract extends Test[Async]:
         served <- serve(probe, _.copy(authenticate = Some(authenticator(calls))))
         fromQuery <- open(served, Requests.upgrade(s"/chat?access_token=$AnaToken"))
         _ <- fromQuery.handshake
+        // The handshake response comes before the connected handler runs, so each step waits for it.
+        _ <- eventually(probe.connected)(_.length == 1)
         both <- open(
           served,
           Requests.upgrade(s"/chat?access_token=$AnaToken", Requests.bearer(BobToken))
         )
         _ <- both.handshake
+        _ <- eventually(probe.connected)(_.length == 2)
         basic <- open(served, Requests.upgrade("/chat", "authorization" -> "Basic abc"))
         _ <- basic.handshake
         seen <- calls.get
-        users <- probe.connected
+        users <- eventually(probe.connected)(_.length == 3)
       yield
         assert(seen == Vector(Some(AnaToken), Some(BobToken), None))
         assert(users.map(_._2) == Vector(Some(ana), Some(bob), None))
