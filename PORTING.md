@@ -2452,19 +2452,20 @@ That run is not automated and is no parity claim; stage B makes it one.
 | R152 fragmented messages | `WireSocketTest` over an in-memory link on JVM, Scala.js and Scala Native: two fragments, bytes one at a time, a Ping between fragments, the message bound over all fragments, a read that was interrupted between two fragments, and a close that the server never answers. `KyoNetTransportTest` on the JVM: two fragments on a real socket, and a close with no answer that ends the connection of the server. |
 | R154 WebSocket over TLS | `KyoNetTransportTest` on the JVM against a `SSLServerSocket` of the JDK with a certificate that `keytool` makes for the test: a trusted certificate connects, an unknown one fails, and a trusted one for another host fails. |
 
-Ten mutations of the socket, the handshake and the link each failed a test: a close that
+Nine mutations of the socket, the handshake and the link each failed a test: a close that
 keeps the link, no Pong, no accept key check, a failed handshake that keeps the link, no
 joining of fragments, no answer to a Close frame, a request head that takes any
-character, a reader that keeps its state through an interrupt, a link that never shuts
-its connection, and an open that ends no socket.
+character, a reader that keeps its state through an interrupt, and a link that never
+shuts its connection.
 
 The upgrade request refuses a request target, a host and a token with a character that
 is not visible ASCII, because the head is written as one byte for each character. A path
 with such a character must be percent-encoded by the program.
 
 Not proven: `wss` through an HTTP proxy (not supported), a custom trust store (not an
-option yet), an IPv6 host, a connection that arrives after its link was closed, and the
-`epoll` backend, which nothing here ran. `kyo-http` decides the trust of an `https`
+option yet), an IPv6 host, a connection that arrives after its link was closed, an
+interrupt in the last step of an open, after its handshake succeeded, and the `epoll`
+backend, which nothing here ran. `kyo-http` decides the trust of an `https`
 negotiate request, and no test covers that path.
 
 ## J4.1 — Authorization evidence

@@ -11,7 +11,7 @@
 
 - [x] 2.1 Add `UpgradeTest` for the request head, each rule of a `101` answer, refusals, status lines, prefixes and the head bound; verify with `sbt "signalrClientJVM/testFull; signalrClientJS/testFull"`.
 - [x] 2.2 Add `MemoryLink` and `WireSocketTest` for R152 (two fragments, bytes one at a time, a Ping between fragments, the bound over all fragments, a close that the server never answers under `Clock.withTimeControl`), both close orders, a server that reads nothing, the end of the connection, a binary message, a masked server frame, a refused upgrade, a wrong accept key, the end before the answer, and an interrupt of the handshake; verify with `sbt "signalrClientJVM/testFull; signalrClientJS/testFull"`.
-- [x] 2.3 Check that the tests can fail: six mutations of `WireSocket` and `Upgrade`, each restored afterwards; verify with `sbt "signalrClientJVM/testFull"` for each.
+- [x] 2.3 Check that the tests can fail: nine mutations of `WireSocket`, `Upgrade` and `KyoNetTransport`, each restored afterwards; verify with `sbt "signalrClientJVM/testFull"` for each.
 
 ## 3. The JVM transport: real sockets and TLS
 
@@ -21,6 +21,6 @@
 ## 4. Documents, review and delivery
 
 - [x] 4.1 Update `website/docs/journeys/signalr-network.md` (the client transport section, the platform table, the examples), `PORTING.md` (the stage A section, the J3.2 rows, difference 17) and `openspec/port.yaml`; verify with `mise run check:docs` and `mise run validate`.
-- [ ] 4.2 Run the independent code review and fix its findings.
+- [x] 4.2 Run the independent code review and fix its findings: the request head refuses text beyond visible ASCII, one finalizer of the open ends the socket, an interrupted read ends the socket, `MaskKey` has a type, and the tests end real connections.
 - [ ] 4.3 Run the `Strict` gate (`mise run format`, `lint`, `validate`, `build`, `test:jvm`, `test:js`, `check:docs`) and check the changed Scala files with `scala-cli fmt --check`; Scala Native runs in CI.
 - [ ] 4.4 Sync the specs, archive the change, and open the pull request against `main` with the labels `ci:js` and `ci:native`; close issue #29 when it merges.
