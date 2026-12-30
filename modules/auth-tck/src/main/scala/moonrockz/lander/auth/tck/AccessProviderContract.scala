@@ -130,23 +130,23 @@ abstract class AccessProviderContract extends Test[Async]:
       dMissing <- AuthGuard.decide(auth, missingProvider, profile, req, now)
       dRejected <- AuthGuard.decide(auth, rejectedProvider, profile, req, now)
       dUnavailable <- AuthGuard.decide(auth, unavailableProvider, profile, req, now)
-      ran <- AtomicRef.init(false)
+      runs <- AtomicInt.init(0)
       r1 <- Abort.run[Forbidden](
         missingProvider
           .verify(profile, now)
-          .map(c => AuthGuard.protect(auth, c, req, now)(ran.set(true)))
+          .map(c => AuthGuard.protect(auth, c, req, now)(runs.incrementAndGet.unit))
       )
       r2 <- Abort.run[Forbidden](
         rejectedProvider
           .verify(profile, now)
-          .map(c => AuthGuard.protect(auth, c, req, now)(ran.set(true)))
+          .map(c => AuthGuard.protect(auth, c, req, now)(runs.incrementAndGet.unit))
       )
       r3 <- Abort.run[Forbidden](
         unavailableProvider
           .verify(profile, now)
-          .map(c => AuthGuard.protect(auth, c, req, now)(ran.set(true)))
+          .map(c => AuthGuard.protect(auth, c, req, now)(runs.incrementAndGet.unit))
       )
-      effectExecuted <- ran.get
+      effects <- runs.get
     yield
       assert(dMissing.reason == Reason.MissingCredential && dMissing.outcome == Outcome.Deny)
       assert(dRejected.reason == Reason.RejectedCredential && dRejected.outcome == Outcome.Deny)
@@ -157,7 +157,7 @@ abstract class AccessProviderContract extends Test[Async]:
       assert(r1 == Result.fail(Forbidden(Reason.MissingCredential)))
       assert(r2 == Result.fail(Forbidden(Reason.RejectedCredential)))
       assert(r3 == Result.fail(Forbidden(Reason.ProviderUnavailable)))
-      assert(!effectExecuted)
+      assert(effects == 0)
     end for
   }
 end AccessProviderContract

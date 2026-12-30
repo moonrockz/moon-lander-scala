@@ -27,7 +27,7 @@ private[actors] object AvailableWorkers:
           ) =
             pool.submit(request, admission, priority, deadline)
           def pendingCount = pool.atomic(pool.pending)
-          def waitingCount = pool.atomic(pool.blocked.size)
+          def waitingCount = pool.atomic(pool.blocked)
           def shutdown =
             pool.stop.andThen(Kyo.foreachDiscard(drivers)(_.uninterruptible.map(_.getResult.unit)))
       })(_.shutdown)
@@ -78,54 +78,83 @@ final private class AvailableWorkers[Q, A](
     def fail(error: WorkerError)(using AllowUnsafe): Unit = finish(Result.fail(error))
   end Job
 
-  private val interactive = LinkedHashSet.empty[Job]
-  private val batch = LinkedHashSet.empty[Job]
-  private val blocked = LinkedHashSet.empty[Job]
-  private def queue(job: Job) =
-    if job.priority == CallPriority.Interactive then interactive else batch
-  private def pending = interactive.size + batch.size
-  private var stopping = false
+  /** The jobs that no slot has yet: the pending ones of each tier, and the callers that wait for a
+    * free place.
+    */
+  final private class Queues:
+    val interactive = LinkedHashSet.empty[Job]
+    val batch = LinkedHashSet.empty[Job]
+    val blocked = LinkedHashSet.empty[Job]
+    def tier(job: Job) =
+      if job.priority == CallPriority.Interactive then interactive else batch
+    def pending = interactive.size + batch.size
+    def all: Iterator[Job] = blocked.iterator ++ interactive.iterator ++ batch.iterator
+
+  /** A pool that stopped has no queues, so no job can be left in one. */
+  private enum Intake:
+    case Open(queues: Queues)
+    case Stopped
+
+  private var intake: Intake = Intake.Open(new Queues)
+  private def stopping: Boolean = intake match
+    case Intake.Open(_) => false
+    case Intake.Stopped => true
+  private def pending: Int = intake match
+    case Intake.Open(queues) => queues.pending
+    case Intake.Stopped => 0
+  private def blocked: Int = intake match
+    case Intake.Open(queues) => queues.blocked.size
+    case Intake.Stopped => 0
 
   private val slots = wakes.zipWithIndex.map((wake, i) => new Slot(i, wake))
   private val cold = LinkedHashSet.from(slots)
   private val starting = LinkedHashSet.empty[Slot]
   private val ready = LinkedHashSet.empty[Slot]
 
-  private def admit(job: Job): Unit =
+  private def admit(queues: Queues, job: Job): Unit =
     job.phase = Phase.Pending
-    queue(job) += job
+    queues.tier(job) += job
 
   private def schedule()(using AllowUnsafe): Unit =
-    if !stopping then
-      while pending < limits.pending && blocked.nonEmpty do
-        val head = blocked.head
-        blocked -= head
-        if head.remaining == Duration.Zero then head.fail(WorkerError.AdmissionTimedOut)
-        else admit(head)
-      if pending > 0 then ready.headOption.foreach(_.signal())
-      while pending > ready.size + starting.size && cold.nonEmpty do
-        val slot = cold.head
-        cold -= slot
-        starting += slot
-        slot.signal()
+    intake match
+      case Intake.Stopped => ()
+      case Intake.Open(queues) =>
+        while queues.pending < limits.pending && queues.blocked.nonEmpty do
+          val head = queues.blocked.head
+          queues.blocked -= head
+          if head.remaining == Duration.Zero then head.fail(WorkerError.AdmissionTimedOut)
+          else admit(queues, head)
+        if queues.pending > 0 then ready.headOption.foreach(_.signal())
+        while queues.pending > ready.size + starting.size && cold.nonEmpty do
+          val slot = cold.head
+          cold -= slot
+          starting += slot
+          slot.signal()
 
   private def enqueue(job: Job)(using AllowUnsafe): Unit =
-    if stopping then job.fail(WorkerError.Stopping)
-    else if job.remaining == Duration.Zero then job.fail(WorkerError.AdmissionTimedOut)
-    else if pending < limits.pending then
-      admit(job)
-      schedule()
-    else if job.admission == AdmissionPolicy.Reject || blocked.size >= limits.waiters then
-      job.fail(WorkerError.Busy)
-    else blocked += job
+    intake match
+      case Intake.Stopped => job.fail(WorkerError.Stopping)
+      case Intake.Open(queues) =>
+        if job.remaining == Duration.Zero then job.fail(WorkerError.AdmissionTimedOut)
+        else if queues.pending < limits.pending then
+          admit(queues, job)
+          schedule()
+        else if job.admission == AdmissionPolicy.Reject || queues.blocked.size >= limits.waiters
+        then job.fail(WorkerError.Busy)
+        else queues.blocked += job
+
+  /** Take a job out of the queue that has it. */
+  private def leave(from: Queues => LinkedHashSet[Job], job: Job): Unit = intake match
+    case Intake.Open(queues) => from(queues) -= job
+    case Intake.Stopped => ()
 
   private def remove(job: Job, expired: Boolean)(using AllowUnsafe): Unit =
     job.phase match
       case Phase.Waiting =>
-        blocked -= job
+        leave(_.blocked, job)
         job.fail(if expired then WorkerError.AdmissionTimedOut else WorkerError.Stopping)
       case Phase.Pending =>
-        queue(job) -= job
+        leave(_.tier(job), job)
         job.fail(if expired then WorkerError.Expired else WorkerError.Stopping)
         schedule()
       case Phase.Running(slot) if expired =>
@@ -173,30 +202,33 @@ final private class AvailableWorkers[Q, A](
   ): A < (Async & Abort[WorkerError]) =
     Fiber.Promise.init[Result[WorkerError, A], Any].map { answer =>
       val job = new Job(request, priority, admission, deadline, answer)
-      Sync.ensure(atomic(remove(job, expired = false))) {
+      // The type is named, so the job is gone before the caller has a typed failure.
+      Sync.ensure[A, WorkerError, Async](_ => atomic(remove(job, expired = false))) {
         register(job).andThen(answer.get).map(r => Abort.get(r))
       }
     }
 
   private def stop: Unit < Sync = atomic {
-    if !stopping then
-      stopping = true
-      List(blocked, interactive, batch).foreach { jobs =>
-        jobs.foreach(_.fail(WorkerError.Stopping))
-        jobs.clear()
-      }
-      slots.foreach(_.stop())
+    intake match
+      case Intake.Stopped => ()
+      case Intake.Open(queues) =>
+        intake = Intake.Stopped
+        queues.all.foreach(_.fail(WorkerError.Stopping))
+        slots.foreach(_.stop())
   }
 
   /** Drop expired heads even if the timer fiber has not yet run. */
   private def takeLive()(using AllowUnsafe): Option[Job] =
-    while pending > 0 do
-      val tier = if interactive.nonEmpty then interactive else batch
-      val job = tier.head
-      tier -= job
-      if job.remaining == Duration.Zero then job.fail(WorkerError.Expired)
-      else return Some(job)
-    None
+    intake match
+      case Intake.Stopped => None
+      case Intake.Open(queues) =>
+        while queues.pending > 0 do
+          val tier = if queues.interactive.nonEmpty then queues.interactive else queues.batch
+          val job = tier.head
+          tier -= job
+          if job.remaining == Duration.Zero then job.fail(WorkerError.Expired)
+          else return Some(job)
+        None
 
   private enum Action:
     case Initialize, Dispatch, Ignore, Stop

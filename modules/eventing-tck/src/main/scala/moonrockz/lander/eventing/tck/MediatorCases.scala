@@ -101,8 +101,10 @@ private[tck] trait MediatorCases:
           Abort.fail(error)
       run <- runner(offline)
       trace <- AtomicRef.init(Vector.empty[Telemetry])
-      published <- AtomicRef.init(false)
-      topic = Mediator.topic[Unit, StoredEvent[Int], Nothing]((_, _) => published.set(true))
+      published <- AtomicInt.init(0)
+      topic = Mediator.topic[Unit, StoredEvent[Int], Nothing]((_, _) =>
+        published.incrementAndGet.unit
+      )
       sender = EventBridge.sender[Unit, Int, Int, Int, String](
         run,
         EventPublisher.perEvent(topic),
@@ -112,7 +114,7 @@ private[tck] trait MediatorCases:
       sent <- published.get
       log <- trace.get
     yield
-      assert(answer == Result.fail(error) && !sent)
+      assert(answer == Result.fail(error) && sent == 0)
       assert(log == Vector(Telemetry.CommandFailed(stream, StoreErrorKind.InvalidStream)))
     end for
   }

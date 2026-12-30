@@ -15,7 +15,7 @@ import java.nio.file.{
   StandardOpenOption
 }
 import java.nio.{ByteBuffer, CharBuffer}
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.atomic.AtomicReference
 import kyo.{Async, Result, Sync, <}
 import moonrockz.lander.config.{ConfigError, ConfigNode, DecodeError, DecodePath}
 import moonrockz.lander.core.AbsolutePath
@@ -194,7 +194,7 @@ final private class JvmFileIo(
         val _ = Files.createDirectories(directory)
         if Files.isSymbolicLink(directory) then throw new Refused("symbolic log directory")
         val real = directory.toRealPath()
-        known.set(Some(Known(directory, real, key(real), None, owned = false)))
+        known.set(Some(Known(directory, real, key(real), Holding.Free)))
         val _ = verified(directory)
   }
 
@@ -217,20 +217,15 @@ final private class JvmFileIo(
           case NonFatal(error) =>
             secure.foreach(_.close())
             throw error
-        known.set(Some(seen.copy(secure = secure, owned = true)))
+        val claim = new Claim(marker, channel, secure)
+        known.set(Some(seen.copy(holding = Holding.Owned(claim))))
         new Ownership:
-          private val held = new AtomicBoolean(true)
-
           // The close of the channel releases the lock also when it reports an error. The marker
           // entry and the directory handle go in each case, and a later release succeeds.
           def release: Result[String, Unit] < Async = attempt {
-            if held.compareAndSet(true, false) then
-              try Markers.release(marker, channel, closeMarker)
-              finally
-                known
-                  .getAndUpdate(_.map(_.copy(secure = None, owned = false)))
-                  .flatMap(_.secure)
-                  .foreach(_.close())
+            if known.getAndUpdate(_.map(_.without(claim))).exists(_.has(claim)) then
+              try Markers.release(claim.marker, claim.channel, closeMarker)
+              finally claim.secure.foreach(_.close())
           }
       catch
         case NonFatal(error) =>
@@ -332,18 +327,44 @@ private object JvmFileIo:
     *   the real path of the directory when `makeDirectory` ran
     * @param key
     *   the file key of the directory then, or none on a platform that has no file key
-    * @param secure
-    *   the handle of the directory while the writer owns a file set, on a platform that has one
-    * @param owned
-    *   true while the writer owns a file set in the directory
+    * @param holding
+    *   what the writer owns in the directory
     */
   final case class Known(
       configured: Path,
       real: Path,
       key: Option[Object],
-      secure: Option[SecureDirectoryStream[Path]],
-      owned: Boolean
+      holding: Holding
+  ):
+    def owned: Boolean = holding match
+      case Holding.Owned(_) => true
+      case Holding.Free => false
+
+    /** The handle of the directory, while the writer owns a file set and the platform has one. */
+    def secure: Option[SecureDirectoryStream[Path]] = holding match
+      case Holding.Owned(claim) => claim.secure
+      case Holding.Free => None
+
+    def has(claim: Claim): Boolean = holding match
+      case Holding.Owned(own) => own eq claim
+      case Holding.Free => false
+
+    /** The directory after the release of `claim`. A later claim of the same writer stays. */
+    def without(claim: Claim): Known = if has(claim) then copy(holding = Holding.Free) else this
+  end Known
+
+  /** What one ownership has open: the locked marker, and the handle of the directory on a platform
+    * that has one. Two claims are the same only when they are one object.
+    */
+  final class Claim(
+      val marker: Path,
+      val channel: FileChannel,
+      val secure: Option[SecureDirectoryStream[Path]]
   )
+
+  enum Holding:
+    case Free
+    case Owned(claim: Claim)
 
   def key(directory: Path): Option[Object] = Option(
     Files

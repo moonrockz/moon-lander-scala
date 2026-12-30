@@ -19,7 +19,7 @@ private[tck] trait HostingCases:
       pair <- seeded(1)
       error = EventStoreError.StorageError("offline")
       trace <- AtomicRef.init(Vector.empty[StartupFailure])
-      ran <- AtomicRef.init(false)
+      runs <- AtomicInt.init(0)
       exits <- Kyo.foreach(Vector(true, false)) { build =>
         val entry = EventServices.projection[Unit, Int](
           service,
@@ -27,13 +27,13 @@ private[tck] trait HostingCases:
           startup = StartupMode.CatchUpBeforeReady,
           onStartupFailure = e => trace.updateAndGet(_ :+ e).unit
         )
-        plan(entry).run(app, ())(_ => ())(_ => ran.set(true))
+        plan(entry).run(app, ())(_ => ())(_ => runs.incrementAndGet.unit)
       }
       failures <- trace.get
-      invoked <- ran.get
+      invoked <- runs.get
     yield
       assert(
-        !invoked && exits.forall(
+        invoked == 0 && exits.forall(
           _.reason == StopReason.StartFailed(Fault.Hook(service, Phase.Start))
         )
       )

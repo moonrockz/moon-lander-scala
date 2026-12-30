@@ -157,7 +157,7 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
           throw new Refused("the log directory is not an absolute path of this platform")
         create(directory.value, calls)
         identity(directory.value) match
-          case Some(found) => known.set(Some(Known(directory, found, owned = false)))
+          case Some(found) => known.set(Some(Known(directory, found, Holding.Free)))
           case None => throw new Refused("logging directory changed")
   }
 
@@ -181,15 +181,14 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
       case NonFatal(error) =>
         val _ = unistd.close(marker)
         throw error
-    known.set(Some(seen.copy(owned = true)))
-    val held = new AtomicBoolean(true)
+    val claim = new Claim(marker)
+    known.set(Some(seen.copy(holding = Holding.Owned(claim))))
     new Ownership:
       // The close releases the lock also when it reports an error, and a descriptor is closed
       // once: its number can serve another file after that.
       def release: Result[String, Unit] < Async = attempt {
-        if held.compareAndSet(true, false) then
-          val _ = known.getAndUpdate(_.map(_.copy(owned = false)))
-          val result = calls.closeMarker(marker)
+        if known.getAndUpdate(_.map(_.without(claim))).exists(_.has(claim)) then
+          val result = calls.closeMarker(claim.descriptor)
           if result < 0 then throw failure("close", -result)
       }
   }
@@ -227,6 +226,7 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
     * below a directory that was replaced.
     */
   final private class Appender(directory: LogDirectory, output: Int) extends OpenFile:
+    // two-state: the descriptor is open, or it was closed and must not be used again.
     private val open = new AtomicBoolean(true)
 
     // The number of a closed descriptor can serve another file, so a closed file takes no call.
@@ -314,10 +314,29 @@ private object NativeFileIo:
     *   the directory that the writer gives to each step
     * @param identity
     *   the device and the file number of the directory when `makeDirectory` ran
-    * @param owned
-    *   true while the writer owns a file set in the directory
+    * @param holding
+    *   what the writer owns in the directory
     */
-  final case class Known(configured: LogDirectory, identity: Identity, owned: Boolean)
+  final case class Known(configured: LogDirectory, identity: Identity, holding: Holding):
+    def owned: Boolean = holding match
+      case Holding.Owned(_) => true
+      case Holding.Free => false
+
+    def has(claim: Claim): Boolean = holding match
+      case Holding.Owned(own) => own eq claim
+      case Holding.Free => false
+
+    /** The directory after the release of `claim`. A later claim of the same writer stays. */
+    def without(claim: Claim): Known = if has(claim) then copy(holding = Holding.Free) else this
+
+  /** One ownership, with the open descriptor of its marker. Two claims are the same only when they
+    * are one object.
+    */
+  final class Claim(val descriptor: Int)
+
+  enum Holding:
+    case Free
+    case Owned(claim: Claim)
 
   /** The text of the operating system for the error number `code`. */
   def reason(call: String, code: Int): String = s"$call: ${fromCString(strerror(code))}"

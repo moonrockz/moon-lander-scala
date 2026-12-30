@@ -290,13 +290,13 @@ final class HubRuntime private (
         Kyo.foreach(s.allSessions.toVector)(_.isQuiet).map(_.forall(identity))
       }
 
-    def awaitQuiet(expired: AtomicBoolean, sleeper: Fiber[Unit, Any]): Boolean < Async =
+    def awaitQuiet(sleeper: Fiber[Unit, Any]): Boolean < Async =
       for
         fresh <- Fiber.Promise.init[Unit, Any]
         // Install the wake promise before the sessions are read, so no change is lost.
         _ <- drainWakeRef.set(fresh)
         isQuiet <- quiet
-        timedOut <- expired.get
+        timedOut <- sleeper.done
         result <- (if isQuiet then true
                    else if timedOut then false
                    else
@@ -305,7 +305,7 @@ final class HubRuntime private (
                        _ <- fresh.onComplete(_ => done.completeUnitDiscard)
                        _ <- sleeper.onComplete(_ => done.completeUnitDiscard)
                        _ <- done.get
-                       again <- awaitQuiet(expired, sleeper)
+                       again <- awaitQuiet(sleeper)
                      yield again
         ) : Boolean < Async
       yield result
@@ -314,9 +314,8 @@ final class HubRuntime private (
       _ <- updateRef(stateRef)(_.copy(draining = true))
       finished <- Scope.run {
         for
-          expired <- AtomicBoolean.init(false)
-          sleeper <- Fiber.init(Async.sleep(limit.toKyoDuration).andThen(expired.set(true)))
-          result <- awaitQuiet(expired, sleeper)
+          sleeper <- Fiber.init(Async.sleep(limit.toKyoDuration))
+          result <- awaitQuiet(sleeper)
           _ <- sleeper.interruptAwait
         yield result
       }
@@ -770,7 +769,10 @@ object HubRuntime:
                   case false => Abort.fail(disconnected)
                   case true =>
                     // The caller owns the wait: when it ends, for any reason, the place is free.
-                    Sync.ensure(modifyRef(phaseRef)(_.settle(invId)).unit) {
+                    // The type is named, so that also holds before the caller has a typed failure.
+                    Sync.ensure[Outcome, ClientCallError, Async](_ =>
+                      modifyRef(phaseRef)(_.settle(invId)).unit
+                    ) {
                       modifyRef(sendQueueRef)(_.offerSends(sendFrames, limit)).map {
                         case Offer.Queued =>
                           Clock.now

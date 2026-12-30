@@ -62,6 +62,8 @@ object ProjectionActor:
     val initial = ProjectionStatus(ProjectionPhase.Running, Absent, 0L)
     for
       statusRef <- AtomicRef.init(initial)
+      // two-state: a stop was asked for, or not yet. It is a request to the actor, and `statusRef`
+      // says what the projection did, so the two cannot contradict each other.
       stopping <- AtomicRef.init(false)
       actor <- Actors.startTimed[Unit, Tick, Unit]((), MailboxPolicy.Bounded(capacity)) {
         (timers, _, tick) =>

@@ -387,6 +387,8 @@ object HubEndpoint:
     for
       runtime <- HubRuntime.start(hub, options.hub)
       negotiations <- AtomicRef.init(Negotiations.empty(options.negotiateTimeout))
+      // two-state: the endpoint takes new requests until `stop`, and never again after it. A bridge
+      // that was opened before can be there in both states, so `bridges` cannot contradict it.
       draining <- AtomicBoolean.init(false)
       bridges <- AtomicRef.init(Set.empty[Bridge])
     yield new HubEndpoint(options, runtime, entropy, negotiations, draining, bridges)

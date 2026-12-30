@@ -108,22 +108,35 @@ final class Session private (
   )
   private var pending = Queue.empty[Work]
   private var inFlight = Option.empty[Work]
-  private var waiting = Option.empty[Ack]
   private var last = Option.empty[Ack]
   private var failed = Set.empty[Int]
   private val activeThreads = scala.collection.mutable.HashSet.empty[Thread]
   private var usedBytes = 0L
   private var count = 0
-  private var open = true
-  private var frozen = false
+
+  /** The life of the session. It only goes forward. */
+  private enum Stage:
+    /** Events are taken. `idle` is the gate of the worker while it waits for the next one. */
+    case Open(idle: Option[Ack])
+
+    /** No event is taken any more, and the worker writes the ones that are left. */
+    case Closing
+
+    /** The close gave its report, which a late write cannot change. */
+    case Reported
+  private var stage: Stage = Stage.Open(None)
+  private def open: Boolean = stage match
+    case Stage.Open(_) => true
+    case Stage.Closing | Stage.Reported => false
   private var report = Delivery()
   private val admitted = Array.fill(outputs.size)(0L)
   private val confirmed = Array.fill(outputs.size)(0L)
   private var worker = Option.empty[Fiber[Unit, Any]]
-  private def wake(): Option[Ack] =
-    val p = waiting
-    waiting = None
-    p
+  private def wake(): Option[Ack] = stage match
+    case Stage.Open(idle) =>
+      stage = Stage.Open(None)
+      idle
+    case Stage.Closing | Stage.Reported => None
   private def signal(p: Option[Ack]): Unit < Sync = p match
     case Some(ack) => ack.completeUnitDiscard
     case None => ()
@@ -349,10 +362,12 @@ final class Session private (
           pending = q
           inFlight = Some(w)
           Some(deliverLater(w))
-        case None if open =>
-          waiting = Some(gate)
-          Some(gate.get)
-        case None => None
+        case None =>
+          stage match
+            case Stage.Open(_) =>
+              stage = Stage.Open(Some(gate))
+              Some(gate.get)
+            case Stage.Closing | Stage.Reported => None
     }
     next match
       case Some(v) => v.map(_ => loop)
@@ -379,14 +394,18 @@ final class Session private (
       .run[Timeout](Async.timeout(limits.deadline)(ack.uninterruptible.map(_.get)))
       .map(_.isSuccess)
 
-  def drain: Delivery < Async = Sync.defer(synchronized(if frozen then None else last)).map {
-    case Some(ack) =>
-      await(ack).map(ok => status.map(d => if ok then d else d.copy(timedOut = true)))
-    case None => status
-  }
+  def drain: Delivery < Async = Sync
+    .defer(synchronized(stage match
+      case Stage.Reported => None
+      case Stage.Open(_) | Stage.Closing => last))
+    .map {
+      case Some(ack) =>
+        await(ack).map(ok => status.map(d => if ok then d else d.copy(timedOut = true)))
+      case None => status
+    }
 
   private def freeze(acknowledged: Boolean): (LogClose, Vector[Ack]) = synchronized {
-    frozen = true
+    stage = Stage.Reported
     if !acknowledged then report = report.copy(timedOut = true)
     val counts = outputs.indices
       .groupMapReduce(i => outputs(i).name)(i => (admitted(i), confirmed(i))) {
@@ -415,10 +434,11 @@ final class Session private (
   def closeSnapshot: LogClose < Async = Async.uninterruptible {
     Sync.defer {
       val leader = synchronized {
-        if !open then None
-        else
-          open = false
-          Some(wake())
+        stage match
+          case Stage.Open(idle) =>
+            stage = Stage.Closing
+            Some(idle)
+          case Stage.Closing | Stage.Reported => None
       }
       leader match
         case None => closed.get

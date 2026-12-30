@@ -85,6 +85,7 @@ final class TimerAdmission private[actors] (
   def admitted: Unit < Sync = Sync.defer(marker.foreach(_.record()))
 
 final private[actors] class AdmissionMarker:
+  // two-state: the last message was admitted, or it was not. The marker holds nothing else.
   @volatile private var admitted = false
   def record(): Unit = admitted = true
   def outcome: CancelOutcome =

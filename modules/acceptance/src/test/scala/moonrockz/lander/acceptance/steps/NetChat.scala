@@ -30,17 +30,18 @@ final private[steps] class ChatState(
 
   def log(text: String): Unit < Sync = logRef.updateAndGet(_ :+ text).unit
 
+  private def countCancelled(failure: Maybe[Result.Error[Any]]): Unit < Sync =
+    if failure.isDefined then cancelledRef.updateAndGet(_ + 1).unit else ()
+
   /** Wait for the release. An interrupt before it is counted, and it leaves the gate closed for the
     * other handlers.
     */
   def hold: Unit < Async =
     for
-      released <- AtomicBoolean.init(false)
       _ <- heldRef.updateAndGet(_ + 1)
-      _ <- Sync.ensure(released.get.map {
-        case true => ()
-        case false => cancelledRef.updateAndGet(_ + 1).unit
-      })(gate.uninterruptible.map(_.get).andThen(released.set(true)))
+      _ <- Sync.ensure((failure: Maybe[Result.Error[Any]]) => countCancelled(failure))(
+        gate.uninterruptible.map(_.get)
+      )
     yield ()
 end ChatState
 

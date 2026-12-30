@@ -1,12 +1,12 @@
 package moonrockz.lander.signalr.server
 
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.{AtomicBoolean as JAtomicBoolean, AtomicInteger}
+import java.util.concurrent.atomic.AtomicReference
 import kyo.{Hub as _, *}
 import kyo.net.{Connection, NetConfig, NetException, NetPlatform}
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.{DrainReport, Hub}
 import moonrockz.lander.signalr.server.wire.{ByteLink, ConnectionLoop}
+import scala.annotation.tailrec
 
 /** Random source of the operating system, for connection IDs and connection tokens. */
 object SecureEntropy extends Entropy:
@@ -30,10 +30,10 @@ final class HubServer private (
     val address: BindAddress,
     /** The endpoint behind the listener. Its `runtime` sends to clients from outside a handler. */
     val endpoint: HubEndpoint,
-    private val open: AtomicInteger
+    private val links: HubServer.Links
 ):
   /** Number of TCP connections the listener serves now. */
-  def connections: Int < Sync = Sync.defer(open.get())
+  def connections: Int < Sync = Sync.defer(links.count)
 
   /** Stop gracefully: answer `503` from now on, let open invocations finish within `drainLimit`,
     * and close every hub connection. The listener itself runs until its scope ends.
@@ -68,15 +68,45 @@ object HubServer:
         )
       )
 
+  /** The life of the listener with the links that it serves. */
+  private enum Listening:
+    case Serving(links: Set[NetLink])
+
+    /** The scope ended. No link can be added, so none can be left open. */
+    case Stopped
+
+  /** The links of one listener. A link has a place of the connection limit while it is in the set,
+    * and whoever takes it out of the set closes its connection.
+    */
+  final private class Links(limit: Int):
+    private val state = new AtomicReference[Listening](Listening.Serving(Set.empty))
+
+    def count: Int = state.get() match
+      case Listening.Serving(links) => links.size
+      case Listening.Stopped => 0
+
+    /** Give `link` a place. `false` when the limit is reached or the listener stopped. */
+    @tailrec def add(link: NetLink): Boolean = state.get() match
+      case current @ Listening.Serving(links) if links.size < limit =>
+        state.compareAndSet(current, Listening.Serving(links + link)) || add(link)
+      case _ => false
+
+    /** Take `link` out. `true` for the one caller that has to close it. */
+    @tailrec def remove(link: NetLink): Boolean = state.get() match
+      case current @ Listening.Serving(links) if links.contains(link) =>
+        state.compareAndSet(current, Listening.Serving(links - link)) || remove(link)
+      case _ => false
+
+    /** Take every link out, and add none after that. */
+    def stop(): Set[NetLink] = state.getAndSet(Listening.Stopped) match
+      case Listening.Serving(links) => links
+      case Listening.Stopped => Set.empty
+  end Links
+
   /** One accepted `kyo-net` connection as a byte link. The connection gives its place of the
     * connection limit back just before it closes.
     */
-  final private class NetLink(
-      connection: Connection,
-      open: AtomicInteger,
-      links: ConcurrentHashMap[NetLink, java.lang.Boolean]
-  ) extends ByteLink:
-    private val closed = new JAtomicBoolean(false)
+  final private class NetLink(connection: Connection, links: Links) extends ByteLink:
 
     def take: Maybe[Chunk[Byte]] < Async =
       Abort.run[Closed](connection.inbound.safe.take).map {
@@ -102,16 +132,16 @@ object HubServer:
 
     def close: Unit < Async = Sync.defer(closeNow())
 
-    /** End the connection now: closing the outbound channel first makes `kyo-net` release the
-      * descriptor at once, also for a client that never reads.
+    /** End the connection now, unless the server already did. */
+    def closeNow(): Unit = if links.remove(this) then disconnect()
+
+    /** Close the connection of a link that has no place. Closing the outbound channel first makes
+      * `kyo-net` release the descriptor at once, also for a client that never reads.
       */
-    def closeNow(): Unit =
-      if closed.compareAndSet(false, true) then
-        import AllowUnsafe.embrace.danger
-        val _ = links.remove(this)
-        val _ = open.decrementAndGet()
-        val _ = connection.outbound.close()
-        connection.close()
+    def disconnect(): Unit =
+      import AllowUnsafe.embrace.danger
+      val _ = connection.outbound.close()
+      connection.close()
   end NetLink
 
   private def describe(error: Throwable): String =
@@ -136,30 +166,18 @@ object HubServer:
         for
           endpoint <- HubEndpoint.start(hub, options, entropy)
           clock <- Clock.get
-          open = new AtomicInteger(0)
-          links = new ConcurrentHashMap[NetLink, java.lang.Boolean]()
-          stopped = new JAtomicBoolean(false)
-          limit = listener.maxConnections.toInt
+          links = new Links(listener.maxConnections.toInt)
           accept = (connection: Connection) =>
             import AllowUnsafe.embrace.danger
-            val link = new NetLink(connection, open, links)
-            if stopped.get() || open.incrementAndGet() > limit then
-              // The place was counted above unless the server stopped; `closeNow` gives it back.
-              if stopped.get() then
-                val _ = open.incrementAndGet()
-              link.closeNow()
+            val link = new NetLink(connection, links)
+            if !links.add(link) then link.disconnect()
             else
-              val _ = links.put(link, java.lang.Boolean.TRUE)
-              // A connection accepted while the scope ends is closed here, not left open.
-              if stopped.get() then link.closeNow()
-              else
-                val serve = Clock.let(clock) {
-                  Sync.ensure(Sync.defer(link.closeNow()))(
-                    ConnectionLoop.run(link, endpoint, listener, options.hub.handshakeTimeout)
-                  )
-                }
-                val _ = Fiber.Unsafe.init(serve)
-            end if
+              val serve = Clock.let(clock) {
+                Sync.ensure(Sync.defer(link.closeNow()))(
+                  ConnectionLoop.run(link, endpoint, listener, options.hub.handshakeTimeout)
+                )
+              }
+              val _ = Fiber.Unsafe.init(serve)
           bound <- Abort.run[NetException] {
             Sync.Unsafe
               .defer {
@@ -183,9 +201,9 @@ object HubServer:
           ): kyo.net.Listener < Abort[ServerError]
           _ <- Scope.ensure {
             Sync.Unsafe.defer {
-              stopped.set(true)
+              val open = links.stop()
               started.close()
-              links.keySet().toArray(new Array[NetLink](0)).foreach(_.closeNow())
+              open.foreach(_.disconnect())
             }
           }
           actual <- Abort.get(
@@ -193,7 +211,7 @@ object HubServer:
               .of(address.host, started.port)
               .mapFailure(error => ServerError.BindFailed(address, error.message))
           )
-        yield new HubServer(actual, endpoint, open)
+        yield new HubServer(actual, endpoint, links)
       }
     }
 

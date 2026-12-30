@@ -428,11 +428,14 @@ final private class Mailbox[M](
           .defer(admit(Entry(build(port), Origin.Asked(port))))
           .andThen(answer.get)
           .map(r => Abort.get(r))
-      // The caller owns abandonment even if the timeout child has yet to unwind.
-      Sync.ensure(atomic {
-        requests -= port
-        port.reject(ActorError.Closed)
-      }) {
+      // The caller owns abandonment even if the timeout child has yet to unwind. The type is named,
+      // so the request is gone before the caller has a typed failure.
+      Sync.ensure[A, ActorError, Async](_ =>
+        atomic {
+          requests -= port
+          port.reject(ActorError.Closed)
+        }
+      ) {
         wait match
           case WaitPolicy.UntilStopped => request
           case WaitPolicy.Within(limit) =>
