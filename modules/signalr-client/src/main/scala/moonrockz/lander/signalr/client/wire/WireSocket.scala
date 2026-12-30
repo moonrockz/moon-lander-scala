@@ -198,6 +198,7 @@ private[client] object WireSocket:
       * frame.
       */
     case Ended(code: Option[Int])
+  end Phase
 
   /** What the reader holds between two calls of `receive`: the bytes that are not a whole frame
     * yet, and the fragments of the message in progress.
