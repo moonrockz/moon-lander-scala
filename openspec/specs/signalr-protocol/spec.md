@@ -56,8 +56,12 @@ Client and server call IDs SHALL stay independent across opposite directions, wh
 
 ### Requirement: R114 Keep-alive and timeout boundaries
 
-A connection timer model SHALL enforce parsed positive `TimeLimit` boundaries for handshake timeout (default 15s), keep-alive interval (default 15s), and peer timeout (default 30s), prioritizing timeout over ping. Kyo virtual-time `Clock` verification SHALL prove no trigger immediately before each boundary and exact action at the boundary.
+A connection timer model SHALL enforce parsed positive `TimeLimit` boundaries for handshake timeout (default 15s), keep-alive interval (default 15s), and peer timeout (default 30s), prioritizing timeout over ping. The timer SHALL take the state of the connection from its protocol state, and SHALL NOT keep a record of the handshake of its own. Kyo virtual-time `Clock` verification SHALL prove no trigger immediately before each boundary and exact action at the boundary.
 
 #### Scenario: @j31.stream @R114 Virtual-time keep-alive and timeout boundaries
 - **WHEN** virtual time advances to 1 ms before and exactly at the handshake timeout, keep-alive interval, and peer timeout
 - **THEN** no action fires before each deadline, ping fires at the keep-alive boundary, and timeout fires at the timeout boundary
+
+#### Scenario: @j31.stream @R114 A connection whose protocol ended gets no ping
+- **WHEN** the protocol of a connection has ended, for example because the client sent its handshake and its Close message in one text while `onConnected` still runs, and the keep-alive interval passes
+- **THEN** the timer asks for no ping and sleeps on, and the peer timeout still ends the connection when the peer stays silent

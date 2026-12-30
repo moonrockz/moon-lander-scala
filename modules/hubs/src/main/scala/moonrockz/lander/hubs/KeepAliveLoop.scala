@@ -58,36 +58,34 @@ object KeepAliveLoop:
         // Capture the current wake promise BEFORE reading state so concurrent updates never lose a wake.
         wake <- signal.current
         now <- Clock.now
-        nowMs = now.toJava.toEpochMilli
         state <- readState
-        event <- (state.action(nowMs) match
+        event <- (state.action(now) match
           case TimerAction.SendPing => KeepAliveEvent.SendPing
           case TimerAction.TimedOut => KeepAliveEvent.TimedOut
           case TimerAction.HandshakeTimedOut => KeepAliveEvent.HandshakeTimedOut
-          case TimerAction.WaitUntil(untilMillis) =>
-            pauseFor(math.max(1L, untilMillis - nowMs), nowMs, wake).andThen(loop)
+          case TimerAction.WaitUntil(deadline) => pauseUntil(deadline, now, wake).andThen(loop)
         ): KeepAliveEvent < Async
       yield event
     loop
   end awaitNext
 
-  /** Sleep for `waitMillis`, or return early when `wake` completes or when the clock already moved
-    * past `readAtMillis`, the time that `waitMillis` was computed from.
+  /** Sleep until `deadline`, or return early when `wake` completes or when the clock already moved
+    * past `readAt`, the time that the length of the sleep is computed from.
     *
     * `Async.timeout` arms the timer before it runs its body. So a clock that moves before the timer
     * is armed is seen by the body, and a clock that moves after that fires the timer. Without the
     * check, the timer would be late by the time that passed between the read and the sleep.
     */
-  private def pauseFor(
-      waitMillis: Long,
-      readAtMillis: Long,
+  private def pauseUntil(
+      deadline: Instant,
+      readAt: Instant,
       wake: Fiber.Promise[Unit, Any]
   ): Unit < Async =
     Abort
       .run[Timeout](
-        Async.timeout(waitMillis.millis)(
+        Async.timeout((deadline - readAt.toDuration).toDuration.max(1.millis))(
           Clock.now.map { armedAt =>
-            if armedAt.toJava.toEpochMilli > readAtMillis then ()
+            if armedAt.toJava.toEpochMilli > readAt.toJava.toEpochMilli then ()
             else
               for
                 // The end of the timeout interrupts the wait, and an interrupt completes the

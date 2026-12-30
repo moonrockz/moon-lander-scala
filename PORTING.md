@@ -2316,6 +2316,7 @@ Documented idiomatic Scala divergences from the pinned MoonBit packages:
 1. **Core `TimeLimit` reuse:** `moon-lander-signalr` reuses `moonrockz.lander.core.TimeLimit` directly instead of defining a second `TimeLimit` type.
 2. **Same-direction `streamId` disjointness:** `ProtocolState` additionally rejects incoming `streamIds` colliding with open incoming `received` invocations or open outgoing `started` invocations so `StreamItem`/`Completion` frames in one direction cannot hijack `SingleClient.invoke`.
 3. **Pure zero-I/O protocol classpath:** `moon-lander-signalr` depends only on `moon-lander-core` (no `kyo-core`); Kyo `Clock`/`Async` execution (`KeepAliveLoop` and in-memory `HubRuntime`) lives in `moon-lander-hubs`.
+4. **One record of the handshake:** the pinned `keep_alive.mbt` keeps its own `handshake_done` flag next to the protocol state. Here `ConnectionTimes` holds only times, and it makes the `KeepAlive` deadlines from `ProtocolState` when the timer looks. A connection whose protocol ended while `onConnected` still runs gets no ping, and its timer sleeps (`SignalRProtocolContract` R114 and `HubSessionLifecycleTest` R114).
 
 Parity is partial. The HTTP/WebSocket server (`signalr-server`), the network client
 (`signalr-client`), and HTTP credential extraction (`signalr-authentication`) are

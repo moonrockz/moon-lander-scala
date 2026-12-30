@@ -89,7 +89,7 @@ final class HubConnection private (
     private val handlers: ClientHandlers,
     private val socket: ClientSocket,
     private val phaseRef: AtomicRef[ConnectionPhase],
-    private val keepAliveRef: AtomicRef[KeepAlive],
+    private val timesRef: AtomicRef[ConnectionTimes],
     private val signal: KeepAliveSignal,
     private val calls: Mailbox[Maybe[Call]],
     private val handshake: Fiber.Promise[Either[String, Unit], Any],
@@ -97,8 +97,6 @@ final class HubConnection private (
     private val closedPromise: Fiber.Promise[CloseInfo, Any]
 ):
   import HubConnection.*
-
-  private def nowMillis: Long < Sync = Clock.now.map(_.toJava.toEpochMilli)
 
   // ---- redaction ------------------------------------------------------------------------------
 
@@ -160,8 +158,8 @@ final class HubConnection private (
       else
         socket.send(frames(index).text).map {
           case true =>
-            nowMillis
-              .map(now => keepAliveRef.updateAndGet(_.sent(now)))
+            Clock.now
+              .map(now => timesRef.updateAndGet(_.sent(now)))
               .andThen(loop(index + 1))
           case false => false
         }
@@ -175,8 +173,8 @@ final class HubConnection private (
         // The next turn is the last step, with nothing mapped over it. A turn inside a `for` that
         // ends in `yield` would keep one continuation for each message of the connection.
         (for
-          now <- nowMillis
-          _ <- keepAliveRef.updateAndGet(_.received(now))
+          now <- Clock.now
+          _ <- timesRef.updateAndGet(_.received(now))
           outputs <- modify(phaseRef)(_.receive(text))
           ended <- react(outputs, 0, Absent)
         yield ended).map {
@@ -198,12 +196,9 @@ final class HubConnection private (
       val next: Maybe[CloseInfo] < Async = outputs(index) match
         case Output.Send(_) => transmit(Vector(outputs(index))).andThen(ended)
         case Output.HandshakeCompleted =>
-          for
-            now <- nowMillis
-            _ <- keepAliveRef.updateAndGet(_.handshakeCompleted(now))
-            _ <- signal.notifyChanged
-            _ <- handshake.completeDiscard(Result.succeed(Right(())))
-          yield ended
+          signal.notifyChanged
+            .andThen(handshake.completeDiscard(Result.succeed(Right(()))))
+            .andThen(ended)
         case Output.Dispatch(call) => calls.offer(Present(call)).andThen(ended)
         case Output.ItemReceived(id, item) =>
           phaseRef.get.map(_.waiting(id)).map {
@@ -254,14 +249,18 @@ final class HubConnection private (
 
   // ---- keep-alive -----------------------------------------------------------------------------
 
+  /** The deadlines of now. The phase is read first, as `ConnectionTimes.keepAlive` asks. */
+  private def keepAlive: KeepAlive < Sync =
+    phaseRef.get.map(phase => timesRef.get.map(phase.keepAlive))
+
   private def keepAliveLoop: Unit < Async =
-    KeepAliveLoop.awaitNext(keepAliveRef.get, signal).map {
+    KeepAliveLoop.awaitNext(keepAlive, signal).map {
       case KeepAliveEvent.SendPing =>
         (for
-          now <- nowMillis
+          now <- Clock.now
           // The time is recorded before the write, and the write runs on its own fiber, so a
           // server that stopped reading cannot hold back the server timeout.
-          _ <- keepAliveRef.updateAndGet(_.sent(now))
+          _ <- timesRef.updateAndGet(_.sent(now))
           frames <- modify(phaseRef)(_.advance(_.ping))
           _ <- (if frames.isEmpty then ()
                 else Fiber.initUnscoped(transmit(frames)).unit): Unit < Async
@@ -651,7 +650,7 @@ object HubConnection:
       def failed(status: Option[Int], detail: String): Nothing < Abort[ClientError] =
         Abort.fail(ClientError.WebSocketFailed(status, detail))
       for
-        opened <- Clock.now.map(_.toJava.toEpochMilli)
+        opened <- Clock.now
         attempt <- Deadline.within(options.handshakeTimeout)(
           Abort.run[TransportFailure](
             Async.defer(transport.open(url, if byHeader then token else None))
@@ -668,8 +667,8 @@ object HubConnection:
         ): ClientSocket < Abort[ClientError]
         (state, first) = ProtocolState.client(options.maxMessageSize, options.maxMessageDepth)
         phaseRef <- AtomicRef.init[ConnectionPhase](ConnectionPhase.Live(state, Map.empty))
-        keepAliveRef <- AtomicRef.init(
-          KeepAlive.create(
+        timesRef <- AtomicRef.init(
+          ConnectionTimes.opened(
             opened,
             options.keepAliveInterval,
             options.serverTimeout,
@@ -688,7 +687,7 @@ object HubConnection:
           handlers,
           socket,
           phaseRef,
-          keepAliveRef,
+          timesRef,
           signal,
           calls,
           handshake,
