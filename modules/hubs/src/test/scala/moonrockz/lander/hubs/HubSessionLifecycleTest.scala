@@ -479,9 +479,13 @@ class HubSessionLifecycleTest extends Test[Async]:
       for
         ran <- AtomicInt.init(0)
         gate <- signal
+        all <- signal
         rt <- HubRuntime.start(
           hubOf(
-            onWork = _ => await(gate).andThen(ran.incrementAndGet.unit),
+            onWork = _ =>
+              await(gate).andThen(ran.incrementAndGet).map { count =>
+                if count == burst then all.completeUnitDiscard else ()
+              },
             onDisconnected = (_, _) => ()
           )
         )
@@ -493,9 +497,13 @@ class HubSessionLifecycleTest extends Test[Async]:
         _ <- yieldOften(5000)
         before <- ran.get
         _ <- gate.completeUnitDiscard
-        after <- reaches(ran, burst)
+        // The last call gives the signal, so a slow machine only makes the wait longer. The time
+        // limit ends the test when a call is lost.
+        finished <- Abort.run[Timeout](Async.timeout(30.seconds)(await(all)))
+        after <- ran.get
       yield
         assert(before == 0)
+        assert(finished.isSuccess)
         assert(after == burst)
       end for
     }

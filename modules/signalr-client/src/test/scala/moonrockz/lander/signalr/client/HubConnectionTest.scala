@@ -15,6 +15,14 @@ class HubConnectionTest extends Test[Async]:
 
   private def method(text: String): MethodName = must(MethodName.parse(text))
   private def seconds(count: Long): TimeLimit = must(TimeLimit.ofSeconds(count))
+
+  /** Read `count` until it is above `floor`, without a clock. */
+  private def awaitAbove(count: Int < Sync, floor: Int, tries: Int = 100000): Boolean < Async =
+    count.map { now =>
+      if now > floor then true
+      else if tries <= 0 then false
+      else Fiber.initUnscoped(()).map(_.get).andThen(awaitAbove(count, floor, tries - 1))
+    }
   private def invocation(text: String): InvocationId = must(InvocationId.parse(text))
 
   private val url: HubUrl = must(HubUrl.parse("http://hub.test/chat"))
@@ -173,15 +181,17 @@ class HubConnectionTest extends Test[Async]:
       for
         socket <- FakeSocket.accepted
         connection <- connect(socket)
+        before <- connection.closeWaits
         waiter <- Fiber.init(connection.closed)
-        // The waiter is parked on the end of the connection when the interrupt comes.
-        _ <- Async.sleep(50.millis)
+        // The waiter started its wait for the end of the connection when the interrupt comes.
+        waiting <- awaitAbove(connection.closeWaits, before)
         _ <- waiter.interruptAwait
         _ <- connection.stop
         info <- Abort.run[Throwable](connection.closed)
         later <- Abort.run[ClientError](connection.invoke(echo, "late"))
       yield
         val stopped = CloseInfo(CloseCause.Stopped, None, allowReconnect = false)
+        assert(waiting)
         assert(info == Result.succeed(stopped))
         assert(later == Result.fail(ClientError.Disconnected(stopped)))
     }

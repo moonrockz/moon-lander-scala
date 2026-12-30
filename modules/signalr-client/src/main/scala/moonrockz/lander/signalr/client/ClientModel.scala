@@ -32,7 +32,8 @@ final case class CloseInfo(cause: CloseCause, error: Option[String], allowReconn
 /** Typed failure of a connection start or of a call. No text of a case holds an access token or a
   * connection token: each detail has the secrets of its connection replaced, also when the server
   * sent the text after the handshake. The `cause` of a `CodecError.Rejected` comes from a codec of
-  * the program and is kept as it is.
+  * the program and cannot be rewritten, so a cause whose text holds a secret is dropped. A codec
+  * that throws gives a `DecodeFailed` with the text of its error.
   */
 enum ClientError derives CanEqual:
   /** The negotiate step failed. */
@@ -80,11 +81,15 @@ end ClientError
   * `accessToken` runs before each negotiate request and before the WebSocket start, until a
   * negotiate redirect gives its own token. A redirect with no token keeps this function, so the
   * host of the redirect URL gets the token of the program, as with the .NET and JavaScript clients:
-  * connect only to a hub that you trust to redirect. The start waits for the function with no time
-  * limit of its own. `server` declares the peer, which decides whether a cancelled non-streaming
-  * invocation sends a CancelInvocation. `maxMessageSize` bounds one received hub message; with
-  * `None` only the bound of the transport applies. `onUnhandled` gets the name of each client
-  * method the server invoked that has no handler.
+  * connect only to a hub that you trust to redirect. Each call of the function must end within
+  * `handshakeTimeout`: a function that gives no answer in that time, or that fails, fails the start
+  * with the failure of its step, and the failure names only the type of the error. When the time
+  * passes, the client interrupts the call. An interrupt in Kyo completes the promise that the
+  * interrupted call waits on, so a function that waits on a promise it shares with other callers
+  * must wait through `uninterruptible`. `server` declares the peer, which decides whether a
+  * cancelled non-streaming invocation sends a CancelInvocation. `maxMessageSize` bounds one
+  * received hub message; with `None` only the bound of the transport applies. `onUnhandled` gets
+  * the name of each client method the server invoked that has no handler.
   */
 final case class ClientOptions(
     skipNegotiation: Boolean = false,

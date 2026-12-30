@@ -112,19 +112,6 @@ final class HubConnection private (
       case Outcome.Error(text) => Outcome.Error(redact(text))
       case other => other
 
-  /** Replace each token in the part of a decode error that holds text of the received value. */
-  private def redactDecode(error: CodecError): CodecError =
-    error match
-      case CodecError.IntegerOutOfRange(path, value, min, max) =>
-        CodecError.IntegerOutOfRange(path, redact(value), min, max)
-      case CodecError.UnknownEnumValue(path, value) =>
-        CodecError.UnknownEnumValue(path, redact(value))
-      case CodecError.InvalidText(path, format, text) =>
-        CodecError.InvalidText(path, format, redact(text))
-      case CodecError.Rejected(path, detail, cause) =>
-        CodecError.Rejected(path, redact(detail), cause)
-      case other => other
-
   /** How the connection ends once `output` is applied: the information of `output` when it ends the
     * connection, and `ended` otherwise. Each text of the server has the tokens replaced.
     */
@@ -145,10 +132,23 @@ final class HubConnection private (
       value: HubValue,
       name: String
   ): R < Abort[ClientError] =
-    codec.decode(value, ValuePath.named(name)) match
-      case Result.Success(decoded) => decoded
-      case Result.Failure(error) => Abort.fail(ClientError.DecodeFailed(redactDecode(error)))
-      case Result.Panic(error) => Abort.panic(error)
+    val path = ValuePath.named(name)
+    val decoded =
+      try codec.decode(value, path)
+      catch case scala.util.control.NonFatal(error) => Result.panic(error)
+    decoded match
+      case Result.Success(found) => found
+      case Result.Failure(error) =>
+        Abort.fail(ClientError.DecodeFailed(Redaction.codecError(error, secrets)))
+      // A codec that throws, or that gives a panic, fails this one value like any other decode
+      // failure. Its text can hold what the server sent, so the tokens are replaced in it.
+      case Result.Panic(error) =>
+        Abort.fail(
+          ClientError.DecodeFailed(
+            CodecError.Rejected(path, redact(HubConnection.describe(error)))
+          )
+        )
+  end decodeValue
 
   /** Write each message of `outputs`. Gives `false` once the socket refused one. */
   private def transmit(outputs: Vector[Output]): Boolean < Async =
@@ -346,6 +346,11 @@ final class HubConnection private (
   // take the close information from every other one.
   private def awaitClosed: CloseInfo < Async = closedPromise.uninterruptible.map(_.get)
 
+  /** How many waits for the end of the connection were started. A test reads it to know that a
+    * waiter reached its wait, where a clock could only guess.
+    */
+  private[client] def closeWaits: Int < Sync = closedPromise.waiters
+
   // ---- calls ----------------------------------------------------------------------------------
 
   /** Number of calls that wait for an answer. */
@@ -492,6 +497,8 @@ object HubConnection:
     s"The WebSocket did not open within the handshake timeout: $TimedOutSuffix"
   private val HandshakeTimeoutText =
     s"The server sent no handshake response within the handshake timeout: $TimedOutSuffix"
+  private val TokenTimeoutText =
+    s"The access token function gave no answer within the handshake timeout: $TimedOutSuffix"
   private val ServerTimeoutText = "The server sent no message within the server timeout."
   private val TransportLostText = "The WebSocket ended without a Close message."
   private val NoResultText = "The client handler gave no result."
@@ -531,17 +538,39 @@ object HubConnection:
 
   /** The access token of the next request: the token of a redirect once there is one, and the token
     * function of the program before that.
+    *
+    * Each call of the token function must end within the handshake timeout. `failed` makes the
+    * failure of the step from its text, when the function gives no answer in that time or fails.
+    * The text of a failed function names only the type of its error, because the error text can
+    * hold the token that the function could not give.
     */
   private def tokenFor(
       options: ClientOptions,
       redirectToken: Option[AccessToken]
-  ): Option[AccessToken] < Async =
+  )(failed: String => Nothing < Abort[ClientError]): Option[AccessToken] <
+    (Async &
+      Abort[
+        ClientError
+      ]) =
     redirectToken match
       case Some(token) => Some(token)
       case None =>
         options.accessToken match
-          case Some(ask) => ask()
           case None => None
+          case Some(ask) =>
+            Deadline
+              .within(options.handshakeTimeout)(Abort.run[Nothing](Async.defer(ask())))
+              .map {
+                case Absent => failed(TokenTimeoutText)
+                case Present(Result.Success(token)) => token
+                case Present(Result.Panic(error)) =>
+                  failed(s"The access token function failed with ${typeName(error)}.")
+              }
+
+  /** The type of an error without its package, for a text that must not hold the error text. */
+  private def typeName(error: Throwable): String =
+    val name = error.getClass.getName
+    name.substring(name.lastIndexOf('.') + 1)
 
   private def describeFailure(failure: TransportFailure, secrets: Vector[String]): String =
     failure match
@@ -565,7 +594,7 @@ object HubConnection:
         redirectToken: Option[AccessToken],
         followed: Int
     ): Target < (Async & Abort[ClientError]) =
-      tokenFor(options, redirectToken).map { token =>
+      tokenFor(options, redirectToken)(failed).map { token =>
         val secrets = token.map(_.expose).toVector
         Deadline
           .within(options.handshakeTimeout)(
@@ -612,7 +641,9 @@ object HubConnection:
       options: ClientOptions,
       transport: ClientTransport
   ): HubConnection < (Scope & Async & Abort[ClientError]) =
-    tokenFor(options, target.redirectToken).map { token =>
+    def tokenFailed(detail: String): Nothing < Abort[ClientError] =
+      Abort.fail(ClientError.WebSocketFailed(None, detail))
+    tokenFor(options, target.redirectToken)(tokenFailed).map { token =>
       val transportId = target.connection.map(_.transportId)
       val secrets = token.map(_.expose).toVector ++ transportId.toVector
       val byHeader = transport.headerAuthorization
@@ -678,14 +709,15 @@ object HubConnection:
       yield connection
       end for
     }
+  end open
 
   /** Start a connection to the hub at `url`.
     *
     * Unless `options.skipNegotiation` is set, the client negotiates first and follows up to
     * `MaxRedirects` redirects. It then opens the WebSocket and completes the JSON handshake. Each
-    * negotiate request, and the open together with the handshake response, must end within
-    * `options.handshakeTimeout`. A failure names the step that failed. The connection stops when
-    * the scope ends.
+    * negotiate request, each call of the access token function, and the open together with the
+    * handshake response, must end within `options.handshakeTimeout`. A failure names the step that
+    * failed. The connection stops when the scope ends.
     */
   def connect(
       url: HubUrl,

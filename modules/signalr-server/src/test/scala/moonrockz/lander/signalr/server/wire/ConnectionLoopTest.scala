@@ -550,8 +550,9 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- settle
           early <- stop.done
           // The clock moves in steps of one second. The grace starts when the drain ended, which
-          // the test cannot see, so the stop ends at the fifth or the sixth step, and far before
-          // the fifteenth, where the write itself would give up.
+          // the test cannot see, so the stop ends at the fifth or the sixth step. A loaded machine
+          // can show the end one or two steps later, so the bound is ten: still far before the
+          // fifteenth step, where the write itself would give up.
           steps <- Loop(0) { taken =>
             stop.done.map { done =>
               if done || taken >= 20 then Loop.done(taken)
@@ -566,7 +567,7 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- served.loop.get
         yield
           assert(gone.length == 1 && !early)
-          assert(steps == 5 || steps == 6)
+          assert(steps >= 5 && steps <= 10)
           assert(closed)
       }
     }

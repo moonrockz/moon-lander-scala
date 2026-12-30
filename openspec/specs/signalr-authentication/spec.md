@@ -104,6 +104,10 @@ The server and the client SHALL NOT write an access token or a connection token 
 - **WHEN** a program prints a request that has a bearer header and a response whose body holds a connection token
 - **THEN** the request text shows the header value as `[REDACTED]`, and the response text shows only the status and the body length
 
+#### Scenario: @j32.guard @R135 Client result that does not decode
+- **WHEN** a client answers a call of the hub with a value that does not decode and that holds a token of its request
+- **THEN** the codec error that the hub handler gets holds `[REDACTED]` in place of the token
+
 #### Scenario: @j32.connect @R135 Client failure text
 - **WHEN** a client start fails at the WebSocket step with an access token and a connection token in its URL, and the transport reports a text that holds both
 - **THEN** the typed failure and its text hold neither token

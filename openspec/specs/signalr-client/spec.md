@@ -143,7 +143,7 @@ While connected, the client SHALL send a Ping when it sent no message for the ke
 
 ### Requirement: R142 Access token and transports
 
-Where the program gives an access token function, the client SHALL call it before each negotiate request and before each WebSocket start. The client SHALL send the token as a bearer header for negotiate. For the WebSocket it SHALL use the bearer header where the transport permits one, and the `access_token` query value otherwise.
+Where the program gives an access token function, the client SHALL call it before each negotiate request and before each WebSocket start. The client SHALL send the token as a bearer header for negotiate. For the WebSocket it SHALL use the bearer header where the transport permits one, and the `access_token` query value otherwise. The client SHALL bound each call of the function with the handshake timeout. If the function gives no answer in time or fails, then the start SHALL fail at that step.
 
 #### Scenario: @j32.connect @R142 Transport that permits headers
 - **WHEN** a JVM client starts a WebSocket with a token
@@ -156,6 +156,14 @@ Where the program gives an access token function, the client SHALL call it befor
 #### Scenario: @j32.connect @R142 Token asked for each request
 - **WHEN** a client negotiates, is redirected once, and opens the WebSocket
 - **THEN** the token function ran before the first negotiate request and the redirect token is used afterwards
+
+#### Scenario: @j32.connect @R142 Token function that gives no answer
+- **WHEN** the token function of a client gives no answer for 15 seconds before a negotiate request or before a WebSocket start
+- **THEN** the start fails at 15 seconds, not one millisecond before, with the failure of that step, and the client sent no request
+
+#### Scenario: @j32.connect @R142 Token function that fails
+- **WHEN** the token function of a client fails with an error whose text holds a token
+- **THEN** the start fails with the failure of that step, which names the type of the error and holds no text of it
 
 ### Requirement: R143 Client message depth and size limits
 

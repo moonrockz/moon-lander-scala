@@ -54,6 +54,24 @@ object Redaction:
     forms.foldLeft(text)((acc, form) => acc.replace(form, Mask))
   end text
 
+  /** Redact a codec error by value: each secret is replaced in the part of the error that holds
+    * text of the value that did not decode. The path and the expected kinds are kept as they are.
+    * The `cause` of `CodecError.Rejected` is a value of the program that cannot be rewritten, so a
+    * cause whose text holds a secret is dropped, and any other cause is kept.
+    */
+  def codecError(error: CodecError, secrets: Iterable[String]): CodecError =
+    error match
+      case CodecError.IntegerOutOfRange(path, value, min, max) =>
+        CodecError.IntegerOutOfRange(path, text(value, secrets), min, max)
+      case CodecError.UnknownEnumValue(path, value) =>
+        CodecError.UnknownEnumValue(path, text(value, secrets))
+      case CodecError.InvalidText(path, format, invalid) =>
+        CodecError.InvalidText(path, format, text(invalid, secrets))
+      case CodecError.Rejected(path, detail, cause) =>
+        val safe = cause.filter(value => text(value.toString, secrets) == value.toString)
+        CodecError.Rejected(path, text(detail, secrets), safe)
+      case other => other
+
   /** The secrets of a request: the credentials of its `Authorization` header, and each value of a
     * secret query key, both as it was sent and percent-decoded.
     */

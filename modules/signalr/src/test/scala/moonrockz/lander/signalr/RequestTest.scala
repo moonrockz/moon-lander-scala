@@ -316,6 +316,41 @@ class RequestTest extends Test[Any]:
     assert(Redaction.text("nothing here", Vector.empty) == "nothing here")
   }
 
+  "R135 a codec error loses each secret in the text of its value and keeps the rest" in {
+    val secrets = Vector("abc")
+    val path = ValuePath.named("result").index(1)
+    val hidden = Vector[CodecError](
+      CodecError.IntegerOutOfRange(path, "9abc9", "0", "8"),
+      CodecError.UnknownEnumValue(path, "abc"),
+      CodecError.InvalidText(path, TextFormat.Timestamp, "at abc"),
+      CodecError.Rejected(path, "no abc here", Some(List("the abc"))),
+      CodecError.Rejected(path, "too long", Some(List("a rule")))
+    ).map(Redaction.codecError(_, secrets))
+    assert(
+      hidden == Vector[CodecError](
+        CodecError.IntegerOutOfRange(path, "9[REDACTED]9", "0", "8"),
+        CodecError.UnknownEnumValue(path, "[REDACTED]"),
+        CodecError.InvalidText(path, TextFormat.Timestamp, "at [REDACTED]"),
+        // A cause is a value of the program and cannot be rewritten: one whose text holds a
+        // secret is dropped, and any other one is kept.
+        CodecError.Rejected(path, "no [REDACTED] here", None),
+        CodecError.Rejected(path, "too long", Some(List("a rule")))
+      )
+    )
+    val noText = Vector[CodecError](
+      CodecError.TypeMismatch(path, ValueKind.Bool, ValueKind.String),
+      CodecError.LengthMismatch(path, 1, 2),
+      CodecError.MissingProperty(path, "abc"),
+      CodecError.NotAnInteger(path, 1.5),
+      CodecError.NotFinite(path, Double.NaN),
+      CodecError.NullInOption(path)
+    )
+    assert(noText.map(Redaction.codecError(_, secrets)).map(_.toString) == noText.map(_.toString))
+    assert(
+      hidden.forall(error => !error.message.contains("abc") && !error.toString.contains("abc"))
+    )
+  }
+
   "R135 the secrets of a request are its header credentials and its secret query values" in {
     val built = request(
       HttpMethod.Get,
