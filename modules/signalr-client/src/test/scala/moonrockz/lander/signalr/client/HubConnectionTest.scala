@@ -132,7 +132,10 @@ class HubConnectionTest extends Test[Async] with Assertions:
         numbers = Stream[Int, Async] {
           Loop(1) { next =>
             if next > 3 then Loop.done(())
-            else taken.incrementAndGet.andThen(Emit.value(Chunk(next))).andThen(Loop.continue(next + 1))
+            else
+              taken.incrementAndGet
+                .andThen(Emit.value(Chunk(next)))
+                .andThen(Loop.continue(next + 1))
           }
         }
         _ <- socket.stall

@@ -299,7 +299,9 @@ object ChatSample:
               }
             read(start)
       }
-      b18 <- b17.on(refuseUpload.method)((_, _) => Abort.fail(HubFailure.HubError("no uploads here")))
+      b18 <- b17.on(refuseUpload.method)((_, _) =>
+        Abort.fail(HubFailure.HubError("no uploads here"))
+      )
       built <- b18
         .onConnected { context =>
           probe.sawConnect(context).andThen(probe.greeting).map {

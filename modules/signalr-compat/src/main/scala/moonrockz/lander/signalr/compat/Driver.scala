@@ -1,7 +1,9 @@
 package moonrockz.lander.signalr.compat
 
 import kyo.*
+import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.Codec
 import moonrockz.lander.signalr.client.*
 
 /** Where a client program finds its hubs, and what tells its run apart from another one. */
@@ -18,7 +20,11 @@ object RunKey:
       text.forall(c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')
     if allowed then Some(RunKey(text)) else None
 
-/** The scenarios as the client of this port runs them. One source for the JVM and for Scala.js. */
+/** The scenarios as the client of this port runs them. One source for the JVM and for Scala.js.
+  *
+  * Each scenario does what the .NET and JavaScript fixtures do for the same name. A wait here is a
+  * real time on the clock of the machine, because the peer is a real process.
+  */
 object Driver:
   /** Most time for one scenario, on the clock of the machine. */
   val ScenarioLimit: Duration = 15.seconds
@@ -26,17 +32,124 @@ object Driver:
   /** A check that did not hold. */
   final private case class Unmet(detail: String)
 
-  private type Check = Unit < (Scope & Async & Abort[ClientError] & Abort[Unmet])
+  private type Effects = Async & Abort[ClientError] & Abort[Unmet]
+  private type Check = Unit < (Scope & Effects)
+
+  private def must[E, A](result: Result[E, A]): A =
+    result.getOrElse(sys.error(s"The driver has a value that is not valid: $result"))
+
+  private def method(text: String): MethodName = must(MethodName.parse(text))
+
+  /** `add` with a text where the hub wants a number. */
+  private val addText: HubMethod[(String, Int), Int] =
+    HubMethod.call(method("add"), Arguments.args2(Codec.string, Codec.int), Codec.int)
+
+  /** A method that no hub of the suite has. */
+  private val missing: HubMethod[Unit, Unit] =
+    HubMethod.call(method("missing"), Arguments.args0, Codec.unit)
+
+  private def unmet(detail: String): Nothing < Abort[Unmet] = Abort.fail(Unmet(detail))
 
   private def expect(holds: Boolean, detail: => String): Unit < Abort[Unmet] =
-    if holds then () else Abort.fail(Unmet(detail))
+    if holds then () else unmet(detail)
 
-  private def connect(target: Target)(using
+  /** Try `check` every 10 milliseconds, 200 times at most. */
+  private def poll[S](check: => Boolean < S, tries: Int = 200): Boolean < (S & Async) =
+    check.map {
+      case true => true
+      case false =>
+        if tries <= 1 then false else Async.sleep(10.millis).andThen(poll(check, tries - 1))
+    }
+
+  private def connect(
+      target: Target,
+      user: Option[String] = None,
+      handlers: ClientHandlers = ClientHandlers.empty,
+      short: Boolean = false,
+      tune: ClientOptions => ClientOptions = identity
+  )(using ClientTransport): HubConnection < (Scope & Async & Abort[ClientError]) =
+    val token = user.map(text => must(AccessToken.parse(text)))
+    val options = tune(
+      ClientOptions(
+        server = target.peer,
+        accessToken = token.map(value => () => Some(value))
+      )
+    )
+    HubConnection.connect(if short then target.shortHub else target.hub, handlers, options)
+  end connect
+
+  private def expectSeen(connection: HubConnection, text: String): Unit < Effects =
+    poll(connection.invoke(ScenarioHub.wasSeen, text)).map(seen =>
+      expect(seen, s"the server did not see $text")
+    )
+
+  /** The call fails with an error of the hub whose text names the method, and the connection stays
+    * open.
+    */
+  private def expectHubError[A](connection: HubConnection, name: String)(
+      call: => A < (Async & Abort[ClientError])
+  ): Unit < Effects =
+    Abort.run[ClientError](call).map {
+      case Result.Failure(ClientError.HubError(text)) if text.contains(name) =>
+        connection
+          .invoke(ScenarioHub.add, (1, 1))
+          .map(sum => expect(sum == 2, s"add(1, 1) gave $sum"))
+      case Result.Failure(other) => unmet(s"the call failed with ${other.message}")
+      case _ => unmet("the call completed with no error")
+    }
+
+  /** One connection of a user with the notes it got. */
+  final private case class Member(connection: HubConnection, notes: AtomicRef[Vector[String]])
+
+  /** Two connections of one user and one connection of another user. */
+  private def withThree(target: Target)(body: (Member, Member, Member) => Unit < Effects)(using
       ClientTransport
-  ): HubConnection < (Scope & Async & Abort[ClientError]) =
-    HubConnection.connect(target.hub, options = ClientOptions(server = target.peer))
+  ): Check =
+    def open(user: String): Member < (Scope & Async & Abort[ClientError]) =
+      for
+        notes <- AtomicRef.init(Vector.empty[String])
+        handlers = ClientHandlers.empty.on(ScenarioHub.note)(text =>
+          notes.updateAndGet(_ :+ text).unit
+        )
+        connection <- connect(target, Some(s"$user-${target.runKey.text}"), handlers)
+        // The connect handler of the server ran before this call.
+        _ <- connection.invoke(ScenarioHub.add, (0, 0))
+      yield Member(connection, notes)
+    for
+      a <- open("ana")
+      b <- open("ana")
+      c <- open("bob")
+      _ <- body(a, b, c)
+    yield ()
+  end withThree
+
+  private def expectNotes(expected: (Member, Vector[String])*): Unit < Effects =
+    val arrived = Kyo
+      .foreach(expected) { case (member, notes) => member.notes.get.map(_.length >= notes.length) }
+      .map(_.forall(identity))
+    poll(arrived)
+      // A note for the wrong connection has the time to arrive.
+      .andThen(Async.sleep(100.millis))
+      .andThen(Kyo.foreachDiscard(expected) { case (member, notes) =>
+        member.notes.get.map(found => expect(found == notes, s"found $found, expected $notes"))
+      })
+
+  /** Open a connection, run `body`, and give how the connection ended. */
+  private def closeInfo(
+      target: Target,
+      short: Boolean,
+      tune: ClientOptions => ClientOptions = identity
+  )(body: HubConnection => Unit < (Async & Abort[ClientError]))(using
+      ClientTransport
+  ): CloseInfo < (Scope & Async & Abort[ClientError]) =
+    connect(target, short = short, tune = tune).map(connection =>
+      body(connection).andThen(connection.closed)
+    )
+
+  private def limit(millis: Long): TimeLimit = must(TimeLimit.ofMillis(millis))
 
   private def check(scenario: Scenario, target: Target)(using ClientTransport): Check =
+    val key = target.runKey.text
     scenario match
       case Scenario.Invoke =>
         connect(target).map { connection =>
@@ -44,6 +157,129 @@ object Driver:
             .invoke(ScenarioHub.add, (2, 3))
             .map(sum => expect(sum == 5, s"add(2, 3) gave $sum"))
         }
+      case Scenario.Send =>
+        connect(target).map { connection =>
+          connection.send(ScenarioHub.log, s"log-$key").andThen(expectSeen(connection, s"log-$key"))
+        }
+      case Scenario.ServerStream =>
+        connect(target).map { connection =>
+          connection.stream(ScenarioHub.counter, 200).run.map { items =>
+            expect(items == Chunk.from(1 to 200), s"the stream gave ${items.length} items")
+          }
+        }
+      case Scenario.UploadStream =>
+        connect(target).map { connection =>
+          connection
+            .invoke(ScenarioHub.sum, 5, Stream.init(1 to 200))
+            .map(total => expect(total == 20105, s"sum gave $total"))
+        }
+      case Scenario.StreamCancel =>
+        connect(target).map { connection =>
+          connection.stream(ScenarioHub.endless, s"stream-$key").take(3).run.map { items =>
+            expect(items.length == 3, s"the stream gave ${items.length} items")
+              .andThen(expectSeen(connection, s"stream-$key"))
+          }
+        }
+      case Scenario.RegularCancel =>
+        connect(target).map { connection =>
+          Fiber.init(Abort.run[ClientError](connection.invoke(ScenarioHub.slow, s"call-$key"))).map {
+            calling =>
+              Async
+                .sleep(100.millis)
+                .andThen(calling.interrupt)
+                .andThen(expectSeen(connection, s"call-$key"))
+          }
+        }
+      case Scenario.Others =>
+        withThree(target) { (a, b, c) =>
+          a.connection
+            .invoke(ScenarioHub.toOthers, "hi")
+            .andThen(expectNotes(a -> Vector.empty, b -> Vector("hi"), c -> Vector("hi")))
+        }
+      case Scenario.Group =>
+        withThree(target) { (a, b, c) =>
+          a.connection
+            .invoke(ScenarioHub.join, s"group-$key")
+            .andThen(b.connection.invoke(ScenarioHub.join, s"group-$key"))
+            .andThen(c.connection.invoke(ScenarioHub.toGroup, (s"group-$key", "hi")))
+            .andThen(expectNotes(a -> Vector("hi"), b -> Vector("hi"), c -> Vector.empty))
+        }
+      case Scenario.OthersInGroup =>
+        withThree(target) { (a, b, c) =>
+          a.connection
+            .invoke(ScenarioHub.join, s"room-$key")
+            .andThen(b.connection.invoke(ScenarioHub.join, s"room-$key"))
+            .andThen(a.connection.invoke(ScenarioHub.toOthersInGroup, (s"room-$key", "hi")))
+            .andThen(expectNotes(a -> Vector.empty, b -> Vector("hi"), c -> Vector.empty))
+        }
+      case Scenario.User =>
+        withThree(target) { (a, b, c) =>
+          c.connection
+            .invoke(ScenarioHub.toUser, (s"ana-$key", "hi"))
+            .andThen(expectNotes(a -> Vector("hi"), b -> Vector("hi"), c -> Vector.empty))
+        }
+      case Scenario.ClientResult =>
+        val handlers = ClientHandlers.empty.onCall(ScenarioHub.confirm)(_ => true)
+        connect(target, handlers = handlers).map { connection =>
+          connection.invoke(ScenarioHub.ask, ()).map(answer => expect(answer, "ask gave false"))
+        }
+      case Scenario.PayloadRoundTrip =>
+        connect(target).map { connection =>
+          connection.invoke(ScenarioHub.echo, Sample.standard).map { echoed =>
+            expect(echoed == Sample.standard, s"echo gave $echoed")
+          }
+        }
+      case Scenario.PayloadFromServer =>
+        AtomicRef.init(Vector.empty[Sample]).map { received =>
+          val handlers =
+            ClientHandlers.empty
+              .on(ScenarioHub.receiveSample)(sample => received.updateAndGet(_ :+ sample).unit)
+          connect(target, handlers = handlers).map { connection =>
+            connection
+              .invoke(ScenarioHub.sendSample, Sample.standard)
+              .andThen(poll(received.get.map(_.nonEmpty)))
+              .andThen(received.get)
+              .map(found => expect(found == Vector(Sample.standard), s"the client got $found"))
+          }
+        }
+      case Scenario.InvalidArguments =>
+        connect(target).map { connection =>
+          expectHubError(connection, "add")(connection.invoke(addText, ("x", 1)))
+        }
+      case Scenario.UnknownMethod =>
+        connect(target).map { connection =>
+          expectHubError(connection, "missing")(connection.invoke(missing, ()))
+        }
+      case Scenario.Fragments =>
+        // ASP.NET Core sends a message of this size in more than one WebSocket frame.
+        val text = "ana é 😀 " * 1000
+        connect(target).map { connection =>
+          connection.invoke(ScenarioHub.echoText, text).map { echoed =>
+            expect(echoed == text, s"echoText gave ${echoed.length} characters of ${text.length}")
+          }
+        }
+      case Scenario.KeepAliveTimeout =>
+        // The server sends no Ping, so the client ends the connection after its server timeout.
+        closeInfo(
+          target,
+          short = true,
+          _.copy(keepAliveInterval = limit(300), serverTimeout = limit(1000))
+        )(_ => ()).map(info =>
+          expect(info.cause == CloseCause.TimedOut, s"the connection ended with $info")
+        )
+      case Scenario.CloseReconnect =>
+        // The client sends its Pings too late, so the server ends the connection after its client
+        // timeout and permits a reconnect.
+        closeInfo(target, short = true, _.copy(keepAliveInterval = limit(5000)))(_ => ()).map {
+          info =>
+            expect(info.error.isDefined && info.allowReconnect, s"the connection ended with $info")
+        }
+      case Scenario.ServerStop =>
+        closeInfo(target, short = false)(_.send(ScenarioHub.shutdown, ())).map { info =>
+          expect(info.error.isEmpty && info.allowReconnect, s"the connection ended with $info")
+        }
+    end match
+  end check
 
   /** Run one scenario and give its result line. Each failure becomes a line: a failed check, a
     * client error, a defect, and a scenario that passes its time limit.

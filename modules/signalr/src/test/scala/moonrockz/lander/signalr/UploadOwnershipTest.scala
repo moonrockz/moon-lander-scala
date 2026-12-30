@@ -36,7 +36,8 @@ class UploadOwnershipTest extends Test[Any]:
     val (first, one, _) = must(open.call(CallMode.Blocking, sum, Vector.empty, uploads = 1))
     val (second, two, _) = must(first.call(CallMode.Blocking, sum, Vector.empty, uploads = 2))
     val firstId = one.invocationId.getOrElse(sys.error("id"))
-    val (completed, _) = second.receive(HubMessage.Completion(firstId, Outcome.NoResult).toFrame.text)
+    val (completed, _) =
+      second.receive(HubMessage.Completion(firstId, Outcome.NoResult).toFrame.text)
     assert(refused(completed, one.streamIds.head).isDefined)
     assert(two.streamIds.length == 2)
     assert(two.streamIds.forall(stream => refused(completed, stream).isEmpty))

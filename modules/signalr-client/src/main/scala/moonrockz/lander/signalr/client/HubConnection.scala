@@ -410,13 +410,16 @@ final class HubConnection private (
       arguments: Vector[HubValue],
       entry: Pending,
       uploads: Int
-  )(body: Vector[StreamId] => A < (Async & Abort[ClientError] & S)): A < (Async & Abort[ClientError] & S) =
+  )(
+      body: Vector[StreamId] => A < (Async & Abort[ClientError] & S)
+  ): A < (Async & Abort[ClientError] & S) =
     val mode = kind match
       case CallKind.Single => CallMode.Blocking
       case CallKind.Stream => CallMode.Streaming
     Sync.acquireReleaseWith(reserve(mode, name, arguments, Present(entry), uploads))(started =>
       Kyo.foreachDiscard(started.toList.flatMap(_._1.invocationId))(abandon(_, kind))
     )(started => begin(started).andThen(body(started.toList.flatMap(_._1.streamIds).toVector)))
+  end trackedWith
 
   /** Drop the entry of a call that nobody waits for any more. An entry that is still present means
     * the call did not complete, so the hub gets a CancelInvocation where it accepts one.
@@ -447,8 +450,8 @@ final class HubConnection private (
       }
     }
 
-  /** Invoke a hub method that takes an upload stream, send the items of `items` to it, and wait
-    * for its typed result.
+  /** Invoke a hub method that takes an upload stream, send the items of `items` to it, and wait for
+    * its typed result.
     *
     * The items go out one after another: the next item is taken from `items` only when the socket
     * took the one before, so a slow server slows the producer. When the invocation ends, by its
@@ -467,7 +470,8 @@ final class HubConnection private (
               case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
               case Right(Outcome.NoResult) =>
                 decodeValue(method.method.result, HubValue.Null, "result")
-              case Right(Outcome.Result(value)) => decodeValue(method.method.result, value, "result")
+              case Right(Outcome.Result(value)) =>
+                decodeValue(method.method.result, value, "result")
             }
             streams.headOption match
               case None => answer
@@ -480,13 +484,14 @@ final class HubConnection private (
       }
     }
 
-  /** Send each item of `items` on the upload stream, and then its end. An item that does not
-    * encode ends the stream with an error text that holds no value of the item.
+  /** Send each item of `items` on the upload stream, and then its end. An item that does not encode
+    * ends the stream with an error text that holds no value of the item.
     */
   private def upload[U](stream: StreamId, codec: Codec[U], items: Stream[U, Async])(using
       Tag[Emit[Chunk[U]]]
   ): Unit < Async =
-    def write(step: ProtocolState => Result[UsageError, (ProtocolState, Vector[Output])]): Boolean < Async =
+    def write(step: ProtocolState => Result[UsageError, (ProtocolState, Vector[Output])]): Boolean <
+      Async =
       modify(phaseRef)(_.advance(step)).map { outputs =>
         // No output means that the stream is not open any more.
         if outputs.isEmpty then false else transmit(outputs)

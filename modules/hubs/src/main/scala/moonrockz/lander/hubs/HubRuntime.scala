@@ -192,6 +192,7 @@ final class HubRuntime private (
       phaseRef <- AtomicRef.init(SessionPhase.Initial)
       closeRequested <- Fiber.Promise.init[SessionClose, Any]
       uploadsRef <- AtomicRef.init(Map.empty[StreamId, UploadBuffer])
+      readerRef <- AtomicRef.init[ReaderState](ReaderState.Reading)
       session = new Session(
         connectionId = connectionId,
         identity = identity,
@@ -211,6 +212,7 @@ final class HubRuntime private (
         phaseRef = phaseRef,
         closeRequested = closeRequested,
         uploadsRef = uploadsRef,
+        readerRef = readerRef,
         notifyDrain = notifyDrain
       )
       opened <- Fiber.Promise.init[Unit, Any]
@@ -413,9 +415,7 @@ object HubRuntime:
   private val WaitingCalls = 1024
 
   final private[hubs] class UploadBuffer(
-      val channel: Channel[Either[Option[String], HubValue]],
-      val maxItems: Int,
-      val bufferedCount: AtomicInt
+      val channel: Channel[Either[Option[String], HubValue]]
   )
 
   /** Start a scoped `HubRuntime`. The end of the `Scope` stops all sessions, waits for them as
@@ -454,6 +454,7 @@ object HubRuntime:
       val phaseRef: AtomicRef[SessionPhase],
       val closeRequested: Fiber.Promise[SessionClose, Any],
       val uploadsRef: AtomicRef[Map[StreamId, UploadBuffer]],
+      val readerRef: AtomicRef[ReaderState],
       val notifyDrain: Unit < Sync
   ):
     /** Replace each token of the connection in a text that the client sent. */
@@ -513,11 +514,9 @@ object HubRuntime:
             Abort.run[Closed](buf.channel.take).map {
               case Result.Success(Right(hv)) =>
                 // The uploads of a session are its own, so its secrets are the ones to replace.
-                buf.bufferedCount.decrementAndGet.andThen {
-                  Abort.run[HubFailure](read(hv)).map {
-                    case Result.Failure(failure) => Abort.fail(redactFailure(failure))
-                    case other => Abort.get(other).map(Some(_))
-                  }
+                Abort.run[HubFailure](read(hv)).map {
+                  case Result.Failure(failure) => Abort.fail(redactFailure(failure))
+                  case other => Abort.get(other).map(Some(_))
                 }
               case Result.Success(Left(Some(errMsg))) =>
                 Abort.fail(HubFailure.HubError(errMsg))
@@ -845,12 +844,22 @@ object HubRuntime:
               Kyo.foreachDiscard(outs.collect { case Output.Send(f) => f })(enqueueProtocolFrame)
             }.andThen(loop)
           case KeepAliveEvent.TimedOut =>
-            requestClose(
-              SessionClose(
-                DisconnectCause.TimedOut,
-                Some("Client timeout elapsed without receiving a message.")
-              )
-            )
+            readerRef.get.map {
+              case ReaderState.WaitingForHandler =>
+                // The messages of the client wait because the hub is busy.
+                Clock.now
+                  .map(now => updateRef(keepAliveRef)(_.received(now.toJava.toEpochMilli)))
+                  .andThen(loop)
+              case ReaderState.Reading =>
+                // A client that was only late can connect again, as with ASP.NET Core.
+                requestClose(
+                  SessionClose(
+                    DisconnectCause.TimedOut,
+                    Some("Client timeout elapsed without receiving a message."),
+                    allowReconnect = true
+                  )
+                )
+            }
           case KeepAliveEvent.HandshakeTimedOut =>
             requestClose(SessionClose(DisconnectCause.HandshakeTimedOut))
         }
@@ -948,13 +957,19 @@ object HubRuntime:
               uploadsRef.get.map(_.get(sid)).map {
                 case None => step(idx + 1)
                 case Some(buf) =>
-                  buf.bufferedCount.incrementAndGet.map { count =>
-                    if count > buf.maxItems then
-                      val msg =
-                        s"Upload stream '${sid.value}' exceeded buffer limit of ${buf.maxItems} items"
-                      closeWith(SessionClose(DisconnectCause.ProtocolViolation(msg), Some(msg)))
-                    else Abort.run[Closed](buf.channel.put(Right(item))).andThen(step(idx + 1))
-                  }
+                  // The buffer holds `maxUploadItems` items. A further item waits here until the
+                  // handler read one, and the session reads no other message meanwhile, so a
+                  // client that sends faster than the handler reads is slowed and not closed.
+                  // The official clients send a whole stream at once. The end of the invocation
+                  // closes the buffer, which ends the wait.
+                  readerRef
+                    .set(ReaderState.WaitingForHandler)
+                    .andThen(
+                      Sync.ensure(readerRef.set(ReaderState.Reading))(
+                        Abort.run[Closed](buf.channel.put(Right(item)))
+                      )
+                    )
+                    .andThen(step(idx + 1))
               }
 
             case Output.UploadEnded(sid, errOpt) =>
@@ -1037,12 +1052,9 @@ object HubRuntime:
                 .foreachDiscard(ids) { sid =>
                   for
                     ch <- Channel.initUnscoped[Either[Option[String], HubValue]](
-                      options.maxUploadItems.toInt + 2
+                      options.maxUploadItems.toInt
                     )
-                    cnt <- AtomicInt.init(0)
-                    _ <- updateRef(uploadsRef)(
-                      _.updated(sid, new UploadBuffer(ch, options.maxUploadItems.toInt, cnt))
-                    )
+                    _ <- updateRef(uploadsRef)(_.updated(sid, new UploadBuffer(ch)))
                   yield ()
                 }
                 .andThen(true)

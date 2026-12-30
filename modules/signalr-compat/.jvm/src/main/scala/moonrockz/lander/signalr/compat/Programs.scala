@@ -3,9 +3,16 @@ package moonrockz.lander.signalr.compat
 import kyo.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.HubOptions
-import moonrockz.lander.signalr.{HubUrl, PeerProfile}
+import moonrockz.lander.signalr.{HubUrl, Identity, PeerProfile, UserId}
 import moonrockz.lander.signalr.client.{ClientTransport, KyoNetTransport}
-import moonrockz.lander.signalr.server.{BindAddress, HubServer, ServerError, ServerOptions}
+import moonrockz.lander.signalr.server.{
+  AuthRefused,
+  Authenticator,
+  BindAddress,
+  HubServer,
+  ServerError,
+  ServerOptions
+}
 
 /** Writes the lines that the runner reads. Each line is flushed, because the runner waits for it.
   */
@@ -19,10 +26,12 @@ private object Lines:
   def exit(code: Int): Unit < Sync = Sync.defer(java.lang.System.exit(code))
 
 /** The hub of this port as a program: it serves the scenario hub on two ports of the loopback
-  * address, writes `ready <port> <short port>`, and ends when its standard input ends.
+  * address, writes `ready <port> <short port>`, and ends when its standard input ends or a client
+  * calls `shutdown`.
   *
-  * The second port serves the same hub with a client timeout of three seconds, for the scenarios
-  * that wait for a timeout.
+  * The second port serves the same hub with a client timeout of three seconds and no Ping in the
+  * first minute, for the scenarios that wait for a timeout. The access token of a request is its
+  * user ID, as in the ASP.NET Core fixture.
   */
 object HubProgram extends KyoApp:
   private def must[E, A](result: Result[E, A]): A =
@@ -30,27 +39,59 @@ object HubProgram extends KyoApp:
 
   private val loopback: BindAddress = must(BindAddress.of("127.0.0.1", 0))
 
-  /** Client timeout of the short hub. */
-  val ShortClientTimeout: TimeLimit = must(TimeLimit.ofSeconds(3))
+  /** Options of the hub with the short client timeout. */
+  val shortHub: HubOptions = HubOptions(
+    clientTimeout = must(TimeLimit.ofSeconds(3)),
+    keepAliveInterval = must(TimeLimit.ofSeconds(60))
+  )
+
+  /** Most time that a stop waits for open invocations. */
+  private val drainLimit: TimeLimit = must(TimeLimit.ofSeconds(2))
+
+  /** The token of a request is the user ID. A request with no token is anonymous. */
+  private val tokenAsUser: Authenticator = credentials =>
+    credentials.token match
+      case None => Identity.Anonymous
+      case Some(token) =>
+        UserId.parse(token.expose) match
+          case Result.Success(user) => Identity.user(user)
+          case _ => Abort.fail(AuthRefused("The token is no user ID."))
+
+  private def options(hub: HubOptions): ServerOptions =
+    ServerOptions(ScenarioHub.endpoint, hub = hub, authenticate = Some(tokenAsUser))
 
   private def port(server: HubServer): Port =
     Port.parse(server.address.port.toString).getOrElse(sys.error("The bound port is not a port."))
 
+  /** Ask for a stop when the standard input ends. The runner holds its other end, so the end of
+    * a runner that was killed ends this program too. The read blocks, so it has a thread of its
+    * own.
+    */
+  private def stopWithInput(memory: HubMemory): Unit < Sync =
+    Sync.Unsafe.defer {
+      val work: Runnable = () =>
+        try while java.lang.System.in.read() >= 0 do ()
+        catch case _: java.io.IOException => ()
+        finally
+          import AllowUnsafe.embrace.danger
+          Sync.Unsafe.evalOrThrow(memory.requestStop)
+      val thread = new Thread(work, "standard-input")
+      thread.setDaemon(true)
+      thread.start()
+    }
+
   run {
     val served =
       for
-        hub <- HubServer.bind(loopback, ScenarioHub.hub, ServerOptions(ScenarioHub.endpoint))
-        short <- HubServer.bind(
-          loopback,
-          ScenarioHub.hub,
-          ServerOptions(ScenarioHub.endpoint, hub = HubOptions(clientTimeout = ShortClientTimeout))
-        )
+        memory <- HubMemory.init
+        hub <- HubServer.bind(loopback, ScenarioHub.hub(memory), options(HubOptions.Default))
+        short <- HubServer.bind(loopback, ScenarioHub.hub(memory), options(shortHub))
         _ <- Lines.write(ReportLine.Ready(port(hub), port(short)))
-        // The runner holds the other end of the standard input. Its end, also the end of a runner
-        // that was killed, ends this program.
-        _ <- Sync.defer {
-          while java.lang.System.in.read() >= 0 do ()
-        }
+        _ <- stopWithInput(memory)
+        _ <- memory.awaitStop
+        // Each client gets a Close message before the program ends.
+        _ <- hub.stop(drainLimit)
+        _ <- short.stop(drainLimit)
       yield ()
     Abort.run[ServerError](served).map {
       case Result.Success(_) => Lines.exit(0)

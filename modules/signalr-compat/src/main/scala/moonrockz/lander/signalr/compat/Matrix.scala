@@ -120,9 +120,30 @@ object ScenarioId:
 /** One scenario of the list, described one time. The order is the order of a run. */
 enum Scenario(name: String, val needs: Needs) derives CanEqual:
   case Invoke extends Scenario("invoke", Needs.Baseline)
+  case Send extends Scenario("send", Needs.Baseline)
+  case ServerStream extends Scenario("server-stream", Needs.Baseline)
+  case UploadStream extends Scenario("upload-stream", Needs.Baseline)
+  case StreamCancel extends Scenario("stream-cancel", Needs.Baseline)
+  case RegularCancel extends Scenario("regular-cancel", Needs.RegularCancel)
+  case Others extends Scenario("others", Needs.Baseline)
+  case Group extends Scenario("group", Needs.Baseline)
+  case OthersInGroup extends Scenario("others-in-group", Needs.Baseline)
+  case User extends Scenario("user", Needs.Baseline)
+  case ClientResult extends Scenario("client-result", Needs.Baseline)
+  case PayloadRoundTrip extends Scenario("payload-round-trip", Needs.Baseline)
+  case PayloadFromServer extends Scenario("payload-from-server", Needs.Baseline)
+  case InvalidArguments extends Scenario("invalid-arguments", Needs.Baseline)
+  case UnknownMethod extends Scenario("unknown-method", Needs.Baseline)
+  case Fragments extends Scenario("fragments", Needs.Baseline)
+  case KeepAliveTimeout extends Scenario("keep-alive-timeout", Needs.Baseline)
+  case CloseReconnect extends Scenario("close-reconnect", Needs.Baseline)
+
+  /** The last one, because it ends the server. */
+  case ServerStop extends Scenario("server-stop", Needs.OurServer)
 
   /** The name that a client program gets and reports. */
   val id: ScenarioId = ScenarioId.of(name)
+end Scenario
 
 object Scenario:
   /** The scenario with this name in a report. */

@@ -10,6 +10,16 @@ final private[hubs] case class SessionClose(
     allowReconnect: Boolean = false
 ) derives CanEqual
 
+/** What the reader of a session does with the messages of its client.
+  *
+  * The client timeout counts only in `Reading`. In `WaitingForHandler` the reader holds an upload
+  * item that the buffer of its stream has no room for, so the messages that the client sent after
+  * it wait unread, and the silence is the one of the hub.
+  */
+private[hubs] enum ReaderState derives CanEqual:
+  case Reading
+  case WaitingForHandler
+
 /** An invocation that a session accepted and whose handler has not finished.
   *
   * `cancel` ends it at any time. A call that still waits for its turn never starts, and a handler

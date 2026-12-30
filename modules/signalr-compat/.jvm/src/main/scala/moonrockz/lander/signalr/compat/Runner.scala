@@ -168,10 +168,21 @@ object Runner extends KyoApp:
                 for
                   client <- Child.start(start.command, start.directory, start.environment)
                   read <- readClient(client, deadlineAfter(limit), Vector.empty)
+                  stopped = read._1.contains(ReportLine.Passed(Scenario.ServerStop))
                   _ <- server.closeInput
+                  // A server that a scenario stopped ends by itself, with the exit code 0.
+                  ended <- (if stopped then server.exitCode(ServerStopLimit).map {
+                              case Present(0) => Vector.empty
+                              case Present(code) => Vector(Failure.ServerExit(code))
+                              case Absent => Vector(Failure.TimedOut(Step.ServerStop))
+                            }
+                            else Vector.empty): Vector[Failure] < Sync
                 yield
                   val late = if read._2 then Vector.empty else Vector(Failure.TimedOut(Step.ClientRun))
-                  Verdict.of(pair, late ++ Judge.verdict(pair, asked, serverLines, read._1).failures)
+                  Verdict.of(
+                    pair,
+                    late ++ Judge.verdict(pair, asked, serverLines, read._1).failures ++ ended
+                  )
         ): Verdict < (Scope & Sync)
       yield verdict
       end for
