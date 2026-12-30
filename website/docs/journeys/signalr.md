@@ -172,6 +172,7 @@ sbt "signalrNative/testFull; hubsNative/testFull; signalrTckNative/testFull"
 Slice J3.1 covers `signalr-protocol`, `signalr-payload-codecs`, and core
 `signalr-hubs` (in-memory `HubRuntime` over `FramePipe`). HTTP negotiate and
 WebSocket transport server (`signalr-server`), network client (`signalr-client`),
-HTTP bearer/query credential extraction (`signalr-authentication`), and live
-ASP.NET Core `.NET 10` / `.NET 11` and `@microsoft/signalr` peer matrices
-(`signalr-compatibility`) remain planned for J3.2 and J3.3.
+and HTTP bearer/query credential extraction (`signalr-authentication`) are
+[J3.2](signalr-network.md). Live ASP.NET Core `.NET 10` / `.NET 11` and
+`@microsoft/signalr` peer runs (`signalr-compatibility`) are
+[J3.3](signalr-compatibility.md).

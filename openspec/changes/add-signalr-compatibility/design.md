@@ -94,28 +94,21 @@ def invoke[A, U, R](method: UploadMethod[A, U, R], arguments: A, items: Stream[U
 
 One upload stream for each method covers the source contract (`sum`). A method with two upload streams is not in this change.
 
-The invocation carries the stream ID. A producer fiber sends each item as a `StreamItem` and the end as a `Completion`. At most 32 upload items of one connection wait for the socket, as in the source; a producer waits for room, so a slow socket slows the producer.
+The invocation carries the stream ID. A producer fiber sends each item as a `StreamItem` and the end as a `Completion`. It takes the next item from the stream of the program only after the socket took the item before, so a slow socket slows the program and no item waits in a buffer of the client. (The source lets 32 items of one connection wait. One item at a time needs no bound and no second number to tune.)
 
-Lifecycle. Today `ProtocolState.uploadsOut` holds stream IDs with no owning invocation, and only `endUpload` removes one. Two things change:
+Lifecycle. Before this change `ProtocolState.uploadsOut` held stream IDs with no owning invocation, and only `endUpload` removed one. Two things change:
 
-- `ProtocolState` records which invocation owns each outgoing upload, and the step that ends an invocation (completion, cancel, close) drops its uploads. A law states that no outgoing upload outlives its invocation.
-- The pending entry of the invocation holds the producer in one state:
+- `ProtocolState` records which invocation owns each outgoing upload (`Map[StreamId, Option[InvocationId]]`), and a received `Completion` of the invocation drops its uploads. `UploadOwnershipTest` states that an upload stream takes no item after its invocation completed, and that a completion ends only the uploads of its own invocation.
+- The producer has no state of its own. `invoke` starts it and waits for the answer inside one `Sync.acquireReleaseWith`, whose release interrupts the fiber. So the producer lives exactly as long as the wait for the answer: a result, a hub error, an interrupt of the caller and the end of the connection all go through the same release, and no field can say "running" for an invocation that ended.
 
-```scala
-private enum Producer derives CanEqual:
-  case NotStarted
-  case Running(fiber: Fiber[Unit, Any])
-  case Stopped
-```
-
-The entry is stored as `NotStarted` before the invocation is sent. The starter moves it to `Running` with a compare-and-set; when it finds `Stopped`, because the completion came first, it interrupts the fiber it just made. The step that ends the invocation moves the entry to `Stopped` and interrupts what `Running` held. So a producer never runs for an ended invocation.
+An earlier draft of this design held the producer in an enum (`NotStarted`, `Running`, `Stopped`) inside the pending entry. The bracket makes those states unnecessary, because the fiber is made and released in one place.
 
 ### SCN-1. One scenario list as data (Call)
 
 ```scala
 enum Needs derives CanEqual:
   case Baseline // every pair
-  case DotNet11 // not with a .NET 10 side, not with `@microsoft/signalr`
+  case RegularCancel // not with a .NET 10 side, not with `@microsoft/signalr`
   case OurServer // only where the server is ours
 
 enum Scenario(val id: ScenarioId, val needs: Needs) derives CanEqual:
@@ -139,6 +132,8 @@ def support(pair: Pair, scenario: Scenario): Support
 Nineteen scenarios: the eighteen of the source and `Fragments` (an echo of 8000 characters, R152), which the trial showed to be necessary.
 
 Laws (`CompatLaws`, `kyo-test-prop`): every pair runs at least one scenario; `support` never skips a `Baseline` scenario; a pair with a .NET 10 side never runs `RegularCancel`; only pairs with our server run `ServerStop`.
+
+A pair with `@microsoft/signalr` 10.x has two reasons to skip `RegularCancel`. The report gives the one that holds for every version of that client (it has no call for it), not the .NET 10 one.
 
 ### SCN-2. The scenario hub and the sample payload (Call)
 
@@ -205,8 +200,13 @@ enum Verdict derives CanEqual:
   case Passed(skipped: Vector[(Scenario, SkipReason)])
   case Failed(first: Failure, rest: Vector[Failure])
 
-def judge(pair: Pair, lines: Vector[ReportLine]): Verdict // pure
+object Judge: // pure
+  def verdict(pair: Pair, asked: Vector[Scenario], serverLines: Vector[ReportLine], clientLines: Vector[ReportLine]): Verdict
+  def report(pair: Pair, asked: Vector[Scenario], verdict: Verdict): Vector[String]
+  def exitCode(verdicts: Vector[Verdict]): Int
 ```
+
+`Failure` also has `NotExpected(scenario)`: a result line for a scenario that the client was not asked for fails the pair, so a client cannot pass a scenario that the list says it does not support.
 
 One pair is one function, and each step gives the data of the next, so the run has no state field:
 
@@ -222,9 +222,9 @@ The release of a process ends its whole tree (`ProcessHandle.descendants`, then 
 
 The runner sets `DOTNET_ROLL_FORWARD=LatestPatch`, `DOTNET_CLI_TELEMETRY_OPTOUT=1` and `DOTNET_NOLOGO=1` for each .NET process, as the source does, and builds the fixtures with `signalr-peers/dotnet` as the working directory, because `dotnet` reads `global.json` from there upward.
 
-Pairs run one after another by default. `--parallel <n>` runs up to four at once on a developer machine. CI uses the default, because `KeepAliveTimeout` and `CloseReconnect` measure a timeout of a few seconds and cold processes that start together starve each other (`build.sbt` records the same effect for the acceptance suite).
+Pairs run one after another. `KeepAliveTimeout` and `CloseReconnect` measure a timeout of a few seconds, and cold processes that start together starve each other (`build.sbt` records the same effect for the acceptance suite). The source runs four at once; a `--parallel` option is not in this change, because the whole matrix takes about three minutes after the builds.
 
-One more leg runs after the pairs, as in the source: each of our clients against a server that stays silent (`mute`: upgrade and nothing; `quiet`: handshake and nothing; a cancel of a call that gets no answer). It is also where `ClientSocket.close` meets a peer that never answers.
+The silent server leg of the source is not in this stage. It runs each client of the source against a server that stays silent (`mute`: upgrade and nothing; `quiet`: handshake and nothing; a cancel of a call that gets no answer), and the source says that its JavaScript builds need it most, because a wait on a promise cannot be cancelled there without an abort signal. Stage C brings the Scala.js client and the leg with it. For the JVM client the three behaviours are proven without a peer: `SignalRClientContract` R136 (no handshake response fails the start at the handshake timeout), R141 (a silent server gives a timeout), R140 (a cancelled invocation ends), and `WireSocketTest` and `KyoNetTransportTest` of stage A (a close that the server never answers).
 
 The signal leg of the source (`SIGINT` and `SIGTERM` to the hub program, exit codes 130 and 143) is not ported. `moon-lander-hosting` has the signal port only; its JVM adapter and the launcher are private to `moon-lander` (`WorkerSignals`, `Worker.launch`), so the leg would test fixture code. The R41 process tests of `moon-lander` cover the exit codes, `HubHostingTest` covers the drain on a stop request, and `ServerStop` covers the Close message that a client sees.
 
@@ -240,11 +240,22 @@ The signal leg of the source (`SIGINT` and `SIGTERM` to the hub program, exit co
 
 ### PIN-1. Toolchain pins (Owner)
 
-`.config/mise/config.toml` gains `dotnet = ["11.0.101", "10.0.405"]` and `bun = "1.4.5"`, the versions of the source at the pin and of this host. Node.js stays at 24.14.1; the source uses 26.15.0, and nothing in the suite needs it. The runner compares `global.json` with the first `dotnet` pin and fails with both versions when they differ (R150).
+`.config/mise/config.toml` gains `dotnet = ["11.0.101", "10.0.405"]` and `bun = "1.4.5"`, the versions of the source at the pin and of this host. Node.js stays at 24.14.1; the source uses 26.15.0, and nothing in the suite needs it.
+
+`Pins.check` compares the SDK of `global.json` with the first `dotnet` pin of mise, which is the one that `dotnet` resolves to, and gives both versions when they differ (R150). The task asks for the check first (`signalrCompatJVM/run --pins`), before `npm ci` and the builds, because `dotnet` alone would name only the version that it cannot find. Each run of the runner checks again, so a run that skips the task cannot use another SDK without a word.
+
+```scala
+opaque type SdkVersion = String // `11.0.101`, made by `SdkVersion.parse`
+final case class GlobalJson(text: String)
+final case class MiseConfig(text: String)
+enum PinFault derives CanEqual:
+  case NoGlobalJsonSdk, NoMisePin
+  case Drift(globalJson: SdkVersion, mise: SdkVersion)
+```
 
 ### CI-1. A CI slice of its own, selected by path (Owner)
 
-`scripts/ci` gains the slice `signalr`. It runs for a pull request that changes a SignalR input (`signalr-peers/`, `modules/signalr*/`, `modules/hubs/`, `modules/core/`, the build files, the workflow, the mise pins), as `Policy.browserInput` selects the browser slice; for a pull request with the label `ci:signalr`; and for each push to `main`. The job runs on `ubuntu-latest`: setup with `java sbt node dotnet bun`, `npm ci`, `mise run check:signalr`, `ci-ok` requires it when it was selected. Each other job names its tools, so only this job installs the SDKs and Bun.
+`scripts/ci` gains the slice `signalr`. It runs for a pull request that changes a SignalR input (`signalr-peers/`, `modules/signalr*/`, `modules/hubs/`, `mise-tasks/check/signalr`), as `Policy.browserInput` selects the browser slice; for a pull request with the label `ci:signalr`; and for each push to `main`. A change of `modules/core/`, of the build files or of the mise pins alone does not select it: the push to `main` runs it for those, and the label is there for a pull request that wants it earlier. The job runs on `ubuntu-latest`: setup with `java sbt node dotnet bun`, `npm ci`, `mise run check:signalr`, `ci-ok` requires it when it was selected. Each other job names its tools, so only this job installs the SDKs and Bun.
 
 `mise run check` does not run the suite, because the `Strict` gate would then need two .NET SDKs and Bun on every machine. `mise run test:jvm` and `test:js` run the unit suites of the new module, which need no peer.
 
@@ -254,16 +265,29 @@ The source runs its suite on each push and pull request, on Ubuntu and macOS. Al
 
 | Requirement | Without a peer (`testFull`, acceptance) | With peers (`check:signalr`) |
 | --- | --- | --- |
-| R145 baseline | `support` laws: no .NET 11 feature toward .NET 10 | Every pair passes its scenarios |
-| R146 one list | `CompatLaws`; `judge` for a missing pair and a missing result; the counts of nine and fifteen pairs | The run report lists each pair |
-| R147 real peers | `judge` for a wrong runtime | Runtime lines of each .NET process |
-| R148 payloads | Codec round trip of `Sample` against the wire text of the source | `PayloadRoundTrip`, `PayloadFromServer` |
-| R149 task | `judge` and the report text for one failure; exit code rule | The CI job |
-| R150 pins | The drift check on fixture files; `publish / skip` of the module, read in task 1.1 | The CI job installs from the pins and restores in locked mode |
-| R153 uploads | `SignalRClientContract` over `MemoryNetwork`; the `ProtocolState` law | `UploadStream` |
+| R145 baseline | `CompatLaws`: no regular cancel toward .NET 10; `signalr_compatibility.feature` | Every pair passes its scenarios |
+| R146 one list | `CompatLaws`; `ReportTest` and the feature for a missing pair and a missing result; the counts of nine and fifteen pairs | The run report lists each pair |
+| R147 real peers | `ReportTest` and the feature for a wrong runtime and for no runtime line | Runtime lines of each .NET process |
+| R148 payloads | `SampleTest`: the wire text of the .NET fixture is read as the sample, and the sample is written as that text | `PayloadRoundTrip`, `PayloadFromServer` |
+| R149 task | `ReportTest` and the feature for the report text and the exit code; `RunnerTest` for the process tree and the arguments | The CI job |
+| R150 pins | `PinsTest`, `RunnerTest` and the feature for the drift check, also on the files of the repository; `publish / skip` of the module | The CI job installs from the pins and restores in locked mode |
+| R153 uploads | `SignalRClientContract` over `MemoryNetwork`; `HubConnectionTest` for the slow socket; `UploadOwnershipTest` | `UploadStream` |
+| R155 uploads that wait | `HubRuntimeTest` on JVM, Scala.js and Scala Native: a burst of 50 items into a buffer of 2, five client timeouts while an item or the end of a stream waits, a client that goes away, and the reconnect hint of a client timeout | `UploadStream` (200 items at once from the official clients), `CloseReconnect` |
 | R152 fragments (stage A) | Proven in stage A | `Fragments` against ASP.NET Core adds the real peer |
 
 `PORTING.md` gets one table with a row for each pair and the scenarios it ran and skipped, with the date, commit and host of the run. The first table comes from a local run; a later commit of the same pull request replaces it with the run of the CI job. It states that Scala Native has no network side.
+
+### SRV-1. What the full scenario list changed in the server (Call)
+
+The trial did not run upload streams or timeouts. The full list found three things in `moon-lander-hubs`. R155 states the new rules, and each has a unit test in `HubRuntimeTest`:
+
+1. **An upload stream longer than the buffer closed the connection.** The session closed a client that sent more than `maxUploadItems` items before the handler read them ("exceeded buffer limit"). The official clients send a whole stream at once, so `sum` of 200 items failed. Now the reader waits until the buffer has room (`ReaderState.WaitingForHandler`) and reads no other message of that connection meanwhile. The stream stays bounded, which R119 asks for, and a fast client is slowed and not closed. The source uses a queue without a bound.
+2. **The client timeout does not count while the reader waits for a handler**, because the silence is then the one of the hub: the messages of the client wait unread. The source does the same while a session is paused.
+3. **The Close message of a client timeout allows a reconnect** (`allowReconnect = true`), as ASP.NET Core and the source send it. A client that was only late can connect again.
+
+One more change follows from the first. While the reader waits it does not see the end of the transport, so `FramePipe.closeTransport` now asks for the close of the session itself. A client that goes away while its upload waits ends the session and cancels the handler.
+
+Not changed: while the reader waits for room it also reads no `CancelInvocation` and no Close message of that client. The end of the invocation, the end of the transport and a stop of the hub end the wait.
 
 ### PORT-1. Differences from the source (Call)
 
@@ -275,10 +299,12 @@ The source runs its suite on each push and pull request, on Ubuntu and macOS. Al
 6. The pinned toolchain requirement names the pins of `.config/mise/config.toml` and not fixed version numbers, because the source text already differs from the source pins (11.0.100 and 10.0.403 in the text, 11.0.101 and 10.0.405 in the file).
 7. "No roll forward to a later runtime" is stated as "a runtime of its own major version", which is what `LatestPatch` and the runtime check enforce in the source too.
 8. Node.js 24.14.1, not 26.15.0.
-9. The signal leg is not ported (RUN-2).
+9. The signal leg is not ported (RUN-2), and the silent server leg comes with stage C (RUN-2).
 10. The suite runs in CI for a SignalR change and on `main`, on Ubuntu; the source runs it on each push and pull request, on Ubuntu and macOS (CI-1).
 11. `npm ci` installs the JavaScript packages; the source uses `bun install`. A .NET program reports its runtime on standard output; the source hub has a `/runtime` path. `--scenario` takes IDs of the list only.
-12. Pairs run one after another by default; the source runs four at once.
+12. Pairs run one after another; the source runs four at once.
+13. The client sends one upload item at a time and keeps no buffer; the source lets 32 items of a connection wait (CLI-3).
+14. The server holds `maxUploadItems` items of an upload stream and makes the client wait for room; the source queue has no bound (SRV-1).
 
 ## Performance and ergonomics
 
@@ -286,10 +312,11 @@ The source runs its suite on each push and pull request, on Ubuntu and macOS. Al
 
 ## Risks / Trade-offs
 
-- [The full scenario list finds server defects that the trial did not] → The trial covered 11 checks and no groups, users, uploads or payloads. Each defect becomes a failing pair, then a unit test and a fix in the module that owns it, inside this change.
+- [The full scenario list finds server defects that the trial did not] → It did: SRV-1 lists them. Each was a failing pair first, then a unit test and a fix in `moon-lander-hubs`, inside this change.
+- [A handler that never reads its upload stream holds the reader of that connection] → The wait ends with the invocation, with the transport and with a stop of the hub. A handler that never ends is bounded by nothing in this port today, with or without an upload.
 - [The official client in Node.js uses the `ws` package, not the built-in `WebSocket`] → That is the client as its users run it.
 - [Timing in real processes] → Each wait is a bound on a failure, not a condition of a pass, except `KeepAliveTimeout` and `CloseReconnect`, which measure a timeout of 1 to 5 seconds as the source does. Pairs run one after another in CI for that reason.
-- [Not tried yet: Bun with packages that npm installed under an alias beyond the trial, and the `CLASSPATH` variable under a forked sbt 2 `run`] → Each is the first step of the task that needs it, and each has a fallback: `bun install`, an argument file.
+- [Bun with packages that npm installed under an alias, and the `CLASSPATH` variable under a forked sbt 2 `run`] → Both work on this host; the CI job is the first run on Linux.
 - [CI time and flakiness of installs] → The slice runs on demand and on `main`, not on every pull request.
 
 ## Open Questions

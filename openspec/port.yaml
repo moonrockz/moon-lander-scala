@@ -317,6 +317,8 @@ capabilities:
       redacted failures, all 9 Target variants, pure Membership, Recorder, and in-memory
       Kyo HubRuntime (lifecycle guards, sequential calls, streaming backpressure, upload
       cleanup, slow-client eviction) verified in signalrTck. R125 adds HubRuntime.drain.
+      R155 makes a client wait for room in an upload buffer, and lets a client that was
+      timed out connect again.
       R144 adds the hosted hub service (HubHosting) with JVM-only evidence in
       HubHostingTest: a stop request drains connected clients and a bind failure fails
       the start hook.
@@ -376,8 +378,9 @@ capabilities:
       limits. HubConnection runs on JVM, JS and Native over a supplied ClientTransport.
       KyoNetTransport is JVM-only: kyo-http sends negotiate, and a WebSocket of this
       port over kyo-net reads messages in fragments (R152) and connects with TLS (R154),
-      with loopback evidence. The timers of R141 have memory evidence only. No JS or
-      Native transport, no automatic reconnect, and no client upload streams.
+      with loopback evidence. R153 adds an upload stream to an invocation. The timers of
+      R141 have memory evidence only. No JS or Native transport, and no automatic
+      reconnect.
     wave: J3
     modules:
       - moon-lander-signalr
@@ -398,10 +401,16 @@ capabilities:
       - moon-lander-signalr-tck
   - source: signalr-compatibility
     target: signalr-compatibility
-    status: not-started
+    status: partial
+    note: >-
+      R145-R150 run one scenario list on nine pairs with `mise run check:signalr`: the JVM
+      server with the JVM client, the .NET clients 10 and 11, and `@microsoft/signalr` 10.x
+      and 11.x in Node.js and Bun; and the JVM client with the ASP.NET Core hubs 10 and 11.
+      The Scala.js client transport, its six pairs, the browser check (R151) and the silent
+      server leg remain open (J3.3 stage C). Scala Native has no network side.
     wave: J3
     modules:
-      - moon-lander-signalr-tck
+      - moon-lander-signalr-compat
 
   # Journey 4+: Independent ecosystem capabilities
   - source: authorization

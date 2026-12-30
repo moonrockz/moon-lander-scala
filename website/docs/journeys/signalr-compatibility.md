@@ -1,0 +1,172 @@
+---
+sidebar_position: 13
+---
+
+# Prove SignalR compatibility with real peers (J3.3)
+
+The server and the client of [J3.2](signalr-network.md) speak the SignalR hub
+protocol. This journey proves it against the SignalR software of Microsoft: an
+ASP.NET Core hub, the .NET client, and `@microsoft/signalr`, each for .NET 10
+and for .NET 11. One list of scenarios runs on each pair of a Moon-Lander side
+and a real peer, and one task runs the list.
+
+```bash
+mise run check:signalr
+```
+
+The task needs the two .NET SDKs and Bun that `.config/mise/config.toml` pins.
+`mise install` installs them. `mise run check` does not run the suite; CI runs
+it for a change of a SignalR module and for each push to `main`.
+
+## The pairs
+
+A pair is one server and one client, and at least one of them is ours.
+
+| Pair | Server | Client |
+| --- | --- | --- |
+| `ours-jvm` | Moon-Lander `HubServer` | Moon-Lander client, JVM |
+| `dotnet10-client` | Moon-Lander `HubServer` | .NET client 10.0.14 on a .NET 10 runtime |
+| `dotnet11-client` | Moon-Lander `HubServer` | .NET client 11.0.0 on a .NET 11 runtime |
+| `official10-node`, `official10-bun` | Moon-Lander `HubServer` | `@microsoft/signalr` 10.0.11 in Node.js and in Bun |
+| `official11-node`, `official11-bun` | Moon-Lander `HubServer` | `@microsoft/signalr` 11.0.0 in Node.js and in Bun |
+| `aspnet10-jvm` | ASP.NET Core hub on .NET 10 | Moon-Lander client, JVM |
+| `aspnet11-jvm` | ASP.NET Core hub on .NET 11 | Moon-Lander client, JVM |
+
+These are nine pairs. The Scala.js client has no network transport yet, so its
+six pairs are not in the suite, and Scala Native has no network side at all.
+
+## The scenarios
+
+Each scenario is described one time, in the `Scenario` enum of
+`moon-lander-signalr-compat`. Every client program of the suite runs the same
+list against the same hub contract.
+
+| Scenario | What it checks |
+| --- | --- |
+| `invoke`, `send` | A call with a result, and a call with no answer |
+| `server-stream`, `stream-cancel` | A stream of items in order, and a stream that the client cancels |
+| `upload-stream` | 200 numbers from the client, summed by the hub |
+| `regular-cancel` | A cancel of a call that is not a stream |
+| `others`, `group`, `others-in-group`, `user` | Who receives a message of the hub |
+| `client-result` | A call of the hub that the client answers |
+| `payload-round-trip`, `payload-from-server` | The sample record, to the peer and back, and from the hub to a client method |
+| `invalid-arguments`, `unknown-method` | An error for the call, and a connection that stays open |
+| `fragments` | An echo of 8000 characters, which ASP.NET Core sends in more than one WebSocket frame |
+| `keep-alive-timeout` | The client ends a connection as timed out when the server sent nothing for the server timeout of the client |
+| `close-reconnect` | A client that sends its Pings too late is closed by the hub with a Close message that allows a reconnect |
+| `server-stop` | A stop of the hub closes the client with a Close message |
+
+Three scenarios do not run on every pair, and the report names each one that a
+pair did not run, with the reason:
+
+- `regular-cancel` needs .NET 11 on the other side. .NET 10 has no cancel of a
+  regular invocation, and `@microsoft/signalr` has no call for it in any
+  version.
+- `server-stop` needs our server. An ASP.NET Core hub sends no Close message
+  when it stops.
+
+So a .NET 11 feature is used toward a peer only when the peer has it. In a
+program of your own, tell the client which server it talks to with
+`ClientOptions.server` (see [J3.2](signalr-network.md#invoke-send-and-stream)).
+
+The sample record holds what a typed payload can go wrong on: camelCase names, an
+enum as a number, bytes as base64, a timestamp with seven fraction digits, a
+64-bit integer at the edge of the safe range of JavaScript, and a nested array
+with an empty element.
+
+```json
+{"userName":"ana é 😀","priority":2,"data":"AAH+/w==","sentAt":"2026-12-01T10:15:00.1234567Z","total":9007199254740991,"grid":[[1,2],[],[-3]]}
+```
+
+## Run a part of the suite
+
+Arguments after `--` go to the runner. Give `--pair` and `--scenario` any number
+of times.
+
+```bash
+mise run check:signalr -- --pair aspnet11-jvm
+mise run check:signalr -- --pair dotnet10-client --scenario group --scenario user
+```
+
+The task installs the JavaScript packages with `npm ci`, builds the two .NET
+projects in locked mode, and then starts each pair: the hub program first, and
+the client program when the hub printed its port. Every hub binds port 0, so two
+runs on one machine do not collide.
+
+## Read the report
+
+A pair that passed gets one line, and one more for each scenario it did not run:
+
+```text
+pass aspnet10-jvm: 17 scenarios
+  not run regular-cancel: .NET 10 has no cancel of a regular invocation
+  not run server-stop: an ASP.NET Core hub sends no Close message when it stops
+9 of 9 pairs passed
+```
+
+A failure names the pair, the scenario, and the reason that the client gave. The
+task then ends with the exit code 1.
+
+```text
+FAIL dotnet11-client: group: the note did not arrive
+8 of 9 pairs passed
+```
+
+The suite never passes in silence. Each of these fails its pair:
+
+| What happened | Report |
+| --- | --- |
+| The client gave no result line for a scenario | `group: the scenario did not run` |
+| The pair ran no scenario at all | `the pair ran no scenario` |
+| A .NET program ran on a runtime of another major version | `a .NET 10 program ran on the runtime 11.0.1` |
+| A .NET program did not print its runtime | `a .NET 10 program did not report its runtime` |
+| The hub did not print its port within 60 seconds | `the server did not start within its time limit` |
+| The hub did not end with the exit code 0 after `server-stop` passed | `the server ended with the exit code 1 after it was stopped` |
+
+When a step fails or times out, the runner ends the whole process tree of the
+pair before it goes on.
+
+## Pinned peers
+
+| What | Pinned in |
+| --- | --- |
+| .NET SDK 11.0.101 and 10.0.405, Bun 1.4.5, Node.js 24.14.1 | `.config/mise/config.toml` |
+| The SDK that builds the fixtures | `signalr-peers/dotnet/global.json` |
+| `Microsoft.AspNetCore.SignalR.Client` 10.0.14 and 11.0.0 | `Client.csproj` and `packages.lock.json` |
+| `@microsoft/signalr` 10.0.11 and 11.0.0 | `signalr-peers/js/package.json` and `package-lock.json` |
+
+Before it builds anything the task compares `global.json` with the first `dotnet`
+pin of mise. When they differ it stops and names both versions:
+
+```text
+FAIL pins: signalr-peers/dotnet/global.json names the .NET SDK 11.0.102, and the first dotnet pin of .config/mise/config.toml is 11.0.101. Give both files the same version.
+```
+
+Each .NET build runs on a patch of its own major and minor version
+(`RollForward=LatestPatch`), never on a later major version. The fixtures are
+not published.
+
+## What the suite found
+
+The full list found three faults in the hub runtime, and this slice fixed them:
+
+- A client that sent an upload stream faster than the handler read it was closed
+  when 64 items waited. The official clients send a whole stream at once. The
+  session now makes the client wait for room. See
+  [upload streams](signalr-network.md#send-an-upload-stream).
+- A client was timed out while its messages waited behind a busy handler.
+- The Close message of a client timeout did not allow a reconnect.
+
+Stage A of this journey had already moved the JVM client to a WebSocket that
+joins fragments, which `kyo-http` 1.0.0-RC7 does not
+([getkyo/kyo#2302](https://github.com/getkyo/kyo/issues/2302)).
+
+## What is not in this slice
+
+- The Scala.js client transport, its six pairs, and a check in a browser. They
+  are the next stage of J3.3.
+- A run against a server that stays silent. It comes with the Scala.js client;
+  tests without a peer cover the JVM client.
+- TLS between the pairs. Every pair runs on plain HTTP on the loopback address.
+- MessagePack, Server-Sent Events, long polling, and automatic reconnect.
+- A comparison of speed with ASP.NET Core.

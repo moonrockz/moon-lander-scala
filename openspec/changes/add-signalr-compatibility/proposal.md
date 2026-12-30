@@ -24,10 +24,11 @@ journey
 
 - Change `moon-lander-signalr` (pure, JVM / Scala.js / Scala Native): a hub method with an upload stream in the contract (`UploadMethod`), and `ProtocolState` records which invocation owns an outgoing upload.
 - Change `moon-lander-signalr-client` (JVM / Scala.js / Scala Native): `HubConnection.invoke` with an upload stream.
+- Change `moon-lander-hubs` (JVM / Scala.js / Scala Native), for what the scenario list found: an upload stream longer than its buffer makes the client wait and no longer closes the connection; the client timeout does not count while the reader waits for a handler; the Close message of a client timeout allows a reconnect; and the end of the transport ends a session whose reader waits.
 - Add `moon-lander-signalr-compat` (`modules/signalr-compat`, JVM / Scala.js, not published): the scenario list as data, the scenario hub contract with its typed sample payload, the scenario driver for the Scala client (shared source), the JVM hub program, the JVM client program, and the JVM runner that starts each pair and reads its report. The Scala.js side holds the shared sources and their tests; its client program is stage C.
 - Add the peer fixtures under `signalr-peers/` (not Scala, not published):
   - `signalr-peers/dotnet/Hub` and `signalr-peers/dotnet/Client`, each built for `net10.0` and `net11.0`, with locked NuGet packages and a `global.json`.
-  - `signalr-peers/js/` with `@microsoft/signalr` 10.x and 11.x under two aliases, one client program for Node.js and Bun, and a server that stays silent.
+  - `signalr-peers/js/` with `@microsoft/signalr` 10.x and 11.x under two aliases, and one client program for Node.js and Bun.
 - Add the task `mise run check:signalr`, pin `dotnet` (two SDKs) and `bun` in `.config/mise/config.toml`, and add the CI slice `signalr` to `scripts/ci` and `.github/workflows/ci.yml`.
 - Extend `modules/acceptance` (JVM `cucumber-scala`) with `signalr_compatibility.feature` for the runner rules that need no peer (`@j33.*`), outside `features/tck/` and without `@tck`.
 - Add the guide `website/docs/journeys/signalr-compatibility.md`, wire `website/sidebars.ts` and `website/docs/journeys/roadmap.md`, and update `PORTING.md`, `openspec/port.yaml` and `CONTEXT.md`.
@@ -38,6 +39,7 @@ journey
 - A network listener or a client transport on Scala Native. The matrix has no Scala Native side.
 - The MoonBit wasm server of the source matrix (`moonx`), and a MoonBit SignalR peer.
 - The signal leg of the source suite (`SIGINT` and `SIGTERM` to the hub program). The signal adapter is private to `moon-lander`; the R41 process tests cover the exit codes.
+- The silent server leg of the source suite. It comes with the Scala.js client in stage C; tests without a peer cover the same three behaviours of the JVM client.
 - MessagePack, Server-Sent Events, Long Polling, stateful reconnect, automatic client reconnect, and multi-node backplanes.
 - TLS in the fixtures. Every pair runs on plain HTTP on the loopback address.
 - A performance comparison with ASP.NET Core.
@@ -53,16 +55,18 @@ journey
 ### Modified Capabilities
 
 - `signalr-client`: adds upload streams from the client (R153). R136–R143, R152 and R154 do not change.
+- `signalr-hubs`: adds upload streams that wait for their handler, and the reconnect hint of a client timeout (R155). R117–R119 and R533 do not change.
 
 ## Tracking
 
-Wave J3 Slice J3.3 ports `openspec/specs/signalr-compatibility` from `moonrockz/moon-lander` at the `PORTING.md` pin `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. Stage A (#62) delivered R152 and R154. Stage B delivers R145–R150 and R153; stage C delivers R151. The differences from the source are listed in decision PORT-1 of [design.md](design.md). Issue: moonrockz/moon-lander-scala#38.
+Wave J3 Slice J3.3 ports `openspec/specs/signalr-compatibility` from `moonrockz/moon-lander` at the `PORTING.md` pin `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`. Stage A (#62) delivered R152 and R154. Stage B delivers R145–R150, R153 and R155; stage C delivers R151. The differences from the source are listed in decision PORT-1 of [design.md](design.md). Issue: moonrockz/moon-lander-scala#38.
 
 ## Impact
 
 - `modules/signalr`: `UploadMethod` in the contract, and the owner of an outgoing upload in `ProtocolState`. No new dependency.
 - `modules/signalr-client`: `HubConnection.invoke` with an upload stream, and its tests in `signalr-tck`.
+- `modules/hubs`: the reader of a session waits for room in an upload buffer (`ReaderState`), and `FramePipe.closeTransport` ends the session. No public signature changes.
 - New sbt module `signalrCompat` (`CrossType.Pure` with `.jvm` platform sources, `TestCountPlugin` enabled, `publish / skip := true`): depends on `signalrServer` and `signalrClient`. It joins the root aggregate, `checkTestCounts`, `test:jvm` and `test:js`.
 - New directories `signalr-peers/dotnet` and `signalr-peers/js`, with lock files. No lint task reads C# or JavaScript today, and this change adds none; `.gitignore` gains the build outputs there (`bin/`, `obj/`, `node_modules/`).
 - `.config/mise/config.toml`: `dotnet = ["11.0.101", "10.0.405"]`, `bun = "1.4.5"`, and the task. `mise run check` does not run it; the CI slice does.
-- CI: one new job on `ubuntu-latest` that installs the two SDKs and Bun. It runs for a pull request that changes a SignalR input or has the label `ci:signalr`, and for each push to `main`. The other jobs name their tools and do not install the SDKs.
+- CI: one new job on `ubuntu-latest` that installs the two SDKs and Bun. It runs for a pull request that changes a SignalR input (`signalr-peers/`, `modules/signalr*`, `modules/hubs/`, the task file) or has the label `ci:signalr`, and for each push to `main`. The other jobs name their tools and do not install the SDKs.

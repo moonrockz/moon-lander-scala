@@ -299,6 +299,45 @@ A client method with no handler is reported to `ClientOptions.onUnhandled`
 by name, and a client call with no handler gets an error result. The
 connection stays open in both cases.
 
+### Send an upload stream
+
+A hub method can read a stream of items from the client. Declare it with
+`UploadMethod`, which names the type of the items, and bind its `method` in the
+hub. The handler reads the stream with `readUpload`, which gives `None` at the
+end.
+
+```scala
+val total: UploadMethod[Int, Int, Int] =
+  UploadMethod.call(method("total"), Arguments.args1(Codec.int), Codec.int, Codec.int)
+
+// In the hub: contract.server(total.method), and
+builder.on(total.method) { (context, start) =>
+  context.uploads.headOption match
+    case None => Abort.fail(HubFailure.HubError("The call has no upload stream."))
+    case Some(stream) =>
+      def read(sum: Int): Int < (Async & Abort[HubFailure]) =
+        context.readUpload(stream, Codec.int).map {
+          case Some(number) => read(sum + number)
+          case None => sum
+        }
+      read(start)
+}
+
+// In the client: 5 plus the numbers 1 to 200 gives 20105.
+connection.invoke(total, 5, Stream.init(1 to 200))
+```
+
+The client sends one item at a time. It takes the next item from your stream
+only when the socket took the one before, so a slow server slows your stream and
+no item waits in the client. When the call ends, by its result, by an error of
+the hub, by an interrupt of the calling fiber or by the end of the connection,
+the client takes no further item.
+
+The server holds `maxUploadItems` items (64) of a stream that its handler has
+not read. A client that sends more waits for room and is not closed. While it
+waits, the server reads no other message of that connection and does not count
+the client timeout. A method has one upload stream in this slice.
+
 ## Keep-alive, limits, and close
 
 | Setting | Default | Effect |
@@ -324,7 +363,8 @@ ends the WebSocket. A server that does not read holds the stop for
 interrupt of the fiber that waits in `stop` does not take the stop back.
 
 The client does not reconnect by itself. `allowReconnect` tells a program
-whether the server permits a new connection.
+whether the server permits a new connection. The server permits it when it
+stops, and when it closes a client that was silent for the client timeout.
 
 The server has the same kind of limits in `ServerOptions.hub`: a message over
 `maxMessageSize` (32768 bytes) or `maxMessageDepth` (64 levels) closes its
@@ -473,5 +513,5 @@ the server with a Pong.
   there over a `ClientTransport` that you supply.
 - A listener for Scala.js and Scala Native.
 - Compatibility runs against ASP.NET Core, the .NET client, and
-  `@microsoft/signalr`. They are the next slice (J3.3).
+  `@microsoft/signalr`. They are [J3.3](signalr-compatibility.md).
 - Automatic reconnect, MessagePack, Server-Sent Events, and long polling.

@@ -107,7 +107,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md), [J2.9 coordination](website/docs/journeys/coordination.md) and [J2.10 runtime events](website/docs/journeys/runtime-events.md) available. |
-| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). The peer matrix remains planned for J3.3. |
+| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs nine pairs with the JVM on our side; the Scala.js pairs remain planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks (+ TCK), Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc` (+ TCK), `notebooks` (+ TCK), `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md), [J4.2 OpenRPC](website/docs/journeys/openrpc.md), and [J4.3 notebooks](website/docs/journeys/notebooks.md) available; Plugins and Sigstore planned |
 
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
@@ -2320,8 +2320,8 @@ Documented idiomatic Scala divergences from the pinned MoonBit packages:
 Parity is partial. The HTTP/WebSocket server (`signalr-server`), the network client
 (`signalr-client`), and HTTP credential extraction (`signalr-authentication`) are
 covered by the J3.2 section below. Live ASP.NET Core `.NET 10`/`.NET 11` and
-`@microsoft/signalr` compatibility runs (`signalr-compatibility`) remain `not-started`
-for J3.3. No live peer execution or performance comparison is claimed.
+`@microsoft/signalr` compatibility runs (`signalr-compatibility`) are the J3.3 stage B
+section below. No performance comparison is claimed.
 
 ## J3.2 — SignalR server, client, and authentication evidence
 
@@ -2425,12 +2425,12 @@ which only the encoders can make, so a text without its `0x1E` cannot take its p
 
 Parity is partial. No Scala.js or Scala Native network evidence, no TLS, no CORS, no
 automatic reconnect, no MessagePack, no Server-Sent Events and no long polling are
-claimed. Live peer runs remain `not-started` for J3.3.
+claimed. Live peer runs are the J3.3 stage B section below.
 
 ## J3.3 stage A — fragmented messages and TLS for the JVM client
 
 J3.3 has three stages. Stage A changes the JVM client transport; the compatibility suite
-with real peers (`signalr-compatibility`) is stage B and stays `not-started` until then.
+with real peers (`signalr-compatibility`) is stage B, in the next section.
 
 A trial of 2026-12-30 ran the J3.2 sample hub and a scratch ASP.NET Core hub of the same
 shape against real peers, by hand, on one Windows ARM64 host. The server of this port
