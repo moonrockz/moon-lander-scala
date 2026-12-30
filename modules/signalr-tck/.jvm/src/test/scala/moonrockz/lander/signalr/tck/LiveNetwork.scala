@@ -9,14 +9,16 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.HttpRequest
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.testkit.Names
 import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.testkit.must
 
 /** The network contracts on a loopback socket: a bound `HubServer`, a `KyoNetTransport` client, and
   * a plain socket for the requests a typed client never sends.
   */
 object LiveNetwork extends NetworkFixture:
   private val loopback: BindAddress =
-    BindAddress.of("127.0.0.1", 0).getOrElse(sys.error("The loopback address is not valid."))
+    must(BindAddress.of("127.0.0.1", 0))
 
   def serve(hub: Hub, options: ServerOptions, entropy: Entropy): Served < (Scope & Async) =
     Abort.run[ServerError](HubServer.bind(loopback, hub, options, ListenerOptions(), entropy)).map {
@@ -28,9 +30,7 @@ object LiveNetwork extends NetworkFixture:
   final private class LiveServed(server: HubServer, options: ServerOptions) extends Served:
     val endpoint: HubEndpoint = server.endpoint
 
-    val url: HubUrl = HubUrl
-      .parse(s"http://${server.address}${options.endpoint.value}")
-      .getOrElse(sys.error("The bound address does not make a hub URL."))
+    val url: HubUrl = Names.url(s"http://${server.address}${options.endpoint.value}")
 
     val transport: ClientTransport = new KyoNetTransport()
 

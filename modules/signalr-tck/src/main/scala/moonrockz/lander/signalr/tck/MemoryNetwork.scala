@@ -8,6 +8,7 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{HttpMethod, HttpRequest}
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.testkit.Names
 
 /** The client side of a WebSocket that a test drives by hand. It can also do what a typed client
   * never does.
@@ -247,9 +248,7 @@ object MemoryNetwork extends NetworkFixture:
       // of the client that asked for the upgrade.
       _ <- Fiber.init(runSessions(sessions))
     yield
-      val address = HubUrl
-        .parse(s"http://$Host${options.endpoint.value}")
-        .getOrElse(sys.error("The endpoint path does not make a hub URL."))
+      val address = Names.url(s"http://$Host${options.endpoint.value}")
       new MemoryServed(started, address, sessions)
 
   private def runSessions(sessions: MemoryQueue[() => Unit < Async]): Unit < Async =

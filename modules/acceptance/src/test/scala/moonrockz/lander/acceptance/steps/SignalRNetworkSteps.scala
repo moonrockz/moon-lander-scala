@@ -6,7 +6,7 @@ import java.net.http.{HttpClient as JHttpClient, HttpHeaders as JHeaders, HttpRe
 import java.net.http.HttpResponse.BodyHandlers
 import java.util.concurrent.atomic.AtomicReference
 import kyo.{Hub as _, *}
-import moonrockz.lander.core.{AppName, TimeLimit}
+import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.{ServiceName, ServicePlan, StopReason}
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
@@ -15,6 +15,9 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens, Users}
+import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.Waits.poll
 
 /** What a scenario saw of one behavior, with the values to show when it is not as expected. */
 final private case class Fact(name: String, holds: Boolean, detail: Any)
@@ -29,9 +32,6 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
     import kyo.AllowUnsafe.embrace.danger
     KyoApp.Unsafe.runAndBlock(60.seconds)(body).getOrThrow
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The journey value is not valid: $result"))
-
   private def expect(names: String*): Unit =
     names.foreach { name =>
       facts.find(_.name == name) match
@@ -40,9 +40,7 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
     }
 
   private val loopback: BindAddress = must(BindAddress.of("127.0.0.1", 0))
-  private val chatPath: EndpointPath = must(EndpointPath.parse("/chat"))
-  private val ana: UserId = must(UserId.parse("ana"))
-  private val bob: UserId = must(UserId.parse("bob"))
+  private val chatPath: EndpointPath = Names.path("/chat")
   private val AnaToken = "ana-token-0123456789"
   private val BobToken = "bob-token-0123456789"
   private val StrangerToken = "stranger-token-0123456789"
@@ -50,33 +48,25 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
   private val PageText = "<h1>chat</h1>"
   private val transport: ClientTransport = new KyoNetTransport()
 
-  private def seconds(count: Int): TimeLimit = must(TimeLimit.ofSeconds(count.toLong))
-
   private def page(status: Int, contentType: String, body: String): HttpResponse =
     must(HttpResponse.make(status, Vector("Content-Type" -> contentType), Utf8.encode(body)))
-
-  private def tokenOf(text: String): Option[() => Option[AccessToken] < Async] =
-    Some(() => Option(must(AccessToken.parse(text))))
 
   /** Knows Ana and Bob, takes a request with no token as anonymous, and refuses each other token
     * with a reason that holds the token text.
     */
   private val authenticator: Authenticator = credentials =>
     (credentials.token.map(_.expose) match
-      case Some(AnaToken) => Identity.user(ana)
-      case Some(BobToken) => Identity.user(bob)
+      case Some(AnaToken) => Identity.user(Users.ana)
+      case Some(BobToken) => Identity.user(Users.bob)
       case Some(other) => Abort.fail(AuthRefused(s"The token $other is unknown."))
       case None => Identity.Anonymous
     ): Identity < Abort[AuthRefused]
 
   private def bind(options: ServerOptions, hub: Hub): HubServer < (Scope & Async) =
-    Abort.run[ServerError](HubServer.bind(loopback, hub, options)).map {
-      case Result.Success(server) => server
-      case other => sys.error(s"The server did not start: $other")
-    }
+    Abort.run[ServerError](HubServer.bind(loopback, hub, options)).map(must[ServerError, HubServer])
 
   private def hubUrl(server: HubServer, path: String = "/chat"): HubUrl =
-    must(HubUrl.parse(s"http://${server.address}$path"))
+    Names.url(s"http://${server.address}$path")
 
   private def start(
       url: HubUrl,
@@ -90,28 +80,15 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
       handlers: ClientHandlers = ClientHandlers.empty,
       options: ClientOptions = ClientOptions()
   ): HubConnection < (Scope & Async) =
-    start(url, handlers, options).map {
-      case Result.Success(connection) => connection
-      case other => sys.error(s"The connection did not start: $other")
-    }
+    start(url, handlers, options).map(must[ClientError, HubConnection])
 
   private def call[A](work: A < (Async & Abort[ClientError])): A < Async =
-    Abort.run[ClientError](work).map {
-      case Result.Success(value) => value
-      case other => sys.error(s"The call failed: $other")
-    }
+    Abort.run[ClientError](work).map(must[ClientError, A])
 
   private def errorOf[A](result: Result[ClientError, A]): Option[ClientError] =
     result match
       case Result.Failure(error) => Some(error)
       case _ => None
-
-  /** Read again until `done` holds, for about ten seconds. Gives the last value. */
-  private def poll[A, S](read: => A < S, tries: Int = 2000)(done: A => Boolean): A < (S & Async) =
-    read.map { value =>
-      if done(value) || tries <= 0 then value
-      else Async.sleep(5.millis).andThen(poll(read, tries - 1)(done))
-    }
 
   // ---- Requests a typed client never sends ------------------------------------------------------
 
@@ -259,7 +236,7 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
           ): Unit < Async
           // A second server forgets a negotiation after 100 milliseconds.
           hasty <- bind(
-            ServerOptions(chatPath, negotiateTimeout = must(TimeLimit.ofMillis(100))),
+            ServerOptions(chatPath, negotiateTimeout = Limits.millis(100)),
             hub
           )
           old <- negotiate(hasty)
@@ -308,7 +285,7 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
           server <- bind(
             ServerOptions(
               chatPath,
-              hub = HubOptions(handshakeTimeout = seconds(2)),
+              hub = HubOptions(handshakeTimeout = Limits.seconds(2)),
               authenticate = Some(authenticator),
               authorize = _.userId.isDefined,
               admit = request =>
@@ -327,14 +304,14 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
             ClientHandlers.empty.on(NetChat.receiveMessage) { message =>
               anaInbox.updateAndGet(_ :+ message).unit
             },
-            ClientOptions(accessToken = tokenOf(AnaToken))
+            ClientOptions(accessToken = Tokens.always(Tokens.access(AnaToken)))
           )
           bobClient <- connect(
             url,
             ClientHandlers.empty.on(NetChat.receiveMessage) { message =>
               bobInbox.completeDiscard(Result.succeed(message))
             },
-            ClientOptions(accessToken = tokenOf(BobToken))
+            ClientOptions(accessToken = Tokens.always(Tokens.access(BobToken)))
           )
           anaName <- call(anaClient.invoke(NetChat.whoAmI, ()))
           bobName <- call(bobClient.invoke(NetChat.whoAmI, ()))
@@ -343,10 +320,16 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
           // A message for Ana would be on her connection before the answer to her next call.
           _ <- call(anaClient.invoke(NetChat.add, (1, 1)))
           toAna <- anaInbox.get
-          stranger <- start(url, options = ClientOptions(accessToken = tokenOf(StrangerToken)))
+          stranger <- start(
+            url,
+            options = ClientOptions(accessToken = Tokens.always(Tokens.access(StrangerToken)))
+          )
           direct <- start(
             url,
-            options = ClientOptions(skipNegotiation = true, accessToken = tokenOf(StrangerToken))
+            options = ClientOptions(
+              skipNegotiation = true,
+              accessToken = Tokens.always(Tokens.access(StrangerToken))
+            )
           )
           anonymous <- start(url)
           denied <- request(
@@ -434,11 +417,17 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
             redirect.set(s"""{"url":"http://${server.address}/chat","accessToken":"$AnaToken"}""")
           )
           url = hubUrl(server)
-          negotiated <- connect(url, options = ClientOptions(accessToken = tokenOf(AnaToken)))
+          negotiated <- connect(
+            url,
+            options = ClientOptions(accessToken = Tokens.always(Tokens.access(AnaToken)))
+          )
           first <- call(negotiated.invoke(NetChat.whoAmI, ()))
           skipped <- connect(
             url,
-            options = ClientOptions(skipNegotiation = true, accessToken = tokenOf(AnaToken))
+            options = ClientOptions(
+              skipNegotiation = true,
+              accessToken = Tokens.always(Tokens.access(AnaToken))
+            )
           )
           second <- call(skipped.invoke(NetChat.whoAmI, ()))
           redirected <- connect(hubUrl(server, "/front"))
@@ -523,7 +512,7 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
           message <- inbox.get
           small <- connect(
             url,
-            options = ClientOptions(maxMessageSize = Some(must(SizeLimit.bytes(128))))
+            options = ClientOptions(maxMessageSize = Some(Limits.bytes(128)))
           )
           big <- Abort.run[ClientError](small.invoke(NetChat.echo, "a" * 200))
           info <- small.closed
@@ -575,7 +564,7 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
             loopback,
             NetChat.hub(state),
             ServerOptions(chatPath),
-            seconds(10),
+            Limits.seconds(10),
             started = server => bound.completeDiscard(Result.succeed(server)),
             drained = report => reports.updateAndGet(_ :+ report).unit
           )

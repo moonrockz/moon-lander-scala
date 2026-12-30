@@ -3,6 +3,9 @@ package moonrockz.lander.acceptance.steps
 import kyo.{Codec as _, Hub as _, *}
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.testkit.{Contracts, Names}
+import moonrockz.lander.signalr.testkit.Names.method
+import moonrockz.lander.testkit.must
 
 /** What the chat hub of the J3.2 journey records, and the gate that holds its `hold` and `ticks`
   * handlers.
@@ -52,10 +55,6 @@ private[steps] object ChatState:
 
 /** The chat hub of the J3.2 journey. */
 private[steps] object NetChat:
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The journey value is not valid: $result"))
-
-  private def method(text: String): MethodName = must(MethodName.parse(text))
 
   val add: HubMethod[(Int, Int), Int] =
     HubMethod.call(method("add"), Arguments.args2(Codec.int, Codec.int), Codec.int)
@@ -106,21 +105,23 @@ private[steps] object NetChat:
     ClientCall(method("confirm"), Arguments.args1(Codec.string), Codec.bool)
 
   private val contract: HubContract = must(
-    for
-      c1 <- HubContract.create(must(HubName.parse("chat"))).server(add)
-      c2 <- c1.server(echo)
-      c3 <- c2.server(log)
-      c4 <- c3.server(refuse)
-      c5 <- c4.server(whoAmI)
-      c6 <- c5.server(whisper)
-      c7 <- c6.server(shout)
-      c8 <- c7.server(hold)
-      c9 <- c8.server(ask)
-      c10 <- c9.server(countTo)
-      c11 <- c10.server(ticks)
-      c12 <- c11.client(receiveMessage)
-      c13 <- c12.clientCall(confirm)
-    yield c13
+    Contracts
+      .serving(
+        Names.hub("chat"),
+        add,
+        echo,
+        log,
+        refuse,
+        whoAmI,
+        whisper,
+        shout,
+        hold,
+        ask,
+        countTo,
+        ticks
+      )
+      .client(receiveMessage)
+      .flatMap(_.clientCall(confirm))
   )
 
   private def userName(context: HubContext): String = context.userId.fold("anonymous")(_.value)

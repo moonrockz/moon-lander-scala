@@ -9,6 +9,9 @@ import moonrockz.lander.signalr.*
 // so the hub values are imported by name.
 import moonrockz.lander.signalr.{HttpMethod, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.testkit.{Limits, Messages, Names, Tokens}
+import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.Waits.{advanceUntil, eventually, settle}
 
 /** Black-box contract for the hub endpoint without a socket (`R120–R127`): every request decision,
   * the limits of a transported session, and the graceful drain. It runs over `MemoryNetwork` on
@@ -17,24 +20,15 @@ import moonrockz.lander.signalr.server.*
   */
 abstract class SignalRServerContract extends Test[Async]:
   import RawPeer.{connect, negotiate, open, respond, status}
-  import Waits.{advanceUntil, eventually, settle}
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
-  private def block(fill: Int): Chunk[Byte] = Chunk.from(Array.fill[Byte](16)(fill.toByte))
-
-  /** Sixty-four different identifiers, then the same ones again. */
-  private def entropy: Entropy = Entropy.fixed((1 to 64).map(block)*)
-
-  private val fiveSeconds: TimeLimit = must(TimeLimit.ofSeconds(5))
-  private val twoMinutes: TimeLimit = must(TimeLimit.ofSeconds(120))
+  private val fiveSeconds: TimeLimit = Limits.seconds(5)
+  private val twoMinutes: TimeLimit = Limits.seconds(120)
   private val Negotiate1 = "/chat/negotiate?negotiateVersion=1"
 
   private def serve(
       probe: ChatProbe,
       configure: ServerOptions => ServerOptions = identity,
-      random: Entropy = entropy
+      random: Entropy = Entropies.counted
   ): Served < (Scope & Async) =
     MemoryNetwork.serve(
       ChatSample.hub(probe),
@@ -43,11 +37,6 @@ abstract class SignalRServerContract extends Test[Async]:
     )
 
   private def text(answer: Answer.Responded): String = Utf8.decode(answer.body).getOrElse("")
-
-  private def int(value: Int): HubValue = HubValue.Int64(value.toLong)
-
-  private def completion(id: String, value: HubValue): HubMessage =
-    HubMessage.Completion(must(InvocationId.parse(id)), Outcome.Result(value))
 
   private def page(body: String): HttpResponse =
     must(HttpResponse.make(200, Vector("Content-Type" -> "text/html"), Utf8.encode(body)))
@@ -121,9 +110,9 @@ abstract class SignalRServerContract extends Test[Async]:
           first == Result.succeed(
             NegotiateResponse.Connection(
               NegotiatedConnection(
-                must(ConnectionId.parse(Entropy.identifierText(block(1)))),
+                Names.connection(Entropy.identifierText(Entropies.block(1))),
                 NegotiatedToken.Version1(
-                  must(ConnectionToken.parse(Entropy.identifierText(block(2))))
+                  Tokens.connection(Entropy.identifierText(Entropies.block(2)))
                 ),
                 Vector(AvailableTransport.WebSocketsDefault)
               )
@@ -184,11 +173,13 @@ abstract class SignalRServerContract extends Test[Async]:
         _ <- byId.handshake
         direct <- open(served, Requests.upgrade("/chat"))
         _ <- direct.handshake
-        _ <- Kyo.foreachDiscard(Seq(byToken, byId, direct))(_.invoke("1", "add", int(1), int(2)))
+        _ <- Kyo.foreachDiscard(Seq(byToken, byId, direct))(
+          _.invoke("1", "add", HubValue.Int64(1), HubValue.Int64(2))
+        )
         answers <- Kyo.foreach(Seq(byToken, byId, direct))(_.message)
         seen <- probe.connected
       yield
-        assert(answers == Seq.fill(3)(completion("1", int(3))))
+        assert(answers == Seq.fill(3)(Messages.result(Names.invocation("1"), HubValue.Int64(3))))
         assert(seen.length == 3)
         assert(seen.map(_._1).contains(zero.connectionId))
     }
@@ -222,11 +213,11 @@ abstract class SignalRServerContract extends Test[Async]:
         peer <- open(served, Requests.upgrade(target))
         _ <- peer.handshake
         second <- status(served, Requests.upgrade(target))
-        _ <- peer.invoke("1", "add", int(20), int(22))
+        _ <- peer.invoke("1", "add", HubValue.Int64(20), HubValue.Int64(22))
         answer <- peer.message
       yield
         assert(second == 409)
-        assert(answer == completion("1", int(42)))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Int64(42)))
     }
 
   "R122 the token of a connection is 404 after its WebSocket ended" in
@@ -355,13 +346,13 @@ abstract class SignalRServerContract extends Test[Async]:
         served <- serve(probe)
         peer <- connect(served)
         _ <- peer.sendText(sized(32768))
-        _ <- peer.invoke("1", "add", int(1), int(2))
+        _ <- peer.invoke("1", "add", HubValue.Int64(1), HubValue.Int64(2))
         answer <- peer.message
         logged <- probe.logged
         _ <- peer.sendText(sized(32769))
         rest <- peer.drain
       yield
-        assert(answer == completion("1", int(3)))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Int64(3)))
         assert(logged.map(_.length) == Vector(sizedText(32768)))
         assert(closeError(rest._1).exists(_.contains("limit of 32768 bytes")))
     }
@@ -374,16 +365,16 @@ abstract class SignalRServerContract extends Test[Async]:
         deep <- connect(served)
         other <- connect(served)
         _ <- deep.sendText(nested(64))
-        _ <- deep.invoke("1", "add", int(1), int(1))
+        _ <- deep.invoke("1", "add", HubValue.Int64(1), HubValue.Int64(1))
         atLimit <- deep.message
         _ <- deep.sendText(nested(65))
         rest <- deep.drain
-        _ <- other.invoke("7", "add", int(3), int(4))
+        _ <- other.invoke("7", "add", HubValue.Int64(3), HubValue.Int64(4))
         answer <- other.message
       yield
-        assert(atLimit == completion("1", int(2)))
+        assert(atLimit == Messages.result(Names.invocation("1"), HubValue.Int64(2)))
         assert(closeError(rest._1).exists(_.contains("limit of 64 levels")))
-        assert(answer == completion("7", int(7)))
+        assert(answer == Messages.result(Names.invocation("7"), HubValue.Int64(7)))
     }
 
   "R124 a server with a depth limit of 8 handles 8 levels and closes at 9 with an error that names 8" in
@@ -396,12 +387,12 @@ abstract class SignalRServerContract extends Test[Async]:
         )
         peer <- connect(served)
         _ <- peer.sendText(nested(8))
-        _ <- peer.invoke("1", "add", int(2), int(2))
+        _ <- peer.invoke("1", "add", HubValue.Int64(2), HubValue.Int64(2))
         atLimit <- peer.message
         _ <- peer.sendText(nested(9))
         rest <- peer.drain
       yield
-        assert(atLimit == completion("1", int(4)))
+        assert(atLimit == Messages.result(Names.invocation("1"), HubValue.Int64(4)))
         assert(closeError(rest._1).exists(_.contains("limit of 8 levels")))
     }
 
@@ -432,7 +423,7 @@ abstract class SignalRServerContract extends Test[Async]:
           probe <- ChatProbe.init
           served <- serve(probe)
           peer <- connect(served)
-          _ <- peer.invoke("1", "nap", int(4999))
+          _ <- peer.invoke("1", "nap", HubValue.Int64(4999))
           // The keep-alive timer and the handler sleep.
           _ <- control.awaitPendingSleepers(2)
           stop <- Fiber.init(served.endpoint.stop(fiveSeconds))
@@ -446,8 +437,8 @@ abstract class SignalRServerContract extends Test[Async]:
           rest <- peer.drain
         yield
           assert(early.isEmpty)
-          assert(answer == completion("1", HubValue.Str("rested")))
-          assert(close == HubMessage.Close(None, allowReconnect = true))
+          assert(answer == Messages.result(Names.invocation("1"), HubValue.Str("rested")))
+          assert(close == Messages.closeForNow)
           assert(report == DrainReport(connections = 1, cancelled = 0))
           assert(rest._1.isEmpty)
       }
@@ -476,7 +467,7 @@ abstract class SignalRServerContract extends Test[Async]:
         yield
           assert(early.isEmpty && cancelledBefore == 0)
           assert(report == DrainReport(connections = 1, cancelled = 1))
-          assert(rest._1.lastOption == Some(HubMessage.Close(None, allowReconnect = true)))
+          assert(rest._1.lastOption == Some(Messages.closeForNow))
           assert(cancelled == 1)
       }
     }
@@ -487,7 +478,7 @@ abstract class SignalRServerContract extends Test[Async]:
         probe <- ChatProbe.init
         served <- serve(probe)
         peer <- connect(served)
-        _ <- peer.stream("1", "gated", int(3))
+        _ <- peer.stream("1", "gated", HubValue.Int64(3))
         first <- peer.message
         _ <- probe.awaitHeld(1)
         stop <- Fiber.init(served.endpoint.stop(fiveSeconds))
@@ -496,14 +487,14 @@ abstract class SignalRServerContract extends Test[Async]:
         rest <- peer.drain
         report <- stop.get
       yield
-        val id = must(InvocationId.parse("1"))
-        assert(first == HubMessage.StreamItem(id, int(1)))
+        val id = Names.invocation("1")
+        assert(first == Messages.item(id, HubValue.Int64(1)))
         assert(
           rest._1 == Vector(
-            HubMessage.StreamItem(id, int(2)),
-            HubMessage.StreamItem(id, int(3)),
-            HubMessage.Completion(id, Outcome.NoResult),
-            HubMessage.Close(None, allowReconnect = true)
+            Messages.item(id, HubValue.Int64(2)),
+            Messages.item(id, HubValue.Int64(3)),
+            Messages.done(id),
+            Messages.closeForNow
           )
         )
         assert(report == DrainReport(connections = 1, cancelled = 0))
@@ -560,14 +551,14 @@ abstract class SignalRServerContract extends Test[Async]:
       yield
         assert(other == 404)
         assert(
-          refused == HubMessage.Completion(
-            must(InvocationId.parse("2")),
-            Outcome.Error("The server is stopping and accepts no new invocation.")
+          refused == Messages.failed(
+            Names.invocation("2"),
+            "The server is stopping and accepts no new invocation."
           )
         )
         assert(logged.isEmpty)
-        assert(held == HubMessage.Completion(must(InvocationId.parse("1")), Outcome.NoResult))
-        assert(close == HubMessage.Close(None, allowReconnect = true))
+        assert(held == Messages.done(Names.invocation("1")))
+        assert(close == Messages.closeForNow)
     }
 
   "R125 a stop ends a socket that does not take its last messages within the close grace" in {
@@ -582,7 +573,7 @@ abstract class SignalRServerContract extends Test[Async]:
           silent <- connect(served)
           // The handshake answer goes out before the hub counts the client as connected. One call
           // and its answer show that the client gets each message that follows.
-          _ <- silent.invoke("0", "add", int(1), int(2))
+          _ <- silent.invoke("0", "add", HubValue.Int64(1), HubValue.Int64(2))
           _ <- silent.message
           active <- connect(served)
           // The silent client reads nothing more. Twenty messages and the Close message do not fit
@@ -614,7 +605,7 @@ abstract class SignalRServerContract extends Test[Async]:
           assert(rest._1.length == MemoryLink.DefaultCapacity)
           // The forced end has no close handshake, as on a network: no close code arrives.
           assert(rest._2.isEmpty)
-          assert(others._1.lastOption == Some(HubMessage.Close(None, allowReconnect = true)))
+          assert(others._1.lastOption == Some(Messages.closeForNow))
           assert(others._2 == Some(1000))
       }
     }
@@ -727,14 +718,14 @@ abstract class SignalRServerContract extends Test[Async]:
         )
         home <- respond(served, Requests.get("/?theme=dark"))
         peer <- connect(served)
-        _ <- peer.invoke("1", "add", int(1), int(2))
+        _ <- peer.invoke("1", "add", HubValue.Int64(1), HubValue.Int64(2))
         answer <- peer.message
         seen <- paths.get
       yield
         assert(home.status == 200)
         assert(home.headers.contains("Content-Type" -> "text/html"))
         assert(text(home) == "<h1>chat</h1>")
-        assert(answer == completion("1", int(3)))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Int64(3)))
         assert(seen == Vector("/"))
     }
 
@@ -803,10 +794,10 @@ abstract class SignalRServerContract extends Test[Async]:
         served <- serve(probe, _.copy(onEvent = _ => throw new IllegalStateException("no log")))
         code <- status(served, Requests.post(Negotiate1))
         peer <- connect(served)
-        _ <- peer.invoke("1", "add", int(2), int(3))
+        _ <- peer.invoke("1", "add", HubValue.Int64(2), HubValue.Int64(3))
         answer <- peer.message
       yield
         assert(code == 200)
-        assert(answer == completion("1", int(5)))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Int64(5)))
     }
 end SignalRServerContract

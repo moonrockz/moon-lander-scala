@@ -89,6 +89,30 @@ JVM only. Follow the [shared case guidance](https://github.com/moonrockz/moonbas
    disposable copies to change the expected winner and confirm both
    runners fail the same case. Remove a required ID and check rejection.
 
+## Shared test helpers
+
+`moon-lander-testkit` holds the helpers that each area uses. `must` takes a
+value that the test needs and throws with the place of the call. The trait
+`Assertions` adds `succeeded` and `failed`, which check a result and give its
+value or its error. `Waits` waits for the work of another fiber. All of its
+waits but `poll` work without a clock, so they fit virtual time.
+
+`moon-lander-signalr-testkit` holds the Object Mothers of the SignalR values:
+names, users, tokens, limits, hub messages and contracts. A test then reads
+as the case that it checks.
+
+```scala
+for
+  pipe <- runtime.connected(connection("c1"))
+  _ <- pipe.send(Messages.invoke(invocation("1"), method("hold")))
+  _ <- pipe.send(Messages.cancel(invocation("1")))
+  answer <- pipe.message
+yield assert(answer == Messages.failed(invocation("1"), "Invocation canceled."))
+```
+
+Both modules are published, because the published SignalR TCK uses them in its
+main sources. The SignalR suites are the first ones to use them.
+
 ## Testing time boundaries
 
 Describe the trigger, elapsed time and expected behavior in Gherkin.

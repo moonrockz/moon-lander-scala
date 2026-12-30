@@ -4,6 +4,7 @@ import kyo.Chunk
 import kyo.Result
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 /** Property-based round-trip and strict-number laws for SignalR payload codecs (`R115–R116`). */
 class CodecLaws extends PropertyTest[Any]:
@@ -21,7 +22,7 @@ class CodecLaws extends PropertyTest[Any]:
     yield
       val sec = secRaw.toLong * 10L
       val ticks = math.abs(ticksRaw % 10_000_000)
-      Timestamp.fromUnix(sec, ticks * 100).getOrElse(sys.error("valid timestamp"))
+      must(Timestamp.fromUnix(sec, ticks * 100))
 
   private enum Priority derives CanEqual:
     case Low
@@ -68,10 +69,10 @@ class CodecLaws extends PropertyTest[Any]:
       genBytes
     ) { (user, priority, ts, payload) =>
       val note = ChatNote(user, priority, ts, payload)
-      val hv = chatNoteCodec.encode(note).getOrElse(sys.error("encode"))
+      val hv = must(chatNoteCodec.encode(note))
       val jsonText = hv.toJsonText
       assert(jsonText.contains("\"userName\":") && jsonText.contains("\"sentAt\":"))
-      val reparsed = HubValue.parseJson(jsonText).getOrElse(sys.error("parseJson"))
+      val reparsed = must(HubValue.parseJson(jsonText))
       assert(chatNoteCodec.decode(reparsed) == Result.succeed(note))
     }
 
@@ -89,7 +90,7 @@ class CodecLaws extends PropertyTest[Any]:
   "R115 Positional args2 round-trips tuples" -
     forAll(Gen.oneOf("ana", "bob"), genSafeLong) { (name, count) =>
       val args = Arguments.args2(Codec.string, Codec.int64)
-      val encoded = args.encode((name, count)).getOrElse(sys.error("encode"))
+      val encoded = must(args.encode((name, count)))
       assert(args.decode(encoded) == Result.succeed((name, count)))
     }
 end CodecLaws

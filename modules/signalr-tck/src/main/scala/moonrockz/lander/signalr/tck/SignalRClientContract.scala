@@ -2,10 +2,13 @@ package moonrockz.lander.signalr.tck
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.testkit.{Limits, Messages, Names, Tokens}
+import moonrockz.lander.signalr.testkit.Names.invocation
+import moonrockz.lander.testkit.Assertions
+import moonrockz.lander.testkit.Waits.{eventually, settle}
 
 /** Black-box contract for the typed hub client (`R136–R143`, and the client part of `R135`).
   *
@@ -14,20 +17,13 @@ import moonrockz.lander.signalr.server.*
   * by hand. Each time limit is checked on a virtual clock, one millisecond before the limit and at
   * it. The contract runs on JVM, Scala.js, and Scala Native.
   */
-abstract class SignalRClientContract extends Test[Async]:
-  import Waits.{eventually, settle}
+abstract class SignalRClientContract extends Test[Async] with Assertions:
 
   private type NegotiateStep =
     (Int, Sent.Negotiate) => Either[TransportFailure, NegotiateHttpResponse]
   private type OpenStep = (Int, Sent.Open) => Either[TransportFailure, MemoryLink]
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
-  private def block(fill: Int): Chunk[Byte] = Chunk.from(Array.fill[Byte](16)(fill.toByte))
-  private def entropy: Entropy = Entropy.fixed((1 to 64).map(block)*)
-
-  private val ChatUrl: HubUrl = must(HubUrl.parse("http://127.0.0.1:5000/chat"))
+  private val ChatUrl: HubUrl = Names.url("http://127.0.0.1:5000/chat")
   private val NegotiateUrl = "http://127.0.0.1:5000/chat/negotiate?negotiateVersion=1"
   private val HandshakeText = """{"protocol":"json","version":1}"""
   private val TimedOut = "the step timed out."
@@ -35,11 +31,6 @@ abstract class SignalRClientContract extends Test[Async]:
   /** Secrets of the cases that look for a secret in a failure. */
   private val SecretToken = "access-token-0123456789"
   private val SecretConnectionToken = "connection-token-0123456789"
-
-  private def str(text: String): HubValue = HubValue.Str(text)
-  private def int(value: Int): HubValue = HubValue.Int64(value.toLong)
-  private def invocation(text: String): InvocationId = must(InvocationId.parse(text))
-  private def token(text: String): AccessToken = must(AccessToken.parse(text))
 
   private val firstConnection: NegotiateStep = (_, _) => ScriptedTransport.connection("c1", "t1")
   private val noWebSocket: OpenStep =
@@ -50,31 +41,15 @@ abstract class SignalRClientContract extends Test[Async]:
       calls: AtomicRef[Int],
       prefix: String
   ): Option[() => Option[AccessToken] < Async] =
-    Some(() => calls.updateAndGet(_ + 1).map(n => Option(token(s"$prefix-$n"))))
-
-  private def fixed(text: String): Option[() => Option[AccessToken] < Async] =
-    Some(() => Option(token(text)))
+    Some(() => calls.updateAndGet(_ + 1).map(n => Option(Tokens.access(s"$prefix-$n"))))
 
   private def started[A](
       work: A < (Scope & Async & Abort[ClientError])
   )(using AssertScope): A < (Scope & Async) =
-    Abort.run[ClientError](work).map {
-      case Result.Success(value) => value
-      case other => fail(s"The connection did not start: $other")
-    }
-
-  private def value[A](result: Result[ClientError, A])(using AssertScope): A =
-    result match
-      case Result.Success(found) => found
-      case other => fail(s"The call failed: $other")
-
-  private def failure[A](result: Result[ClientError, A])(using AssertScope): ClientError =
-    result match
-      case Result.Failure(error) => error
-      case other => fail(s"The call did not fail with a client error: $other")
+    Abort.run[ClientError](work).map(succeeded[ClientError, A])
 
   private def call[A](work: A < (Async & Abort[ClientError]))(using AssertScope): A < Async =
-    Abort.run[ClientError](work).map(result => value[A](result))
+    Abort.run[ClientError](work).map(succeeded[ClientError, A])
 
   /** The invocation ID that the client gave a call. */
   private def idOf(message: HubMessage)(using AssertScope): InvocationId =
@@ -86,7 +61,11 @@ abstract class SignalRClientContract extends Test[Async]:
   // ---- a real hub -----------------------------------------------------------------------------
 
   private def serve(probe: ChatProbe): Served < (Scope & Async) =
-    MemoryNetwork.serve(ChatSample.hub(probe), ServerOptions(ChatSample.endpoint), entropy)
+    MemoryNetwork.serve(
+      ChatSample.hub(probe),
+      ServerOptions(ChatSample.endpoint),
+      Entropies.counted
+    )
 
   private def connectTo(
       served: Served,
@@ -138,10 +117,7 @@ abstract class SignalRClientContract extends Test[Async]:
           HubConnection.connect(url, ClientHandlers.empty, options)(using transport)
         )
       )
-      .map {
-        case Result.Failure(error) => error
-        case other => fail(s"The start did not fail with a client error: $other")
-      }
+      .map(failed[ClientError, HubConnection])
 
   /** Start a connection that must fail. Gives the failure and the requests of the transport. */
   private def failedStart(
@@ -169,7 +145,7 @@ abstract class SignalRClientContract extends Test[Async]:
       caller: Fiber[Result[ClientError, A], Any]
   ):
     def sendItems(items: Int*): Unit < Async =
-      Kyo.foreachDiscard(items)(item => server.send(HubMessage.StreamItem(id, int(item))))
+      Kyo.foreachDiscard(items)(item => server.send(Messages.item(id, HubValue.Int64(item))))
 
     def complete(outcome: Outcome): Unit < Async =
       server.send(HubMessage.Completion(id, outcome)).unit
@@ -193,16 +169,16 @@ abstract class SignalRClientContract extends Test[Async]:
   private def answered(client: Scripted)(using AssertScope): Int < (Scope & Async) =
     for
       sum <- opened(client)(_.invoke(ChatSample.add, (1, 2)))
-      _ <- sum.complete(Outcome.Result(int(3)))
+      _ <- sum.complete(Outcome.Result(HubValue.Int64(3)))
       result <- sum.result
-    yield value[Int](result)
+    yield succeeded[ClientError, Int](result)
 
   /** Stop the client. Gives the messages that it wrote and the test did not read, without its Close
     * message.
     */
   private def unread(client: Scripted): Vector[HubMessage] < Async =
     client.connection.stop.andThen(client.server.drain).map { (messages, _) =>
-      messages.filterNot(_ == HubMessage.Close(None, allowReconnect = false))
+      messages.filterNot(_ == Messages.close)
     }
 
   /** A transport whose requests never get an answer. */
@@ -269,7 +245,7 @@ abstract class SignalRClientContract extends Test[Async]:
       for
         client <- scripted(
           options = ClientOptions(skipNegotiation = true),
-          url = must(HubUrl.parse("https://example.test/chat"))
+          url = Names.url("https://example.test/chat")
         )
         sent <- client.transport.sent
       yield
@@ -436,7 +412,7 @@ abstract class SignalRClientContract extends Test[Async]:
         refused <- Abort.run[ClientError](connection.invoke(ChatSample.refuse, "denied"))
         sum <- call(connection.invoke(ChatSample.add, (1, 2)))
       yield
-        assert(failure(refused) == ClientError.HubError("denied"))
+        assert(failed(refused) == ClientError.HubError("denied"))
         assert(sum == 3)
     }
 
@@ -452,7 +428,7 @@ abstract class SignalRClientContract extends Test[Async]:
         _ <- call(connection.send(ChatSample.log, "hi"))
         logged <- eventually(probe.logged)(_.nonEmpty)
       yield
-        assert(written == HubMessage.Invocation(None, ChatSample.log.name, Vector(str("hi"))))
+        assert(written == Messages.post(ChatSample.log.name, HubValue.Str("hi")))
         assert(logged == Vector("hi"))
     }
 
@@ -478,7 +454,7 @@ abstract class SignalRClientContract extends Test[Async]:
         wrong <- Abort.run[ClientError](connection.invoke(ChatSample.echoAsInt, "abc"))
         sum <- call(connection.invoke(ChatSample.add, (1, 2)))
       yield
-        failure(wrong) match
+        failed(wrong) match
           case ClientError.DecodeFailed(error) => assert(error.path == ValuePath.named("result"))
           case other => fail(s"The call failed in another way: $other")
         assert(sum == 3)
@@ -495,14 +471,10 @@ abstract class SignalRClientContract extends Test[Async]:
         )
         client <- scripted(handlers)
         _ <- client.server.send(
-          HubMessage.Invocation(None, ChatSample.receiveMessage.name, Vector(str("ana"), str("hi")))
+          Messages.post(ChatSample.receiveMessage.name, HubValue.Str("ana"), HubValue.Str("hi"))
         )
         _ <- client.server.send(
-          HubMessage.Invocation(
-            None,
-            ChatSample.receiveMessage.name,
-            Vector(str("bob"), str("hello"))
-          )
+          Messages.post(ChatSample.receiveMessage.name, HubValue.Str("bob"), HubValue.Str("hello"))
         )
         messages <- eventually(seen.get)(_.length == 2)
       yield assert(messages == Vector("ana" -> "hi", "bob" -> "hello"))
@@ -563,20 +535,13 @@ abstract class SignalRClientContract extends Test[Async]:
       for
         client <- scripted()
         _ <- client.server.send(
-          HubMessage.Invocation(
-            Some(invocation("s1")),
-            ChatSample.confirm.name,
-            Vector(str("sure?"))
-          )
+          Messages.invoke(invocation("s1"), ChatSample.confirm.name, HubValue.Str("sure?"))
         )
         answer <- client.server.message
         sum <- answered(client)
       yield
         assert(
-          answer == HubMessage.Completion(
-            invocation("s1"),
-            Outcome.Error("The client has no handler for 'confirm'.")
-          )
+          answer == Messages.failed(invocation("s1"), "The client has no handler for 'confirm'.")
         )
         assert(sum == 3)
     }
@@ -628,9 +593,9 @@ abstract class SignalRClientContract extends Test[Async]:
       yield
         assert(
           ticks.request ==
-            HubMessage.StreamInvocation(ticks.id, ChatSample.ticks.name, Vector(int(5)))
+            Messages.openStream(ticks.id, ChatSample.ticks.name, HubValue.Int64(5))
         )
-        assert(cancel == HubMessage.CancelInvocation(ticks.id))
+        assert(cancel == Messages.cancel(ticks.id))
         assert(after == Vector(1, 2))
         assert(sum == 3)
         assert(rest.isEmpty)
@@ -654,7 +619,7 @@ abstract class SignalRClientContract extends Test[Async]:
           case _ => false
         }
         assert(taken == Result.succeed(Chunk(1, 2)))
-        assert(cancels == Vector(HubMessage.CancelInvocation(ticks.id)))
+        assert(cancels == Vector(Messages.cancel(ticks.id)))
         assert(others.map(idOf).forall(_ != ticks.id))
         assert(rest.isEmpty)
     }
@@ -666,19 +631,19 @@ abstract class SignalRClientContract extends Test[Async]:
         late <- opened(client)(_.invoke(ChatSample.echo, "late"))
         _ <- late.cancelCaller
         _ <- settle()
-        _ <- late.complete(Outcome.Result(str("late")))
+        _ <- late.complete(Outcome.Result(HubValue.Str("late")))
         next <- opened(client)(_.invoke(ChatSample.add, (1, 2)))
-        _ <- next.complete(Outcome.Result(int(3)))
+        _ <- next.complete(Outcome.Result(HubValue.Int64(3)))
         sum <- next.result
         rest <- unread(client)
       yield
         // The next message of the client is the next call: no CancelInvocation came before it.
         assert(
           next.request ==
-            HubMessage.Invocation(Some(next.id), ChatSample.add.name, Vector(int(1), int(2)))
+            Messages.invoke(next.id, ChatSample.add.name, HubValue.Int64(1), HubValue.Int64(2))
         )
         assert(next.id != late.id)
-        assert(value(sum) == 3)
+        assert(succeeded(sum) == 3)
         assert(rest.isEmpty)
     }
 
@@ -690,11 +655,11 @@ abstract class SignalRClientContract extends Test[Async]:
           late <- opened(client)(_.invoke(ChatSample.echo, "late"))
           _ <- late.cancelCaller
           cancel <- client.server.message
-          _ <- late.complete(Outcome.Result(str("late")))
+          _ <- late.complete(Outcome.Result(HubValue.Str("late")))
           sum <- answered(client)
           rest <- unread(client)
         yield
-          assert(cancel == HubMessage.CancelInvocation(late.id))
+          assert(cancel == Messages.cancel(late.id))
           assert(sum == 3)
           assert(rest.isEmpty)
       }
@@ -752,8 +717,8 @@ abstract class SignalRClientContract extends Test[Async]:
       yield
         val expected = CloseInfo(CloseCause.ServerClosed, Some("restart"), allowReconnect = true)
         assert(info == expected)
-        assert(failure(outcome) == ClientError.Disconnected(expected))
-        assert(failure(later) == ClientError.Disconnected(expected))
+        assert(failed(outcome) == ClientError.Disconnected(expected))
+        assert(failed(later) == ClientError.Disconnected(expected))
         assert(rest._2 == Some(1000))
     }
 
@@ -773,11 +738,11 @@ abstract class SignalRClientContract extends Test[Async]:
         _ <- connection.stop
         later <- Abort.run[ClientError](connection.invoke(ChatSample.add, (1, 2)))
       yield
-        assert(written._1 == Vector(HubMessage.Close(None, allowReconnect = false)))
+        assert(written._1 == Vector(Messages.close))
         assert(written._2 == Some(1000))
         assert(info == CloseInfo(CloseCause.Stopped, None, allowReconnect = false))
         assert(gone.map(_._2) == Vector(DisconnectCause.ClientClosed(None)))
-        assert(failure(later) == ClientError.Disconnected(info))
+        assert(failed(later) == ClientError.Disconnected(info))
     }
 
   "R141 a WebSocket that ends with no Close message fails each open call with a transport cause and no reconnect hint" in
@@ -796,7 +761,7 @@ abstract class SignalRClientContract extends Test[Async]:
           case CloseCause.TransportLost(detail) => assert(detail.nonEmpty)
           case other => fail(s"The connection ended in another way: $other")
         assert(info.error.isEmpty && !info.allowReconnect)
-        assert(failure(outcome) == ClientError.Disconnected(info))
+        assert(failed(outcome) == ClientError.Disconnected(info))
     }
 
   // ---- R142 -----------------------------------------------------------------------------------
@@ -888,7 +853,7 @@ abstract class SignalRClientContract extends Test[Async]:
             error <- start.get
             sent <- transport.sent
           yield (early.isEmpty, error, sent)
-        val sevenSeconds = must(TimeLimit.ofSeconds(7))
+        val sevenSeconds = Limits.seconds(7)
         for
           negotiate <- timed(ClientOptions(), 15000)
           socket <- timed(ClientOptions(skipNegotiation = true), 15000)
@@ -957,11 +922,11 @@ abstract class SignalRClientContract extends Test[Async]:
         info <- client.connection.closed
       yield
         // The message was read: only the result does not fit the text that `echo` gives.
-        assert(failure(atLimit).isInstanceOf[ClientError.DecodeFailed])
+        assert(failed(atLimit).isInstanceOf[ClientError.DecodeFailed])
         assert(sum == 3)
         assert(violation(info).contains("limit of 64 levels"))
         assert(info.error.exists(_.contains("limit of 64 levels")))
-        assert(failure(beyond) == ClientError.Disconnected(info))
+        assert(failed(beyond) == ClientError.Disconnected(info))
     }
 
   "R143 a message 100000 levels deep closes the connection without a stack overflow" in
@@ -994,7 +959,7 @@ abstract class SignalRClientContract extends Test[Async]:
         unhandled <- AtomicRef.init(Vector.empty[String])
         client <- scripted(options =
           ClientOptions(
-            maxMessageSize = Some(must(SizeLimit.bytes(128))),
+            maxMessageSize = Some(Limits.bytes(128)),
             onUnhandled = name => unhandled.updateAndGet(_ :+ name.value).unit
           )
         )
@@ -1017,10 +982,10 @@ abstract class SignalRClientContract extends Test[Async]:
           )
         )
         _ <- client.server.send(
-          HubMessage.Invocation(
-            None,
+          Messages.post(
             ChatSample.receiveMessage.name,
-            Vector(str("ana"), str("a" * 100000))
+            HubValue.Str("ana"),
+            HubValue.Str("a" * 100000)
           )
         )
         message <- got.get
@@ -1030,7 +995,7 @@ abstract class SignalRClientContract extends Test[Async]:
   // ---- R135 -----------------------------------------------------------------------------------
 
   "R135 a start failure of the client holds no access token and no connection token" in {
-    val options = ClientOptions(accessToken = fixed(SecretToken))
+    val options = ClientOptions(accessToken = Tokens.always(Tokens.access(SecretToken)))
     val secrets = Vector(SecretToken, SecretConnectionToken)
     val leaking = s"No route to /chat?id=$SecretConnectionToken&access_token=$SecretToken"
     val connection: NegotiateStep =
@@ -1068,7 +1033,7 @@ abstract class SignalRClientContract extends Test[Async]:
   /** A client whose access token and connection token are the two secrets of this contract. */
   private def secretClient(using AssertScope): Scripted < (Scope & Async) =
     scripted(
-      options = ClientOptions(accessToken = fixed(SecretToken)),
+      options = ClientOptions(accessToken = Tokens.always(Tokens.access(SecretToken))),
       negotiate = (_, _) => ScriptedTransport.connection("c1", SecretConnectionToken)
     )
 
@@ -1078,18 +1043,18 @@ abstract class SignalRClientContract extends Test[Async]:
       val leaking = s"The connection $SecretConnectionToken with $SecretToken is not known."
       val hidden = "The connection [REDACTED] with [REDACTED] is not known."
       val stamp: HubMethod[String, Timestamp] = HubMethod.call(
-        must(MethodName.parse("stamp")),
+        Names.method("stamp"),
         Arguments.args1(moonrockz.lander.signalr.Codec.string),
         moonrockz.lander.signalr.Codec.timestamp
       )
       // A codec whose error holds the text of the value in its cause, and a codec that throws.
       val owner: HubMethod[String, UserId] = HubMethod.call(
-        must(MethodName.parse("owner")),
+        Names.method("owner"),
         Arguments.args1(moonrockz.lander.signalr.Codec.string),
         moonrockz.lander.signalr.Codec.string.parse(UserId.parse, (id: UserId) => id.value)
       )
       val broken: HubMethod[String, String] = HubMethod.call(
-        must(MethodName.parse("broken")),
+        Names.method("broken"),
         Arguments.args1(moonrockz.lander.signalr.Codec.string),
         moonrockz.lander.signalr.Codec.make[String](
           (text, _) => Result.succeed(HubValue.Str(text)),
@@ -1108,7 +1073,7 @@ abstract class SignalRClientContract extends Test[Async]:
           request <- client.server.message
           _ <- client.server.send(HubMessage.Completion(idOf(request), outcome))
           result <- pending.get
-        yield failure(result)
+        yield failed[ClientError, A](result)
       for
         client <- secretClient
         connection = client.connection
@@ -1118,14 +1083,22 @@ abstract class SignalRClientContract extends Test[Async]:
           connection.stream(ChatSample.countTo, 3).run,
           Outcome.Error(leaking)
         )
-        notDecoded <- answer(client, connection.invoke(stamp, "now"), Outcome.Result(str(leaking)))
+        notDecoded <- answer(
+          client,
+          connection.invoke(stamp, "now"),
+          Outcome.Result(HubValue.Str(leaking))
+        )
         // 300 characters and more are too long for a user ID, so the cause holds the text.
         causeHeld <- answer(
           client,
           connection.invoke(owner, "who"),
-          Outcome.Result(str(leaking * 6))
+          Outcome.Result(HubValue.Str(leaking * 6))
         )
-        thrown <- answer(client, connection.invoke(broken, "x"), Outcome.Result(str(leaking)))
+        thrown <- answer(
+          client,
+          connection.invoke(broken, "x"),
+          Outcome.Result(HubValue.Str(leaking))
+        )
         pending <- Fiber.init(Abort.run[ClientError](connection.invoke(ChatSample.echo, "open")))
         _ <- client.server.message
         _ <- client.server.send(HubMessage.Close(Some(leaking), allowReconnect = true))
@@ -1134,7 +1107,7 @@ abstract class SignalRClientContract extends Test[Async]:
         sent <- client.transport.sent
       yield
         val failures =
-          Vector(hubError, streamError, notDecoded, causeHeld, thrown, failure(outcome))
+          Vector(hubError, streamError, notDecoded, causeHeld, thrown, failed(outcome))
         assert(hubError == ClientError.HubError(hidden))
         assert(streamError == ClientError.HubError(hidden))
         Vector(notDecoded, causeHeld, thrown).foreach {
@@ -1143,7 +1116,7 @@ abstract class SignalRClientContract extends Test[Async]:
         }
         assert(thrown.message.contains(s"cannot read") && thrown.message.contains(hidden))
         assert(info == CloseInfo(CloseCause.ServerClosed, Some(hidden), allowReconnect = true))
-        assert(failure(outcome) == ClientError.Disconnected(info))
+        assert(failed(outcome) == ClientError.Disconnected(info))
         assert(!failures.exists(error => secrets.exists(error.toString.contains)))
         assert(!failures.exists(error => secrets.exists(error.message.contains)))
         // The transport itself got the secrets, so the texts had something to hide.

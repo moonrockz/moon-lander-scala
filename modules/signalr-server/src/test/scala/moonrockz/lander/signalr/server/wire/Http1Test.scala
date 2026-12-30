@@ -4,7 +4,9 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{HttpMethod, HttpResponse}
+import moonrockz.lander.signalr.testkit.Limits
 import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.testkit.must
 
 /** Unit and boundary tests for the HTTP/1.1 request head parser, the response encoding, and the
   * WebSocket accept key (`R129`).
@@ -160,7 +162,7 @@ class Http1Test extends Test[Any]:
   }
 
   "R129 a head at the head bound is accepted, and one byte more is 431, complete or not" in {
-    val bound = SizeLimit.bytes(64).getOrElse(sys.error("bound"))
+    val bound = Limits.bytes(64)
     val start = "GET / HTTP/1.1\r\nHost: a\r\nX-Pad: "
     def head(length: Int): String = start + "a" * (length - start.length - 4) + "\r\n\r\n"
     assert(parse(head(64), maxHead = bound).isInstanceOf[HeadResult.Complete])
@@ -170,9 +172,10 @@ class Http1Test extends Test[Any]:
   }
 
   "R129 a response head has the status line, the headers in order, the length, and the connection choice" in {
-    val response = HttpResponse
-      .make(200, Vector("Content-Type" -> "text/html", "X-One" -> "1"), bytes("<p>hi</p>"))
-      .getOrElse(sys.error("response"))
+    val response = must(
+      HttpResponse
+        .make(200, Vector("Content-Type" -> "text/html", "X-One" -> "1"), bytes("<p>hi</p>"))
+    )
     assert(
       text(Http1.responseHead(response, keepAlive = true)) ==
         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nX-One: 1\r\ncontent-length: 9\r\nconnection: keep-alive\r\n\r\n"
@@ -184,14 +187,14 @@ class Http1Test extends Test[Any]:
 
   "R129 a header value is written as one byte for each character" in {
     val response =
-      HttpResponse.make(200, Vector("X-Name" -> "caf\u00E9")).getOrElse(sys.error("response"))
+      must(HttpResponse.make(200, Vector("X-Name" -> "caf\u00E9")))
     val head = Http1.responseHead(response, keepAlive = true)
     assert(head.count(_ == 0xe9.toByte) == 1 && !head.exists(_ == 0xc3.toByte))
   }
 
   "R129 a HEAD response names the length of the body it leaves out, and 204 and 304 name none" in {
     val page =
-      HttpResponse.make(200, Vector.empty, bytes("<p>hi</p>")).getOrElse(sys.error("response"))
+      must(HttpResponse.make(200, Vector.empty, bytes("<p>hi</p>")))
     assert(Http1.omitsBody(HttpMethod.Head, 200))
     assert(!Http1.omitsBody(HttpMethod.Get, 200))
     assert(Http1.omitsBody(HttpMethod.Get, 204) && Http1.omitsBody(HttpMethod.Get, 304))

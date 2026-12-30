@@ -2,20 +2,21 @@ package moonrockz.lander.hubs
 
 import kyo.{Hub as _, *}
 import kyo.test.*
-import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.testkit.{Contracts, Limits, Messages, Names}
+import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.Waits.{eventually, settle}
+import moonrockz.lander.hubs.Pipes.*
 
 /** A connected client is a resource: `onConnected` acquires it and `onDisconnected` releases it
   * (`R119`, `R533`). These tests check the pairing, the order of the release, and who waits for it.
   */
 class HubSessionLifecycleTest extends Test[Async]:
 
-  private def must[E, A](result: Result[E, A]): A = result.getOrElse(sys.error("bad fixture"))
-
-  private val workName = must(MethodName.parse("work"))
+  private val workName = Names.method("work")
   private val work = HubMethod.call(workName, Arguments.args0, Codec.unit)
-  private val contract = must(HubContract.create(must(HubName.parse("lifecycle"))).server(work))
-  private val firstCall = Some(must(InvocationId.parse("1")))
+  private val contract = Contracts.serving(Names.hub("lifecycle"), work)
+  private val firstCall = Some(Names.invocation("1"))
 
   private type Signal = Fiber.Promise[Unit, Any]
   private def signal: Signal < Sync = Fiber.Promise.init[Unit, Any]
@@ -24,16 +25,11 @@ class HubSessionLifecycleTest extends Test[Async]:
   private def await(shared: Signal): Unit < Async = shared.uninterruptible.map(_.get)
 
   /** Let the other fibers run for a while, on every target and without a clock. */
-  private def yieldOften(turns: Int = 2000): Unit < Async =
-    if turns <= 0 then ()
-    else Fiber.initUnscoped(()).map(_.get).andThen(yieldOften(turns - 1))
+  private def yieldOften(turns: Int = 2000): Unit < Async = settle(turns)
 
   /** Wait until `count` reaches `target`, and return what it is then or after many turns. */
-  private def reaches(count: AtomicInt, target: Int, turns: Int = 1000): Int < Async =
-    count.get.map { now =>
-      if now >= target || turns <= 0 then now
-      else yieldOften(100).andThen(reaches(count, target, turns - 1))
-    }
+  private def reaches(count: AtomicInt, target: Int): Int < Async =
+    eventually(count.get)(_ >= target)
 
   private def hubOf(
       onWork: HubContext => Unit < Async = _ => (),
@@ -53,10 +49,8 @@ class HubSessionLifecycleTest extends Test[Async]:
   /** Connect, and return after `onConnected` succeeded: an answered call proves it. */
   private def ready(rt: HubRuntime, id: String): FramePipe < Async =
     for
-      pipe <- rt.connect(must(ConnectionId.parse(id)))
-      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
-      _ <- pipe.receiveFrame
-      _ <- pipe.sendChunk(call(Some(must(InvocationId.parse("ready")))))
+      pipe <- rt.connected(Names.connection(id))
+      _ <- pipe.sendChunk(call(Some(Names.invocation("ready"))))
       _ <- pipe.receiveFrame
     yield pipe
 
@@ -75,7 +69,7 @@ class HubSessionLifecycleTest extends Test[Async]:
             onDisconnected = (_, _) => downs.incrementAndGet.unit
           )
           rt <- HubRuntime.start(hub)
-          pipe <- rt.connect(must(ConnectionId.parse("c")))
+          pipe <- rt.connect(Names.connection("c"))
           _ <- pipeRef.completeDiscard(Result.succeed(pipe))
           _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           _ <- pipe.awaitClosed
@@ -104,7 +98,7 @@ class HubSessionLifecycleTest extends Test[Async]:
           onDisconnected = (_, _) => note("disconnected")
         )
         rt <- HubRuntime.start(hub)
-        pipe <- rt.connect(must(ConnectionId.parse("c")))
+        pipe <- rt.connect(Names.connection("c"))
         _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
         _ <- await(started)
         _ <- rt.stop
@@ -114,8 +108,8 @@ class HubSessionLifecycleTest extends Test[Async]:
 
   /** Different times for the two handlers, so a test sees which one a handler got. */
   private val ownTimes = HubOptions(
-    onConnectedGrace = must(TimeLimit.ofSeconds(2)),
-    onDisconnectedTimeout = must(TimeLimit.ofSeconds(7))
+    onConnectedGrace = Limits.seconds(2),
+    onDisconnectedTimeout = Limits.seconds(7)
   )
 
   /** Stop a runtime while a connect handler waits for something that never comes. The stop has to
@@ -137,7 +131,7 @@ class HubSessionLifecycleTest extends Test[Async]:
             onDisconnected = (_, _) => downs.incrementAndGet.unit
           )
           rt <- HubRuntime.start(hub, options)
-          pipe <- rt.connect(must(ConnectionId.parse("c")))
+          pipe <- rt.connect(Names.connection("c"))
           _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           _ <- await(started)
           stop <- Fiber.init(rt.stop)
@@ -178,7 +172,7 @@ class HubSessionLifecycleTest extends Test[Async]:
               leaving.completeUnitDiscard.andThen(await(gone)).andThen(note("disconnected"))
           )
           rt <- HubRuntime.start(hub)
-          pipe <- rt.connect(must(ConnectionId.parse("c")))
+          pipe <- rt.connect(Names.connection("c"))
           _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
           _ <- await(started)
           stop <- Fiber.init(rt.stop)
@@ -376,7 +370,7 @@ class HubSessionLifecycleTest extends Test[Async]:
           .map(rt => ready(rt, "c").andThen(rt))
       }
       down <- downs.get
-      late <- rt.connect(must(ConnectionId.parse("late")))
+      late <- rt.connect(Names.connection("late"))
       cause <- Abort.run[Timeout](Async.timeout(2.seconds)(late.awaitClosed))
     yield
       assert(down == 1)
@@ -402,10 +396,8 @@ class HubSessionLifecycleTest extends Test[Async]:
           },
         onDisconnected = (_, _) => running.get.map(n => down.completeDiscard(Result.succeed(n)))
       )
-      rt <- HubRuntime.start(hub, HubOptions(parallelCalls = must(CountLimit.of(limit))))
-      pipe <- rt.connect(must(ConnectionId.parse("c")))
-      _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
-      _ <- pipe.receiveFrame
+      rt <- HubRuntime.start(hub, HubOptions(parallelCalls = Limits.count(limit)))
+      pipe <- rt.connected(Names.connection("c"))
       _ <- pipe.sendChunk((1 to 10).map(_ => call(None)).mkString)
       _ <- await(full)
       _ <- yieldOften()
@@ -420,50 +412,33 @@ class HubSessionLifecycleTest extends Test[Async]:
 
   "R119 calls that wait for a lane never keep the answers of the client from the calls that run" in
     Scope.run {
-      val confirm = ClientCall(must(MethodName.parse("confirm")), Arguments.args0, Codec.bool)
-      val ask = HubMethod.call(must(MethodName.parse("ask")), Arguments.args0, Codec.bool)
-      val asking = must(
-        must(HubContract.create(must(HubName.parse("asking"))).server(work).map(_.server(ask)))
-          .map(_.clientCall(confirm))
-      )
+      val confirm = ClientCall(Names.method("confirm"), Arguments.args0, Codec.bool)
+      val ask = HubMethod.call(Names.method("ask"), Arguments.args0, Codec.bool)
+      val asking = must(Contracts.serving(Names.hub("asking"), work, ask).clientCall(confirm))
       val waiting = 1000
-      def parse(frame: Option[HubFrame]): HubMessage =
-        must(
-          HubMessage.parse(
-            FrameBuffer.Empty.push(frame.getOrElse(sys.error("closed")).text)._2.head
-          )
-        )
       for
         ran <- AtomicInt.init(0)
-        hub = must(
-          must(Hub.bind(must(asking)).on(work)((_, _) => ran.incrementAndGet.unit))
-            .on(ask)((ctx, _) =>
-              Abort.run[ClientCallError](ctx.clients.caller.invoke(confirm, ())).map(_.isSuccess)
-            )
-            .map(_.build)
+        hub = must(for
+          b1 <- Hub.bind(asking).on(work)((_, _) => ran.incrementAndGet.unit)
+          b2 <- b1.on(ask)((ctx, _) =>
+            Abort.run[ClientCallError](ctx.clients.caller.invoke(confirm, ())).map(_.isSuccess)
+          )
+          built <- b2.build
+        yield built)
+        rt <- HubRuntime.start(hub, HubOptions(parallelCalls = Limits.count(2)))
+        pipe <- rt.connected(Names.connection("c"))
+        _ <- pipe.send(
+          Messages.invoke(Names.invocation("1"), ask.name),
+          Messages.invoke(Names.invocation("2"), ask.name)
         )
-        rt <- HubRuntime.start(must(hub), HubOptions(parallelCalls = must(CountLimit.of(2))))
-        pipe <- rt.connect(must(ConnectionId.parse("c")))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
-        _ <- pipe.receiveFrame
-        _ <- pipe.sendChunk(
-          Vector("1", "2")
-            .map(id =>
-              HubMessage.Invocation(Some(must(InvocationId.parse(id))), ask.name, Vector.empty)
-            )
-            .map(_.toFrame.text)
-            .mkString
-        )
-        asked <- Kyo.fill(2)(pipe.receiveFrame.map(parse))
+        asked <- Kyo.fill(2)(pipe.message)
         // Both lanes wait for the client now, and many more calls arrive before its answers.
         _ <- pipe.sendChunk(call(None) * waiting)
-        _ <- pipe.sendChunk(
-          asked.collect { case HubMessage.Invocation(Some(id), _, _, _, _) =>
-            HubMessage.Completion(id, Outcome.Result(HubValue.Bool(true))).toFrame.text
-          }.mkString
-        )
+        _ <- pipe.send(asked.collect { case HubMessage.Invocation(Some(id), _, _, _, _) =>
+          Messages.result(id, HubValue.Bool(true))
+        }*)
         answers <- Abort.run[Timeout](
-          Async.timeout(5.seconds)(Kyo.fill(2)(pipe.receiveFrame.map(parse)))
+          Async.timeout(5.seconds)(Kyo.fill(2)(pipe.message))
         )
         runs <- reaches(ran, waiting)
       yield
@@ -489,9 +464,7 @@ class HubSessionLifecycleTest extends Test[Async]:
             onDisconnected = (_, _) => ()
           )
         )
-        pipe <- rt.connect(must(ConnectionId.parse("c")))
-        _ <- pipe.sendChunk(HandshakeRequest.JsonV1.toFrame.text)
-        _ <- pipe.receiveFrame
+        pipe <- rt.connected(Names.connection("c"))
         _ <- pipe.sendChunk(call(None) * burst)
         // The first call holds the only lane while the others fill the queue.
         _ <- yieldOften(5000)
@@ -530,7 +503,7 @@ class HubSessionLifecycleTest extends Test[Async]:
     }
 
   "R533 an interrupted connect leaves no reserved connection ID after a stop" in Scope.run {
-    val id = must(ConnectionId.parse("c"))
+    val id = Names.connection("c")
     for
       rt <- HubRuntime.start(hubOf(onDisconnected = (_, _) => ()))
       _ <- Kyo.foreachDiscard(1 to 200)(_ =>

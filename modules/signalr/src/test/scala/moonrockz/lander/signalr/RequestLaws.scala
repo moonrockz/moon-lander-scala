@@ -5,13 +5,14 @@ import kyo.Result
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 /** Property-based laws for the request target split, route totality, response validation,
   * redaction, the negotiation registry, and hub URLs (`R120–R123`, `R128`, `R135`, `R136`).
   */
 class RequestLaws extends PropertyTest[Any]:
 
-  private val chat: EndpointPath = EndpointPath.parse("/chat").getOrElse(sys.error("endpoint"))
+  private val chat: EndpointPath = must(EndpointPath.parse("/chat"))
 
   private val safeChars: Vector[Char] =
     (('a' to 'z') ++ ('A' to 'Z') ++ ('0' to '9') ++ Vector('-', '.', '_', '~')).toVector
@@ -71,8 +72,8 @@ class RequestLaws extends PropertyTest[Any]:
 
   private def connection(n: Int): NegotiatedConnection =
     NegotiatedConnection(
-      ConnectionId.parse(s"c$n").getOrElse(sys.error("id")),
-      NegotiatedToken.Version1(ConnectionToken.parse(s"t$n").getOrElse(sys.error("token"))),
+      must(ConnectionId.parse(s"c$n")),
+      NegotiatedToken.Version1(must(ConnectionToken.parse(s"t$n"))),
       Vector(AvailableTransport.WebSocketsDefault)
     )
 
@@ -83,7 +84,7 @@ class RequestLaws extends PropertyTest[Any]:
         .map { case (k, v) => s"${HttpText.encodeQueryPart(k)}=${HttpText.encodeQueryPart(v)}" }
         .mkString("&")
       val target = if pairs.isEmpty then path else s"$path?$rawQuery"
-      val request = HttpRequest.parse(HttpMethod.Get, target).getOrElse(sys.error(target))
+      val request = must(HttpRequest.parse(HttpMethod.Get, target))
       assert(request.path == path)
       assert(request.query == pairs.toVector)
       assert(request.target == target)
@@ -95,7 +96,7 @@ class RequestLaws extends PropertyTest[Any]:
   "R120 Route.of is total and gives a hub route only for the two hub paths" -
     forAll(genMethod, genPath, Gen.oneOf("", "?id=x", "?negotiateVersion=1", "?a=b")) {
       (method, path, query) =>
-        val request = HttpRequest.parse(method, path + query).getOrElse(sys.error(path))
+        val request = must(HttpRequest.parse(method, path + query))
         Route.of(chat, request) match
           case Route.Connect(id) =>
             assert(path == "/chat" && id == request.queryValue("id"))
@@ -151,7 +152,7 @@ class RequestLaws extends PropertyTest[Any]:
         assert(shown.startsWith(s"$path?room=$plain"))
         assert(shown.endsWith(s"last=$plain"))
         assert(shown.split('&').length == pieces.length)
-        val request = HttpRequest.parse(HttpMethod.Get, target).getOrElse(sys.error(target))
+        val request = must(HttpRequest.parse(HttpMethod.Get, target))
         assert(!request.redactedTarget.contains(secret))
         assert(!request.toString.contains(secret))
         // Every value that the server reads as a token is a secret of the request.
@@ -210,7 +211,7 @@ class RequestLaws extends PropertyTest[Any]:
       val timeout = (rawTimeout % 100000).abs + 1
       val added = (rawAdded % 1000000).abs.toLong
       val elapsed = (rawElapsed % 200000).abs.toLong
-      val limit = TimeLimit.ofMillis(timeout.toLong).getOrElse(sys.error("limit"))
+      val limit = must(TimeLimit.ofMillis(timeout.toLong))
       val reg = Negotiations.empty(limit).add(connection(1), Identity.Anonymous, added)
       val lookup = reg.attach("t1", added + elapsed)._2
       val alive = elapsed < timeout
@@ -233,7 +234,7 @@ class RequestLaws extends PropertyTest[Any]:
     ) { case ((secure, host), port, (path, marker), values) =>
       val scheme = if secure then "https" else "http"
       val authority = if port == 0 then host else s"$host:$port"
-      val base = HubUrl.parse(s"$scheme://$authority$path").getOrElse(sys.error("base"))
+      val base = must(HubUrl.parse(s"$scheme://$authority$path"))
       val url = values.take(3).zipWithIndex.foldLeft(base) { case (u, (v, i)) =>
         u.withQuery(s"k$i", v)
       }
@@ -242,7 +243,7 @@ class RequestLaws extends PropertyTest[Any]:
       assert(url.secure == secure && url.host == host && url.path == path)
       assert(url.port == (if port == 0 then None else Some(port)))
       val secret = s"zqQz$marker"
-      val access = AccessToken.parse(secret).getOrElse(sys.error("token"))
+      val access = must(AccessToken.parse(secret))
       val socket = url.connect(Some(secret), Some(access))
       assert(socket.renderWebSocket.contains(secret))
       assert(!socket.toString.contains(secret))

@@ -2,6 +2,7 @@ package moonrockz.lander.signalr.client
 
 import kyo.*
 import moonrockz.lander.signalr.*
+import moonrockz.lander.testkit.Waits.eventually
 
 /** A WebSocket that a test holds both ends of: it pushes what the server sends and reads what the
   * client wrote.
@@ -62,11 +63,7 @@ final class FakeSocket private (
     * `false` when they do not come in time.
     */
   def awaitStalled(count: Int, tries: Int = 100000): Boolean < Async =
-    waiting.get.map { seen =>
-      if seen >= count then true
-      else if tries <= 0 then false
-      else Fiber.initUnscoped(()).map(_.get).andThen(awaitStalled(count, tries - 1))
-    }
+    eventually(waiting.get, tries)(_ >= count).map(_ >= count)
 
   /** True once the client closed the socket. */
   def isEnded: Boolean < Sync = ended.get
@@ -83,10 +80,7 @@ final class FakeSocket private (
 
   /** Wait, without a clock, until the client wrote `count` hub messages after its handshake. */
   def awaitMessages(count: Int, tries: Int = 100000): Vector[HubMessage] < Async =
-    messages.map { seen =>
-      if seen.length >= count || tries <= 0 then seen
-      else Fiber.initUnscoped(()).map(_.get).andThen(awaitMessages(count, tries - 1))
-    }
+    eventually(messages, tries)(_.length >= count)
 end FakeSocket
 
 object FakeSocket:

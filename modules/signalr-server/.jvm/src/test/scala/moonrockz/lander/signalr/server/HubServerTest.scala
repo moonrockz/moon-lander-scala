@@ -10,7 +10,9 @@ import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
+import moonrockz.lander.signalr.testkit.{Limits, Names}
 import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.testkit.must
 
 /** The JVM listener on real loopback sockets (`R129`, `R130`): what reaches a client around a
   * close, and what a close frees. Each client is a plain `java.net.Socket`, so a test sees the
@@ -21,28 +23,25 @@ class HubServerTest extends Test[Async]:
   // they do not take the processor from each other inside a limit.
   override def config: RunConfig = super.config.sequential
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
   private val loopback: BindAddress = must(BindAddress.of("127.0.0.1", 0))
-  private val chat: EndpointPath = must(EndpointPath.parse("/chat"))
-  private val oneSecond: TimeLimit = must(TimeLimit.ofSeconds(1))
+  private val chat: EndpointPath = Names.path("/chat")
+  private val oneSecond: TimeLimit = Limits.seconds(1)
 
   private val add: HubMethod[(Int, Int), Int] =
-    HubMethod.call(must(MethodName.parse("add")), Arguments.args2(Codec.int, Codec.int), Codec.int)
+    HubMethod.call(Names.method("add"), Arguments.args2(Codec.int, Codec.int), Codec.int)
 
   /** `size(text)` gives the length of the text. */
   private val size: HubMethod[String, Int] =
-    HubMethod.call(must(MethodName.parse("size")), Arguments.args1(Codec.string), Codec.int)
+    HubMethod.call(Names.method("size"), Arguments.args1(Codec.string), Codec.int)
 
   /** `blob(count)` gives a text of that many characters. */
   private val blob: HubMethod[Int, String] =
-    HubMethod.call(must(MethodName.parse("blob")), Arguments.args1(Codec.int), Codec.string)
+    HubMethod.call(Names.method("blob"), Arguments.args1(Codec.int), Codec.string)
 
   /** The hub of the tests. It counts its disconnects in `gone`. */
   private def hubOf(gone: AtomicInteger): Hub = must(
     for
-      c1 <- HubContract.create(must(HubName.parse("chat"))).server(add)
+      c1 <- HubContract.create(Names.hub("chat")).server(add)
       c2 <- c1.server(size)
       contract <- c2.server(blob)
       b1 <- Hub.bind(contract).on(add)((_, numbers) => numbers._1 + numbers._2)
@@ -263,7 +262,7 @@ class HubServerTest extends Test[Async]:
 
   "R129 R130 a client that reads nothing is closed after the time limit, gets less than the response, and frees its place" in {
     val size = 64 * Mib
-    val one = must(CountLimit.of(1))
+    val one = Limits.count(1)
     Scope.run {
       for
         server <- serve(
@@ -458,9 +457,7 @@ class HubServerTest extends Test[Async]:
   "R129 fragments that pass the WebSocket message bound close the connection with the close code 1009" in
     Scope.run {
       for
-        server <- serve(listener =
-          ListenerOptions(maxWebSocketMessage = must(SizeLimit.bytes(64 * Kib)))
-        )
+        server <- serve(listener = ListenerOptions(maxWebSocketMessage = Limits.bytes(64 * Kib)))
         result <- using(attach(server)) { client =>
           client.sendFrame(WebSocketWire.Text, new Array[Byte](40 * Kib), fin = false)
           client.sendFrame(WebSocketWire.Continuation, new Array[Byte](40 * Kib))
@@ -603,7 +600,7 @@ class HubServerTest extends Test[Async]:
   "R130 a connection beyond the limit is closed with no response, and the first connection keeps working" in
     Scope.run {
       for
-        server <- serve(listener = ListenerOptions(maxConnections = must(CountLimit.of(1))))
+        server <- serve(listener = ListenerOptions(maxConnections = Limits.count(1)))
         result <- using(attach(server)) { first =>
           val second = RawClient.connect(server.address.port)
           val started = java.lang.System.nanoTime()
@@ -656,7 +653,7 @@ class HubServerTest extends Test[Async]:
   "R130 a page that was written before the close reaches a client that reads only after another client was served" in
     Scope.run {
       for
-        server <- serve(listener = ListenerOptions(maxConnections = must(CountLimit.of(1))))
+        server <- serve(listener = ListenerOptions(maxConnections = Limits.count(1)))
         first <- Sync.defer(RawClient.connect(server.address.port))
         // A listener gives its place to the connection it accepts first, which need not be the
         // one that connected first. So the first client holds the place before it asks.

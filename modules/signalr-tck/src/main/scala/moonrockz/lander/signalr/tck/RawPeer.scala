@@ -6,6 +6,8 @@ import moonrockz.lander.signalr.*
 // values are imported by name.
 import moonrockz.lander.signalr.{HttpMethod, HttpRequest}
 import moonrockz.lander.signalr.client.*
+import moonrockz.lander.signalr.testkit.{Messages, Names}
+import moonrockz.lander.testkit.must
 
 /** Request values that a contract sends by hand. Each one has a `host` header, as a listener needs.
   */
@@ -23,9 +25,10 @@ object Requests:
 
   /** A request with `method`, `target`, and `headers` after the `host` header. */
   def of(method: HttpMethod, target: String, headers: (String, String)*): HttpRequest =
-    HttpRequest
-      .parse(method, target, ("host" -> Host) +: headers.toVector)
-      .getOrElse(sys.error(s"The test request ${method.name} is not valid."))
+    must(
+      HttpRequest
+        .parse(method, target, ("host" -> Host) +: headers.toVector)
+    )
 
   def get(target: String, headers: (String, String)*): HttpRequest =
     of(HttpMethod.Get, target, headers*)
@@ -60,27 +63,15 @@ final class RawPeer private (
 
   /** Invoke `target` with an invocation ID, so the server answers with a Completion. */
   def invoke(id: String, target: String, arguments: HubValue*): Boolean < Async =
-    send(
-      HubMessage.Invocation(
-        Some(RawPeer.invocation(id)),
-        RawPeer.method(target),
-        arguments.toVector
-      )
-    )
+    send(Messages.invoke(Names.invocation(id), Names.method(target), arguments*))
 
   /** Invoke `target` with no invocation ID, so the server sends no answer. */
   def post(target: String, arguments: HubValue*): Boolean < Async =
-    send(HubMessage.Invocation(None, RawPeer.method(target), arguments.toVector))
+    send(Messages.post(Names.method(target), arguments*))
 
   /** Start the stream `target`. */
   def stream(id: String, target: String, arguments: HubValue*): Boolean < Async =
-    send(
-      HubMessage.StreamInvocation(
-        RawPeer.invocation(id),
-        RawPeer.method(target),
-        arguments.toVector
-      )
-    )
+    send(Messages.openStream(Names.invocation(id), Names.method(target), arguments*))
 
   /** The next hub protocol text with no record separator, or the end of the socket. */
   def nextText: Either[ClientSocketEvent.Closed, String] < Async =
@@ -143,12 +134,6 @@ object RawPeer:
   /** End the test: the server did not do what the step needs. */
   private def broken(detail: String): Nothing < Sync =
     Abort.panic(new IllegalStateException(detail))
-
-  private def invocation(id: String): InvocationId =
-    InvocationId.parse(id).getOrElse(sys.error(s"The invocation ID $id is not valid."))
-
-  private def method(name: String): MethodName =
-    MethodName.parse(name).getOrElse(sys.error(s"The method name $name is not valid."))
 
   /** A peer over an open socket. */
   def over(socket: TestSocket): RawPeer < Sync =

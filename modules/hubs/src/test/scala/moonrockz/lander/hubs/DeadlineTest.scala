@@ -3,15 +3,14 @@ package moonrockz.lander.hubs
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.signalr.testkit.Limits
+import moonrockz.lander.testkit.Waits.settle
 
 /** Unit tests for the time bound that the SignalR server and client put on each wait, on a virtual
   * clock (`R125`, `R130`, `R136`).
   */
 class DeadlineTest extends Test[Async]:
-  private val fiveSeconds: TimeLimit = TimeLimit.ofSeconds(5).getOrElse(sys.error("limit"))
-
-  private def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
-  private def settle: Unit < Async = Kyo.foreachDiscard(1 to 50)(_ => pause)
+  private val fiveSeconds: TimeLimit = Limits.seconds(5)
 
   "work that ends before the limit gives its value" in
     Deadline.within(fiveSeconds)(Sync.defer(42)).map(value => assert(value == Present(42)))
@@ -30,7 +29,7 @@ class DeadlineTest extends Test[Async]:
           )
           _ <- started.get
           _ <- control.advance(4999.millis, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           early <- bound.poll
           _ <- control.advance(1.millis, Duration.Zero)
           out <- bound.get
@@ -85,7 +84,7 @@ class DeadlineTest extends Test[Async]:
           // Only the marker is pending. A count of 2 would need a timer that an ended bound left.
           _ <- control.awaitPendingSleepers(1)
           waiter <- Fiber.init(control.awaitPendingSleepers(2))
-          _ <- settle
+          _ <- settle()
           leftover <- waiter.poll
           _ <- control.advance(1.second, Duration.Zero)
           _ <- marker.get
