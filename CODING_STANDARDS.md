@@ -12,12 +12,18 @@ while taking full advantage of Scala 3 and Kyo:
    - Model closed alternatives as Scala 3 `enum` sum types with exhaustive pattern matching.
    - Model product types as immutable `final case class`es.
    - Avoid `null`, sentinel strings/integers, or loosely coupled boolean flags where an `enum` or
-     typestate makes illegal states unrepresentable.
+     typestate makes illegal states unrepresentable. This holds for live objects too: see
+     [State over time](#state-over-time).
 2. **Parse, Don't Validate (No Primitive Obsession):**
    - Domain values with invariants (`AppName`, `TimeLimit`, `KeyPath`, `DiagnosticCode`, etc.) use
      Scala 3 `opaque type` (zero-allocation wrappers!) or `final case class` with a private
      constructor and a smart constructor returning `Result[DomainError, T]` (pure core) or
      `T < Abort[DomainError]` (effectful shell).
+   - This holds for text and numbers that the program makes itself, and for internal code. When two
+     values of one plain type must not be exchanged, such as an encoded frame and the text inside
+     it, each needs its own type. Turn it back into a plain value only where it leaves the program.
+   - A plain type is right for a value with no rule, such as a log text or bytes that nobody parsed
+     yet.
    - Never throw exceptions for expected domain or input errors. Reserve `assert` / `require` for
      internal programming invariants only.
 3. **Immutability by Default:**
@@ -41,6 +47,30 @@ while taking full advantage of Scala 3 and Kyo:
    - Use Scala 3 ergonomics thoughtfully: extension methods, `given`/`using` type classes, context
      functions, default/named parameters, and clean fluent builders where they improve caller
      readability without sacrificing type safety.
+
+### State over time
+
+An invalid state must be impossible to express, also while a program runs. A set of mutable fields
+or atomic references that describe one lifecycle is the same mistake as a record of boolean flags.
+Two atomic flags are four states, and each fiber can see any of them.
+
+- **Name the states first.** Before you write something that opens, runs, closes or fails, list its
+  states and the steps between them. Write them as one `enum` with pure, total steps. Hold the value
+  in one atomic reference or behind one lock.
+- **Keep data in the state that owns it.** Put the open calls inside `Open(calls)`, not beside it.
+  Then a closed value has no place for a new call.
+- **Use typestate when one owner holds the value.** When several fibers race, use a runtime `enum`.
+- **Treat a pair of actions as a resource.** When one action must follow another, such as connect and
+  disconnect, register the release on the result of the acquire with `Scope.acquireRelease`. Give
+  the resource one owner. Other paths ask the owner to end it and can wait for the end.
+- **A single flag is fine when two states are all there are** and no other field can contradict it.
+  Say so in a comment: `// two-state: <reason>`.
+- **Do not return `1`, `0` or `-1`, or a bare `Boolean`, for an outcome with more than two cases.**
+
+`SessionPhase` in `moon-lander-hubs` is an example. It replaced two flags and seven references that
+let a hub session lose its `onDisconnected`. `mise run lint:standards` refuses new boolean fields and
+atomic flags without a reason. `scripts/standards/known-flags.txt` lists the older ones, and that
+list only gets shorter.
 
 ## 2. Compiler Hygiene
 

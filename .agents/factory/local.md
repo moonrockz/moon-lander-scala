@@ -8,7 +8,7 @@ Repository-specific overrides and suite catalog on top of `.agents/factory/profi
 | --- | --- | --- |
 | `format` | `mise run format` | Formats all Scala sources, tests, and sbt build files (`scalafmtAll; scalafmtSbt`). |
 | `format-check` | `mise run lint:scala` | Runs `scalafmtCheckAll`, `scalafmtSbtCheck`, `checkKyoDependencies` and `checkTestCounts`. |
-| `lint` | `mise run lint` | Runs `lint:scala`, `lint:yaml` and `lint:ci`. |
+| `lint` | `mise run lint` | Runs `lint:scala`, `lint:yaml`, `lint:ci`, `lint:tck` and `lint:standards`. |
 | `validate` | `mise run validate` | Runs `openspec:check`, `openspec:validate`, `factory:check`, and `port:status`. |
 | `unit-tests` | `mise run test` | Runs `test:jvm`, `test:js`, and `test:native` across all aggregated cross-projects and JVM acceptance suites with `TestCountPlugin` zero-test guard. |
 | `acceptance-tests` | `mise run test:acceptance` | Runs `cucumber-scala` Gherkin user-journey suites on the JVM (bridging Kyo computations). |
@@ -27,6 +27,40 @@ Repository-specific overrides and suite catalog on top of `.agents/factory/profi
 - **Zero-test guard:** Enable `TestCountPlugin` on every test-bearing project. The aggregate root is exempt. `checkTestCounts` verifies the `testFull` loggers reject empty discovery and empty suites while allowing cached results.
 - **Cucumber-Scala target boundary:** `cucumber-scala` is JVM-only. Keep `.feature` step suites in JVM-only acceptance/TCK runner projects while keeping pure domain, Kyo logic, and `kyo-test` / `kyo-test-prop` law suites cross-compiled across JVM, Scala.js, and Scala Native.
 - **Idiomatic Scala 3 + DMMF:** Keep domain cores pure, immutable, and free of primitive obsession (opaque types, sealed enums, smart constructors, typed errors). Never force MoonBit-isms onto Scala APIs where Scala 3 and Kyo provide cleaner, faster, safer idioms.
+
+## State modelling gate
+
+An invalid state must be impossible to express. The rule is
+[State over time](../../CODING_STANDARDS.md#state-over-time). It applies at three points:
+
+- **Design:** for each part with a lifecycle, the design lists its states, the steps between them, the
+  data of each state and the owner. It names the combinations that must not occur, and shows why the
+  types cannot express them. An adversarial review tries to find one that they can.
+- **Writing:** write the state `enum` and its laws before the effects that use it.
+- **Review:** for each changed type that holds mutable state, list every field, `var`, atomic
+  reference and promise that describes the same lifecycle. Do this for live objects and not only for
+  records. If two of them can contradict each other, report a `P1` finding, and name the contradiction
+  and the steps that lead to it. Also report an acquire whose release another path can skip, run twice
+  or interrupt. A `two-state:` comment is a claim to check, not an answer.
+
+`mise run lint:standards` finds only boolean fields and atomic flags. A pass says nothing about other
+fields that contradict each other, so it never replaces the review.
+
+## Plain type gate
+
+A `String`, a number or a `Boolean` must not carry a rule that its type does not state. The rule is
+"Parse, Don't Validate" in [CODING_STANDARDS.md](../../CODING_STANDARDS.md).
+
+- **Writing:** for each new or changed parameter, field, result and queue element of a plain type, ask
+  what a wrong value would be. If there is one, give the value its own type, and let only the code
+  that makes the rule true create it.
+- **Review:** list the plain types in changed signatures, private ones too. Report a `P1` finding when a
+  value has a rule that the type does not state, or when two arguments or two kinds of value can be
+  exchanged and still compile. Name a wrong call that compiles. "The source does it too" and "the code
+  only passes it on" are no reasons to leave it. A type that was there before the change is a
+  follow-up: name it in the report.
+
+No tool checks this.
 
 ## CI scope
 
