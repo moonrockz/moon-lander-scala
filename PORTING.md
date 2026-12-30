@@ -107,7 +107,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md), [J2.9 coordination](website/docs/journeys/coordination.md) and [J2.10 runtime events](website/docs/journeys/runtime-events.md) available. |
-| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). The peer matrix remains planned for J3.3. |
+| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs nine pairs with the JVM on our side; the Scala.js pairs remain planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks (+ TCK), Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc` (+ TCK), `notebooks` (+ TCK), `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md), [J4.2 OpenRPC](website/docs/journeys/openrpc.md), and [J4.3 notebooks](website/docs/journeys/notebooks.md) available; Plugins and Sigstore planned |
 
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
@@ -2321,8 +2321,8 @@ Documented idiomatic Scala divergences from the pinned MoonBit packages:
 Parity is partial. The HTTP/WebSocket server (`signalr-server`), the network client
 (`signalr-client`), and HTTP credential extraction (`signalr-authentication`) are
 covered by the J3.2 section below. Live ASP.NET Core `.NET 10`/`.NET 11` and
-`@microsoft/signalr` compatibility runs (`signalr-compatibility`) remain `not-started`
-for J3.3. No live peer execution or performance comparison is claimed.
+`@microsoft/signalr` compatibility runs (`signalr-compatibility`) are the J3.3 stage B
+section below. No performance comparison is claimed.
 
 ## J3.2 — SignalR server, client, and authentication evidence
 
@@ -2426,12 +2426,12 @@ which only the encoders can make, so a text without its `0x1E` cannot take its p
 
 Parity is partial. No Scala.js or Scala Native network evidence, no TLS, no CORS, no
 automatic reconnect, no MessagePack, no Server-Sent Events and no long polling are
-claimed. Live peer runs remain `not-started` for J3.3.
+claimed. Live peer runs are the J3.3 stage B section below.
 
 ## J3.3 stage A — fragmented messages and TLS for the JVM client
 
 J3.3 has three stages. Stage A changes the JVM client transport; the compatibility suite
-with real peers (`signalr-compatibility`) is stage B and stays `not-started` until then.
+with real peers (`signalr-compatibility`) is stage B, in the next section.
 
 A trial of 2026-12-30 ran the J3.2 sample hub and a scratch ASP.NET Core hub of the same
 shape against real peers, by hand, on one Windows ARM64 host. The server of this port
@@ -2468,6 +2468,112 @@ option yet), an IPv6 host, a connection that arrives after its link was closed, 
 interrupt in the last step of an open, after its handshake succeeded, and the `epoll`
 backend, which nothing here ran. `kyo-http` decides the trust of an `https`
 negotiate request, and no test covers that path.
+
+## J3.3 stage B — compatibility with real peers
+
+Stage B ports the compatibility suite of the source (`signalr-compatibility`, R145 to
+R150), adds upload streams to the client (R153), changes how the hub runtime treats an
+upload stream that its handler has not read (R155), and makes a hub method declare the
+upload stream that it takes (R156). `mise run check:signalr` runs the suite. The [guide](website/docs/journeys/signalr-compatibility.md) tells how to run and
+read it.
+
+The CI job `signalr` ran the suite on 2026-12-30 on commit `70c9fc8` (Ubuntu on x64,
+run 52778993735 of the workflow `CI`, the tools of the pins). The nine pairs took 93
+seconds after the builds and gave the table below. A local run of the same commit on
+Windows 11 ARM64 (.NET runtimes 10.0.16 and 11.0.1, Node.js 24.14.1, Bun 1.4.5) gave
+the same table in 130 seconds with the builds.
+
+| Pair | Server | Client | Passed | Not run |
+| --- | --- | --- | --- | --- |
+| `ours-jvm` | This port, JVM | This port, JVM | 19 | none |
+| `dotnet10-client` | This port, JVM | `Microsoft.AspNetCore.SignalR.Client` 10.0.14 | 18 | `regular-cancel` |
+| `dotnet11-client` | This port, JVM | `Microsoft.AspNetCore.SignalR.Client` 11.0.0 | 19 | none |
+| `official10-node` | This port, JVM | `@microsoft/signalr` 10.0.11 in Node.js | 18 | `regular-cancel` |
+| `official10-bun` | This port, JVM | `@microsoft/signalr` 10.0.11 in Bun | 18 | `regular-cancel` |
+| `official11-node` | This port, JVM | `@microsoft/signalr` 11.0.0 in Node.js | 18 | `regular-cancel` |
+| `official11-bun` | This port, JVM | `@microsoft/signalr` 11.0.0 in Bun | 18 | `regular-cancel` |
+| `aspnet10-jvm` | ASP.NET Core, .NET 10 | This port, JVM | 17 | `regular-cancel`, `server-stop` |
+| `aspnet11-jvm` | ASP.NET Core, .NET 11 | This port, JVM | 18 | `server-stop` |
+
+`regular-cancel` needs .NET 11 on the .NET side, and the official JavaScript client has
+no call for it. `server-stop` needs our server, because an ASP.NET Core hub sends no
+Close message when it stops. The report of each run names these with the reason. The CI
+job `signalr` runs the same task on Ubuntu for each push to `main` and for each pull
+request that changes a SignalR input.
+
+| Requirement | Without a peer | With peers |
+| --- | --- | --- |
+| R145 baseline | `CompatLaws`, `signalr_compatibility.feature` | Every pair passes its scenarios |
+| R146 one list | `CompatLaws` (the nineteen names, the nine and fifteen pairs), `ReportTest`, the feature | The report lists each pair |
+| R147 real peers | `ReportTest` and the feature: a runtime or a package of another major version, and a partner that names none | The runtime line of each .NET program and the package line of each official JavaScript client |
+| R148 payloads | `SampleTest` | `payload-round-trip`, `payload-from-server` |
+| R149 task | `ReportTest`, the feature, and `RunnerTest`, which runs one pair with small Java programs in place of the peers | The CI job |
+| R150 pins | `PinsTest`, `RunnerTest`, the feature | The CI job installs from the pins and restores in locked mode |
+| R153 uploads from the client | `SignalRClientContract`, `HubConnectionTest`, `UploadOwnershipTest` | `upload-stream` |
+| R155 uploads that wait | `HubRuntimeTest` and `KeepAliveTest` on JVM, Scala.js and Scala Native | `upload-stream` with 200 items at once, `close-reconnect` |
+| R156 streams that a method takes | `UploadContractTest` and `HubRuntimeTest` on JVM, Scala.js and Scala Native | `upload-stream` for a method that takes one stream; no pair sends a wrong number |
+
+The full scenario list found three faults in `moon-lander-hubs`, and this stage fixed
+them: an upload stream longer than `maxUploadItems` closed the connection, a client was
+timed out while its messages waited behind a busy handler, and the Close message of a
+client timeout did not allow a reconnect. The fix brought more changes of the hub
+runtime, which [`design.md`](openspec/changes/archive/2026-12-30-add-signalr-compatibility/design.md) (SRV-1) of the change
+explains: a call of a method that takes
+an upload stream starts at once and is not counted by `parallelCalls`; the pause of the
+client timeout is one value of `ConnectionTimes` (`PeerSilence`); the end of a session or of its transport
+closes the upload buffers; a handler that reads an upload whose connection ended gets a
+failure and no clean end; calls that have not answered hold at most `maxUploadStreams`
+upload streams; a stream that takes the ID of an ended one gives nothing to the call
+that still reads the first; a handler reads only the stream of its own call; and a
+handler is bound with the upload streams that its contract declares. Thirty-four
+mutations of the hub runtime, the contract, the client, the runner and `KeepAlive` each
+failed a test.
+
+A probe of 2026-12-30 with `@microsoft/signalr` against the ASP.NET Core hub of this
+repository (.NET runtimes 10.0.16 and 11.0.1, two parallel invocations for each client)
+measured what R156 follows and where this port differs. The probe is not in the
+repository, and no scenario of the suite sends a wrong number of streams, so the
+ASP.NET Core column has that one measurement behind it:
+
+| Case | ASP.NET Core | This port |
+| --- | --- | --- |
+| A stream for a method that takes none | `An unexpected error occurred invoking 'add' on the server. HubException: Client sent 1 stream(s), Hub method expects 0.` | The same text |
+| No stream for a method that takes one | `... Client sent 0 stream(s), Hub method expects 1.` | The same text |
+| Two streams for a method that takes one | `Failed to invoke 'sum' due to an error on the server.` | The text with the two numbers |
+| Two upload calls that have not answered | Do not use up the parallel limit | The same |
+| An upload call while two regular calls use up the limit | Waits, and the hub reads no message | Starts at once |
+| Upload calls that have not answered | No bound found | At most `maxUploadStreams` streams, then an error on the call |
+
+`ConnectionTimes` holds a `PeerSilence` where it held `lastReceived`, `KeepAlive` gains
+the case `Busy`, `MethodInfo` gains the field
+`uploads`, `BindError` gains the case `OtherUploads`, and `readUpload` now fails for a
+stream that the call does not have, also in `Recorder`. These change the public API of
+`moon-lander-signalr` and `moon-lander-hubs`.
+
+Differences from the source, with the full list in `design.md` (PORT-1) of the change:
+
+- One server of ours where the source has two, and nine pairs where the source has 24.
+  Stage C adds the six pairs of the Scala.js client.
+- Hubs bind port 0 and print it; the source uses fixed ports.
+- One more scenario, `fragments`.
+- The official JavaScript client reports its package version, and the runner checks it.
+- The server bounds an upload stream at `maxUploadItems` and makes the client wait; the
+  source queue has no bound. The client sends one item at a time and keeps no buffer.
+- The client ends an upload stream with an error when its invocation ends first.
+- A hub method declares its upload stream (`UploadMethod.call`), and the hub bounds the
+  streams that calls hold.
+- Pairs run one after another; the source runs four at once.
+- The silent server leg comes with stage C, and the signal leg is not ported.
+
+Not proven: the shutdown hook that ends a peer process when the runner is stopped, the
+order of the release of an upload stream and the answer to a cancel (two steps of one
+fiber that no test can part), any pair with the Scala.js client, a browser, TLS between the pairs, and a
+pair under load. Scala Native has no
+network side. `fragments` cannot see whether a peer split a message; it sends one that
+ASP.NET Core splits. A handler that waits for another message of its own client while it
+leaves a full upload unread stops its connection until the transport ends or the hub
+stops, as with ASP.NET Core. Parity of `signalr-compatibility` stays `partial` until
+stage C.
 
 ## J4.1 — Authorization evidence
 

@@ -51,6 +51,7 @@ const sidebars: SidebarsConfig = {
         'journeys/actor-scheduling',
         'journeys/signalr',
         'journeys/signalr-network',
+        'journeys/signalr-compatibility',
         'journeys/authorization',
         'journeys/openrpc',
         'journeys/notebooks',

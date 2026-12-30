@@ -1,0 +1,10 @@
+{
+  "name": "moon-lander-scala-signalr-peers",
+  "private": true,
+  "type": "module",
+  "description": "The official SignalR JavaScript clients of the compatibility suite, at exact versions.",
+  "dependencies": {
+    "signalr-10": "npm:@microsoft/signalr@10.0.11",
+    "signalr-11": "npm:@microsoft/signalr@11.0.0"
+  }
+}

@@ -50,6 +50,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Authenticator** | Program code that maps the credentials of a request to an identity or a refusal. A refusal is `401` with no upgrade. |
 | **Hub connection (`HubConnection`)** | Typed client side of one hub session: start, invoke, send, stream, client methods, and close information. |
 | **Client transport (`ClientTransport`)** | The two operations a hub connection needs from a network: a negotiate request and an open WebSocket. |
+| **Compatibility pair (`Pair`)** | One server and one client of the SignalR compatibility suite, where at least one side is Moon-Lander and the other is Moon-Lander or a peer. A pair of two peers does not exist. |
+| **Peer** | Real SignalR software of Microsoft that a compatibility pair runs against: an ASP.NET Core hub, the .NET client, or `@microsoft/signalr` in Node.js or Bun. |
+| **Compatibility scenario (`Scenario`)** | One check of the compatibility suite, described one time as data with what it needs from a pair. Every client program runs it against the same hub contract (distinct from a Gherkin scenario). |
 | **Hub drain (`DrainReport`)** | Bounded stop of a hub: new requests get `503`, open invocations may finish, and the report counts the connections it closed and the invocations it cancelled at the time limit. |
 | **User Journey** | End-to-end human goal modeled as a Mermaid `journey` diagram with stable step keys traced through OpenSpec requirements, Gherkin `.feature` scenarios (`cucumber-scala`), and verification evidence. |
 | **TCK (Technology Compatibility Kit)** | Reusable black-box conformance suite verifying that any implementation or adapter satisfies a contract's behavioral, boundary, and error invariants. |

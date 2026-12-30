@@ -368,13 +368,14 @@ final class HubConnection private (
       mode: CallMode,
       name: MethodName,
       arguments: Vector[HubValue],
-      entry: Maybe[Pending]
+      entry: Maybe[Pending],
+      uploads: UploadStreams = UploadStreams.NoStream
   ): Maybe[Started] < Sync =
     Sync.Unsafe.defer {
       @scala.annotation.tailrec
       def loop(): Maybe[Started] =
         val current = phaseRef.unsafe.get()
-        val (next, started) = current.call(mode, name, arguments, entry)
+        val (next, started) = current.call(mode, name, arguments, entry, uploads)
         if phaseRef.unsafe.compareAndSet(current, next) then started else loop()
       loop()
     }
@@ -435,6 +436,158 @@ final class HubConnection private (
       }
     }
 
+  /** Invoke a hub method that takes an upload stream, send the items of `items` to it, and wait for
+    * its typed result.
+    *
+    * The items go out one after another: the next item is taken from `items` only when the socket
+    * took the one before, so a slow server slows the producer. When the invocation ends before the
+    * stream, by its result, by an error of the hub or by an interrupt of the calling fiber, the
+    * client takes no further item and ends the stream with an error, so the hub can forget it.
+    * After the end of the connection the client takes no further item and sends nothing.
+    */
+  def invoke[A, U, R](method: UploadMethod[A, U, R], arguments: A, items: Stream[U, Async])(using
+      Tag[Emit[Chunk[U]]]
+  ): R < (Async & Abort[ClientError]) =
+    encode(method.method.arguments, arguments).map { values =>
+      for
+        answer <- Fiber.Promise.init[Either[ClientError, Outcome], Any]
+        left <- Fiber.Promise.init[Unit, Any]
+        // The call runs on a fiber of its own, and this fiber only waits for the answer. An
+        // interrupt can come between any two steps of this fiber. It then finds either no call, or
+        // a call whose fiber learns from `left` that nobody waits any more.
+        ended <- Sync.ensure(left.completeUnitDiscard) {
+          Fiber
+            .initUnscoped(uploadCall(method.name, values, answer, left, method.item, items))
+            // A defect on that fiber is one of this call: without it the caller would wait for an
+            // answer that cannot come.
+            .map(_.onComplete {
+              case Result.Panic(defect) => answer.completeDiscard(Result.panic(defect))
+              case _ => ()
+            })
+            .andThen(answer.uninterruptible.map(_.get))
+        }
+        result <- ended match
+          case Left(error) => Abort.fail(error)
+          case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
+          case Right(Outcome.NoResult) =>
+            decodeValue(method.method.result, HubValue.Null, "result")
+          case Right(Outcome.Result(value)) =>
+            decodeValue(method.method.result, value, "result")
+      yield result
+    }
+
+  /** Run a call with an upload stream on the wire: its invocation, the items of the stream, and the
+    * end of the stream.
+    *
+    * No interrupt reaches the fiber that runs this, so it owns the call from the invocation to the
+    * end of the stream, and a caller that leaves at any step leaves neither half done. It ends when
+    * the hub answered or when the caller left, whichever comes first. A call that the hub did not
+    * answer is then given up, and the producer of the items is stopped.
+    */
+  private def uploadCall[U](
+      name: MethodName,
+      arguments: Vector[HubValue],
+      answer: Fiber.Promise[Either[ClientError, Outcome], Any],
+      left: Fiber.Promise[Unit, Any],
+      codec: Codec[U],
+      items: Stream[U, Async]
+  )(using Tag[Emit[Chunk[U]]]): Unit < Async =
+    val entry = Pending.Single(answer)
+    // The connection takes no call, or took no message of this one: the caller gets its end.
+    val refused: Unit < Async =
+      awaitClosed.map(info => entry.fail(ClientError.Disconnected(info)))
+    val over: Unit < Async =
+      Async.raceFirst[Nothing, Unit, Any](
+        answer.uninterruptible.map(_.getResult).unit,
+        left.uninterruptible.map(_.get)
+      )
+    left.done.map {
+      case true => ()
+      case false =>
+        reserve(CallMode.Blocking, name, arguments, Present(entry), UploadStreams.OneStream).map {
+          case Absent => refused
+          case Present((invoked, outputs)) =>
+            // An entry that is still there at the end means that the caller left.
+            Sync.ensure(
+              Kyo.foreachDiscard(invoked.invocationId.toList)(abandon(_, CallKind.Single))
+            ) {
+              transmit(outputs).map {
+                case false => refused
+                case true =>
+                  invoked.streamIds.headOption match
+                    case None => over
+                    case Some(stream) =>
+                      // A defect of a write on one of the two fibers below is one of this call.
+                      // An interrupt of the producer comes after the answer or after the caller
+                      // left, and changes nothing then.
+                      val told: Result[Any, Any] => Unit < Sync =
+                        case Result.Panic(defect) => answer.completeDiscard(Result.panic(defect))
+                        case _ => ()
+                      for
+                        source <- Fiber.initUnscoped(produce(stream, codec, items))
+                        // The end is written after the producer ended. A fiber gives its result
+                        // when it released all that it held, so no item can follow the end.
+                        ender <- Fiber.initUnscoped(
+                          source.getResult.map(produced =>
+                            endUpload(stream, produced).andThen(told(produced))
+                          )
+                        )
+                        _ <- ender.onComplete(told)
+                        _ <- over
+                        _ <- source.interrupt
+                      yield ()
+              }
+            }
+        }
+    }
+  end uploadCall
+
+  /** Send each item of `items` on the upload stream, and say how the stream has to end. An item
+    * that does not encode, or a source that fails, gives an end with an error text that holds no
+    * value of an item.
+    *
+    * It writes no end itself. An interrupt reaches this fiber, and an end that an interrupt cut
+    * between the state and the socket would never reach the hub.
+    */
+  private def produce[U](stream: StreamId, codec: Codec[U], items: Stream[U, Async])(using
+      Tag[Emit[Chunk[U]]]
+  ): UploadEnd < Async =
+    val sent = items.foreach { item =>
+      codec.encode(item, ValuePath.named("item")) match
+        case Result.Success(value) =>
+          val written = modify(phaseRef)(_.advance(_.uploadItem(stream, value))).map { outputs =>
+            // No output means that the stream takes no item any more: the invocation or the
+            // connection ended.
+            if outputs.isEmpty then false else transmit(outputs)
+          }
+          Abort.run[Throwable](written).map {
+            case Result.Success(true) => ()
+            case Result.Success(false) => Abort.fail(UploadCut.Abandoned)
+            // A write that throws is a defect of the socket and no fault of the source.
+            case Result.Failure(thrown) => Abort.fail(new WriteDefect(thrown))
+            case Result.Panic(thrown) => Abort.fail(new WriteDefect(thrown))
+          }
+        case _ => Abort.fail(UploadCut.NotEncoded)
+    }
+    Abort.run[UploadCut](Abort.run[WriteDefect](sent)).map {
+      case Result.Success(Result.Success(_)) => UploadEnd.Whole
+      case Result.Success(Result.Failure(defect)) => Abort.panic(defect.thrown)
+      // The text of what the source threw can hold a value of an item, so it stays here.
+      case Result.Success(Result.Panic(_)) => UploadEnd.Cut(UploadCut.SourceFailed)
+      case Result.Failure(cut) => UploadEnd.Cut(cut)
+      case Result.Panic(_) => UploadEnd.Cut(UploadCut.SourceFailed)
+    }
+  end produce
+
+  /** Write the end of an upload stream whose producer ended with `produced`. A producer that was
+    * interrupted gave no end: its stream was abandoned. The fiber that runs this is not
+    * interrupted, so the end is in the state and on the socket, or in neither. A stream ends once,
+    * and a connection that ended takes no end.
+    */
+  private def endUpload(stream: StreamId, produced: Result[Any, UploadEnd]): Unit < Async =
+    val end = produced.getOrElse(UploadEnd.Cut(UploadCut.Abandoned))
+    modify(phaseRef)(_.advance(_.endUpload(stream, end.error))).map(transmit).unit
+
   /** Send a non-blocking invocation. It returns when the message is written; the hub sends no
     * answer.
     */
@@ -494,6 +647,46 @@ object HubConnection:
     s"The server sent no negotiate response within the handshake timeout: $TimedOutSuffix"
   private val OpenTimeoutText =
     s"The WebSocket did not open within the handshake timeout: $TimedOutSuffix"
+
+  /** Error text of an upload stream whose item did not encode. It holds nothing of the item. */
+  private[client] val UploadEncodeFailedText = "An item of the upload stream could not be encoded."
+
+  /** Error text of an upload stream whose source failed. It holds nothing of the failure. */
+  private[client] val UploadSourceFailedText = "The source of the upload stream failed."
+
+  /** Error text of an upload stream whose invocation ended, or was given up, before the stream. */
+  private[client] val UploadAbandonedText =
+    "The client ended the upload stream before its last item."
+
+  /** A write of an upload item that threw `thrown`. The producer ends with it as its own defect.
+    */
+  final private class WriteDefect(val thrown: Throwable)
+
+  /** Why an upload stream ends before the last item of its source. A producer stops with one of
+    * these, so it cannot stop with a clean end.
+    */
+  private enum UploadCut(val text: String) derives CanEqual:
+    /** An item did not encode. */
+    case NotEncoded extends UploadCut(UploadEncodeFailedText)
+
+    /** The source failed. */
+    case SourceFailed extends UploadCut(UploadSourceFailedText)
+
+    /** The invocation or the connection ended, or the caller left, before the last item. */
+    case Abandoned extends UploadCut(UploadAbandonedText)
+
+  /** How an upload stream ends on the wire. */
+  private enum UploadEnd derives CanEqual:
+    /** The source gave its last item. */
+    case Whole
+
+    /** The stream ends with the error text of `why`. */
+    case Cut(why: UploadCut)
+
+    def error: Option[String] = this match
+      case Whole => None
+      case Cut(why) => Some(why.text)
+
   private val HandshakeTimeoutText =
     s"The server sent no handshake response within the handshake timeout: $TimedOutSuffix"
   private val TokenTimeoutText =

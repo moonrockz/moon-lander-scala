@@ -112,6 +112,9 @@ group changes.
   them ended. [Set the time of the connect and disconnect handlers](#set-the-time-of-the-connect-and-disconnect-handlers)
   tells how long it waits. Per-connection
   invocations run sequentially by default (`CountLimit.DefaultParallelCalls = 1`).
+  An invocation of a method that takes an upload stream is the exception: it
+  starts at once, so the session can read its items. `maxUploadStreams` bounds
+  the streams that such calls hold.
   Broadcast sends use a bounded queue (`CountLimit.DefaultOutgoingMessages = 128`)
   that closes stalled peers with `DisconnectCause.SlowClient` without delaying
   healthy peers, while `onStream` applies bounded backpressure.
@@ -173,6 +176,7 @@ sbt "signalrNative/testFull; hubsNative/testFull; signalrTckNative/testFull"
 Slice J3.1 covers `signalr-protocol`, `signalr-payload-codecs`, and core
 `signalr-hubs` (in-memory `HubRuntime` over `FramePipe`). HTTP negotiate and
 WebSocket transport server (`signalr-server`), network client (`signalr-client`),
-HTTP bearer/query credential extraction (`signalr-authentication`), and live
-ASP.NET Core `.NET 10` / `.NET 11` and `@microsoft/signalr` peer matrices
-(`signalr-compatibility`) remain planned for J3.2 and J3.3.
+and HTTP bearer/query credential extraction (`signalr-authentication`) are
+[J3.2](signalr-network.md). Live ASP.NET Core `.NET 10` / `.NET 11` and
+`@microsoft/signalr` peer runs (`signalr-compatibility`) are
+[J3.3](signalr-compatibility.md).

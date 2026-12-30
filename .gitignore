@@ -46,3 +46,7 @@ website/.cache-loader/
 # Browser test output
 browser-tests/dist/
 browser-tests/test-results/
+
+# Build output of the SignalR peer fixtures
+signalr-peers/dotnet/*/bin/
+signalr-peers/dotnet/*/obj/

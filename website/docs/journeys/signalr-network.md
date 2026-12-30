@@ -299,6 +299,90 @@ A client method with no handler is reported to `ClientOptions.onUnhandled`
 by name, and a client call with no handler gets an error result. The
 connection stays open in both cases.
 
+### Send an upload stream
+
+A hub method can read a stream of items from the client. Declare it with
+`UploadMethod`, which names the type of the items, and bind its `method` in the
+hub. Only a method that you declare this way takes a stream. The handler reads
+the stream with `readUpload`, which gives `None` at the end.
+
+```scala
+val total: UploadMethod[Int, Int, Int] =
+  UploadMethod.call(method("total"), Arguments.args1(Codec.int), Codec.int, Codec.int)
+
+// In the hub: contract.server(total.method), and
+builder.on(total.method) { (context, start) =>
+  context.uploads.headOption match
+    case None => Abort.fail(HubFailure.HubError("The call has no upload stream."))
+    case Some(stream) =>
+      def read(sum: Int): Int < (Async & Abort[HubFailure]) =
+        context.readUpload(stream, Codec.int).map {
+          case Some(number) => read(sum + number)
+          case None => sum
+        }
+      read(start)
+}
+
+// In the client: 5 plus the numbers 1 to 200 gives 20105.
+connection.invoke(total, 5, Stream.init(1 to 200))
+```
+
+The client sends one item at a time. It takes the next item from your stream
+only when the socket took the one before, so a slow server slows your stream and
+no item waits in the client.
+
+| What ends the upload | What the client does |
+| --- | --- |
+| Your stream ends | Sends the end of the upload |
+| The hub answers the call before your stream ends | Takes no further item, and ends the upload with an error |
+| The calling fiber is interrupted | Releases your stream, and then ends the upload with an error |
+| Your stream throws | Ends the upload with an error that holds nothing of what was thrown |
+| An item does not encode | Ends the upload with an error that holds nothing of the item |
+| The connection ends | Takes no further item |
+
+The server holds `maxUploadItems` items (64) of a stream that its handler has
+not read. A client that sends more waits for room and is not closed. While it
+waits, the server reads no other message of that connection and does not count
+the client timeout. A method has one upload stream in this slice.
+
+A call of a method that takes an upload stream starts at once, beside the other
+calls of its connection. `parallelCalls` does not count it. Read the upload
+before you wait for anything else from the same client: a handler that waits
+for a client result while it leaves a full upload unread stops its connection,
+because the server reads the result only after the items.
+
+`maxUploadStreams` (1024) bounds these calls in two ways:
+
+| What the client does | What the server does |
+| --- | --- |
+| Has more upload streams open at one time than the limit | Closes the connection |
+| Starts a call while calls that have not answered hold as many streams as the limit | Answers that call with an error, and keeps the connection open |
+| Uses the ID of a stream again while the call that reads it has not answered | Answers that call with an error, and keeps the connection open |
+| Sends a stream to a method that takes none, or none to a method that takes one | Answers that call with an error in its turn, and keeps none of its items |
+
+A call holds its stream from its start until its answer goes out, also when the
+client ended the stream before. After that end the client can use the ID for
+another stream, and the server gives nothing of that stream to the first call.
+The error for a wrong number of streams names both numbers:
+`An unexpected error occurred invoking 'add' on the server. HubException: Client sent 1 stream(s), Hub method expects 0.`
+ASP.NET Core 10 and 11 gave this text for one stream too many or too few. For
+two streams to a method that takes one they gave a general failure text.
+
+`readUpload` gives `None` only for a stream that the client ended. It fails in
+each other case:
+
+| The handler reads | `readUpload` fails with |
+| --- | --- |
+| Its stream, after the client ended it with an error | The error text of the client |
+| Its stream, after the connection ended before the stream did | `HubRuntime.UploadCutShort` |
+| Its stream, after its own call answered | `HubRuntime.UploadCutShort` |
+| A stream that its call does not have | `HubRuntime.noUploadStream(stream)` |
+
+`Recorder` fails the read of a stream that it was not given in the same way.
+Bind the `method` of the `UploadMethod` that the contract declares: `on` refuses
+a method that takes another number of upload streams with
+`BindError.OtherUploads`.
+
 ## Keep-alive, limits, and close
 
 | Setting | Default | Effect |
@@ -324,7 +408,8 @@ ends the WebSocket. A server that does not read holds the stop for
 interrupt of the fiber that waits in `stop` does not take the stop back.
 
 The client does not reconnect by itself. `allowReconnect` tells a program
-whether the server permits a new connection.
+whether the server permits a new connection. The server permits it when it
+stops, and when it closes a client that was silent for the client timeout.
 
 The server has the same kind of limits in `ServerOptions.hub`: a message over
 `maxMessageSize` (32768 bytes) or `maxMessageDepth` (64 levels) closes its
@@ -473,5 +558,5 @@ the server with a Pong.
   there over a `ClientTransport` that you supply.
 - A listener for Scala.js and Scala Native.
 - Compatibility runs against ASP.NET Core, the .NET client, and
-  `@microsoft/signalr`. They are the next slice (J3.3).
+  `@microsoft/signalr`. They are [J3.3](signalr-compatibility.md).
 - Automatic reconnect, MessagePack, Server-Sent Events, and long polling.

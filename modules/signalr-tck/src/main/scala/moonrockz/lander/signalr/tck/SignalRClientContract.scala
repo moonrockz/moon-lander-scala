@@ -445,6 +445,46 @@ abstract class SignalRClientContract extends Test[Async] with Assertions:
         assert(none.isEmpty)
     }
 
+  "R153 an invocation with an upload stream sends each item and gets the result of the hub" in
+    Scope.run {
+      for
+        probe <- ChatProbe.init
+        served <- serve(probe)
+        connection <- connectTo(served)
+        sum <- call(connection.invoke(ChatSample.total, 5, Stream.init(1 to 200)))
+        none <- call(connection.invoke(ChatSample.total, 7, Stream.init(Seq.empty[Int])))
+        after <- call(connection.invoke(ChatSample.add, (1, 2)))
+      yield
+        assert(sum == 20105)
+        assert(none == 7)
+        assert(after == 3)
+    }
+
+  "R153 an invocation that the hub ends first stops the producer, and the connection stays open" in
+    Scope.run {
+      for
+        probe <- ChatProbe.init
+        served <- serve(probe)
+        connection <- connectTo(served)
+        taken <- AtomicInt.init(0)
+        // One item for each step, so the count says how far the client read the stream.
+        endless = Stream[Int, Async] {
+          Loop(1) { next =>
+            taken.incrementAndGet.andThen(Emit.value(Chunk(next))).andThen(Loop.continue(next + 1))
+          }
+        }
+        refused <- Abort.run[ClientError](connection.invoke(ChatSample.refuseUpload, (), endless))
+        _ <- settle()
+        first <- taken.get
+        _ <- settle()
+        second <- taken.get
+        after <- call(connection.invoke(ChatSample.add, (1, 2)))
+      yield
+        assert(refused == Result.fail(ClientError.HubError("no uploads here")))
+        assert(first == second)
+        assert(after == 3)
+    }
+
   "R138 a result that does not decode fails the call with the value path, and the connection stays open" in
     Scope.run {
       for

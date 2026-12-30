@@ -275,12 +275,14 @@ final class Recorder private (
           map.get(streamId) match
             case Some((head :: tail, errOpt)) =>
               (map.updated(streamId, (tail, errOpt)), Right(Some(head)))
+            // The end stays, so a second read does not look like a read of another stream.
             case Some((Nil, Some(errMsg))) =>
-              (map - streamId, Left(HubFailure.HubError(errMsg)))
+              (map, Left(HubFailure.HubError(errMsg)))
             case Some((Nil, None)) =>
-              (map - streamId, Right(None))
-            case None =>
               (map, Right(None))
+            // As in the runtime: a clean end here would pass for a whole upload.
+            case None =>
+              (map, Left(HubFailure.HubError(HubRuntime.noUploadStream(streamId))))
         }
         .map {
           // A recorder holds no secret, so `read` runs on the canned item as it is.

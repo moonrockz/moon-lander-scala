@@ -57,7 +57,10 @@ jobs:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
         with:
-          tools: ''
+          # Every tool but the .NET SDKs and Bun, which only the SignalR peers need.
+          tools: >-
+            java sbt scala-cli node npm:@fission-ai/openspec yamllint actionlint lefthook
+            aqua:orhun/git-cliff github:moonrockz/mission-control mission-control-tools
       - run: mise run lint
       - run: mise run validate
 
@@ -226,13 +229,30 @@ jobs:
       - run: mise run test:browser:full
         if: github.event_name == 'workflow_dispatch'
 
+  # The SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes, and
+  # the official JavaScript client in Node.js and Bun. Only this job installs the .NET SDKs and Bun.
+  signalr:
+    name: SignalR peers
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').signalr == 'run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: java sbt node dotnet bun
+      - run: mise run check:signalr
+
   # This is the only check to require on main. Keep evidence from successful siblings before failing.
   ci-ok:
     name: ci-ok
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [scope, lint, docs, linux, windows, macos, js, native, tck, browser]
+    needs: [scope, lint, docs, linux, windows, macos, js, native, tck, browser, signalr]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -304,6 +324,14 @@ jobs:
         with:
           path: ci-passed.txt
           key: ci-browser-passed-v2-${{ needs.scope.outputs.suffix }}
+
+      - name: Save signalr pass
+        if: steps.marker.outcome == 'success' && contains(fromJSON(steps.evaluate.outputs.passed), 'signalr')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-signalr-passed-v2-${{ needs.scope.outputs.suffix }}
 
       - name: Require every selected slice and all validation jobs
         if: always() && steps.evaluate.outputs.ok != 'true'

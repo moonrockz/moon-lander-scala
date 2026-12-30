@@ -120,6 +120,293 @@ class HubConnectionTest extends Test[Async] with Assertions:
         case other => fail(s"The call did not fail with an encode failure: $other")
     }
 
+  private val total: UploadMethod[Int, Int, Int] =
+    UploadMethod.call(method("total"), Arguments.args1(Codec.int), Codec.int, Codec.int)
+
+  /** The numbers 1 to `last`, one for each step. `taken` counts the steps, and the first one waits
+    * for `go`.
+    */
+  private def counted(
+      last: Int,
+      taken: AtomicInt,
+      go: Fiber.Promise[Unit, Any]
+  ): Stream[Int, Async] =
+    Stream[Int, Async] {
+      go.get.andThen(Loop(1) { next =>
+        if next > last then Loop.done(())
+        else taken.incrementAndGet.andThen(Emit.value(Chunk(next))).andThen(Loop.continue(next + 1))
+      })
+    }
+
+  /** The first item, and then `after` in place of a second one. */
+  private def oneThen(after: Unit < Async): Stream[Int, Async] =
+    Stream[Int, Async](Emit.value(Chunk(1)).andThen(after))
+
+  private def endOf(stream: StreamId, error: String): HubMessage =
+    Messages.uploadFailed(stream, error)
+
+  /** The client answers no call in these tests, so each Completion that it writes ends a stream. */
+  private def isEnd(message: HubMessage): Boolean =
+    message match
+      case _: HubMessage.Completion => true
+      case _ => false
+
+  /** The upload streams that the invocations of `written` name, each with the positions of its
+    * invocation, of its items and of its ends.
+    */
+  private def uploadsOf(written: Vector[HubMessage]): Vector[(Int, Vector[Int], Vector[Int])] =
+    written.zipWithIndex.collect { case (HubMessage.Invocation(_, _, _, Vector(stream), _), at) =>
+      val items = written.zipWithIndex.collect {
+        case (HubMessage.StreamItem(id, _, _), position) if id.value == stream.value => position
+      }
+      val ends = written.zipWithIndex.collect {
+        case (HubMessage.Completion(id, _, _), position) if id.value == stream.value => position
+      }
+      (at, items, ends)
+    }
+
+  "R153 a socket that takes no item holds the producer back, and then the items follow the invocation in order" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        taken <- AtomicInt.init(0)
+        go <- Fiber.Promise.init[Unit, Any]
+        calling <- Fiber.init(
+          Abort.run[ClientError](connection.invoke(total, 5, counted(3, taken, go)))
+        )
+        // The invocation is written. The socket stops before the first item.
+        _ <- socket.awaitMessages(1)
+        _ <- socket.stall
+        _ <- go.completeUnitDiscard
+        stalled <- socket.awaitStalled(1)
+        _ <- settle()
+        held <- taken.get
+        _ <- socket.resume
+        written <- socket.awaitMessages(5)
+        _ <- calling.interrupt
+      yield
+        assert(stalled)
+        // The first item waits in the socket, and the producer took no second one.
+        assert(held == 1)
+        written match
+          case Vector(
+                HubMessage.Invocation(Some(_), name, arguments, Vector(stream), _),
+                HubMessage.StreamItem(one, HubValue.Int64(1L), _),
+                HubMessage.StreamItem(two, HubValue.Int64(2L), _),
+                HubMessage.StreamItem(three, HubValue.Int64(3L), _),
+                HubMessage.Completion(ended, Outcome.NoResult, _)
+              ) =>
+            assert(name == total.name && arguments == Vector(HubValue.Int64(5L)))
+            assert(Vector(one, two, three, ended).forall(_.value == stream.value))
+          case other => fail(s"The client wrote $other")
+    }
+
+  "R153 an invocation that the hub answers first ends its upload stream with an error and sends no further item" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        never <- Fiber.Promise.init[Unit, Any]
+        calling <- Fiber.init(
+          Abort.run[ClientError](connection.invoke(total, 5, oneThen(never.get)))
+        )
+        started <- socket.awaitMessages(2)
+        id = started.collectFirst { case HubMessage.Invocation(Some(id), _, _, _, _) => id }
+        _ <- socket.push(Messages.result(id.getOrElse(fail("no ID")), HubValue.Int64(7L)))
+        answer <- calling.get
+        written <- socket.awaitMessages(3)
+        _ <- settle()
+        later <- socket.messages
+      yield
+        assert(answer == Result.succeed(7))
+        written match
+          case Vector(
+                HubMessage.Invocation(Some(_), _, _, Vector(stream), _),
+                HubMessage.StreamItem(_, HubValue.Int64(1L), _),
+                end
+              ) =>
+            assert(end == endOf(stream, HubConnection.UploadAbandonedText))
+          case other => fail(s"The client wrote $other")
+        assert(later == written)
+    }
+
+  "R153 an interrupt of the caller stops the producer and ends its upload stream with an error" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        atRelease <- AtomicRef.init(Option.empty[Vector[HubMessage]])
+        never <- Fiber.Promise.init[Unit, Any]
+        // The source keeps what the client had written when it was released.
+        source = oneThen(
+          Sync.ensure(socket.messages.map(seen => atRelease.set(Some(seen))))(never.get)
+        )
+        calling <- Fiber.init(Abort.run[ClientError](connection.invoke(total, 5, source)))
+        started <- socket.awaitMessages(2)
+        _ <- calling.interrupt
+        written <- eventually(socket.messages)(_.exists(isEnd))
+        writtenAtRelease <- atRelease.get
+        open <- eventually(connection.openCalls)(_ == 0)
+      yield
+        val stream = started
+          .collectFirst { case HubMessage.Invocation(_, _, _, Vector(stream), _) => stream }
+          .getOrElse(fail("The invocation has no upload stream."))
+        assert(written.contains(endOf(stream, HubConnection.UploadAbandonedText)))
+        // The source is released before the end of its stream goes out.
+        assert(writtenAtRelease.exists(seen => seen.nonEmpty && !seen.exists(isEnd)))
+        assert(written.count(_.isInstanceOf[HubMessage.StreamItem]) == 1)
+        assert(open == 0)
+    }
+
+  "R153 a source that fails ends its upload stream with an error that holds nothing of the failure" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        source = oneThen(Sync.defer(throw new IllegalStateException("token-9f2")))
+        calling <- Fiber.init(Abort.run[ClientError](connection.invoke(total, 5, source)))
+        written <- socket.awaitMessages(3)
+        _ <- calling.interrupt
+      yield written match
+        case Vector(
+              HubMessage.Invocation(Some(_), _, _, Vector(stream), _),
+              HubMessage.StreamItem(_, HubValue.Int64(1L), _),
+              end
+            ) =>
+          // A clean end would let the hub answer with the sum of a part of the stream.
+          assert(end == endOf(stream, HubConnection.UploadSourceFailedText))
+        case other => fail(s"The client wrote $other")
+    }
+
+  /** What the client wrote, read when no call is open, each stream has its end, and a read after
+    * many turns of the other fibers gave the same.
+    */
+  private def quiet(
+      socket: FakeSocket,
+      connection: HubConnection,
+      last: Vector[HubMessage] = Vector.empty,
+      tries: Int = 1000
+  ): Vector[HubMessage] < Async =
+    settle(200).andThen(socket.messages).map { now =>
+      connection.openCalls.map { open =>
+        val settled = open == 0 && now == last && uploadsOf(now).forall(_._3.nonEmpty)
+        if settled || tries <= 0 then now else quiet(socket, connection, now, tries - 1)
+      }
+    }
+
+  /** A transport whose socket counts its writes in `written` and fails each one whose number
+    * `fails` holds for with a defect. The handshake request is write 1.
+    */
+  private def breaking(socket: FakeSocket, written: AtomicInt)(
+      fails: Int => Boolean
+  ): ClientTransport =
+    val inner = FakeSocket.transport(socket)
+    new ClientTransport:
+      val headerAuthorization: Boolean = inner.headerAuthorization
+      def negotiate(
+          url: HubUrl,
+          bearer: Option[AccessToken]
+      ): NegotiateHttpResponse < (Async & Abort[TransportFailure]) = inner.negotiate(url, bearer)
+      def open(
+          url: HubUrl,
+          bearer: Option[AccessToken]
+      ): ClientSocket < (Async & Abort[TransportFailure]) =
+        new ClientSocket:
+          def receive: ClientSocketEvent < Async = socket.receive
+          def send(text: String): Boolean < Async =
+            written.incrementAndGet.map { number =>
+              if fails(number) then throw new IllegalStateException("socket defect")
+              else socket.send(text)
+            }
+          def close: Unit < Async = socket.close
+    end new
+  end breaking
+
+  "R153 a defect of the socket at each write of a call with an upload stream reaches the caller, who does not wait for an answer" in {
+    // Write 1 is the handshake request, write 2 the invocation, writes 3 and 4 the items, and
+    // write 5 the end of the stream. A socket fails from one of them on, or fails one item and
+    // takes the end that follows. The hub answers nothing, so only the defect ends the call.
+    val faults: Vector[(String, Int => Boolean)] =
+      (2 to 5).toVector.map(first => (s"from write $first", (number: Int) => number >= first)) ++
+        Vector(("write 3 only", (number: Int) => number == 3), ("write 4 only", _ == 4))
+    Kyo
+      .foreach(faults) { case (name, fails) =>
+        Scope.run {
+          for
+            socket <- FakeSocket.accepted
+            written <- AtomicInt.init(0)
+            connection <- Abort
+              .run[ClientError](
+                HubConnection.connect(url, ClientHandlers.empty, ClientOptions())(using
+                  breaking(socket, written)(fails)
+                )
+              )
+              .map(succeeded[ClientError, HubConnection])
+            calling <- Fiber.init(
+              Abort.run[ClientError](connection.invoke(total, 5, Stream.init(Seq(1, 2))))
+            )
+            result <- Abort.run[Timeout](Async.timeout(10.seconds)(calling.getResult))
+            left <- eventually(connection.openCalls)(_ == 0)
+          yield
+            val defect = result match
+              case Result.Success(Result.Success(Result.Panic(thrown))) => thrown.getMessage
+              case other => s"The call ended with $other"
+            (name, defect, left)
+        }
+      }
+      .map { ended =>
+        assert(ended == faults.map((name, _) => (name, "socket defect", 0)))
+      }
+  }
+
+  "R153 a call with an upload stream whose caller is interrupted at any moment ends the stream that it opened, once and after its items" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        never <- Fiber.Promise.init[Unit, Any]
+        // The hub answers no call, so each call ends by its interrupt. One source in three gives
+        // its last item, and the others wait after their first one.
+        _ <- Async.foreachDiscard(1 to 3000, 16) { round =>
+          val source =
+            if round % 3 == 0 then Stream.init(Seq(1, 2, 3)) else oneThen(never.get)
+          for
+            call <- Fiber.initUnscoped(
+              Abort.run[ClientError](connection.invoke(total, round, source))
+            )
+            // On Scala.js a fiber runs only when another one waits, so the rounds let the caller
+            // and its call run for another number of turns before the interrupt.
+            _ <- settle(round % 8)
+            _ <- Kyo.foreachDiscard(1 to round % 23)(_ => Sync.defer(()))
+            _ <- call.interruptAwait
+          yield ()
+        }
+        // The calls end on fibers of their own, after the interrupt of their callers, and a
+        // call can still write its invocation then. So the check reads what the client wrote
+        // when no call is open and two reads in a row gave the same.
+        left <- eventually(connection.openCalls)(_ == 0)
+        written <- quiet(socket, connection)
+      yield
+        val uploads = uploadsOf(written)
+        assert(uploads.nonEmpty)
+        // Each stream of an invocation has one end, behind its invocation and behind its items.
+        assert(uploads.forall { case (invocation, items, ends) =>
+          ends.size == 1 && ends.head > invocation && items.forall(item =>
+            item > invocation && item < ends.head
+          )
+        })
+        // No item and no end is there for a stream that no invocation opened.
+        val streamMessages = written.count {
+          case _: HubMessage.StreamItem | _: HubMessage.Completion => true
+          case _ => false
+        }
+        assert(streamMessages == uploads.map { case (_, items, ends) =>
+          items.size + ends.size
+        }.sum)
+        assert(left == 0)
+    }
+
   "R140 a call that is interrupted at any moment leaves nothing in the connection" in
     Scope.run {
       for

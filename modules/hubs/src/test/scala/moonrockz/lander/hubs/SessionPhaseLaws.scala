@@ -39,7 +39,8 @@ class SessionPhaseLaws extends PropertyTest[Any]:
   private val calls = ids.map(id =>
     new OpenCall(
       Call(Some(id), CallKind.Single, target, Vector.empty, Vector.empty, Headers.Empty),
-      promise
+      promise,
+      Map.empty
     )
   )
   private val replies: Vector[ClientReply] = ids.map(_ => promise)

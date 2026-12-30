@@ -14,9 +14,13 @@ import moonrockz.lander.hubs.Pipes.*
   */
 class HubRuntimeTest extends Test[Async]:
 
+  /** A method with no argument that takes one upload stream of numbers. */
+  private def taking[R](name: String, result: Codec[R]): HubMethod[Unit, R] =
+    UploadMethod.call(method(name), Arguments.args0, Codec.int, result).method
+
   "R113 R119 upload streams deliver items in order and unread uploads clean up on early return" in {
-    val sum = HubMethod.call(method("sum"), Arguments.args0, Codec.int)
-    val ignoreUpload = HubMethod.call(method("ignoreUpload"), Arguments.args0, Codec.string)
+    val sum = taking("sum", Codec.int)
+    val ignoreUpload = taking("ignoreUpload", Codec.string)
     val contract = Contracts.serving(Names.hub("uploads"), sum, ignoreUpload)
 
     val hub = must(for
@@ -56,7 +60,7 @@ class HubRuntimeTest extends Test[Async]:
   }
 
   "R135 the error of an upload stream reaches the handler with each secret of the connection replaced" in {
-    val read = HubMethod.call(method("read"), Arguments.args0, Codec.string)
+    val read = taking("read", Codec.string)
     val hub = Hubs.single(Names.hub("masked"), read) { (ctx, _) =>
       Abort.run[HubFailure](ctx.readUpload(ctx.uploads.head, Codec.int)).map(_.toString)
     }
@@ -169,7 +173,7 @@ class HubRuntimeTest extends Test[Async]:
   }
 
   "R135 an upload item that does not decode reaches the handler with each secret of the connection replaced" in {
-    val read = HubMethod.call(method("read"), Arguments.args0, Codec.string)
+    val read = taking("read", Codec.string)
     val thrower = Codec.make[String](
       (text, _) => Result.succeed(HubValue.Str(text)),
       (value, _) => throw new IllegalArgumentException(s"cannot read $value")
@@ -264,8 +268,8 @@ class HubRuntimeTest extends Test[Async]:
   }
 
   "R119 upload stream and item limits, duplicate ConnectionId rejection, parallel disconnect, and null-message panic safety" in {
-    val ignoreUp = HubMethod.call(method("ignoreUp"), Arguments.args0, Codec.string)
-    val holdUp = HubMethod.call(method("holdUp"), Arguments.args0, Codec.unit)
+    val ignoreUp = taking("ignoreUp", Codec.string)
+    val holdUp = taking("holdUp", Codec.unit)
     val badSend = HubMethod.call(method("badSend"), Arguments.args0, Codec.unit)
     val panicCodec: Codec[String] =
       Codec.make((_, _) => Result.panic(new RuntimeException()), (_, _) => Result.succeed(""))
@@ -294,6 +298,8 @@ class HubRuntimeTest extends Test[Async]:
 
         // 1. Duplicate ConnectionId closes duplicate pipe without disturbing the live connection.
         p1 <- rt.connected(connection("dup"))
+        // The answer to the handshake goes out before the session joins, so the count can be late.
+        _ <- eventually(rt.connectionCount)(_ >= 1)
         pDup <- rt.connect(connection("dup"))
         dupCause <- pDup.awaitClosed
         countAfterDup <- rt.connectionCount
@@ -311,7 +317,7 @@ class HubRuntimeTest extends Test[Async]:
         _ <- p1.send(Messages.invokeWithUploads(invocation("3"), method("ignoreUp"), stream("u3")))
         overStreamsCause <- p1.awaitClosed
 
-        // 4. maxUploadItems = 2 closes session on 3rd unread upload item.
+        // 4. maxUploadItems = 2 makes the 3rd unread upload item wait, and closes nothing.
         p2 <- rt.connected(connection("items"))
         _ <- p2.send(
           Messages.invokeWithUploads(invocation("1"), method("holdUp"), stream("b1")),
@@ -319,17 +325,651 @@ class HubRuntimeTest extends Test[Async]:
           Messages.uploadItem(stream("b1"), HubValue.Int64(2)),
           Messages.uploadItem(stream("b1"), HubValue.Int64(3))
         )
-        overItemsCause <- p2.awaitClosed
+        _ <- awaitWaiting(rt)
+        countWhileHeld <- rt.connectionCount
         _ <- gate.completeUnitDiscard
+        // The handler ends with items unread. Its end frees the item that waited.
+        heldReply <- p2.message
       yield
         assert(dupCause.isInstanceOf[DisconnectCause.ProtocolViolation] && countAfterDup == 1)
         assert(panicReply == Messages.failed(invocation("p"), "encode panic"))
         assert(overStreamsCause.isInstanceOf[DisconnectCause.ProtocolViolation])
-        assert(overItemsCause.isInstanceOf[DisconnectCause.ProtocolViolation])
+        // The first connection closed in step 3, so this one is the only one, and it is open.
+        assert(countWhileHeld == 1)
+        assert(heldReply == Messages.done(invocation("1")))
     }
   }
 
-  "R114 R119 virtual-time HubRuntime enforces handshake timeout without onDisconnected and peer timeout with onDisconnected" in {
+  /** A hub whose one method gives the items of its upload stream in the order that it read them. */
+  private val listed = taking("listed", Codec.string)
+
+  private def listing(context: HubContext): String < (Async & Abort[HubFailure]) =
+    def read(seen: Vector[Int]): String < (Async & Abort[HubFailure]) =
+      context.readUpload(context.uploads.head, Codec.int).map {
+        case Some(number) => read(seen :+ number)
+        case None => seen.mkString(",")
+      }
+    read(Vector.empty)
+
+  private def numbers(of: StreamId, items: Range): Seq[HubMessage] =
+    items.map(n => Messages.uploadItem(of, HubValue.Int64(n.toLong)))
+
+  "R155 a burst of upload items beyond the item bound waits for the handler and loses no item" in {
+    val hub = Hubs.single(Names.hub("uploads"), listed)((context, _) => listing(context))
+    Scope.run {
+      for
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadItems = Limits.count(2)))
+        pipe <- rt.connected(connection("burst"))
+        // The whole stream in one chunk, as the official clients send it.
+        _ <- pipe.send(
+          (Messages.invokeWithUploads(invocation("1"), method("listed"), stream("s")) +:
+            numbers(stream("s"), 1 to 50) :+ Messages.uploadDone(stream("s")))*
+        )
+        reply <- pipe.message
+        count <- rt.connectionCount
+      yield
+        assert(reply == Messages.result(invocation("1"), HubValue.Str((1 to 50).mkString(","))))
+        assert(count == 1)
+    }
+  }
+
+  "R155 two uploads of one connection whose items interleave both end, with one call at a time" in {
+    val hub = Hubs.single(Names.hub("two"), listed)((context, _) => listing(context))
+    Scope.run {
+      for
+        // `parallelCalls` is one. A second call that waited for its turn would never read its
+        // items, and the first call would wait for its own items behind them.
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadItems = Limits.count(1)))
+        pipe <- rt.connected(connection("two"))
+        _ <- pipe.send(
+          (Vector(
+            Messages.invokeWithUploads(invocation("1"), method("listed"), stream("a")),
+            Messages.invokeWithUploads(invocation("2"), method("listed"), stream("b"))
+          ) ++ numbers(stream("b"), 1 to 3) ++ numbers(stream("a"), 4 to 5) ++ Vector(
+            Messages.uploadDone(stream("b")),
+            Messages.uploadDone(stream("a"))
+          ))*
+        )
+        replies <- Abort.run[Timeout](
+          Async.timeout(10.seconds)(
+            pipe.message.map(first => pipe.message.map(second => Set(first, second)))
+          )
+        )
+      yield assert(
+        replies == Result.succeed(
+          Set(
+            Messages.result(invocation("1"), HubValue.Str("4,5")),
+            Messages.result(invocation("2"), HubValue.Str("1,2,3"))
+          )
+        )
+      )
+    }
+  }
+
+  "R155 a call with an upload stream starts while another call of its connection holds the only lane" in {
+    val hold = HubMethod.call(method("hold"), Arguments.args0, Codec.unit)
+    val contract = Contracts.serving(Names.hub("lanes"), hold, listed)
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        hub = must(for
+          b1 <- Hub.bind(contract).on(hold)((_, _) => gate.get)
+          b2 <- b1.on(listed)((context, _) => listing(context))
+          built <- b2.build
+        yield built)
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadItems = Limits.count(1)))
+        pipe <- rt.connected(connection("lanes"))
+        _ <- pipe.send(
+          (Vector(
+            Messages.invoke(invocation("h"), method("hold")),
+            Messages.invokeWithUploads(invocation("1"), method("listed"), stream("s"))
+          ) ++ numbers(stream("s"), 1 to 5) :+ Messages.uploadDone(stream("s")))*
+        )
+        uploaded <- Abort.run[Timeout](Async.timeout(10.seconds)(pipe.message))
+        // The answer goes out before the call is counted as ended.
+        openWhileHeld <- eventually(rt.openInvocations)(_ == 1)
+        _ <- gate.completeUnitDiscard
+        held <- pipe.message
+      yield
+        val expected = Messages.result(invocation("1"), HubValue.Str("1,2,3,4,5"))
+        assert(uploaded == Result.succeed(expected))
+        assert(openWhileHeld == 1)
+        assert(held == Messages.done(invocation("h")))
+    }
+  }
+
+  /** The error of a call with `sent` upload streams of a method that takes `takes`. ASP.NET Core
+    * gave this text for one stream too many or too few.
+    */
+  private def wrongStreams(target: String, sent: Int, takes: Int): String =
+    s"An unexpected error occurred invoking '$target' on the server. " +
+      s"HubException: Client sent $sent stream(s), Hub method expects $takes."
+
+  "R156 a call with another number of upload streams than its method takes waits for its turn, is refused, and its items stop nothing" in {
+    val hold = HubMethod.call(method("hold"), Arguments.args0, Codec.unit)
+    val contract = Contracts.serving(Names.hub("counted"), hold, listed)
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        hub = must(for
+          b1 <- Hub.bind(contract).on(hold)((_, _) => gate.get)
+          b2 <- b1.on(listed)((context, _) => listing(context))
+          built <- b2.build
+        yield built)
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadItems = Limits.count(1)))
+        pipe <- rt.connected(connection("counted"))
+        // `hold` holds the only lane. The call of `hold` with a stream waits behind it, as a call
+        // with no stream does. Nothing keeps its items, so the reader goes on to the upload after
+        // them.
+        _ <- pipe.send(
+          (Vector(
+            Messages.invoke(invocation("h"), method("hold")),
+            Messages.invokeWithUploads(invocation("x"), method("hold"), stream("sx"))
+          ) ++ numbers(stream("sx"), 1 to 5) ++ Vector(
+            Messages.invokeWithUploads(invocation("1"), method("listed"), stream("s")),
+            Messages.uploadItem(stream("s"), HubValue.Int64(7)),
+            Messages.uploadDone(stream("s"))
+          ))*
+        )
+        uploaded <- Abort.run[Timeout](Async.timeout(10.seconds)(pipe.message))
+        // The answer goes out before the call is counted as ended.
+        openWhileHeld <- eventually(rt.openInvocations)(_ == 2)
+        _ <- gate.completeUnitDiscard
+        held <- pipe.message
+        refused <- pipe.message
+        _ <- pipe.send(Messages.invoke(invocation("2"), method("listed")))
+        none <- pipe.message
+        _ <- pipe.send(
+          Messages.invokeWithUploads(invocation("3"), method("listed"), stream("a"), stream("b"))
+        )
+        two <- pipe.message
+      yield
+        assert(uploaded == Result.succeed(Messages.result(invocation("1"), HubValue.Str("7"))))
+        assert(openWhileHeld == 2)
+        assert(held == Messages.done(invocation("h")))
+        assert(refused == Messages.failed(invocation("x"), wrongStreams("hold", 1, 0)))
+        assert(none == Messages.failed(invocation("2"), wrongStreams("listed", 0, 1)))
+        assert(two == Messages.failed(invocation("3"), wrongStreams("listed", 2, 1)))
+    }
+  }
+
+  "R156 calls that have not answered hold no more upload streams than the limit, and a call over it is refused on an open session" in {
+    val holdUp = taking("holdUp", Codec.unit)
+    // The stream ends at once, so it is not open on the wire. Its call still holds it.
+    def whole(id: String): Vector[HubMessage] =
+      Vector(
+        Messages.invokeWithUploads(invocation(id), method("holdUp"), stream(s"s$id")),
+        Messages.uploadDone(stream(s"s$id"))
+      )
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        hub = Hubs.single(Names.hub("held"), holdUp)((_, _) => gate.get)
+        limit = Limits.count(2)
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadStreams = limit))
+        pipe <- rt.connected(connection("held"))
+        _ <- pipe.send((whole("1") ++ whole("2") ++ whole("3"))*)
+        over <- pipe.message
+        // The ID of a stream is free on the wire after its end. The call that reads it has it.
+        _ <- pipe.send(
+          Messages.invokeWithUploads(invocation("4"), method("holdUp"), stream("s1")),
+          Messages.uploadDone(stream("s1"))
+        )
+        again <- pipe.message
+        open <- rt.openInvocations
+        count <- rt.connectionCount
+        _ <- gate.completeUnitDiscard
+        ended <- pipe.message.map(first => pipe.message.map(second => Set(first, second)))
+        _ <- pipe.send(whole("5")*)
+        later <- pipe.message
+      yield
+        assert(over == Messages.failed(invocation("3"), HubRuntime.uploadStreamsInUse(limit)))
+        assert(
+          again == Messages.failed(invocation("4"), HubRuntime.uploadStreamStillRead(stream("s1")))
+        )
+        assert(open == 2 && count == 1)
+        assert(ended == Set(Messages.done(invocation("1")), Messages.done(invocation("2"))))
+        assert(later == Messages.done(invocation("5")))
+    }
+  }
+
+  "R156 a stream that takes the ID of a stream which a call still reads gives that call no item and stops nothing" in {
+    val noop = HubMethod.call(method("noop"), Arguments.args0, Codec.unit)
+    val contract = Contracts.serving(Names.hub("reused"), listed, noop)
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        whole <- Fiber.Promise.init[String, Any]
+        hub = must(for
+          b1 <- Hub.bind(contract).on(listed) { (context, _) =>
+            listing(context).map { seen =>
+              whole.completeDiscard(Result.succeed(seen)).andThen(gate.get).andThen(seen)
+            }
+          }
+          b2 <- b1.on(noop)((_, _) => ())
+          built <- b2.build
+        yield built)
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadItems = Limits.count(1)))
+        pipe <- rt.connected(connection("reused"))
+        _ <- pipe.send(
+          Messages.invokeWithUploads(invocation("1"), method("listed"), stream("s")),
+          Messages.uploadItem(stream("s"), HubValue.Int64(7)),
+          Messages.uploadDone(stream("s"))
+        )
+        read <- whole.get
+        // The stream ended, so its ID is free on the wire, and its call has not answered. Two
+        // more streams take the ID: one of a call that is refused for it, and one of a method
+        // that takes no stream. Each has more items than the buffer of the first call holds.
+        again = Messages.invokeWithUploads(invocation("2"), method("listed"), stream("s")) +:
+          numbers(stream("s"), 1 to 5) :+ Messages.uploadDone(stream("s"))
+        wrong = Messages.invokeWithUploads(invocation("3"), method("noop"), stream("s")) +:
+          numbers(stream("s"), 1 to 5) :+ Messages.uploadDone(stream("s"))
+        _ <- pipe.send((again ++ wrong :+ Messages.invoke(invocation("4"), method("noop")))*)
+        refused <- Abort.run[Timeout](Async.timeout(10.seconds)(pipe.message))
+        counted <- Abort.run[Timeout](Async.timeout(10.seconds)(pipe.message))
+        after <- Abort.run[Timeout](Async.timeout(10.seconds)(pipe.message))
+        waiting <- rt.waitingReaders
+        _ <- gate.completeUnitDiscard
+        first <- pipe.message
+      yield
+        assert(read == "7")
+        assert(
+          refused == Result.succeed(
+            Messages.failed(invocation("2"), HubRuntime.uploadStreamStillRead(stream("s")))
+          )
+        )
+        assert(
+          counted == Result.succeed(Messages.failed(invocation("3"), wrongStreams("noop", 1, 0)))
+        )
+        assert(after == Result.succeed(Messages.done(invocation("4"))))
+        assert(waiting == 0)
+        // The call read its own stream and nothing of the two that followed.
+        assert(first == Messages.result(invocation("1"), HubValue.Str("7")))
+    }
+  }
+
+  "R156 a call that is cancelled gives back its upload stream" in {
+    val holdUp = taking("holdUp", Codec.unit)
+    Scope.run {
+      for
+        entered <- Fiber.Promise.init[Unit, Any]
+        // The first call waits until it is cancelled, and the second one answers at once.
+        hub = Hubs.single(Names.hub("cancelled"), holdUp) { (_, _) =>
+          entered.done.map {
+            case false => entered.completeUnitDiscard.andThen(Async.never)
+            case true => ()
+          }
+        }
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadStreams = Limits.count(1)))
+        pipe <- rt.connected(connection("cancelled"))
+        _ <- pipe.send(
+          Messages.invokeWithUploads(invocation("1"), method("holdUp"), stream("s1")),
+          Messages.uploadDone(stream("s1"))
+        )
+        _ <- entered.get
+        _ <- pipe.send(Messages.cancel(invocation("1")))
+        cancelled <- pipe.message
+        _ <- pipe.send(
+          Messages.invokeWithUploads(invocation("2"), method("holdUp"), stream("s2")),
+          Messages.uploadDone(stream("s2"))
+        )
+        next <- pipe.message
+      yield
+        assert(cancelled == Messages.failed(invocation("1"), "Invocation canceled."))
+        assert(next == Messages.done(invocation("2")))
+    }
+  }
+
+  "R156 a handler is bound only to a method that takes the upload streams that the contract declares" in {
+    val plain = HubMethod.call(method("sum"), Arguments.args0, Codec.int)
+    val uploading = taking("sum", Codec.int)
+    val overPlain =
+      Hub.bind(Contracts.serving(Names.hub("bound"), plain)).on(uploading)((_, _) => 0)
+    val overUploading =
+      Hub.bind(Contracts.serving(Names.hub("bound"), uploading)).on(plain)((_, _) => 0)
+    val same =
+      Hub.bind(Contracts.serving(Names.hub("bound"), uploading)).on(uploading)((_, _) => 0)
+    assert(
+      overPlain.failure == Present(
+        BindError.OtherUploads(method("sum"), UploadStreams.NoStream, UploadStreams.OneStream)
+      )
+    )
+    assert(
+      overUploading.failure == Present(
+        BindError.OtherUploads(method("sum"), UploadStreams.OneStream, UploadStreams.NoStream)
+      )
+    )
+    assert(same.isSuccess)
+    assert(
+      overPlain.failure.map(_.message) == Present(
+        "The hub method 'sum' takes 0 upload stream(s) in the contract and 1 where it is bound."
+      )
+    )
+  }
+
+  "R156 the recorder fails the read of a stream that it was not given, as the runtime does" in {
+    for
+      recorder <- Recorder.init(uploads = Map(stream("s") -> (Vector(HubValue.Int64(7)), None)))
+      context = recorder.context(connection("recorded"), uploads = Vector(stream("s")))
+      item <- Abort.run[HubFailure](context.readUpload(stream("s"), Codec.int))
+      done <- Abort.run[HubFailure](context.readUpload(stream("s"), Codec.int))
+      again <- Abort.run[HubFailure](context.readUpload(stream("s"), Codec.int))
+      other <- Abort.run[HubFailure](context.readUpload(stream("t"), Codec.int))
+    yield
+      assert(item == Result.succeed(Some(7)))
+      assert(done == Result.succeed(None) && again == Result.succeed(None))
+      assert(other == Result.fail(HubFailure.HubError(HubRuntime.noUploadStream(stream("t")))))
+  }
+
+  "R155 a transport that ends while the reader is in the middle of a chunk ends the session, also with a later upload in that chunk" in {
+    val holdUp = taking("holdUp", Codec.unit)
+    Scope.run {
+      for
+        never <- Fiber.Promise.init[Unit, Any]
+        hub = Hubs.single(Names.hub("mid"), holdUp)((_, _) => never.get)
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadItems = Limits.count(1)))
+        pipe <- rt.connected(connection("mid"))
+        // The reader waits at the second item of `a`. The call that reads `b` is behind it in the
+        // same chunk, so the buffer of `b` does not exist yet when the transport ends.
+        _ <- pipe.send(
+          ((Messages.invokeWithUploads(invocation("1"), method("holdUp"), stream("a")) +:
+            numbers(stream("a"), 1 to 2)) ++
+            (Messages.invokeWithUploads(invocation("2"), method("holdUp"), stream("b")) +:
+              numbers(stream("b"), 1 to 3)))*
+        )
+        _ <- awaitWaiting(rt)
+        _ <- pipe.closeTransport
+        cause <- Abort.run[Timeout](Async.timeout(10.seconds)(pipe.awaitClosed))
+        count <- rt.connectionCount
+      yield
+        assert(cause == Result.succeed(DisconnectCause.ClientClosed(None)))
+        assert(count == 0)
+    }
+  }
+
+  /** What `heldUpload` saw after the handler ended: the answer, the Close message that follows,
+    * whether the client had its whole timeout again, and the cause of the end.
+    */
+  final private case class AfterHold(
+      reply: HubMessage,
+      close: HubMessage,
+      wholeTimeoutAgain: Boolean,
+      cause: DisconnectCause
+  ) derives CanEqual
+
+  /** What `heldUpload` saw: the connections while the handler held the stream, and the rest. */
+  final private case class Held(countWhileHeld: Int, after: Result[Timeout, AfterHold])
+      derives CanEqual
+
+  private val TimedOutClose: HubMessage =
+    HubMessage.Close(
+      Some("Client timeout elapsed without receiving a message."),
+      allowReconnect = true
+    )
+
+  "R155 a client is not timed out while its upload item or the end of its upload waits for a handler, and is timed out again after" in {
+    def item(n: Long): HubMessage = Messages.uploadItem(stream("u"), HubValue.Int64(n))
+    for
+      // The buffer holds one item, so the second one waits and the third one is not read.
+      items <- heldUpload(item(1), item(2), item(3))
+      // The end of the stream waits behind the one item that the buffer holds.
+      end <- heldUpload(item(1), Messages.uploadDone(stream("u")))
+    yield
+      val expected = Held(
+        1,
+        Result.succeed(
+          AfterHold(
+            Messages.done(invocation("1")),
+            TimedOutClose,
+            wholeTimeoutAgain = true,
+            DisconnectCause.TimedOut
+          )
+        )
+      )
+      assert(items == expected)
+      assert(end == expected)
+    end for
+  }
+
+  /** A client invokes a handler that reads nothing of its upload stream, sends `afterInvocation`,
+    * and is silent. Three client timeouts after the reader began to wait, the handler ends.
+    *
+    * It runs on the real clock, with a client timeout of one second. The time control of Kyo is for
+    * one fiber, and its tick stops at a sleeper that was cancelled, so a count of sleepers does not
+    * say on Scala.js that the timer of the session ran.
+    */
+  private def heldUpload(afterInvocation: HubMessage*)(using Frame): Held < Async =
+    val holdUp = taking("holdUp", Codec.unit)
+    def nextOther(pipe: FramePipe): HubMessage < Async =
+      pipe.message.map {
+        case HubMessage.Ping => nextOther(pipe)
+        case other => other
+      }
+    Scope.run {
+      for
+        gate <- Fiber.Promise.init[Unit, Any]
+        hub = Hubs.single(Names.hub("busy"), holdUp)((_, _) => gate.get)
+        rt <- HubRuntime.start(
+          hub,
+          HubOptions(
+            keepAliveInterval = Limits.millis(200),
+            clientTimeout = Limits.seconds(1),
+            maxUploadItems = Limits.count(1)
+          )
+        )
+        pipe <- rt.connected(connection("busy"))
+        _ <- pipe.send(
+          (Messages.invokeWithUploads(invocation("1"), method("holdUp"), stream("u")) +:
+            afterInvocation)*
+        )
+        _ <- awaitWaiting(rt)
+        // Three client timeouts pass while the handler holds the stream.
+        _ <- Async.sleep(3.seconds)
+        countWhileHeld <- rt.connectionCount
+        released <- Clock.now.map(_.toJava.toEpochMilli)
+        _ <- gate.completeUnitDiscard
+        after <- Abort.run[Timeout](Async.timeout(10.seconds) {
+          for
+            reply <- nextOther(pipe)
+            // The reader reads again, and the client is silent: the timeout counts again, from now.
+            close <- nextOther(pipe)
+            closedAt <- Clock.now.map(_.toJava.toEpochMilli)
+            cause <- pipe.awaitClosed
+          yield AfterHold(reply, close, closedAt - released >= 900L, cause)
+        })
+      yield Held(countWhileHeld, after)
+    }
+  end heldUpload
+
+  /** What `endedWhileHeld` saw: the cause of the end, whether the handler was cancelled, and the
+    * count of connections after.
+    */
+  private type EndWhileHeld = (Result[Timeout, DisconnectCause], Boolean, Int)
+
+  /** A client invokes a handler that reads nothing of its upload stream and sends
+    * `afterInvocation`, so the reader of its session waits for the handler. Then `end` runs.
+    */
+  private def endedWhileHeld(end: (HubRuntime, FramePipe) => Unit < Async)(
+      afterInvocation: HubMessage*
+  )(using Frame): EndWhileHeld < Async =
+    val holdUp = taking("holdUp", Codec.unit)
+    Scope.run {
+      for
+        never <- Fiber.Promise.init[Unit, Any]
+        entered <- Fiber.Promise.init[Unit, Any]
+        cancelled <- Fiber.Promise.init[Unit, Any]
+        hub = Hubs.single(Names.hub("gone"), holdUp)((_, _) =>
+          Sync.ensure(cancelled.completeUnitDiscard)(
+            entered.completeUnitDiscard.andThen(never.get)
+          )
+        )
+        rt <- HubRuntime.start(hub, HubOptions(maxUploadItems = Limits.count(1)))
+        pipe <- rt.connected(connection("gone"))
+        _ <- pipe.send(
+          (Messages.invokeWithUploads(invocation("1"), method("holdUp"), stream("u")) +:
+            afterInvocation)*
+        )
+        // A call that is cancelled before its handler starts never runs it, so the handler has
+        // to be there before the end.
+        _ <- entered.get
+        _ <- awaitWaiting(rt)
+        ending <- Fiber.init(end(rt, pipe))
+        cause <- Abort.run[Timeout](Async.timeout(10.seconds)(pipe.awaitClosed))
+        _ <- ending.getResult
+        handlerEnded <- cancelled.done
+        count <- rt.connectionCount
+      yield (cause, handlerEnded, count)
+    }
+  end endedWhileHeld
+
+  "R155 a client that goes away while its upload waits for a handler ends the session and cancels the handler" in {
+    def item(n: Long): HubMessage = Messages.uploadItem(stream("u"), HubValue.Int64(n))
+    def goneAway(afterInvocation: HubMessage*): EndWhileHeld < Async =
+      endedWhileHeld((_, pipe) => pipe.closeTransport)(afterInvocation*)
+    for
+      // The buffer holds one item, so the second item waits for the handler.
+      items <- goneAway(item(1), item(2), item(3))
+      // The end of the stream waits behind the one item that the buffer holds.
+      end <- goneAway(item(1), Messages.uploadDone(stream("u")))
+      // A Close message in the same chunk is behind the item that waits. It still names the cause.
+      said <- goneAway(item(1), item(2), HubMessage.Close(Some("bye"), allowReconnect = false))
+    yield
+      assert(items == (Result.succeed(DisconnectCause.ClientClosed(None)), true, 0))
+      assert(end == (Result.succeed(DisconnectCause.ClientClosed(None)), true, 0))
+      assert(said == (Result.succeed(DisconnectCause.ClientClosed(Some("bye"))), true, 0))
+  }
+
+  "R155 a stop of the runtime ends a session whose upload waits for a handler" in {
+    def item(n: Long): HubMessage = Messages.uploadItem(stream("u"), HubValue.Int64(n))
+    endedWhileHeld((rt, _) => rt.stop)(item(1), item(2), item(3)).map { stopped =>
+      assert(stopped == (Result.succeed(DisconnectCause.ServerStopped), true, 0))
+    }
+  }
+
+  "R155 a drain that reaches its limit ends a session whose upload waits for a handler, and cancels the handler" in {
+    def item(n: Long): HubMessage = Messages.uploadItem(stream("u"), HubValue.Int64(n))
+    endedWhileHeld((rt, _) => rt.drain(Limits.millis(300)).unit)(item(1), item(2), item(3)).map {
+      drained => assert(drained == (Result.succeed(DisconnectCause.ServerStopped), true, 0))
+    }
+  }
+
+  "R155 onDisconnected runs after the handler of an upload call ended" in {
+    val holdUp = taking("holdUp", Codec.unit)
+    Scope.run {
+      for
+        order <- AtomicRef.init(Vector.empty[String])
+        entered <- Fiber.Promise.init[Unit, Any]
+        never <- Fiber.Promise.init[Unit, Any]
+        hub = must(
+          Hub
+            .bind(Contracts.serving(Names.hub("order"), holdUp))
+            .on(holdUp)((_, _) =>
+              Sync.ensure(order.updateAndGet(_ :+ "handler").unit)(
+                entered.completeUnitDiscard.andThen(never.get)
+              )
+            )
+            .map(_.onDisconnected((_, _) => order.updateAndGet(_ :+ "disconnected").unit))
+            .flatMap(_.build)
+        )
+        rt <- HubRuntime.start(hub)
+        pipe <- rt.connected(connection("order"))
+        _ <- pipe.send(Messages.invokeWithUploads(invocation("1"), method("holdUp"), stream("u")))
+        _ <- entered.get
+        _ <- pipe.closeTransport
+        cause <- pipe.awaitClosed
+        seen <- order.get
+      yield
+        assert(cause == DisconnectCause.ClientClosed(None))
+        assert(seen == Vector("handler", "disconnected"))
+    }
+  }
+
+  "R155 a handler that still reads an upload when its connection ends gets a failure and no clean end" in {
+    val holdUp = taking("holdUp", Codec.unit)
+    Scope.run {
+      for
+        seen <- AtomicRef.init(Vector.empty[Result[HubFailure, Option[Int]]])
+        never <- Fiber.Promise.init[Unit, Any]
+        // The read goes on in a fiber that the cancel of the handler does not reach.
+        hub = Hubs.single(Names.hub("cut"), holdUp) { (context, _) =>
+          def read: Unit < Async =
+            Abort.run[HubFailure](context.readUpload(context.uploads.head, Codec.int)).map {
+              result =>
+                seen.updateAndGet(_ :+ result).andThen {
+                  result match
+                    case Result.Success(Some(_)) => read
+                    case _ => ()
+                }
+            }
+          Fiber.initUnscoped(read).andThen(never.get)
+        }
+        rt <- HubRuntime.start(hub)
+        pipe <- rt.connected(connection("cut"))
+        _ <- pipe.send(
+          Messages.invokeWithUploads(invocation("1"), method("holdUp"), stream("u")),
+          Messages.uploadItem(stream("u"), HubValue.Int64(7))
+        )
+        _ <- eventually(seen.get)(_.nonEmpty)
+        _ <- pipe.closeTransport
+        results <- eventually(seen.get)(_.size >= 2)
+      yield assert(
+        results == Vector(
+          Result.succeed(Some(7)),
+          Result.fail(HubFailure.HubError(HubRuntime.UploadCutShort))
+        )
+      )
+    }
+  }
+
+  "R156 a handler reads only the upload stream of its own call, and no more of it after its call answered" in {
+    val twice = taking("twice", Codec.string)
+    Scope.run {
+      for
+        go <- Fiber.Promise.init[Unit, Any]
+        theirs <- Fiber.Promise.init[Unit, Any]
+        late <- AtomicRef.init(Vector.empty[Result[HubFailure, Option[Int]]])
+        hub = Hubs.single(Names.hub("own"), twice) { (context, _) =>
+          val own = context.uploads.head
+          // The read goes on in a fiber that outlives the handler.
+          val after = go.get
+            .andThen(Abort.run[HubFailure](context.readUpload(own, Codec.int)))
+            .map(result => late.updateAndGet(_ :+ result).unit)
+          // The other call holds its stream, with an item in its buffer, and reads it later.
+          if own == stream("theirs") then theirs.get.andThen(listing(context))
+          else
+            Fiber
+              .initUnscoped(after)
+              .andThen(Abort.run[HubFailure](context.readUpload(stream("theirs"), Codec.int)))
+              .map(other => s"${context.uploads.size} $other")
+        }
+        rt <- HubRuntime.start(hub)
+        pipe <- rt.connected(connection("own"))
+        // The stream of the other call is open, and holds an item, while this handler asks for it.
+        _ <- pipe.send(
+          Messages.invokeWithUploads(invocation("2"), method("twice"), stream("theirs")),
+          Messages.uploadItem(stream("theirs"), HubValue.Int64(9)),
+          Messages.invokeWithUploads(invocation("1"), method("twice"), stream("mine")),
+          Messages.uploadItem(stream("mine"), HubValue.Int64(7)),
+          Messages.uploadDone(stream("mine"))
+        )
+        answer <- pipe.message
+        _ <- pipe.send(Messages.uploadDone(stream("theirs")))
+        _ <- theirs.completeUnitDiscard
+        other <- pipe.message
+        _ <- go.completeUnitDiscard
+        afterAnswer <- eventually(late.get)(_.nonEmpty)
+      yield
+        val refused: Result[HubFailure, Option[Int]] =
+          Result.fail(HubFailure.HubError(HubRuntime.noUploadStream(stream("theirs"))))
+        assert(answer == Messages.result(invocation("1"), HubValue.Str(s"1 $refused")))
+        // The other call lost no item to that read.
+        assert(other == Messages.result(invocation("2"), HubValue.Str("9")))
+        // The whole stream was there. A read after the answer still gives no item and no clean end.
+        assert(afterAnswer == Vector(Result.fail(HubFailure.HubError(HubRuntime.UploadCutShort))))
+    }
+  }
+
+  "R114 R119 R155 virtual-time HubRuntime enforces handshake timeout without onDisconnected and peer timeout with a Close that allows a reconnect" in {
     val pingMethod = HubMethod.call(method("noop"), Arguments.args0, Codec.unit)
     val contract = Contracts.serving(Names.hub("timed"), pingMethod)
 
@@ -367,9 +1007,12 @@ class HubRuntimeTest extends Test[Async]:
           pingMsg <- silentPeer.message
           _ <- control.awaitPendingSleepers(1)
           _ <- control.advance(150.millis, Duration.Zero)
+          closeMsg <- silentPeer.message
           peerCause <- silentPeer.awaitClosed
           discLog <- disconnected.get
         yield
+          // A client that was only late can connect again, as with ASP.NET Core.
+          assert(closeMsg == TimedOutClose)
           assert(hsCause == DisconnectCause.HandshakeTimedOut)
           assert(hsReply.contains(HandshakeResponse.Accepted.toFrame))
           assert(pingMsg == HubMessage.Ping)
@@ -630,6 +1273,10 @@ class HubRuntimeTest extends Test[Async]:
       }
       built <- b4.build
     yield built)
+
+  /** Wait until the reader of one session waits for room in an upload buffer. */
+  private def awaitWaiting(rt: HubRuntime): Unit < Async =
+    eventually(rt.waitingReaders, tries = Int.MaxValue)(_ == 1).unit
 
   /** Wait until the runtime accepted `count` invocations. */
   private def awaitOpen(rt: HubRuntime, count: Int): Unit < Async =

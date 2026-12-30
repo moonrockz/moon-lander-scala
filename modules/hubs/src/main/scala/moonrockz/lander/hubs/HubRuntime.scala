@@ -10,6 +10,14 @@ import moonrockz.lander.signalr.*
   * closes while it runs. Nothing limits the handler while the session is open.
   * `onDisconnectedTimeout` is the time that an `onDisconnected` handler has. A handler that passes
   * its time is cancelled. A stop of the runtime waits for both, so it can take the sum of the two.
+  *
+  * `parallelCalls` is the number of calls of one connection that run at one time. A call of a
+  * method that takes an upload stream is not counted: it starts at once, so the session can read
+  * its items. `maxUploadStreams` bounds those calls instead. It is the number of upload streams of
+  * one connection that are open, and also the number that calls which have not answered hold. A
+  * client that opens more is closed, and a call that would hold more is refused with an error.
+  * `maxUploadItems` is the number of items of one upload stream that wait for their handler; a
+  * client that sends more waits for room.
   */
 final case class HubOptions(
     maxMessageSize: SizeLimit = SizeLimit.DefaultMessageSize,
@@ -41,7 +49,8 @@ final class FramePipe private[hubs] (
     private val clientToServer: Channel[String],
     private val dequeueFrame: () => Option[HubFrame] < Async,
     private val closedPromise: Fiber.Promise[DisconnectCause, Any],
-    private val violate: String => Unit < Async
+    private val violate: String => Unit < Async,
+    private val transportGone: Unit < Sync
 ):
   /** Send a raw text chunk (zero, one, or more `0x1E`-framed messages) to the server. */
   def sendChunk(chunk: String): Unit < Async =
@@ -53,9 +62,13 @@ final class FramePipe private[hubs] (
   def receiveFrame: Option[HubFrame] < Async =
     dequeueFrame()
 
-  /** Close the client side of the transport pipe. */
+  /** Close the client side of the transport pipe. The session ends as closed by the client when it
+    * reads the end, also when an upload item waited for its handler until now.
+    */
   def closeTransport: Unit < Async =
-    clientToServer.close.unit
+    // One step for an interrupt: a closed input whose session was not told would leave a reader
+    // that waits for room in an upload buffer.
+    Sync.ensure(clientToServer.closeDiscard.andThen(transportGone))(())
 
   /** End the session because the transport saw input that the hub protocol cannot carry, such as a
     * binary WebSocket message on a JSON connection. An open session gets a `Close` message with
@@ -151,6 +164,12 @@ final class HubRuntime private (
   def openInvocations: Int < Sync =
     stateRef.get.map(s => Kyo.foreach(s.allSessions.toVector)(_.openCalls).map(_.sum))
 
+  /** Sessions whose reader waits for room in an upload buffer. A test reads it to know that a
+    * reader reached its wait, where a clock could only guess.
+    */
+  private[hubs] def waitingReaders: Int < Sync =
+    stateRef.get.map(s => Kyo.foreach(s.allSessions.toVector)(_.readerWaits).map(_.count(identity)))
+
   /** Open a new in-memory framed connection to this hub.
     *
     * If `connectionId` is already reserved by an active or handshaking session, the duplicate pipe
@@ -191,7 +210,7 @@ final class HubRuntime private (
       streamSpaceRef <- AtomicRef.init(streamSpace)
       phaseRef <- AtomicRef.init(SessionPhase.Initial)
       closeRequested <- Fiber.Promise.init[SessionClose, Any]
-      uploadsRef <- AtomicRef.init(Map.empty[StreamId, UploadBuffer])
+      uploadsRef <- AtomicRef.init(Map.empty[StreamId, HeldUpload])
       session = new Session(
         connectionId = connectionId,
         identity = identity,
@@ -228,7 +247,8 @@ final class HubRuntime private (
       detail =>
         session.requestClose(
           SessionClose(DisconnectCause.ProtocolViolation(detail), Some(detail))
-        )
+        ),
+      session.transportGone
     )
 
   /** Close all active and pending sessions with `DisconnectCause.ServerStopped` and
@@ -315,6 +335,25 @@ object HubRuntime:
 
   /** Completion error of an invocation that arrives while the runtime drains. */
   val StoppingError: String = "The server is stopping and accepts no new invocation."
+
+  /** Failure of a handler that reads an upload stream whose connection ended before the stream. */
+  val UploadCutShort: String = "The connection ended before the upload stream did."
+
+  /** Failure of a handler that reads an upload stream that its call does not have. */
+  def noUploadStream(stream: StreamId): String =
+    s"The call has no upload stream '${stream.value}'."
+
+  /** Completion error of a call whose upload streams the connection has no room for: calls that
+    * have not answered hold `limit` streams already.
+    */
+  def uploadStreamsInUse(limit: CountLimit): String =
+    s"Upload streams in use exceed maximum limit of ${limit.toInt}"
+
+  /** Completion error of a call that names an upload stream which a call that has not answered
+    * still reads.
+    */
+  def uploadStreamStillRead(stream: StreamId): String =
+    s"The upload stream '${stream.value}' is still read by a call that has not ended."
 
   final private[hubs] case class RuntimeState(
       membership: Membership,
@@ -412,11 +451,65 @@ object HubRuntime:
     */
   private val WaitingCalls = 1024
 
+  /** The calls with upload streams that wait for the fiber that starts them. It takes each one at
+    * once, so this is only the room for a burst.
+    */
+  private val WaitingUploadCalls = 16
+
+  /** The calls that wait for their turn on a lane. */
+  final private[hubs] class LaneCalls(val queue: Channel[OpenCall])
+
+  /** The calls that read an upload stream and wait for the fiber that starts each one at once. */
+  final private[hubs] class UploadCalls(val queue: Channel[OpenCall])
+
+  /** Where the reader of a session puts the calls that it accepted.
+    *
+    * `inTurn` feeds the lanes, which run at most `HubOptions.parallelCalls` calls at one time.
+    * `atOnce` feeds the fiber that starts each call that reads an upload stream.
+    */
+  final private[hubs] class CallQueues(inTurn: LaneCalls, atOnce: UploadCalls):
+    /** A call goes by what it reads, and it reads a stream only when its method takes one. So a
+      * client cannot leave the lanes by sending a stream ID to another method.
+      */
+    def of(open: OpenCall): Channel[OpenCall] =
+      if open.uploads.isEmpty then inTurn.queue else atOnce.queue
+
   final private[hubs] class UploadBuffer(
-      val channel: Channel[Either[Option[String], HubValue]],
-      val maxItems: Int,
-      val bufferedCount: AtomicInt
+      val channel: Channel[Either[Option[String], HubValue]]
   )
+
+  /** An upload stream that a call which has not answered holds. The call holds it until it answers,
+    * which can be after the stream ended on the wire.
+    */
+  private[hubs] enum HeldUpload(val buffer: UploadBuffer):
+    /** The client still sends the stream, so its items and its end go to the buffer. */
+    case Receiving(of: UploadBuffer) extends HeldUpload(of)
+
+    /** The stream ended on the wire, and its end is in the buffer. The client can use the ID for
+      * another stream now. That is another stream, so nothing of it goes to this buffer.
+      */
+    case Ended(of: UploadBuffer) extends HeldUpload(of)
+
+  /** What a session does with the upload streams of a call that arrives. */
+  private[hubs] enum UploadHold:
+    /** The client has more streams open than the session allows, so the session closes. */
+    case TooManyOpen
+
+    /** The call is refused and no handler runs: calls that have not answered hold as many streams
+      * as the session allows.
+      */
+    case NoRoom
+
+    /** The call is refused and no handler runs: a call that has not answered still reads `stream`.
+      */
+    case StillRead(stream: StreamId)
+
+    /** The call goes on and reads `streams`. It reads none when its method takes none, and when it
+      * has another number of streams than its method takes: the check of the contract refuses that
+      * call at its turn.
+      */
+    case Reads(streams: Map[StreamId, UploadBuffer])
+  end UploadHold
 
   /** Start a scoped `HubRuntime`. The end of the `Scope` stops all sessions, waits for them as
     * `HubRuntime.stop` does, and refuses each later pipe.
@@ -453,7 +546,7 @@ object HubRuntime:
       val streamSpaceRef: AtomicRef[Fiber.Promise[Unit, Any]],
       val phaseRef: AtomicRef[SessionPhase],
       val closeRequested: Fiber.Promise[SessionClose, Any],
-      val uploadsRef: AtomicRef[Map[StreamId, UploadBuffer]],
+      val uploadsRef: AtomicRef[Map[StreamId, HeldUpload]],
       val notifyDrain: Unit < Sync
   ):
     /** Replace each token of the connection in a text that the client sent. */
@@ -487,7 +580,8 @@ object HubRuntime:
           ClientCallError.DecodeFailed(Redaction.codecError(codec, secrets))
         case disconnected: ClientCallError.Disconnected => disconnected
 
-    private val sessionBackend: Backend = new Backend:
+    /** The backend of a handler. `own` holds the upload streams of its call. */
+    private def backendOf(own: Map[StreamId, UploadBuffer]): Backend = new Backend:
       def send(target: Target, method: MethodName, arguments: Vector[HubValue]): Unit < Async =
         hubBackend.send(target, method, arguments)
 
@@ -507,29 +601,42 @@ object HubRuntime:
       def readUpload[A](streamId: StreamId)(
           read: HubValue => A < Abort[HubFailure]
       ): Option[A] < (Async & Abort[HubFailure]) =
-        uploadsRef.get.map(_.get(streamId)).map {
-          case None => None
+        own.get(streamId) match
+          // Not a stream of this call. A clean end here would pass for a whole upload.
+          case None => Abort.fail(HubFailure.HubError(noUploadStream(streamId)))
           case Some(buf) =>
             Abort.run[Closed](buf.channel.take).map {
               case Result.Success(Right(hv)) =>
                 // The uploads of a session are its own, so its secrets are the ones to replace.
-                buf.bufferedCount.decrementAndGet.andThen {
-                  Abort.run[HubFailure](read(hv)).map {
-                    case Result.Failure(failure) => Abort.fail(redactFailure(failure))
-                    case other => Abort.get(other).map(Some(_))
-                  }
+                Abort.run[HubFailure](read(hv)).map {
+                  case Result.Failure(failure) => Abort.fail(redactFailure(failure))
+                  case other => Abort.get(other).map(Some(_))
                 }
               case Result.Success(Left(Some(errMsg))) =>
                 Abort.fail(HubFailure.HubError(errMsg))
-              case _ => None
+              case Result.Success(Left(None)) => None
+              // The buffer closed with no end of the stream in it: the call answered, or the
+              // session or its transport ended first. A read after that must not pass for a whole
+              // upload.
+              case _ => Abort.fail(HubFailure.HubError(UploadCutShort))
             }
-        }
 
-    private def context(uploads: Vector[StreamId] = Vector.empty): HubContext =
-      new HubContext(connectionId, identity, sessionBackend, uploads)
+    /** The context of the connect and disconnect handlers, which read no upload stream. */
+    private def context: HubContext =
+      new HubContext(connectionId, identity, backendOf(Map.empty), Vector.empty)
+
+    /** The context of the handler of `open`. */
+    private def contextOf(open: OpenCall): HubContext =
+      new HubContext(connectionId, identity, backendOf(open.uploads), open.uploadIds)
 
     /** Invocations that this session accepted and whose handlers have not finished. */
     def openCalls: Int < Sync = phaseRef.get.map(_.openCalls)
+
+    /** True while the reader waits for room in an upload buffer. */
+    def readerWaits: Boolean < Sync =
+      timesRef.get.map(_.peer match
+        case PeerSilence.Paused(_) => true
+        case PeerSilence.Counting(_) => false)
 
     /** True when a drain need not wait for this session: it is closing, or it has no open
       * invocation and no queued stream or hub message.
@@ -752,8 +859,9 @@ object HubRuntime:
       */
     private def serve: DisconnectCause < (Async & Scope) =
       for
-        callQueue <- Channel.initUnscoped[OpenCall](WaitingCalls)
-        reader <- Fiber.init(readerLoop(callQueue))
+        laneCalls <- Channel.initUnscoped[OpenCall](WaitingCalls).map(new LaneCalls(_))
+        uploadCalls <- Channel.initUnscoped[OpenCall](WaitingUploadCalls).map(new UploadCalls(_))
+        reader <- Fiber.init(readerLoop(new CallQueues(laneCalls, uploadCalls)))
         // Kyo can interrupt a fiber at any step, also after the last effect of `onConnected` and
         // before its success is seen. So the reader ends by itself when its input is closed, and
         // only a connect handler that takes too long is interrupted.
@@ -767,8 +875,12 @@ object HubRuntime:
         // A lane is not interrupted, because it waits for the end of the handler that it runs. It
         // ends by itself when the queue is closed.
         _ <- Scope.acquireRelease(
-          Fiber.initUnscoped(lane(callQueue, options.parallelCalls.toInt - 1))
-        )(lanes => callQueue.close.andThen(lanes.getResult))
+          Fiber.initUnscoped(lane(laneCalls, options.parallelCalls.toInt - 1))
+        )(lanes => laneCalls.queue.close.andThen(lanes.getResult))
+        // The same holds for the calls that read upload streams and for the fiber that starts them.
+        _ <- Scope.acquireRelease(
+          Fiber.initUnscoped(startUploadCalls(uploadCalls, Vector.empty))
+        )(started => uploadCalls.queue.close.andThen(started.getResult))
         _ <- Fiber.init(timerLoop)
         _ <- Scope.ensure(beginClose)
         close <- closeRequested.get
@@ -791,14 +903,31 @@ object HubRuntime:
           _.completeDiscard(Result.succeed(Left(ClientCallError.Disconnected(connectionId))))
         )
         _ <- Kyo.foreachDiscard(held.calls)(_.cancel.completeUnitDiscard)
+        // After the cancel, so a handler that runs is told to stop before its upload ends under it.
+        _ <- closeUploads
         _ <- notifyDrain
       yield ()
+
+    /** Close every upload buffer, which ends the wait of a reader that has an item for a full one.
+      * A buffer that a call holds later is closed by the answer of its call or by the end of the
+      * session.
+      */
+    private def closeUploads: Unit < Sync =
+      uploadsRef.get.map(uploads =>
+        Kyo.foreachDiscard(uploads.values.toVector)(_.buffer.channel.closeDiscard)
+      )
+
+    /** The transport ended, so no message comes any more. The reader sees that at its next read. A
+      * reader that waits for room in an upload buffer reads nothing, so the buffers close and it
+      * goes on to that read.
+      */
+    def transportGone: Unit < Sync = closeUploads
 
     /** Close the pipe and tell each waiter that the session ended. */
     private def finish(cause: DisconnectCause): Unit < Async =
       for
-        uploads <- uploadsRef.getAndSet(Map.empty)
-        _ <- Kyo.foreachDiscard(uploads.values.toVector)(_.channel.close.unit)
+        _ <- closeUploads
+        _ <- uploadsRef.set(Map.empty)
         _ <- updateRef(sendQueueRef)(_.close)
         _ <- wakeReceiver
         _ <- wakeStreamProducer
@@ -828,7 +957,7 @@ object HubRuntime:
       closeRequested.get.map { close =>
         Abort
           .run[Nothing](
-            Deadline.within(options.onDisconnectedTimeout)(hub.disconnected(context(), close.cause))
+            Deadline.within(options.onDisconnectedTimeout)(hub.disconnected(context, close.cause))
           )
           .unit
       }
@@ -849,10 +978,12 @@ object HubRuntime:
               Kyo.foreachDiscard(outs.collect { case Output.Send(f) => f })(enqueueProtocolFrame)
             }.andThen(loop)
           case KeepAliveEvent.TimedOut =>
+            // A client that was only late can connect again, as with ASP.NET Core.
             requestClose(
               SessionClose(
                 DisconnectCause.TimedOut,
-                Some("Client timeout elapsed without receiving a message.")
+                Some("Client timeout elapsed without receiving a message."),
+                allowReconnect = true
               )
             )
           case KeepAliveEvent.HandshakeTimedOut =>
@@ -861,7 +992,7 @@ object HubRuntime:
       loop
     end timerLoop
 
-    private def readerLoop(callQueue: Channel[OpenCall]): Unit < (Async & Scope) =
+    private def readerLoop(queues: CallQueues): Unit < (Async & Scope) =
       def loop: Unit < (Async & Scope) =
         Abort.run[Closed](c2s.take).map {
           case Result.Success(chunk) =>
@@ -871,7 +1002,7 @@ object HubRuntime:
               now <- Clock.now
               _ <- updateRef(timesRef)(_.received(now))
               outs <- modifyRef(protoRef)(_.receive(chunk))
-              keepGoing <- handleOutputs(outs, callQueue)
+              keepGoing <- handleOutputs(outs, queues)
             yield keepGoing).map(keepGoing => if keepGoing then loop else ())
           case _ =>
             requestClose(SessionClose(DisconnectCause.ClientClosed(None)))
@@ -881,7 +1012,7 @@ object HubRuntime:
 
     private def handleOutputs(
         outs: Vector[Output],
-        callQueue: Channel[OpenCall]
+        queues: CallQueues
     ): Boolean < (Async & Scope) =
       def closeWith(close: SessionClose): Boolean < Sync = requestClose(close).andThen(false)
 
@@ -898,7 +1029,7 @@ object HubRuntime:
                 // The release is registered on the result of the handler itself. A step between the
                 // two would let a close lose a success that already happened.
                 connResult <- Abort.run[HubFailure](
-                  Scope.acquireRelease(hub.connected(context()))(_ => disconnected)
+                  Scope.acquireRelease(hub.connected(context))(_ => disconnected)
                 )
                 cont <- connResult match
                   case Result.Success(_) => step(idx + 1)
@@ -921,52 +1052,57 @@ object HubRuntime:
               closeWith(SessionClose(DisconnectCause.ProtocolViolation(err)))
 
             case Output.Dispatch(call) =>
-              registerUploads(call.streamIds).map {
-                case false =>
+              holdUploads(call).map {
+                case UploadHold.TooManyOpen =>
                   val msg =
                     s"Open upload streams exceed maximum limit of ${options.maxUploadStreams.toInt}"
                   closeWith(SessionClose(DisconnectCause.ProtocolViolation(msg), Some(msg)))
-                case true =>
+                case UploadHold.NoRoom =>
+                  refuse(call, uploadStreamsInUse(options.maxUploadStreams))
+                    .andThen(step(idx + 1))
+                case UploadHold.StillRead(stream) =>
+                  refuse(call, uploadStreamStillRead(stream)).andThen(step(idx + 1))
+                case UploadHold.Reads(streams) =>
                   // Count the call before the draining flag is read, so a drain that starts now
                   // either sees this call as open or this call sees the drain.
-                  Fiber.Promise.init[Unit, Any].map(cancel => new OpenCall(call, cancel)).map {
-                    open =>
+                  Fiber.Promise
+                    .init[Unit, Any]
+                    .map(cancel => new OpenCall(call, cancel, streams))
+                    .map { open =>
                       modifyRef(phaseRef)(_.accept(open)).map {
-                        case false => false
+                        case false => releaseUploads(open).andThen(false)
                         case true =>
                           runtimeStateRef.get
                             .map(_.draining)
                             .map {
-                              case true => refuseWhileDraining(call).andThen(callEnded(open))
-                              case false => Abort.run[Closed](callQueue.put(open)).unit
+                              case true =>
+                                releaseUploads(open)
+                                  .andThen(refuse(call, StoppingError))
+                                  .andThen(callEnded(open))
+                              case false => Abort.run[Closed](queues.of(open).put(open)).unit
                             }
                             .andThen(step(idx + 1))
                       }
-                  }
+                    }
               }
 
             case Output.UploadItem(sid, item) =>
               uploadsRef.get.map(_.get(sid)).map {
-                case None => step(idx + 1)
-                case Some(buf) =>
-                  buf.bufferedCount.incrementAndGet.map { count =>
-                    if count > buf.maxItems then
-                      val msg =
-                        s"Upload stream '${sid.value}' exceeded buffer limit of ${buf.maxItems} items"
-                      closeWith(SessionClose(DisconnectCause.ProtocolViolation(msg), Some(msg)))
-                    else Abort.run[Closed](buf.channel.put(Right(item))).andThen(step(idx + 1))
-                  }
+                case Some(HeldUpload.Receiving(buf)) =>
+                  offer(buf, Right(item)).andThen(step(idx + 1))
+                // No call reads this stream: its call was refused, or it has answered.
+                case _ => step(idx + 1)
               }
 
             case Output.UploadEnded(sid, errOpt) =>
               uploadsRef.get.map(_.get(sid)).map {
-                case None => step(idx + 1)
-                case Some(buf) =>
+                case Some(HeldUpload.Receiving(buf)) =>
                   // Enqueue the terminal sentinel without closing the channel early so the
                   // handler drains all buffered items before observing stream end/error.
-                  Abort
-                    .run[Closed](buf.channel.put(Left(errOpt.map(redact))))
+                  offer(buf, Left(errOpt.map(redact)))
+                    .andThen(uploadEnded(sid, buf))
                     .andThen(step(idx + 1))
+                case _ => step(idx + 1)
               }
 
             case Output.Completed(invId, outcome) =>
@@ -1008,54 +1144,121 @@ object HubRuntime:
       prepareTimer.andThen(step(0))
     end handleOutputs
 
+    /** Give an item of an upload stream, or its end, to the handler that reads it.
+      *
+      * The buffer holds `maxUploadItems` entries. A further one waits in `waitForRoom`, and the
+      * session reads no other message meanwhile, so a client that sends faster than the handler
+      * reads is slowed and not closed. The official clients send a whole stream at once.
+      */
+    private def offer(buf: UploadBuffer, entry: Either[Option[String], HubValue]): Unit < Async =
+      Abort.run[Closed](buf.channel.offer(entry)).map {
+        case Result.Success(false) => waitForRoom(buf, entry)
+        // The entry is in the buffer, or the buffer is closed and nobody reads it any more.
+        case _ => ()
+      }
+
+    /** Wait until the handler read an item, with the client timeout stopped: the messages of the
+      * client wait unread because the hub is busy, so the silence is not the one of the client.
+      *
+      * The wait ends when the buffer closes: at the answer of the call, or at the end of the
+      * session or of the transport. The transport can end between the pause and the wait, after
+      * `transportGone` closed the buffers that it found, so the wait does not start on an input
+      * that is closed. The entry is lost then, so the buffer closes: its handler must not read a
+      * later entry as if nothing was missing. After the wait the client has its whole timeout
+      * again.
+      */
+    private def waitForRoom(
+        buf: UploadBuffer,
+        entry: Either[Option[String], HubValue]
+    ): Unit < Async =
+      // The clock is read here, because a finalizer runs outside the context that holds it.
+      Clock.use { clock =>
+        val resume: Unit < Sync =
+          clock.now
+            .map(now => updateRef(timesRef)(_.resumed(now)))
+            .andThen(keepAliveSignal.notifyChanged)
+        updateRef(timesRef)(_.paused).andThen(
+          Sync.ensure(resume) {
+            c2s.closed.map {
+              case true => buf.channel.closeDiscard
+              case false => Abort.run[Closed](buf.channel.put(entry)).unit
+            }
+          }
+        )
+      }
+
     private def callEnded(open: OpenCall): Unit < Sync =
       updateRef(phaseRef)(_.end(open)).andThen(notifyDrain)
 
-    private def refuseWhileDraining(call: Call): Unit < Async =
-      val refused: Unit < Sync = call.invocationId match
+    /** Answer a call that no handler runs for with `error`. A call with no invocation ID gets no
+      * answer.
+      */
+    private def refuse(call: Call, error: String): Unit < Sync =
+      call.invocationId match
         case Some(invId) =>
-          completeIncoming(
-            invId,
-            Outcome.Error(StoppingError),
-            isStream = call.kind == CallKind.Stream
-          )
+          completeIncoming(invId, Outcome.Error(error), isStream = call.kind == CallKind.Stream)
         case None => ()
-      refused.andThen(cleanupUploads(call.streamIds))
 
-    private def registerUploads(ids: Vector[StreamId]): Boolean < Sync =
-      if ids.isEmpty then true
+    /** The stream `sid` of `buf` ended on the wire. Its call holds the buffer on, and a later
+      * stream of the same ID reaches no buffer.
+      */
+    private def uploadEnded(sid: StreamId, buf: UploadBuffer): Unit < Sync =
+      updateRef(uploadsRef) { held =>
+        held.get(sid) match
+          case Some(HeldUpload.Receiving(of)) if of eq buf =>
+            held.updated(sid, HeldUpload.Ended(buf))
+          case _ => held
+      }
+
+    /** Decide what `call` reads, and hold the buffers of its upload streams.
+      *
+      * `uploadsRef` holds the streams that calls which have not answered read. Only this fiber adds
+      * to it, so the room that it finds is still there when it takes it. The streams that are open
+      * on the wire are counted by `ProtocolState`, also after the call of one answered.
+      */
+    private def holdUploads(call: Call): UploadHold < Sync =
+      val limit = options.maxUploadStreams
+      if call.streamIds.isEmpty then UploadHold.Reads(Map.empty)
       else
-        // Check ProtocolState's authoritative openUploadCount (which includes uncompleted wire
-        // upload streams even after a handler returns early) in addition to registering buffers.
-        protoRef.get
-          .map(_.openUploadCount <= options.maxUploadStreams.toInt)
-          .map {
-            case false => false
-            case true =>
+        protoRef.get.map(_.openUploadCount <= limit.toInt).map {
+          case false => UploadHold.TooManyOpen
+          case true =>
+            val taken = hub.contract.hubMethod(call.target).fold(0)(_.uploads.count)
+            if taken != call.streamIds.size then UploadHold.Reads(Map.empty)
+            else
               Kyo
-                .foreachDiscard(ids) { sid =>
-                  for
-                    ch <- Channel.initUnscoped[Either[Option[String], HubValue]](
-                      options.maxUploadItems.toInt + 2
-                    )
-                    cnt <- AtomicInt.init(0)
-                    _ <- updateRef(uploadsRef)(
-                      _.updated(sid, new UploadBuffer(ch, options.maxUploadItems.toInt, cnt))
-                    )
-                  yield ()
+                .foreach(call.streamIds) { sid =>
+                  Channel
+                    .initUnscoped[Either[Option[String], HubValue]](options.maxUploadItems.toInt)
+                    .map(channel => sid -> new UploadBuffer(channel))
                 }
-                .andThen(true)
-          }
-
-    private def cleanupUploads(ids: Vector[StreamId]): Unit < Async =
-      if ids.isEmpty then ()
-      else
-        Kyo.foreachDiscard(ids) { sid =>
-          modifyRef(uploadsRef)(m => (m - sid, m.get(sid))).map {
-            case Some(buf) => buf.channel.close.unit
-            case None => ()
-          }
+                .map { made =>
+                  modifyRef(uploadsRef) { held =>
+                    made.collectFirst { case (sid, _) if held.contains(sid) => sid } match
+                      case Some(sid) => (held, UploadHold.StillRead(sid))
+                      case None =>
+                        if held.size + made.size > limit.toInt then (held, UploadHold.NoRoom)
+                        else
+                          val receiving = made.map((sid, buf) => sid -> HeldUpload.Receiving(buf))
+                          (held ++ receiving, UploadHold.Reads(made.toMap))
+                  }
+                }
+            end if
         }
+      end if
+    end holdUploads
+
+    /** Give back the upload streams of `open`: their room is free for a later call, and a read of
+      * its handler after this fails. It runs before each answer of a call goes out, so a client
+      * that waits for each answer never finds the room taken by a call that it saw end. It runs
+      * again when the call ends, also by a defect, and does nothing then.
+      */
+    private def releaseUploads(open: OpenCall): Unit < Sync =
+      Kyo.foreachDiscard(open.uploads.toVector) { case (sid, buf) =>
+        updateRef(uploadsRef) { held =>
+          if held.get(sid).exists(_.buffer eq buf) then held - sid else held
+        }.andThen(buf.channel.closeDiscard)
+      }
 
     /** Take the queued calls and run them one after another, until the queue is closed.
       *
@@ -1063,8 +1266,8 @@ object HubRuntime:
       * it had calls, up to its limit, and no more calls than lanes run at one time. A lane ends
       * after the lanes that it started.
       */
-    private def lane(calls: Channel[OpenCall], spare: Int): Unit < Async =
-      Abort.run[Closed](calls.take).map {
+    private def lane(calls: LaneCalls, spare: Int): Unit < Async =
+      Abort.run[Closed](calls.queue.take).map {
         case Result.Success(open) =>
           if spare == 0 then runCall(open).andThen(lane(calls, 0))
           else
@@ -1072,6 +1275,32 @@ object HubRuntime:
               runCall(open).andThen(lane(calls, 0)).andThen(next.getResult.unit)
             }
         case _ => ()
+      }
+
+    /** Start each call that reads upload streams at once, on a fiber of its own, until the queue is
+      * closed, and end after the calls that it started.
+      *
+      * Such a call does not wait for its turn on a lane. The reader stops when an upload buffer is
+      * full, so a handler that has not started, or one that waits behind it for a message of the
+      * same client, would stop the connection for good. ASP.NET Core 10 and 11 do not count a
+      * running upload call against their limit of parallel calls either. They make one wait for its
+      * start while other calls use up that limit, and read no message meanwhile; this hub reads on,
+      * so it starts the call. `holdUploads` bounds how many run: each one holds a stream until it
+      * answers, and a session holds at most `HubOptions.maxUploadStreams`. `running` holds the
+      * fibers that had not ended at the last start.
+      */
+    private def startUploadCalls(
+        calls: UploadCalls,
+        running: Vector[Fiber[Unit, Any]]
+    ): Unit < Async =
+      Abort.run[Closed](calls.queue.take).map {
+        case Result.Success(open) =>
+          Kyo.filter(running)(_.done.map(!_)).map { live =>
+            Fiber
+              .initUnscoped(runCall(open))
+              .map(started => startUploadCalls(calls, live.toVector :+ started))
+          }
+        case _ => Kyo.foreachDiscard(running)(_.getResult.unit)
       }
 
     /** Run one call to its end. A cancelled call ends too: this returns after its handler released
@@ -1089,51 +1318,54 @@ object HubRuntime:
               isStream = call.kind == CallKind.Stream
             )
       Sync
-        .ensure(callEnded(open)) {
+        .ensure(releaseUploads(open).andThen(callEnded(open))) {
           open.cancel.done.map {
-            case true => cancelled
+            case true => releaseUploads(open).andThen(cancelled)
             case false =>
               Scope
                 .run {
                   for
-                    handler <- Fiber.init(callBody(call))
+                    handler <- Fiber.init(callBody(open))
                     _ <- open.cancel.onComplete(_ => handler.interrupt)
                     result <- handler.getResult
                   yield result
                 }
                 .map {
-                  case Result.Panic(_) => cancelled
+                  case Result.Panic(_) => releaseUploads(open).andThen(cancelled)
                   case _ => ()
                 }
           }
         }
-        .andThen(cleanupUploads(call.streamIds))
     end runCall
 
-    private def callBody(call: Call): Unit < Async =
-      val ctx = context(call.streamIds)
+    private def callBody(open: OpenCall): Unit < Async =
+      val call = open.call
+      val ctx = contextOf(open)
       call.kind match
         case CallKind.Single =>
-          Abort.run[HubFailure](hub.invoke(ctx, call)).map { res =>
-            call.invocationId match
-              case None => ()
-              case Some(invId) =>
-                val outcome = res match
-                  case Result.Success(Some(hv)) => Outcome.Result(hv)
-                  case Result.Success(None) => Outcome.NoResult
-                  case Result.Failure(failure) =>
-                    Outcome.Error(Hub.formatError(call.target, failure, options.detailedErrors))
-                  case Result.Panic(ex) =>
-                    val detail = Option(ex.getMessage).getOrElse("Unexpected server error")
-                    Outcome.Error(
-                      Hub.formatError(
-                        call.target,
-                        HubFailure.Unexpected(detail),
-                        options.detailedErrors
+          Abort
+            .run[HubFailure](hub.invoke(ctx, call))
+            .map(res => releaseUploads(open).andThen(res))
+            .map { res =>
+              call.invocationId match
+                case None => ()
+                case Some(invId) =>
+                  val outcome = res match
+                    case Result.Success(Some(hv)) => Outcome.Result(hv)
+                    case Result.Success(None) => Outcome.NoResult
+                    case Result.Failure(failure) =>
+                      Outcome.Error(Hub.formatError(call.target, failure, options.detailedErrors))
+                    case Result.Panic(ex) =>
+                      val detail = Option(ex.getMessage).getOrElse("Unexpected server error")
+                      Outcome.Error(
+                        Hub.formatError(
+                          call.target,
+                          HubFailure.Unexpected(detail),
+                          options.detailedErrors
+                        )
                       )
-                    )
-                completeIncoming(invId, outcome)
-          }
+                  completeIncoming(invId, outcome)
+            }
 
         case CallKind.Stream =>
           call.invocationId match
@@ -1149,22 +1381,27 @@ object HubRuntime:
                     enqueueStreamItemFrame
                   )
                 }
-              Abort.run[HubFailure](hub.stream(ctx, call, emitItem)).map { res =>
-                val outcome = res match
-                  case Result.Success(_) => Outcome.NoResult
-                  case Result.Failure(failure) =>
-                    Outcome.Error(Hub.formatError(call.target, failure, options.detailedErrors))
-                  case Result.Panic(ex) =>
-                    val detail = Option(ex.getMessage).getOrElse("Unexpected server error")
-                    Outcome.Error(
-                      Hub.formatError(
-                        call.target,
-                        HubFailure.Unexpected(detail),
-                        options.detailedErrors
+              // A stream invocation of a method that takes an upload stream holds one, and the
+              // contract refuses it. Its room is free before that answer too.
+              Abort
+                .run[HubFailure](hub.stream(ctx, call, emitItem))
+                .map(res => releaseUploads(open).andThen(res))
+                .map { res =>
+                  val outcome = res match
+                    case Result.Success(_) => Outcome.NoResult
+                    case Result.Failure(failure) =>
+                      Outcome.Error(Hub.formatError(call.target, failure, options.detailedErrors))
+                    case Result.Panic(ex) =>
+                      val detail = Option(ex.getMessage).getOrElse("Unexpected server error")
+                      Outcome.Error(
+                        Hub.formatError(
+                          call.target,
+                          HubFailure.Unexpected(detail),
+                          options.detailedErrors
+                        )
                       )
-                    )
-                completeIncoming(invId, outcome, isStream = true)
-              }
+                  completeIncoming(invId, outcome, isStream = true)
+                }
       end match
 
     end callBody

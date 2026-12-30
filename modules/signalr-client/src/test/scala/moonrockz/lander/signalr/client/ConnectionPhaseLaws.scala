@@ -157,10 +157,13 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
     forAll(Gen.list(genStep)) { steps =>
       val phase = after(steps)._1
       val times = ConnectionTimes.opened(Instant.Epoch)
-      phase.keepAlive(times) match
-        case KeepAlive.Open(_, _) =>
-          assert(phase.advance(_.ping)._2 == Vector(Output.Send(HubMessage.Ping.toFrame)))
-        case KeepAlive.Ended(_) => assert(phase.advance(_.ping)._2.isEmpty)
-        case KeepAlive.AwaitingHandshake(_) => fail("The handshake is done.")
+      // The deadlines of a pause ask for a ping in the same states.
+      Vector(times, times.paused).foreach { each =>
+        phase.keepAlive(each) match
+          case KeepAlive.Open(_, _) | KeepAlive.Busy(_) =>
+            assert(phase.advance(_.ping)._2 == Vector(Output.Send(HubMessage.Ping.toFrame)))
+          case KeepAlive.Ended(_) => assert(phase.advance(_.ping)._2.isEmpty)
+          case KeepAlive.AwaitingHandshake(_) => fail("The handshake is done.")
+      }
     }
 end ConnectionPhaseLaws

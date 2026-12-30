@@ -1,0 +1,17 @@
+<Project>
+  <!-- Fixtures of the SignalR compatibility suite. They are built for both runtimes and are never
+       packed or published. -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
+    <!-- A build runs on a later patch of its own major and minor version, never on a later major
+         version. The runner checks the runtime that each program reports. -->
+    <RollForward>LatestPatch</RollForward>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <IsPackable>false</IsPackable>
+    <IsPublishable>false</IsPublishable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+</Project>

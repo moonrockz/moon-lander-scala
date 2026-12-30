@@ -9,6 +9,9 @@ enum BindError derives CanEqual:
   case NotInContract(method: MethodName)
   case DuplicateHandler(method: MethodName)
 
+  /** The contract and the method that is bound take another number of upload streams. */
+  case OtherUploads(method: MethodName, contract: UploadStreams, bound: UploadStreams)
+
   /** Human-readable error message naming the affected method(s). */
   def message: String = this match
     case MissingHandlers(methods) =>
@@ -17,6 +20,10 @@ enum BindError derives CanEqual:
       s"The contract has no hub method '${method.value}' of this kind."
     case DuplicateHandler(method) =>
       s"The hub method '${method.value}' already has a handler."
+    case OtherUploads(method, contract, bound) =>
+      s"The hub method '${method.value}' takes ${contract.count} upload stream(s) in the " +
+        s"contract and ${bound.count} where it is bound."
+end BindError
 
 private[hubs] enum BoundHandler:
   case Single(run: (HubContext, Call) => Option[HubValue] < (Async & Abort[HubFailure]))
@@ -44,20 +51,25 @@ final class HubBuilder private[hubs] (
   private def addBinding(
       name: MethodName,
       kind: CallKind,
+      uploads: UploadStreams,
       binding: MethodBinding
   ): Result[BindError, HubBuilder] =
-    if !contract.hubMethods.exists(m => m.name == name && m.kind == kind) then
-      Result.fail(BindError.NotInContract(name))
-    else if bindings.contains(name) then Result.fail(BindError.DuplicateHandler(name))
-    else
-      Result.succeed(
-        new HubBuilder(
-          contract,
-          bindings.updated(name, binding),
-          connectedHandler,
-          disconnectedHandler
+    contract.hubMethods.find(m => m.name == name && m.kind == kind) match
+      case None => Result.fail(BindError.NotInContract(name))
+      // The runtime goes by the contract. A handler bound for another number would be refused
+      // on each call, or would start with no stream to read.
+      case Some(declared) if declared.uploads != uploads =>
+        Result.fail(BindError.OtherUploads(name, declared.uploads, uploads))
+      case Some(_) if bindings.contains(name) => Result.fail(BindError.DuplicateHandler(name))
+      case Some(_) =>
+        Result.succeed(
+          new HubBuilder(
+            contract,
+            bindings.updated(name, binding),
+            connectedHandler,
+            disconnectedHandler
+          )
         )
-      )
 
   /** Bind a single-result hub method with optional authorization `policy`. */
   def on[A, R](
@@ -67,6 +79,7 @@ final class HubBuilder private[hubs] (
     addBinding(
       method.name,
       CallKind.Single,
+      method.uploads,
       MethodBinding(
         policy,
         BoundHandler.Single { (ctx, call) =>
@@ -101,6 +114,7 @@ final class HubBuilder private[hubs] (
     addBinding(
       method.name,
       CallKind.Stream,
+      method.uploads,
       MethodBinding(
         policy,
         BoundHandler.Stream { (ctx, call, emitWire) =>

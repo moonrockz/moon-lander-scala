@@ -150,8 +150,13 @@ virtual-time keep-alive boundaries, and public cross-platform TCKs.
 [J3.2 — Serve a hub over HTTP and connect a typed client](signalr-network.md)
 gives the hub an address: negotiate and WebSocket upgrade through `HubEndpoint`,
 a JVM listener (`HubServer`), bearer-token authentication and policies, and the
-typed `HubConnection` client. Cross-runtime peer compatibility with ASP.NET Core
-and `@microsoft/signalr` (`signalr-compatibility`) remains planned for J3.3.
+typed `HubConnection` client.
+
+[J3.3 — Prove SignalR compatibility with real peers](signalr-compatibility.md)
+runs one scenario list between the JVM server and client of this port and
+ASP.NET Core hubs, .NET clients and `@microsoft/signalr`, for .NET 10 and
+.NET 11, with `mise run check:signalr`. The Scala.js client transport and its
+pairs remain planned.
 
 ## J4-auth — Enforce authorization across boundaries
 

@@ -14,8 +14,18 @@ final private[hubs] case class SessionClose(
   *
   * `cancel` ends it at any time. A call that still waits for its turn never starts, and a handler
   * that runs is interrupted. So nobody has to know which of the two it is.
+  *
+  * `uploads` holds the upload streams that the call reads, each with the buffer of its items. Only
+  * this call reads them, so a stream ID that a later call uses again never leads its handler to the
+  * items of another call.
   */
-final private[hubs] class OpenCall(val call: Call, val cancel: Fiber.Promise[Unit, Any])
+final private[hubs] class OpenCall(
+    val call: Call,
+    val cancel: Fiber.Promise[Unit, Any],
+    val uploads: Map[StreamId, HubRuntime.UploadBuffer]
+):
+  /** The upload streams that the call reads, in the order of its invocation. */
+  def uploadIds: Vector[StreamId] = call.streamIds.filter(uploads.contains)
 
 /** The place where a call from the hub to the client gets its answer. */
 private[hubs] type ClientReply = Fiber.Promise[Either[ClientCallError, Outcome], Any]

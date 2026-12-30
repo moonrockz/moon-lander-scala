@@ -151,6 +151,19 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(network.forall(s => !s.tags.contains("@tck")))
 
+      val compatibility = results.filter(_.tags.exists(_.startsWith("@j33.")))
+      val compatibilityTags = compatibility.flatMap(_.tags).toSet
+      assert(
+        compatibility.size >= 6 && (145 to 150).forall(n => compatibilityTags(s"@R$n")),
+        s"Missing signalr J3.3 coverage, ran ${compatibility.size} scenarios with $compatibilityTags"
+      )
+      assert(
+        List("scenarios", "task", "peers", "payloads", "pins").forall(step =>
+          compatibilityTags(s"@j33.$step")
+        )
+      )
+      assert(compatibility.forall(s => !s.tags.contains("@tck")))
+
       val auth = results.filter(_.tags.exists(_.startsWith("@J4.1.")))
       val authTags = auth.flatMap(_.tags).toSet
       assert(
