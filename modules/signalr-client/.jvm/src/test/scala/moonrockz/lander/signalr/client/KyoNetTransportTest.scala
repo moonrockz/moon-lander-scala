@@ -10,8 +10,9 @@ import javax.net.ssl.{KeyManagerFactory, SSLContext}
 import kyo.*
 import kyo.net.{NetPlatform, NetTlsConfig}
 import kyo.test.*
-import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.{AccessToken, HubUrl, SignalRTimeDefaults, SizeLimit}
+import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
+import moonrockz.lander.testkit.must
 
 /** `KyoNetTransport` against a server on plain Java sockets (`R136`, `R152`, `R154`). The server
   * writes and reads frame bytes by hand and takes SHA-1 and Base64 from the JDK, so it shares no
@@ -23,13 +24,10 @@ class KyoNetTransportTest extends Test[Async]:
 
   override def config: RunConfig = super.config.sequential
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
   private def url(scheme: String, port: Int): HubUrl =
-    must(HubUrl.parse(s"$scheme://127.0.0.1:$port/chat?id=abc"))
+    Names.url(s"$scheme://127.0.0.1:$port/chat?id=abc")
 
-  private val token: AccessToken = must(AccessToken.parse("t-ana"))
+  private val token: AccessToken = Tokens.access("t-ana")
 
   private def tlsTransport(trust: NetTlsConfig): KyoNetTransport =
     new KyoNetTransport(SignalRTimeDefaults.CloseGrace, SizeLimit.DefaultWebSocketMessage, trust)
@@ -205,7 +203,7 @@ class KyoNetTransportTest extends Test[Async]:
       Vector(closing, EndOfInput -> Chunk.from(Array(in.read().toByte)))
     }
     val oneSecond = new KyoNetTransport(
-      TimeLimit.ofSeconds(1).getOrElse(sys.error("limit")),
+      Limits.seconds(1),
       SizeLimit.DefaultWebSocketMessage,
       NetTlsConfig.default
     )
