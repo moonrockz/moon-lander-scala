@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+#MISE description="Run the SignalR compatibility suite against real ASP.NET Core and JavaScript peers"
+# Arguments go to the runner: --pair <name> and --scenario <name>, each any number of times.
+set -eu
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+export DOTNET_NOLOGO=1
+npm ci --prefix signalr-peers/js --no-audit --no-fund
+# `dotnet` reads global.json from the working directory upward, so the builds run in the fixture
+# directory. Locked mode fails the restore when a package differs from its lock file.
+(
+  cd signalr-peers/dotnet
+  dotnet build Hub --configuration Release --verbosity quiet -p:RestoreLockedMode=true
+  dotnet build Client --configuration Release --verbosity quiet -p:RestoreLockedMode=true
+)
+exec sbt "signalrCompatJVM/run $*"
