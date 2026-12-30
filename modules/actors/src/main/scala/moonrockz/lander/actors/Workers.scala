@@ -19,7 +19,7 @@ enum CallPriority:
   case Interactive, Batch
 
 enum WorkerError:
-  case Stopping, Busy, Expired, TimedOut
+  case Stopping, Busy, Expired, TimedOut, AdmissionTimedOut
   case Failed(cause: Throwable)
 
 trait Router[M]:

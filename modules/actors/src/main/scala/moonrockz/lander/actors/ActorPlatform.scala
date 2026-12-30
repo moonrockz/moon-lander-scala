@@ -42,4 +42,9 @@ trait ActorPlatform extends ActorRuntime with Coordinator:
   )(
       create: Int => WorkerSession[Q, A]
   ): WorkerPool[Q, A] < (Scope & Sync)
+
+  /** Dispatch independent calls to the oldest idle session with pool-wide admission bounds. */
+  def firstAvailable[Q, A](size: PoolSize, limits: QueueLimits)(
+      create: Int => WorkerSession[Q, A]
+  ): AvailablePool[Q, A] < (Scope & Sync)
 end ActorPlatform
