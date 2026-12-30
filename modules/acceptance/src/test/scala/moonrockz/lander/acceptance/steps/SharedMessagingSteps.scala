@@ -6,6 +6,7 @@ import moonrockz.lander.actors.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.eventing.{AttemptCount, BackoffPolicy}
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 /** Fresh per scenario. The timeout guards the test runner against a stalled rendezvous. */
 final class SharedMessagingSteps extends ScalaDsl with EN:
@@ -130,7 +131,7 @@ final class SharedMessagingSteps extends ScalaDsl with EN:
         ready <- Fiber.Promise.init[Unit, Any]
         result <- Actors.mapReduce[Int, Nothing, Int, Vector[Int]](
           Vector(10, 20),
-          FanOutLimit.of(2).getOrElse(sys.error("limit"))
+          must(FanOutLimit.of(2))
         )((_, n, _) =>
           if n == 10 then ready.get.map(_ => Result.succeed(n))
           else ready.completeUnitDiscard.map(_ => Result.succeed(n))
@@ -159,11 +160,11 @@ final class SharedMessagingSteps extends ScalaDsl with EN:
   }
   Then("the routed replies are {string}")((s: String) => assert(replies.mkString(",") == s))
 
-  private def ms(n: Int) = TimeLimit.ofMillis(n.toLong).getOrElse(sys.error("invalid delay"))
+  private def ms(n: Int) = must(TimeLimit.ofMillis(n.toLong))
 
   When("five messages are scheduled with doubling delays from {int} to {int} milliseconds") {
     (start: Int, cap: Int) =>
-      val count = MessageCount.of(5).getOrElse(sys.error("count"))
+      val count = must(MessageCount.of(5))
       delays = ActorSchedule
         .exponential(ms(start), ms(cap))
         .upTo(count)
@@ -177,7 +178,7 @@ final class SharedMessagingSteps extends ScalaDsl with EN:
   }
   When("four retry delays grow by a factor of 3 from {int} to {int} milliseconds") {
     (start: Int, cap: Int) =>
-      val policy = BackoffPolicy.of(ms(start), ms(cap), 3).getOrElse(sys.error("policy"))
+      val policy = must(BackoffPolicy.of(ms(start), ms(cap), 3))
       delays = Vector.iterate(AttemptCount.first, 4)(_.next).map(policy.delay(_).millis)
   }
   Then("the retry delays in milliseconds are {string}") { (s: String) =>

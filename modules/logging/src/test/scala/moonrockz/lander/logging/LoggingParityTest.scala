@@ -4,6 +4,7 @@ import kyo.{AtomicInt, AtomicRef, Async, Env, Kyo, Render, Result, Schema, Sync,
 import kyo.test.*
 import moonrockz.lander.logging.CategoryPrefixRule.*
 import moonrockz.lander.logging.Level.*
+import moonrockz.lander.testkit.must
 import scala.collection.immutable.ArraySeq
 import scala.collection.mutable.ArrayBuffer
 
@@ -1092,7 +1093,7 @@ private object LoggingParityTest:
 
   def atLeast(level: Level): LevelFilter = LevelFilter.AtLeast(level)
   def prefix(text: String): CategoryPrefix =
-    CategoryPrefix.parse(text).getOrElse(sys.error(s"fixture prefix $text"))
+    must(CategoryPrefix.parse(text))
 
   /** The rules of the pinned combinator tests. */
   val pinnedRules: FilterRules = FilterRules

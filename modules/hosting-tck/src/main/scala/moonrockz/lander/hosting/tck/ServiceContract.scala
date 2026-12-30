@@ -5,14 +5,15 @@ import kyo.test.*
 import moonrockz.lander.config.{KeyPath, Origin}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
+import moonrockz.lander.testkit.must
 
 /** Supply a runner built from the public registrations. No coordinator internals are observed. */
 abstract class ServiceContract extends Test[Async]:
   def runner[S](plan: ServicePlan[S]): HostedRunner[S]
 
-  private val app = AppName.parse("worker").getOrElse(sys.error("app"))
-  private val key = KeyPath.parse("worker.once").getOrElse(sys.error("key"))
-  private def name(raw: String) = ServiceName.parse(raw).getOrElse(sys.error("fixture"))
+  private val app = must(AppName.parse("worker"))
+  private val key = must(KeyPath.parse("worker.once"))
+  private def name(raw: String) = must(ServiceName.parse(raw))
   private type Trace = AtomicRef[Vector[String]]
   private def note(t: Trace, s: String) = t.updateAndGet(_ :+ s).unit
   private def events(t: Trace)(event: HostEvent) = note(t, event.productPrefix)
@@ -255,7 +256,7 @@ abstract class ServiceContract extends Test[Async]:
       for
         t <- AtomicRef.init(Vector.empty[String])
         entered <- Fiber.Promise.init[Unit, Any]
-        limit = TimeLimit.ofMillis(100).getOrElse(fail("limit"))
+        limit = must(TimeLimit.ofMillis(100))
         p = plan(
           service(
             "A",

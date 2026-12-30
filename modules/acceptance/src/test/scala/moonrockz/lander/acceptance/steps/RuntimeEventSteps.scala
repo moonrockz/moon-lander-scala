@@ -4,6 +4,7 @@ import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.logging.{Arg, Level, LogEvent, LogValue, Logger}
+import moonrockz.lander.testkit.must
 
 final class RuntimeEventSteps extends ScalaDsl with EN:
   private def run[A](body: A < (Async & Scope & Abort[Any])): A =
@@ -26,7 +27,7 @@ final class RuntimeEventSteps extends ScalaDsl with EN:
         busy <- Fiber.Promise.init[Unit, Any]
         worker <- hub.runtime.start[Unit, Int](
           (),
-          MailboxPolicy.Bounded(MailboxCapacity.of(1).getOrElse(sys.error("capacity")))
+          MailboxPolicy.Bounded(must(MailboxCapacity.of(1)))
         ) { (_, _) =>
           busy.completeUnitDiscard.andThen(Async.never)
         }
@@ -122,7 +123,7 @@ final class RuntimeEventSteps extends ScalaDsl with EN:
         orders <- hub.runtime.start[Unit, Place]((), payload = PayloadPolicy.json[Place])((_, _) =>
           Next.Stop
         )
-        symbol = SymbolId.from(10).getOrElse(sys.error("invalid symbol"))
+        symbol = must(SymbolId.from(10))
         symbols <- hub.runtime.start[Unit, Int](
           (),
           payload = PayloadPolicy.custom(_ => IonValue.Symbol(symbol))

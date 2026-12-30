@@ -5,6 +5,7 @@ import kyo.test.*
 import moonrockz.eventing.*
 import moonrockz.lander.eventing.*
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait MediatorCases:
   self: EventingContract =>
@@ -22,7 +23,7 @@ private[tck] trait MediatorCases:
   }
 
   "J2.4.place R105 continue after a failed subscriber, preserve metadata and map only rejection" in check {
-    val trace = CorrelationId.parse("trace").getOrElse(fail("correlation"))
+    val trace = must(CorrelationId.parse("trace"))
     for
       store <- newStore
       run <- runner(store)
@@ -120,7 +121,7 @@ private[tck] trait MediatorCases:
   }
 
   "J2.4.route R106 topic preserves causal lineage and emission order, excludes custom metadata" in check {
-    val correlation = CorrelationId.parse("buyer").getOrElse(fail("correlation"))
+    val correlation = must(CorrelationId.parse("buyer"))
     val data =
       EventMetadata(Present(correlation), CausationId.parse("old").toMaybe, Map("secret" -> "x"))
     for
@@ -165,7 +166,7 @@ private[tck] trait MediatorCases:
         pair._1,
         pair._2,
         projection,
-        BatchSize.parse(2).getOrElse(fail("size")),
+        must(BatchSize.parse(2)),
         handler
       )
       failure <- Abort.run[EventStoreError](run.catchUpOnce)

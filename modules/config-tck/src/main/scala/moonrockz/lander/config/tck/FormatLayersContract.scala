@@ -4,22 +4,21 @@ import kyo.Result
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 /** Black-box contract for ordered mixed-format convention layers and ambiguity rules. */
 abstract class FormatLayersContract extends Test[Any]:
+  import Names.{fileExtension, key, virtualPath}
   def registry: FormatRegistry
 
-  private val app = AppName.parse("acme").getOrElse(sys.error("app"))
-  private val dir = VirtualPath.parse("/workspace").getOrElse(sys.error("dir"))
-  private def vp(s: String) = VirtualPath.parse(s).getOrElse(sys.error("vp"))
-  private def ext(s: String) = FormatExtension.parse(s).getOrElse(sys.error("ext"))
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
+  private val app = must(AppName.parse("acme"))
+  private val dir = must(VirtualPath.parse("/workspace"))
 
   "R84 Ordered format groups govern precedence independently of registration order" in {
-    val gJson = FormatGroup.create(Vector(ext("json"), ext("json5"))).getOrElse(fail("json"))
-    val gYaml = FormatGroup.create(Vector(ext("yaml"), ext("yml"))).getOrElse(fail("yaml"))
-    val gToml = FormatGroup.create(Vector(ext("toml"))).getOrElse(fail("toml"))
-    val ordered = FormatLayers.create(Vector(gJson, gYaml, gToml)).getOrElse(fail("layers"))
+    val gJson = must(FormatGroup.create(Vector(fileExtension("json"), fileExtension("json5"))))
+    val gYaml = must(FormatGroup.create(Vector(fileExtension("yaml"), fileExtension("yml"))))
+    val gToml = must(FormatGroup.create(Vector(fileExtension("toml"))))
+    val ordered = must(FormatLayers.create(Vector(gJson, gYaml, gToml)))
 
     val loaded = MixedDiscovery
       .load(
@@ -27,9 +26,9 @@ abstract class FormatLayersContract extends Test[Any]:
         directory = dir,
         rootEntries = Vector("acme.json5", "acme.yaml", "acme.toml"),
         files = Map(
-          vp("/workspace/acme.json5") -> "{ a: 'json5', b: 'json5', c: 'json5' }",
-          vp("/workspace/acme.yaml") -> "b: yaml\nc: yaml\n",
-          vp("/workspace/acme.toml") -> "c = \"toml\"\n"
+          virtualPath("/workspace/acme.json5") -> "{ a: 'json5', b: 'json5', c: 'json5' }",
+          virtualPath("/workspace/acme.yaml") -> "b: yaml\nc: yaml\n",
+          virtualPath("/workspace/acme.toml") -> "c = \"toml\"\n"
         ),
         registry = registry,
         layers = Some(ordered)

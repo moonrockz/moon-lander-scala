@@ -5,6 +5,7 @@ import kyo.{Instant, Result}
 import kyo.test.*
 import moonrockz.lander.logging.FileFormat.{JsonLines, Text}
 import moonrockz.lander.logging.RollingPolicy.{Daily, DailyAndSize, Size}
+import moonrockz.lander.testkit.must
 
 /** One group for each local requirement of the rolling plan, and one leaf for each scenario. A leaf
   * marked "(pinned test)" has the name, the fixture values and the expected texts of one test of
@@ -648,8 +649,8 @@ class RollingParityTest extends Test[Any]:
 
   "R342 Settings hold the typed rolling values" - {
     "File settings made in code hold the defaults (Scala only)" in {
-      val audit = SinkName.parse("audit").getOrElse(fail("sink name"))
-      val directory = LogDirectory.fromAbsolute(absolute("/var/log/acme")).getOrElse(fail("path"))
+      val audit = must(SinkName.parse("audit"))
+      val directory = must(LogDirectory.fromAbsolute(absolute("/var/log/acme")))
       val file = FileSettings(SinkName.file(audit), directory, FileSet(stem("audit")))
       assert(file.files == FileSet(stem("audit"), Text, DailyAndSize(byteLimit(10485760L))))
       assert(file.retention == keep(31))
@@ -667,7 +668,7 @@ class RollingParityTest extends Test[Any]:
       )
     }
     "File settings made in code take each typed value (Scala only)" in {
-      val trace = SinkName.parse("trace").getOrElse(fail("sink name"))
+      val trace = must(SinkName.parse("trace"))
       val file = FileSettings(
         SinkName.file(trace),
         "logs",
@@ -800,19 +801,19 @@ object RollingParityTest:
       if error.input == text then Some(error.rule) else sys.error(s"input ${error.input}")
     case Result.Panic(error) => throw error
 
-  def stem(text: String): Stem = Stem.parse(text).getOrElse(sys.error(s"not a stem: $text"))
+  def stem(text: String): Stem = must(Stem.parse(text))
 
   def limit(bytes: Long): FileByteLimit =
-    FileByteLimit.bytes(bytes).getOrElse(sys.error(s"not a file byte limit: $bytes"))
+    must(FileByteLimit.bytes(bytes))
 
   def count(files: Int): RetainedFileCount =
-    RetainedFileCount.count(files).getOrElse(sys.error(s"not a file count: $files"))
+    must(RetainedFileCount.count(files))
 
   /** Keep the newest `files` files. */
   def keep(files: Int): Retention = Retention.KeepNewest(count(files))
 
   /** A byte count for tests. */
-  def b(bytes: Long): ByteCount = ByteCount.of(bytes).getOrElse(sys.error("a valid byte count"))
+  def b(bytes: Long): ByteCount = must(ByteCount.of(bytes))
 
   /** The file set of `stem` in `format` with `policy`. */
   def fileSet(text: String, format: FileFormat, policy: RollingPolicy): FileSet =

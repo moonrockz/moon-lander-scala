@@ -3,15 +3,13 @@ package moonrockz.lander.openrpc.tck
 import kyo.Result
 import kyo.test.*
 import moonrockz.lander.openrpc.*
+import moonrockz.lander.testkit.must
 
 /** Black-box zero-I/O RFC 3986, RFC 6901, plain-name `$id`, recursive schema, and literal-data
   * isolation conformance contract (`R164`–`R166`).
   */
 abstract class OpenRpcReferenceContract extends Test[Any]:
   def driver: OpenRpcDriver = OpenRpcDriver.Default
-
-  protected def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
 
   "R166 escaped RFC 6901 pointers, nested $id scopes with internal definitions, plain-name anchors, and recursive schemas resolve cleanly" in {
     val raw =
@@ -66,8 +64,8 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
         |    }
         |  }
         |}""".stripMargin
-    val read = ok(driver.read(raw, Some("graph.json")))
-    val base = ok(UriReference.parse("https://example.test/api/graph.json"))
+    val read = must(driver.read(raw, Some("graph.json")))
+    val base = must(UriReference.parse("https://example.test/api/graph.json"))
     val closed = driver.validateClosed(
       read.document.get,
       base = Some(base),
@@ -84,7 +82,7 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
         |  "info": {"title": "Rel", "version": "1"},
         |  "methods": [{"name": "m", "params": [{"name": "p", "schema": {"$ref": "shared.json#/Item"}}]}]
         |}""".stripMargin
-    val relRep = driver.validate(ok(driver.read(relRaw)).document.get)
+    val relRep = driver.validate(must(driver.read(relRaw)).document.get)
     assert(relRep.references == Coverage.Incomplete)
     assert(relRep.findings.exists(_.diagnostic.code == DiagnosticCode.MissingBaseUri))
 
@@ -104,7 +102,7 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
         |    }
         |  ]
         |}""".stripMargin
-    val doc = ok(driver.read(raw)).document.get
+    val doc = must(driver.read(raw)).document.get
 
     val openReport = driver.validate(doc)
     val closedMissing = driver.validateClosed(doc)
@@ -115,10 +113,10 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
 
     // Supply explicit resource -> zero I/O resolution succeeds
     val extJson =
-      ok(ExactJson.parse("""{"definitions":{"Item":{"type":"string"}}}""").flatMap(_.lower()))
-    val extUri = ok(UriReference.parse("https://example.test/common.json"))
-    val extRes = ok(Resource.schema(extUri, extJson))
-    val resSet = ok(ResourceSet.create(Vector(extRes)))
+      must(ExactJson.parse("""{"definitions":{"Item":{"type":"string"}}}""").flatMap(_.lower()))
+    val extUri = must(UriReference.parse("https://example.test/common.json"))
+    val extRes = must(Resource.schema(extUri, extJson))
+    val resSet = must(ResourceSet.create(Vector(extRes)))
 
     val closedFound = driver.validateClosed(doc, resources = resSet)
     assert(closedFound.report.references == Coverage.Passed)
@@ -133,7 +131,7 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
         |  "info": {"title": "Cycle", "version": "1"},
         |  "methods": [{"$ref": "#/methods/1"}, {"$ref": "#/methods/0"}]
         |}""".stripMargin
-    val cycleDoc = ok(driver.read(cycleRaw)).document.get
+    val cycleDoc = must(driver.read(cycleRaw)).document.get
     val cycleReport = driver.validate(cycleDoc)
     assert(cycleReport.references == Coverage.Failed)
     assert(cycleReport.findings.exists(_.diagnostic.code == DiagnosticCode.ReferenceCycle))
@@ -147,7 +145,7 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
         |  ],
         |  "components": {"tags": {"NotADescriptor": {"name": "t"}}}
         |}""".stripMargin
-    val wrongDoc = ok(driver.read(wrongKindRaw)).document.get
+    val wrongDoc = must(driver.read(wrongKindRaw)).document.get
     val wrongReport = driver.validate(wrongDoc)
     assert(wrongReport.references == Coverage.Failed)
     assert(wrongReport.findings.exists(_.diagnostic.code == DiagnosticCode.WrongType))
@@ -183,7 +181,7 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
         |  ],
         |  "x-vendor": {"$ref": "https://example.invalid/ext"}
         |}""".stripMargin
-    val doc = ok(driver.read(raw)).document.get
+    val doc = must(driver.read(raw)).document.get
     val closed = driver.validateClosed(doc)
     assert(closed.report.references == Coverage.Passed, s"Findings: ${closed.report.findings}")
     assert(closed.report.schemas == Coverage.Passed)
@@ -193,14 +191,14 @@ abstract class OpenRpcReferenceContract extends Test[Any]:
     val m0 = doc.methods.head match
       case InlineOrRef.Inline(m) => m
       case _ => sys.error("Expected inline method")
-    val extSchema = ok(SchemaDoc.fromJson(m0.extensions.get("x-smithy-error-data").get))
+    val extSchema = must(SchemaDoc.fromJson(m0.extensions.get("x-smithy-error-data").get))
     val extRep =
       driver.validateSchema(extSchema, path = Vector("methods", "0", "x-smithy-error-data"))
     assert(extRep.schemas == Coverage.Passed && extRep.references == Coverage.Passed)
 
     // Document.asResource keeps literal data opaque (does not index `$id` inside `x-*` or `error.data`)
-    val docUri = ok(UriReference.parse("https://example.test/iso.json"))
-    val res = ok(doc.asResource(docUri))
-    assert(res.schemaRoots.contains(ok(JsonPointer.parse("/methods/0/params/0/schema"))))
+    val docUri = must(UriReference.parse("https://example.test/iso.json"))
+    val res = must(doc.asResource(docUri))
+    assert(res.schemaRoots.contains(must(JsonPointer.parse("/methods/0/params/0/schema"))))
   }
 end OpenRpcReferenceContract

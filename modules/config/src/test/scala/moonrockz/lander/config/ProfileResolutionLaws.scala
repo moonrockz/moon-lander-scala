@@ -3,9 +3,10 @@ package moonrockz.lander.config
 import kyo.Result
 import kyo.test.prop.*
 import scala.collection.immutable.VectorMap
+import moonrockz.lander.testkit.must
 
 class ProfileResolutionLaws extends PropertyTest[Any]:
-  private def n(i: Int) = ProfileName.parse("p" + i).getOrElse(sys.error("name"))
+  private def n(i: Int) = must(ProfileName.parse("p" + i))
   private def run(policy: ProfilePolicy, base: Option[Value] = None) =
     Profiles.resolve(policy, SelectionMode.Unspecified, "CHECK_PROFILES", None, "check.toml", base)
   "R20 and R23 Checked names survive selector parsing with whitespace" - forAll(Gen.int) { seed =>

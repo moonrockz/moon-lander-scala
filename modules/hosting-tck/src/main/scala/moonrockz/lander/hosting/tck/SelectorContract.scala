@@ -5,11 +5,12 @@ import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
+import moonrockz.lander.testkit.must
 
 /** Black-box contract for hosts that register deployment selection flags. */
 abstract class SelectorContract extends Test[Any]:
   def host: DiscoveryHost
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
+  private val app = must(AppName.parse("check"))
   private val opts =
     DiscoveryOptions(environments = Some(EnvironmentPolicy()), profiles = Some(ProfilePolicy()))
   private enum Call:
@@ -52,13 +53,13 @@ abstract class SelectorContract extends Test[Any]:
       Vector("--profiles", "a, b", "--profiles=c", "--environment=Prod", "--config", "x.toml")
     )
     assert(exit == Exit.Success)
-    val names = Vector("a", "b", "c").map(ProfileName.parse(_).getOrElse(fail("name")))
+    val names = Vector("a", "b", "c").map(text => must(ProfileName.parse(text)))
     assert(
       calls == Vector(
         Call.Load(
           opts.copy(
             primary = Selection.ExplicitFile("x.toml"),
-            environment = Some(EnvironmentName.parse("Prod").getOrElse(fail("env"))),
+            environment = Some(must(EnvironmentName.parse("Prod"))),
             selection = SelectionMode.Selected(names)
           )
         )

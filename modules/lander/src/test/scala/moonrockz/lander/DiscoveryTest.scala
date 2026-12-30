@@ -6,10 +6,11 @@ import kyo.Result
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 import scala.util.Using
 
 class DiscoveryTest extends Test[Any]:
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
+  private val app = must(AppName.parse("check"))
   private val env = Map("CHECK_ENVIRONMENT" -> "Production", "CHECK_PROFILES" -> "metrics")
   "R19–21 Select exact adjacent names even with Windows case folding" in
     Using.resource(Jimfs.newFileSystem(Configuration.windows())) { fs =>
@@ -98,7 +99,7 @@ class DiscoveryTest extends Test[Any]:
     assert(
       disabled
         .getOrElse(fail("disabled"))
-        .section(KeyPath.parse("profiles").getOrElse(fail("key")))
+        .section(must(KeyPath.parse("profiles")))
         .isEmpty
     )
     assert(run("profiles.active=42", env, "broken", off)._2.isFailure)

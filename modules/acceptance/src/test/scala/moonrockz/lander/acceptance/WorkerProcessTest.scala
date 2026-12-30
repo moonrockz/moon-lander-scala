@@ -8,6 +8,7 @@ import kyo.test.*
 import moonrockz.lander.{Worker, WorkerSignals}
 import moonrockz.lander.config.ConfigError
 import moonrockz.lander.hosting.*
+import moonrockz.lander.testkit.must
 
 /** Only child processes install real handlers or exercise immediate termination. */
 object ProbeWorker:
@@ -15,7 +16,7 @@ object ProbeWorker:
     val mode = args.head
     def mark(text: String) = Sync.defer(println(text))
     val service = Service[Worker.State](
-      ServiceName.parse("probe").getOrElse(sys.error("name")),
+      must(ServiceName.parse("probe")),
       Map(
         Phase.Stop -> (ctx =>
           ctx.reason.map { reason =>
@@ -38,7 +39,7 @@ object ProbeWorker:
         case "usage" | "report" => Abort.fail(HostedCommandError.Usage)
         case "configuration" => Abort.fail(HostedCommandError.Configuration(ConfigError.LoadFailed))
         case "late" => Abort.fail(HostedCommandError.Failed)
-        case "status" => ctx.exit(ExitCode.from(3).getOrElse(sys.error("code")))
+        case "status" => ctx.exit(must(ExitCode.from(3)))
         case "success" => ()
         case _ => mark("Ready").map(_ => Fiber.never.map(_.get))
     val signals = if mode == "report" then gateReports() else WorkerSignals.platform

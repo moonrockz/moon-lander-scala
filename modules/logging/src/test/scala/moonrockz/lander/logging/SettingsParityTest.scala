@@ -14,6 +14,7 @@ import moonrockz.lander.config.{
 import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.logging.Level.*
 import moonrockz.lander.logging.LevelFilter.{AtLeast, Off}
+import moonrockz.lander.testkit.must
 
 /** One group for each requirement of the pinned `logging-configuration` specification of
   * `moonrockz/moon-lander`, and one leaf for each scenario with the pinned values. A leaf marked
@@ -772,7 +773,7 @@ class SettingsParityTest extends Test[Any]:
       val small = LoggingSettings
         .standard[LogDirectory]
         .withLimits(
-          Limits.create(8, 64L, 32L, Limits.standard.deadline).getOrElse(fail("limits"))
+          must(Limits.create(8, 64L, 32L, Limits.standard.deadline))
         )
       assert(bind(toml("[logging.queue]\nmax_record_bytes = 64\n"), defaults = small).isSuccess)
       assert(
@@ -1111,7 +1112,7 @@ object SettingsParityTest:
   type Bound = Result[ConfigError, LoggingSettings[LogDirectory]]
 
   def absolute(text: String): AbsolutePath =
-    AbsolutePath.parse(text).getOrElse(sys.error(s"not an absolute path: $text"))
+    must(AbsolutePath.parse(text))
 
   /** The base directory of the pinned tests. */
   val posix: AbsolutePath = absolute("/srv/acme")
@@ -1119,22 +1120,22 @@ object SettingsParityTest:
   val workerPath: DecodePath = DecodePath.field("services").field("worker.a").field("logging")
 
   def prefix(text: String): CategoryPrefix =
-    CategoryPrefix.parse(text).getOrElse(sys.error(s"not a prefix: $text"))
+    must(CategoryPrefix.parse(text))
 
   def events(count: Int): Limits =
-    Limits
-      .create(count, Limits.standard.bytes, Limits.standard.record, Limits.standard.deadline)
-      .getOrElse(sys.error("limits"))
+    must(
+      Limits.create(count, Limits.standard.bytes, Limits.standard.record, Limits.standard.deadline)
+    )
 
   def text(value: String): ConfigNode = ConfigNode.fromValue(ConfigValue.Text(value))
 
   def byteLimit(bytes: Long): FileByteLimit =
-    FileByteLimit.bytes(bytes).getOrElse(sys.error(s"not a file byte limit: $bytes"))
+    must(FileByteLimit.bytes(bytes))
 
   /** Keep the newest `count` files. */
   def keep(count: Int): Retention =
     Retention.KeepNewest(
-      RetainedFileCount.count(count).getOrElse(sys.error(s"not a file count: $count"))
+      must(RetainedFileCount.count(count))
     )
 
   /** A section with one file made from values in code, for a text that TOML cannot hold. */

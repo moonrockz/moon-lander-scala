@@ -3,6 +3,7 @@ package moonrockz.lander.actors.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait CoordinationCases:
   self: ActorPlatformContract =>
@@ -22,10 +23,10 @@ private[tck] trait CoordinationCases:
   }
 
   private def branches(n: Int): Vector[Branch[Int]] = Vector.tabulate(n) { i =>
-    Branch(BranchId.parse(s"row$i").getOrElse(sys.error("id")), i)
+    Branch(must(BranchId.parse(s"row$i")), i)
   }
   private def quorum(n: Int) =
-    CompletionPolicy.Quorum(QuorumCount.of(n).getOrElse(sys.error("quorum")))
+    CompletionPolicy.Quorum(must(QuorumCount.of(n)))
   private def ok(n: Int): Result[String, Int] = Result.succeed(n)
 
   "R90 invalid scatter plans fail before invocation" in check {

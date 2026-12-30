@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 /** Public conformance cases for implementations that support the J2.3 extensions. */
 abstract class ActorPlatformContract
@@ -29,10 +30,10 @@ abstract class ActorPlatformContract
     Scope.run(Abort.run[Any](body)).map(_.foldError(identity, e => fail(e.toString)))
 
   private[tck] def gate = Fiber.Promise.init[Unit, Any]
-  private[tck] def capacity(n: Int) = MailboxCapacity.of(n).getOrElse(sys.error("capacity"))
-  private[tck] def size(n: Int) = PoolSize.of(n).getOrElse(sys.error("pool size"))
-  private[tck] def ms(n: Int) = TimeLimit.ofMillis(n).getOrElse(sys.error("duration"))
-  private[tck] def two = FanOutLimit.of(2).getOrElse(sys.error("limit"))
+  private[tck] def capacity(n: Int) = must(MailboxCapacity.of(n))
+  private[tck] def size(n: Int) = must(PoolSize.of(n))
+  private[tck] def ms(n: Int) = must(TimeLimit.ofMillis(n))
+  private[tck] def two = must(FanOutLimit.of(2))
   private[tck] def await(condition: => Boolean < Sync): Unit < Async =
     condition.map {
       case true => ()

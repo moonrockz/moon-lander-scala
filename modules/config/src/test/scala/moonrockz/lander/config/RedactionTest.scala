@@ -2,9 +2,10 @@ package moonrockz.lander.config
 
 import kyo.Result
 import kyo.test.*
+import moonrockz.lander.testkit.must
 
 class RedactionTest extends Test[Any]:
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
+  import Names.key
 
   "R81 Redact sensitive keys across ConfigNode, nested tables, and sequences without mutation" in {
     val loaded = MixedConfig
@@ -63,7 +64,7 @@ class RedactionTest extends Test[Any]:
     assert(RedactionPolicy.create(Vector("")).isFailure)
     assert(RedactionPolicy.create(Vector("   ")).isFailure)
     assert(RedactionPolicy.create(Vector("token")) == RedactionPolicy.create(Vector("TOKEN")))
-    val custom = RedactionPolicy.create(Vector("X-CUSTOM-KEY")).getOrElse(fail("policy"))
+    val custom = must(RedactionPolicy.create(Vector("X-CUSTOM-KEY")))
     val customRedacted = Redaction.redactConfigValue(
       ConfigValue.Record(
         Map(
@@ -98,7 +99,7 @@ class RedactionTest extends Test[Any]:
       )
       .getOrElse(fail("secret replace"))
     val cred = replaced.section(key("credentials.key")).getOrElse(fail("cred"))
-    assert(cred.value == Value.Secret(SecretRef.file("secret.txt").getOrElse(fail("ref"))))
+    assert(cred.value == Value.Secret(must(SecretRef.file("secret.txt"))))
     assert(cred.sources == Vector(Origin.File("top.toml")))
     assert(cred.fields.isEmpty)
 
@@ -131,17 +132,17 @@ class RedactionTest extends Test[Any]:
       .getOrElse(fail("all kinds"))
     assert(
       allKinds.section(key("cmd")).get.value == Value.Secret(
-        SecretRef.command(Vector("op", "read", "vault/key")).getOrElse(fail("cmd"))
+        must(SecretRef.command(Vector("op", "read", "vault/key")))
       )
     )
     assert(
       allKinds.section(key("ring")).get.value == Value.Secret(
-        SecretRef.keyring("svc", "acct").getOrElse(fail("ring"))
+        must(SecretRef.keyring("svc", "acct"))
       )
     )
     assert(
       allKinds.section(key("list")).get.value == Value.Elements(
-        Vector(Value.Secret(SecretRef.env("ITEM_TOKEN").getOrElse(fail("env"))))
+        Vector(Value.Secret(must(SecretRef.env("ITEM_TOKEN"))))
       )
     )
 
@@ -209,9 +210,7 @@ class RedactionTest extends Test[Any]:
   }
 
   "UnicodeCase preserves non-ASCII and contextual Unicode secret redaction and environment key folding" in {
-    val policy = RedactionPolicy
-      .create(Vector("Schlüssel", "Clé", "clé", "κωδικός"))
-      .getOrElse(fail("non-ASCII policy"))
+    val policy = must(RedactionPolicy.create(Vector("Schlüssel", "Clé", "clé", "κωδικός")))
     assert(policy.fragments == Vector("schlüssel", "clé", "κωδικός"))
     assert(policy.isSensitive("API_SCHLÜSSEL"))
     assert(policy.isSensitive("api-clé"))

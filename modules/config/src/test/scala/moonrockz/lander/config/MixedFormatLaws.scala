@@ -4,7 +4,7 @@ import kyo.{Chunk, Result, Schema}
 import kyo.test.prop.*
 
 class MixedFormatLaws extends PropertyTest[Any]:
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
+  import Names.key
 
   "R79–80 Cross-format equivalence, table-merge associativity, and empty-table value identity" -
     forAll(Gen.int, Gen.int, Gen.boolean) { (a, b, flag) =>

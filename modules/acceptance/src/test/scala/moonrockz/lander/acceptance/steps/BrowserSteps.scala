@@ -6,14 +6,15 @@ import moonrockz.lander.TomlConfig
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 
 final class BrowserSteps extends ScalaDsl with EN:
   final private case class Server(port: Int)
   private var settings = Vector.empty[Bound[Server]]
 
   When("I bind hosted Acme settings with and without the supplied port") { () =>
-    val app = AppName.parse("acme").getOrElse(sys.error("bad app"))
-    val binding = Binding[Server](KeyPath.parse("server").getOrElse(sys.error("bad path")))
+    val app = must(AppName.parse("acme"))
+    val binding = Binding[Server](must(KeyPath.parse("server")))
     val file = TomlConfig.parseDocument("[server]\nport=8080\n")
     settings = Vector(Map("ACME_SERVER__PORT" -> "9090"), Map.empty[String, String]).map { env =>
       val input = Inputs(app, Map.empty, Selection.ExplicitFile("/defaults/acme.toml"), file, env)

@@ -4,10 +4,11 @@ import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 class ScheduleLaws extends PropertyTest[Any]:
   "R574 time commits before a concurrent registration and ties stay FIFO" - forAll(Gen.int) { n =>
-    val step = TimeLimit.ofMillis((n & Int.MaxValue).max(1)).getOrElse(fail("delay"))
+    val step = must(TimeLimit.ofMillis((n & Int.MaxValue).max(1)))
     val first = new Object
     val second = new Object
     val end = step.toKyoDuration
@@ -20,9 +21,9 @@ class ScheduleLaws extends PropertyTest[Any]:
   }
 
   "R577 equal forms replay and count limits commute" - forAll(Gen.int) { n =>
-    val a = MessageCount.of((n & 63) + 1).getOrElse(fail("count"))
-    val b = MessageCount.of(3).getOrElse(fail("count"))
-    val second = TimeLimit.ofSeconds(1).getOrElse(fail("second"))
+    val a = must(MessageCount.of((n & 63) + 1))
+    val b = must(MessageCount.of(3))
+    val second = must(TimeLimit.ofSeconds(1))
     val left = ActorSchedule.fixed(second).upTo(a).upTo(b)
     val right = ActorSchedule.fixed(second).upTo(b).upTo(a)
     assert(left == right && left.hashCode == right.hashCode)

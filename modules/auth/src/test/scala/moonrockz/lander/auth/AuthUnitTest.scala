@@ -3,36 +3,35 @@ package moonrockz.lander.auth
 import kyo.{Access as _, Scope as _, *}
 import kyo.test.*
 import scala.compiletime.testing.typeCheckErrors
+import moonrockz.lander.testkit.must
 
 class AuthUnitTest extends Test[Async]:
-  private def ok[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"Unexpected failure: $result"))
 
-  private val issuer = ok(Issuer.parse("https://issuer.example"))
-  private val otherIssuer = ok(Issuer.parse("https://other.example"))
-  private val audience = ok(Audience.parse("reports"))
+  private val issuer = must(Issuer.parse("https://issuer.example"))
+  private val otherIssuer = must(Issuer.parse("https://other.example"))
+  private val audience = must(Audience.parse("reports"))
   private val profile = Profile(issuer, audience)
-  private val revision = ok(Revision.parse("r1"))
-  private val tenantNorth = ok(Tenant.parse("North"))
-  private val tenantSouth = ok(Tenant.parse("South"))
-  private val kindOrg = ok(ResourceKind.parse("org"))
-  private val kindProject = ok(ResourceKind.parse("project"))
-  private val north = Resource(tenantNorth, kindOrg, ok(ResourceId.parse("North")))
-  private val atlas = Resource(tenantNorth, kindProject, ok(ResourceId.parse("Atlas")))
-  private val beta = Resource(tenantNorth, kindProject, ok(ResourceId.parse("Beta")))
-  private val south = Resource(tenantSouth, kindProject, ok(ResourceId.parse("Atlas")))
-  private val read = ok(Entitlement.parse("reports.read"))
-  private val manage = ok(Entitlement.parse("reports.manage"))
-  private val scopeRead = ok(Scope.parse("reports.read"))
-  private val ana = Principal(issuer, ok(Subject.parse("ana")), Kind.Person)
-  private val bot = Principal(issuer, ok(Subject.parse("ana")), Kind.Agent)
-  private val svc = Principal(issuer, ok(Subject.parse("ana")), Kind.Service)
+  private val revision = must(Revision.parse("r1"))
+  private val tenantNorth = must(Tenant.parse("North"))
+  private val tenantSouth = must(Tenant.parse("South"))
+  private val kindOrg = must(ResourceKind.parse("org"))
+  private val kindProject = must(ResourceKind.parse("project"))
+  private val north = Resource(tenantNorth, kindOrg, must(ResourceId.parse("North")))
+  private val atlas = Resource(tenantNorth, kindProject, must(ResourceId.parse("Atlas")))
+  private val beta = Resource(tenantNorth, kindProject, must(ResourceId.parse("Beta")))
+  private val south = Resource(tenantSouth, kindProject, must(ResourceId.parse("Atlas")))
+  private val read = must(Entitlement.parse("reports.read"))
+  private val manage = must(Entitlement.parse("reports.manage"))
+  private val scopeRead = must(Scope.parse("reports.read"))
+  private val ana = Principal(issuer, must(Subject.parse("ana")), Kind.Person)
+  private val bot = Principal(issuer, must(Subject.parse("ana")), Kind.Agent)
+  private val svc = Principal(issuer, must(Subject.parse("ana")), Kind.Service)
 
   private def jArr(values: String*): Structure.Value =
     Structure.Value.Sequence(Chunk.from(values.map(Structure.Value.Str(_))))
 
   private def jDecode(raw: String): Structure.Value =
-    ok(Json.decode[Structure.Value](raw))
+    must(Json.decode[Structure.Value](raw))
 
   private def verified(
       actor: Principal = ana,
@@ -44,7 +43,7 @@ class AuthUnitTest extends Test[Async]:
       scope: Option[Structure.Value] = Some(Structure.Value.Str("reports.read other"))
   ): Verification[Access] =
     Verification.Verified(
-      ok(
+      must(
         profile.fromVerified(
           actor = actor,
           audience = audience,
@@ -59,47 +58,47 @@ class AuthUnitTest extends Test[Async]:
     )
 
   "R131 opaque names reject empty and null inputs and round-trip case-sensitively" in {
-    assert(ok(Issuer.parse("A")).value == "A")
+    assert(must(Issuer.parse("A")).value == "A")
     assert(Issuer.parse("") == Result.fail(NameError.EmptyName(NameField.Issuer)))
     assert(Issuer.parse(null) == Result.fail(NameError.EmptyName(NameField.Issuer)))
-    assert(ok(Subject.parse("A")).value == "A")
+    assert(must(Subject.parse("A")).value == "A")
     assert(Subject.parse("") == Result.fail(NameError.EmptyName(NameField.Subject)))
     assert(Subject.parse(null) == Result.fail(NameError.EmptyName(NameField.Subject)))
-    assert(ok(Audience.parse("A")).value == "A")
+    assert(must(Audience.parse("A")).value == "A")
     assert(Audience.parse("") == Result.fail(NameError.EmptyName(NameField.Audience)))
     assert(Audience.parse(null) == Result.fail(NameError.EmptyName(NameField.Audience)))
-    assert(ok(Scope.parse("A")).value == "A")
+    assert(must(Scope.parse("A")).value == "A")
     assert(Scope.parse("") == Result.fail(NameError.EmptyName(NameField.Scope)))
     assert(Scope.parse(null) == Result.fail(NameError.EmptyName(NameField.Scope)))
-    assert(ok(Role.parse("A")).value == "A")
+    assert(must(Role.parse("A")).value == "A")
     assert(Role.parse("") == Result.fail(NameError.EmptyName(NameField.Role)))
     assert(Role.parse(null) == Result.fail(NameError.EmptyName(NameField.Role)))
-    assert(ok(Group.parse("A")).value == "A")
+    assert(must(Group.parse("A")).value == "A")
     assert(Group.parse("") == Result.fail(NameError.EmptyName(NameField.Group)))
     assert(Group.parse(null) == Result.fail(NameError.EmptyName(NameField.Group)))
-    assert(ok(Entitlement.parse("A")).value == "A")
+    assert(must(Entitlement.parse("A")).value == "A")
     assert(Entitlement.parse("") == Result.fail(NameError.EmptyName(NameField.Entitlement)))
     assert(Entitlement.parse(null) == Result.fail(NameError.EmptyName(NameField.Entitlement)))
-    assert(ok(Tenant.parse("A")).value == "A")
+    assert(must(Tenant.parse("A")).value == "A")
     assert(Tenant.parse("") == Result.fail(NameError.EmptyName(NameField.Tenant)))
     assert(Tenant.parse(null) == Result.fail(NameError.EmptyName(NameField.Tenant)))
-    assert(ok(ResourceKind.parse("A")).value == "A")
+    assert(must(ResourceKind.parse("A")).value == "A")
     assert(ResourceKind.parse("") == Result.fail(NameError.EmptyName(NameField.ResourceKind)))
     assert(ResourceKind.parse(null) == Result.fail(NameError.EmptyName(NameField.ResourceKind)))
-    assert(ok(ResourceId.parse("A")).value == "A")
+    assert(must(ResourceId.parse("A")).value == "A")
     assert(ResourceId.parse("") == Result.fail(NameError.EmptyName(NameField.ResourceId)))
     assert(ResourceId.parse(null) == Result.fail(NameError.EmptyName(NameField.ResourceId)))
-    assert(ok(GrantId.parse("A")).value == "A")
+    assert(must(GrantId.parse("A")).value == "A")
     assert(GrantId.parse("") == Result.fail(NameError.EmptyName(NameField.GrantId)))
     assert(GrantId.parse(null) == Result.fail(NameError.EmptyName(NameField.GrantId)))
-    assert(ok(Revision.parse("A")).value == "A")
+    assert(must(Revision.parse("A")).value == "A")
     assert(Revision.parse("") == Result.fail(NameError.EmptyName(NameField.Revision)))
     assert(Revision.parse(null) == Result.fail(NameError.EmptyName(NameField.Revision)))
   }
 
   "R131 Scope follows RFC 6749 scope-token alphabet exactly" in {
     Vector("!", "#", "[", "]", "~", "a:b", "reports.read").foreach { good =>
-      assert(ok(Scope.parse(good)).value == good)
+      assert(must(Scope.parse(good)).value == good)
     }
     Vector(" ", "\"", "\\", "\u007f", "é", "read write", "a\tb").foreach { bad =>
       assert(Scope.parse(bad) == Result.fail(NameError.InvalidScope))
@@ -209,7 +208,7 @@ class AuthUnitTest extends Test[Async]:
 
     Vector(
       Profile(otherIssuer, audience),
-      Profile(issuer, ok(Audience.parse("REPORTS")))
+      Profile(issuer, must(Audience.parse("REPORTS")))
     ).foreach { wrong =>
       assert(
         wrong.fromVerified(
@@ -235,7 +234,7 @@ class AuthUnitTest extends Test[Async]:
     val secretGroup = "canary-group-secret-42"
     val secretEnt = "canary-ent-secret-42"
     val secretScope = "canary-scope-secret-42"
-    val access = ok(
+    val access = must(
       profile.fromVerified(
         actor = ana,
         audience = audience,
@@ -247,7 +246,7 @@ class AuthUnitTest extends Test[Async]:
         scope = Some(Structure.Value.Str(secretScope))
       )
     )
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = revision,
@@ -255,14 +254,14 @@ class AuthUnitTest extends Test[Async]:
         resources = Vector(atlas -> None),
         grants = Vector(
           Grant(
-            id = ok(GrantId.parse("g1")),
+            id = must(GrantId.parse("g1")),
             actor = ana,
             resource = atlas,
             entitlement = read,
-            requires = Some(Requirement.HasRole(ok(Role.parse(secretRole))))
+            requires = Some(Requirement.HasRole(must(Role.parse(secretRole))))
           )
         ),
-        groupRoles = Vector(ok(Group.parse(secretGroup)) -> ok(Role.parse(secretRole)))
+        groupRoles = Vector(must(Group.parse(secretGroup)) -> must(Role.parse(secretRole)))
       )
     )
     val verifiedAccess: Verification[Access] = Verification.Verified(access)
@@ -270,7 +269,7 @@ class AuthUnitTest extends Test[Async]:
       .Current(policy)
       .decide(
         verifiedAccess,
-        Request(read, atlas, Set(ok(Scope.parse(secretScope)))),
+        Request(read, atlas, Set(must(Scope.parse(secretScope)))),
         EpochSecond.of(10L)
       )
     val denyDecision = Authority
@@ -310,8 +309,8 @@ class AuthUnitTest extends Test[Async]:
   }
 
   "R134 R135 Policy.create rejects all 8 error classes and handles two-pass, duplicates, and Holds" in {
-    val otherEnt = ok(Entitlement.parse("other"))
-    val grant = Grant(ok(GrantId.parse("g1")), ana, atlas, read)
+    val otherEnt = must(Entitlement.parse("other"))
+    val grant = Grant(must(GrantId.parse("g1")), ana, atlas, read)
 
     def rejects(
         resources: Seq[(Resource, Option[Resource])],
@@ -378,8 +377,8 @@ class AuthUnitTest extends Test[Async]:
 
     // Duplicate entitlements, duplicate implications, duplicate groupRoles, forward parent ref,
     // and Holds(undeclaredEntitlement) must all succeed cleanly without implication expansion on Holds.
-    val undeclaredFact = ok(Entitlement.parse("external.claim"))
-    val policy = ok(
+    val undeclaredFact = must(Entitlement.parse("external.claim"))
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = revision,
@@ -388,14 +387,14 @@ class AuthUnitTest extends Test[Async]:
         implications = Vector(manage -> read, manage -> read),
         grants = Vector(
           Grant(
-            ok(GrantId.parse("g-holds")),
+            must(GrantId.parse("g-holds")),
             ana,
             atlas,
             read,
             requires = Some(Requirement.Holds(undeclaredFact))
           ),
           Grant(
-            ok(GrantId.parse("g-holds-implied")),
+            must(GrantId.parse("g-holds-implied")),
             bot,
             atlas,
             read,
@@ -403,8 +402,8 @@ class AuthUnitTest extends Test[Async]:
           )
         ),
         groupRoles = Vector(
-          ok(Group.parse("team")) -> ok(Role.parse("reader")),
-          ok(Group.parse("team")) -> ok(Role.parse("reader"))
+          must(Group.parse("team")) -> must(Role.parse("reader")),
+          must(Group.parse("team")) -> must(Role.parse("reader"))
         )
       )
     )
@@ -427,14 +426,14 @@ class AuthUnitTest extends Test[Async]:
   }
 
   "R136 R137 Authority.decide follows exact 13-reason precedence and populates actor/revision" in {
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = revision,
         entitlements = Vector(read, manage),
         resources = Vector(north -> None, atlas -> Some(north)),
         implications = Vector(manage -> read),
-        grants = Vector(Grant(ok(GrantId.parse("g1")), ana, north, manage, Extent.Subtree))
+        grants = Vector(Grant(must(GrantId.parse("g1")), ana, north, manage, Extent.Subtree))
       )
     )
     val current = Authority.Current(policy)
@@ -466,12 +465,12 @@ class AuthUnitTest extends Test[Async]:
     )
     assert(authDown.actor.contains(ana) && authDown.revision.isEmpty)
 
-    val otherProfile = Profile(issuer, ok(Audience.parse("billing")))
+    val otherProfile = Profile(issuer, must(Audience.parse("billing")))
     val wrongAud = Verification.Verified(
-      ok(
+      must(
         otherProfile.fromVerifiedTyped(
           ana,
-          ok(Audience.parse("billing")),
+          must(Audience.parse("billing")),
           EpochSecond.of(10L),
           EpochSecond.of(20L)
         )
@@ -485,7 +484,7 @@ class AuthUnitTest extends Test[Async]:
     assert(current.decide(caller, req, EpochSecond.of(20L)).reason == Reason.Expired)
 
     assert(
-      current.decide(caller, Request(ok(Entitlement.parse("unknown")), atlas), now).reason ==
+      current.decide(caller, Request(must(Entitlement.parse("unknown")), atlas), now).reason ==
         Reason.UnknownOperation
     )
     assert(current.decide(caller, Request(read, south), now).reason == Reason.UnknownTarget)
@@ -498,13 +497,15 @@ class AuthUnitTest extends Test[Async]:
 
   "R134 R135 deep chains (5000 nodes) stay stack-safe across JVM, JS, and Native" in {
     val depth = 5000
-    val ents = Vector.tabulate(depth)(i => ok(Entitlement.parse(s"e$i")))
+    val ents = Vector.tabulate(depth)(i => must(Entitlement.parse(s"e$i")))
     val entEdges = Vector.tabulate(depth - 1)(i => ents(i) -> ents(i + 1))
     val resList =
-      Vector.tabulate(depth)(i => Resource(tenantNorth, kindProject, ok(ResourceId.parse(s"r$i"))))
+      Vector.tabulate(depth)(i =>
+        Resource(tenantNorth, kindProject, must(ResourceId.parse(s"r$i")))
+      )
     val resLinks =
       Vector.tabulate(depth)(i => resList(i) -> (if i == 0 then None else Some(resList(i - 1))))
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = revision,
@@ -512,7 +513,7 @@ class AuthUnitTest extends Test[Async]:
         resources = resLinks,
         implications = entEdges,
         grants =
-          Vector(Grant(ok(GrantId.parse("root")), ana, resList.head, ents.head, Extent.Subtree))
+          Vector(Grant(must(GrantId.parse("root")), ana, resList.head, ents.head, Extent.Subtree))
       )
     )
     val d = Authority
@@ -522,13 +523,13 @@ class AuthUnitTest extends Test[Async]:
         Request(ents.last, resList.last),
         EpochSecond.of(10L)
       )
-    assert(d.allowed && d.grant.contains(ok(GrantId.parse("root"))))
+    assert(d.allowed && d.grant.contains(must(GrantId.parse("root"))))
   }
 
   "R138 AuthGuard is lazy, preserves provider precedence, audits, and re-checks streams under virtual time" in
     Clock.withTimeControl { control =>
-      val grant = Grant(ok(GrantId.parse("g1")), ana, atlas, read, grantor = Some(ana))
-      val allowPolicy = ok(
+      val grant = Grant(must(GrantId.parse("g1")), ana, atlas, read, grantor = Some(ana))
+      val allowPolicy = must(
         Policy.create(
           profile = profile,
           revision = revision,
@@ -537,10 +538,10 @@ class AuthUnitTest extends Test[Async]:
           grants = Vector(grant)
         )
       )
-      val emptyPolicy = ok(
+      val emptyPolicy = must(
         Policy.create(
           profile = profile,
-          revision = ok(Revision.parse("r2")),
+          revision = must(Revision.parse("r2")),
           entitlements = Vector(read),
           resources = Vector(atlas -> None)
         )
@@ -663,8 +664,8 @@ class AuthUnitTest extends Test[Async]:
 
   "R136 R138 AuthGuard refreshes Clock.now after async verification and authority loading cross expiry" in
     Clock.withTimeControl { control =>
-      val grant = Grant(ok(GrantId.parse("g1")), ana, atlas, read)
-      val allowPolicy = ok(
+      val grant = Grant(must(GrantId.parse("g1")), ana, atlas, read)
+      val allowPolicy = must(
         Policy.create(
           profile = profile,
           revision = revision,

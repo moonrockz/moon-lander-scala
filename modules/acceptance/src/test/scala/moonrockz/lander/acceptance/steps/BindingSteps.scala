@@ -5,13 +5,14 @@ import kyo.Result
 import moonrockz.lander.{Check, TomlConfig}
 import moonrockz.lander.config.*
 import moonrockz.lander.core.{AppName, TimeLimit}
+import moonrockz.lander.testkit.must
 
 final class BindingSteps extends ScalaDsl with EN:
+  import ConfigNames.key
   final private case class Ir(layout: String, strict_mode: Boolean)
   final private case class Port(port: Int)
   final private case class Deadline(shutdown_timeout: TimeLimit)
-  private var input = Inputs(AppName.parse("check").getOrElse(sys.error("app")), Map.empty)
-  private def key(name: String) = KeyPath.parse(name).getOrElse(sys.error("key"))
+  private var input = Inputs(must(AppName.parse("check")), Map.empty)
   private def section(name: String) = Config.section(input, key(name)).getOrElse(sys.error("load"))
   private val ir = Binding[Ir](key("ir"))
 

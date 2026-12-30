@@ -3,15 +3,13 @@ package moonrockz.lander.openrpc.tck
 import kyo.Result
 import kyo.test.*
 import moonrockz.lander.openrpc.*
+import moonrockz.lander.testkit.must
 
 /** Black-box codec, exact-number, CST editing, presence preservation, and canonical writer
   * conformance contract (`R160`–`R164`).
   */
 abstract class OpenRpcCodecContract extends Test[Any]:
   def driver: OpenRpcDriver = OpenRpcDriver.Default
-
-  protected def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
 
   protected def err[E, A](r: Result[E, A]): E =
     r match
@@ -35,26 +33,26 @@ abstract class OpenRpcCodecContract extends Test[Any]:
            |    }
            |  ]
            |}""".stripMargin
-      val res = ok(driver.read(raw, Some(s"v-$specVer.json")))
+      val res = must(driver.read(raw, Some(s"v-$specVer.json")))
       assert(res.isSuccess)
       val doc = res.document.get
       assert(doc.openrpc.value == specVer)
       assert(doc.info.version == "2026-10-21")
-      val emitted = ok(driver.write(doc, WriteFormat.Canonical))
+      val emitted = must(driver.write(doc, WriteFormat.Canonical))
       assert(emitted.contains("9007199254740993"))
       assert(emitted.contains("0.10000000000000000001"))
       assert(emitted.contains("-0.00"))
       assert(emitted.contains("1e400"))
       assert(emitted.contains("0e99999999999999999999"))
-      val reread = ok(driver.read(emitted))
+      val reread = must(driver.read(emitted))
       assert(reread.isSuccess)
-      assert(ok(reread.document.get.toJson.deepEquals(doc.toJson, numeric = false)))
-      assert(ok(driver.write(reread.document.get, WriteFormat.Canonical)) == emitted)
+      assert(must(reread.document.get.toJson.deepEquals(doc.toJson, numeric = false)))
+      assert(must(driver.write(reread.document.get, WriteFormat.Canonical)) == emitted)
     }
 
     Vector("2.0.0", "1.2.6", "1.4.01").foreach { badVer =>
       val raw = s"""{"openrpc":"$badVer","info":{"title":"T","version":"1"},"methods":[]}"""
-      val res = ok(driver.read(raw))
+      val res = must(driver.read(raw))
       assert(res.cst.reproduce == raw)
       assert(res.document.isEmpty)
       assert(res.diagnostics.exists(_.code == DiagnosticCode.UnsupportedVersion))
@@ -64,7 +62,7 @@ abstract class OpenRpcCodecContract extends Test[Any]:
   "R162 CST reproduces exact text, reports duplicate decoded keys with both spans, and guards replaceValue" in {
     val dupRaw =
       "{\r\n  \"openrpc\": \"1.4.0\",\r\n  \"\\u0069nfo\": {\"title\": \"A\", \"version\": \"1\"},\r\n  \"info\": {\"title\": \"B\", \"version\": \"1\"},\r\n  \"methods\": []\r\n}"
-    val dupRead = ok(driver.read(dupRaw, Some("dup.json")))
+    val dupRead = must(driver.read(dupRaw, Some("dup.json")))
     assert(dupRead.cst.reproduce == dupRaw)
     assert(dupRead.document.isEmpty)
     val dupDiag = dupRead.diagnostics.head
@@ -72,10 +70,11 @@ abstract class OpenRpcCodecContract extends Test[Any]:
 
     val src =
       "{\r\n  \"openrpc\": \"1.4.0\",\r\n  \"info\": {\"title\": \"T\", \"version\": \"1\"},\r\n  \"methods\": [],\r\n  \"x-rev\": 1.00\r\n}"
-    val r1 = ok(driver.read(src, Some("src.json")))
+    val r1 = must(driver.read(src, Some("src.json")))
     assert(r1.isSuccess)
     val revNode = r1.cst.sourceMap.first(Vector("x-rev")).get.nodeId
-    val r2 = ok(driver.replaceValue(r1.cst, revNode, JsonValue.Num(ok(JsonNumber.parse("2.00")))))
+    val r2 =
+      must(driver.replaceValue(r1.cst, revNode, JsonValue.Num(must(JsonNumber.parse("2.00")))))
     assert(r2.isSuccess)
     assert(r2.cst.reproduce == src.replace("1.00", "2.00"))
     assert(
@@ -124,7 +123,7 @@ abstract class OpenRpcCodecContract extends Test[Any]:
         |    "tags": {"T": {"name": "tag"}}
         |  }
         |}""".stripMargin
-    val doc = ok(driver.read(raw)).document.get
+    val doc = must(driver.read(raw)).document.get
     val m0 = doc.methods(0) match
       case InlineOrRef.Inline(m) => m
       case _ => sys.error("Expected inline method")
@@ -137,8 +136,8 @@ abstract class OpenRpcCodecContract extends Test[Any]:
     assert(m1.result.isDefined)
     assert(m1.deprecated.isEmpty)
 
-    val canonical = ok(driver.write(doc, WriteFormat.Canonical))
-    val pretty = ok(driver.write(doc, WriteFormat.Pretty(2)))
+    val canonical = must(driver.write(doc, WriteFormat.Canonical))
+    val pretty = must(driver.write(doc, WriteFormat.Pretty(2)))
     assert(canonical.indexOf("\"components\"") < canonical.indexOf("\"externalDocs\""))
     assert(canonical.indexOf("\"externalDocs\"") < canonical.indexOf("\"info\""))
     assert(pretty.contains("\n  \"info\": {"))
@@ -146,12 +145,12 @@ abstract class OpenRpcCodecContract extends Test[Any]:
     // Mutually exclusive Example value + externalValue rejected
     val badEx =
       """{"openrpc":"1.3.2","info":{"title":"T","version":"1"},"methods":[],"components":{"examples":{"E":{"name":"e","value":1,"externalValue":"https://e.test"}}}}"""
-    assert(ok(driver.read(badEx)).diagnostics.exists(_.code == DiagnosticCode.WrongType))
+    assert(must(driver.read(badEx)).diagnostics.exists(_.code == DiagnosticCode.WrongType))
 
     // `$ref` inside components table rejected
     val badCompRef =
       """{"openrpc":"1.4.0","info":{"title":"T","version":"1"},"methods":[],"components":{"errors":{"E":{"$ref":"#/components/errors/Other"}}}}"""
-    assert(ok(driver.read(badCompRef)).diagnostics.exists(_.code == DiagnosticCode.WrongType))
+    assert(must(driver.read(badCompRef)).diagnostics.exists(_.code == DiagnosticCode.WrongType))
 
     // Unpaired UTF-16 surrogate rejected on write
     val badDoc = Document.create(
@@ -170,8 +169,8 @@ abstract class OpenRpcCodecContract extends Test[Any]:
         |  "methods": [{"name": "m", "params": [{"$ref": "#/components/contentDescriptors/A", "x-keep": 1}]}],
         |  "components": {"contentDescriptors": {"A": {"name": "a", "schema": {"type": "string"}}}}
         |}""".stripMargin
-    val doc = ok(driver.read(raw)).document.get
-    val written = ok(driver.write(doc))
+    val doc = must(driver.read(raw)).document.get
+    val written = must(driver.write(doc))
     assert(written.contains("\"x-keep\":1"))
     val report = driver.validate(doc)
     assert(report.references == Coverage.Passed)
@@ -179,22 +178,24 @@ abstract class OpenRpcCodecContract extends Test[Any]:
   }
 
   "R164 bounded fallible Kyo Structure.Value interop round-trips JSON and rejects non-JSON inputs" in {
-    val exactObj = ok(
+    val exactObj = must(
       JsonValue.obj(
-        "n" -> JsonValue.Num(ok(JsonNumber.parse("0.10000000000000000000000000000000000001"))),
+        "n" -> JsonValue.Num(must(JsonNumber.parse("0.10000000000000000000000000000000000001"))),
         "k" -> JsonValue.Str("v")
       )
     )
-    val sv = ok(exactObj.toStructureValue())
-    val back = ok(JsonValue.fromStructureValue(sv))
-    assert(ok(exactObj.deepEquals(back, numeric = true)))
+    val sv = must(exactObj.toStructureValue())
+    val back = must(JsonValue.fromStructureValue(sv))
+    assert(must(exactObj.deepEquals(back, numeric = true)))
     assert(
       err(
         JsonValue.fromStructureValue(kyo.Structure.Value.Decimal(Double.NaN))
       ).code == DiagnosticCode.InvalidNumber
     )
     assert(
-      err(JsonValue.Num(ok(JsonNumber.parse("1e99999999999999999999"))).toStructureValue()).code ==
+      err(
+        JsonValue.Num(must(JsonNumber.parse("1e99999999999999999999"))).toStructureValue()
+      ).code ==
         DiagnosticCode.LimitExceeded
     )
   }

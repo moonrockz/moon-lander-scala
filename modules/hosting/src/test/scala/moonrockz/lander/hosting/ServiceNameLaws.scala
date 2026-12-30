@@ -3,9 +3,10 @@ package moonrockz.lander.hosting
 import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 class ServiceNameLaws extends PropertyTest[Any]:
-  private def name(raw: String) = ServiceName.parse(raw).getOrElse(sys.error("invalid fixture"))
+  private def name(raw: String) = must(ServiceName.parse(raw))
   private def service(raw: String) = Service[Unit](name(raw), Map.empty)
 
   "R35 measures Unicode scalar values in UTF-8 bytes" - forAll(Gen.int) { raw =>

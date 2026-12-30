@@ -4,11 +4,12 @@ import kyo.Result
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 /** Black-box contract for ordered file layers and resumable discovery. */
 abstract class DiscoveryContract extends Test[Any]:
   def provider: DiscoveryProvider
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
+  private val app = must(AppName.parse("check"))
   private val opts =
     DiscoveryOptions(environments = Some(EnvironmentPolicy()), profiles = Some(ProfilePolicy()))
   private val env = Map(
@@ -32,7 +33,7 @@ abstract class DiscoveryContract extends Test[Any]:
     case Result.Success(LoadStep.Done(s)) => s
     case other => sys.error(other.toString)
   private def section(s: LayeredSnapshot) =
-    s.section(KeyPath.parse("server").getOrElse(sys.error("key"))).getOrElse(sys.error("missing"))
+    s.section(must(KeyPath.parse("server"))).getOrElse(sys.error("missing"))
   final private case class Server(port: Int, a: Int, b: Int, c: Int) derives ConfigDecoder
   "R19 Merge layers, retain winners and replace a section" in {
     val s = done(provider.resolve(app, opts, RunSnapshot(env, files, complete = true)))
@@ -70,7 +71,7 @@ abstract class DiscoveryContract extends Test[Any]:
         .map(_.request.path) == Vector(base, prod, metrics, marker)
     )
     assert(s.candidates.last.outcome == Outcome.NotFound)
-    assert(s.profiles.exists(_.contains(ProfileName.parse("marker").getOrElse(fail("name")))))
+    assert(s.profiles.exists(_.contains(must(ProfileName.parse("marker")))))
     assert(section(s).sources == section(full).sources)
     assert(
       provider.resume(q, FileReply(second, Result.fail(FileProblem.Unreadable))) == Result.fail(

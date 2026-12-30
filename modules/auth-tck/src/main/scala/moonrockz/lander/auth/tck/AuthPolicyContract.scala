@@ -3,6 +3,7 @@ package moonrockz.lander.auth.tck
 import kyo.{Scope as _, *}
 import kyo.test.*
 import moonrockz.lander.auth.*
+import moonrockz.lander.testkit.must
 
 /** Black-box policy, implication, hierarchy, delegation, and audit contract (`R130`–`R137`).
   *
@@ -13,35 +14,32 @@ abstract class AuthPolicyContract extends Test[Async]:
   /** Optional hook to wrap or supply an `Authority` around a constructed `Policy`. */
   def authorityOf(policy: Policy): Authority = Authority.Current(policy)
 
-  protected def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
-
-  private val issuer = ok(Issuer.parse("https://issuer.example"))
-  private val otherIssuer = ok(Issuer.parse("https://issuer-two.example"))
-  private val audience = ok(Audience.parse("reports"))
+  private val issuer = must(Issuer.parse("https://issuer.example"))
+  private val otherIssuer = must(Issuer.parse("https://issuer-two.example"))
+  private val audience = must(Audience.parse("reports"))
   private val profile = Profile(issuer, audience)
-  private val rev1 = ok(Revision.parse("r1"))
-  private val northTenant = ok(Tenant.parse("North"))
-  private val southTenant = ok(Tenant.parse("South"))
-  private val orgKind = ok(ResourceKind.parse("org"))
-  private val projectKind = ok(ResourceKind.parse("project"))
-  private val folderKind = ok(ResourceKind.parse("folder"))
-  private val north = Resource(northTenant, orgKind, ok(ResourceId.parse("North")))
-  private val atlas = Resource(northTenant, projectKind, ok(ResourceId.parse("Atlas")))
-  private val beta = Resource(northTenant, projectKind, ok(ResourceId.parse("Beta")))
-  private val south = Resource(southTenant, projectKind, ok(ResourceId.parse("Atlas")))
-  private val read = ok(Entitlement.parse("reports.read"))
-  private val edit = ok(Entitlement.parse("reports.edit"))
-  private val exportReports = ok(Entitlement.parse("reports.export"))
-  private val manage = ok(Entitlement.parse("reports.manage"))
-  private val prefix = ok(Entitlement.parse("reports"))
-  private val scopeRead = ok(Scope.parse("reports.read"))
-  private val ana = Principal(issuer, ok(Subject.parse("ana")), Kind.Person)
-  private val anaAgent = Principal(issuer, ok(Subject.parse("ana")), Kind.Agent)
-  private val anaService = Principal(issuer, ok(Subject.parse("ana")), Kind.Service)
+  private val rev1 = must(Revision.parse("r1"))
+  private val northTenant = must(Tenant.parse("North"))
+  private val southTenant = must(Tenant.parse("South"))
+  private val orgKind = must(ResourceKind.parse("org"))
+  private val projectKind = must(ResourceKind.parse("project"))
+  private val folderKind = must(ResourceKind.parse("folder"))
+  private val north = Resource(northTenant, orgKind, must(ResourceId.parse("North")))
+  private val atlas = Resource(northTenant, projectKind, must(ResourceId.parse("Atlas")))
+  private val beta = Resource(northTenant, projectKind, must(ResourceId.parse("Beta")))
+  private val south = Resource(southTenant, projectKind, must(ResourceId.parse("Atlas")))
+  private val read = must(Entitlement.parse("reports.read"))
+  private val edit = must(Entitlement.parse("reports.edit"))
+  private val exportReports = must(Entitlement.parse("reports.export"))
+  private val manage = must(Entitlement.parse("reports.manage"))
+  private val prefix = must(Entitlement.parse("reports"))
+  private val scopeRead = must(Scope.parse("reports.read"))
+  private val ana = Principal(issuer, must(Subject.parse("ana")), Kind.Person)
+  private val anaAgent = Principal(issuer, must(Subject.parse("ana")), Kind.Agent)
+  private val anaService = Principal(issuer, must(Subject.parse("ana")), Kind.Service)
 
   "R134 R135 R136 diamond implications, subtree inheritance, and single-witness boundaries" in {
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = rev1,
@@ -59,15 +57,15 @@ abstract class AuthPolicyContract extends Test[Async]:
           exportReports -> read
         ),
         grants = Vector(
-          Grant(ok(GrantId.parse("g-north")), ana, north, manage, Extent.Subtree),
-          Grant(ok(GrantId.parse("g-south")), ana, south, read, Extent.Exact),
-          Grant(ok(GrantId.parse("g-prefix")), ana, beta, prefix, Extent.Exact)
+          Grant(must(GrantId.parse("g-north")), ana, north, manage, Extent.Subtree),
+          Grant(must(GrantId.parse("g-south")), ana, south, read, Extent.Exact),
+          Grant(must(GrantId.parse("g-prefix")), ana, beta, prefix, Extent.Exact)
         )
       )
     )
     val auth = authorityOf(policy)
     val caller = Verification.Verified(
-      ok(
+      must(
         profile.fromVerified(
           actor = ana,
           audience = audience,
@@ -79,7 +77,7 @@ abstract class AuthPolicyContract extends Test[Async]:
     )
 
     val allowAtlas = auth.decide(caller, Request(read, atlas, Set(scopeRead)), EpochSecond.of(10L))
-    assert(allowAtlas.allowed && allowAtlas.grant.contains(ok(GrantId.parse("g-north"))))
+    assert(allowAtlas.allowed && allowAtlas.grant.contains(must(GrantId.parse("g-north"))))
 
     // Cannot combine manage on North with read on South to manage/edit/export on South.
     Vector(manage, edit, exportReports).foreach { op =>
@@ -92,13 +90,13 @@ abstract class AuthPolicyContract extends Test[Async]:
 
     // No name-prefix wildcard (`reports` does not cover `reports.read` when no edge exists).
     val prefixOnly = authorityOf(
-      ok(
+      must(
         Policy.create(
           profile = profile,
           revision = rev1,
           entitlements = Vector(prefix, read),
           resources = Vector(beta -> None),
-          grants = Vector(Grant(ok(GrantId.parse("p")), ana, beta, prefix))
+          grants = Vector(Grant(must(GrantId.parse("p")), ana, beta, prefix))
         )
       )
     )
@@ -110,14 +108,14 @@ abstract class AuthPolicyContract extends Test[Async]:
 
     // No upward or lateral access from a subtree grant on Atlas.
     val atlasOnly = authorityOf(
-      ok(
+      must(
         Policy.create(
           profile = profile,
           revision = rev1,
           entitlements = Vector(read),
           resources =
             Vector(north -> None, atlas -> Some(north), beta -> Some(north), south -> None),
-          grants = Vector(Grant(ok(GrantId.parse("a")), ana, atlas, read, Extent.Subtree))
+          grants = Vector(Grant(must(GrantId.parse("a")), ana, atlas, read, Extent.Subtree))
         )
       )
     )
@@ -128,13 +126,13 @@ abstract class AuthPolicyContract extends Test[Async]:
 
     // Exact grant on North does not descend to Atlas.
     val exactNorth = authorityOf(
-      ok(
+      must(
         Policy.create(
           profile = profile,
           revision = rev1,
           entitlements = Vector(read),
           resources = Vector(north -> None, atlas -> Some(north)),
-          grants = Vector(Grant(ok(GrantId.parse("n")), ana, north, read, Extent.Exact))
+          grants = Vector(Grant(must(GrantId.parse("n")), ana, north, read, Extent.Exact))
         )
       )
     )
@@ -143,31 +141,37 @@ abstract class AuthPolicyContract extends Test[Async]:
   }
 
   "R132 R133 principal isolation, group-to-role mapping, and unattended delegation" in {
-    val roleReader = ok(Role.parse("reader"))
-    val groupTeam = ok(Group.parse("team"))
-    val folder = Resource(northTenant, folderKind, ok(ResourceId.parse("inbox")))
-    val opEdit = ok(Entitlement.parse("edit"))
-    val opActivate = ok(Entitlement.parse("activate"))
-    val opObserve = ok(Entitlement.parse("observe"))
-    val opDisclose = ok(Entitlement.parse("disclose"))
+    val roleReader = must(Role.parse("reader"))
+    val groupTeam = must(Group.parse("team"))
+    val folder = Resource(northTenant, folderKind, must(ResourceId.parse("inbox")))
+    val opEdit = must(Entitlement.parse("edit"))
+    val opActivate = must(Entitlement.parse("activate"))
+    val opObserve = must(Entitlement.parse("observe"))
+    val opDisclose = must(Entitlement.parse("disclose"))
 
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = rev1,
         entitlements = Vector(read, opEdit, opActivate, opObserve, opDisclose),
         resources = Vector(atlas -> None, beta -> None, folder -> None),
         grants = Vector(
-          Grant(ok(GrantId.parse("person-act")), ana, atlas, opActivate),
+          Grant(must(GrantId.parse("person-act")), ana, atlas, opActivate),
           Grant(
-            ok(GrantId.parse("person-role")),
+            must(GrantId.parse("person-role")),
             ana,
             atlas,
             read,
             requires = Some(Requirement.HasRole(roleReader))
           ),
-          Grant(ok(GrantId.parse("agent-edit")), anaAgent, atlas, opEdit, grantor = Some(ana)),
-          Grant(ok(GrantId.parse("svc-watch")), anaService, folder, opObserve, grantor = Some(ana))
+          Grant(must(GrantId.parse("agent-edit")), anaAgent, atlas, opEdit, grantor = Some(ana)),
+          Grant(
+            must(GrantId.parse("svc-watch")),
+            anaService,
+            folder,
+            opObserve,
+            grantor = Some(ana)
+          )
         ),
         groupRoles = Vector(groupTeam -> roleReader)
       )
@@ -176,7 +180,7 @@ abstract class AuthPolicyContract extends Test[Async]:
 
     // Same subject across kinds (Person vs Agent vs Service) and issuers are isolated.
     val anaAccess = Verification.Verified(
-      ok(
+      must(
         profile.fromVerified(
           actor = ana,
           audience = audience,
@@ -188,13 +192,15 @@ abstract class AuthPolicyContract extends Test[Async]:
       )
     )
     val agentAccess = Verification.Verified(
-      ok(profile.fromVerifiedTyped(anaAgent, audience, EpochSecond.of(10L), EpochSecond.of(20L)))
+      must(profile.fromVerifiedTyped(anaAgent, audience, EpochSecond.of(10L), EpochSecond.of(20L)))
     )
     val serviceAccess = Verification.Verified(
-      ok(profile.fromVerifiedTyped(anaService, audience, EpochSecond.of(10L), EpochSecond.of(20L)))
+      must(
+        profile.fromVerifiedTyped(anaService, audience, EpochSecond.of(10L), EpochSecond.of(20L))
+      )
     )
     val otherIssuerAccess = Verification.Verified(
-      ok(
+      must(
         Profile(otherIssuer, audience).fromVerifiedTyped(
           ana.copy(issuer = otherIssuer),
           audience,
@@ -213,7 +219,7 @@ abstract class AuthPolicyContract extends Test[Async]:
         .reason == Reason.ProfileMismatch
     )
     val unmappedPolicy = authorityOf(
-      ok(
+      must(
         Policy.create(
           profile = profile,
           revision = rev1,
@@ -221,7 +227,7 @@ abstract class AuthPolicyContract extends Test[Async]:
           resources = Vector(atlas -> None),
           grants = Vector(
             Grant(
-              ok(GrantId.parse("person-role-unmapped")),
+              must(GrantId.parse("person-role-unmapped")),
               ana,
               atlas,
               read,
@@ -238,7 +244,7 @@ abstract class AuthPolicyContract extends Test[Async]:
 
     // Scope sharing the exact name of an entitlement ("reports.read") gives no access without a grant.
     val noGrantPolicy = authorityOf(
-      ok(
+      must(
         Policy.create(
           profile = profile,
           revision = rev1,
@@ -254,9 +260,9 @@ abstract class AuthPolicyContract extends Test[Async]:
     )
 
     // Requirement.InGroup matches only verified groups, never a same-named role (and vice versa).
-    val teamRole = ok(Role.parse("team"))
+    val teamRole = must(Role.parse("team"))
     val groupReqPolicy = authorityOf(
-      ok(
+      must(
         Policy.create(
           profile = profile,
           revision = rev1,
@@ -264,14 +270,14 @@ abstract class AuthPolicyContract extends Test[Async]:
           resources = Vector(atlas -> None),
           grants = Vector(
             Grant(
-              ok(GrantId.parse("g-in-group")),
+              must(GrantId.parse("g-in-group")),
               ana,
               atlas,
               read,
               requires = Some(Requirement.InGroup(groupTeam))
             ),
             Grant(
-              ok(GrantId.parse("g-has-role")),
+              must(GrantId.parse("g-has-role")),
               ana,
               atlas,
               opEdit,
@@ -282,7 +288,7 @@ abstract class AuthPolicyContract extends Test[Async]:
       )
     )
     val roleOnlyAccess = Verification.Verified(
-      ok(
+      must(
         profile.fromVerifiedTyped(
           ana,
           audience,
@@ -310,7 +316,7 @@ abstract class AuthPolicyContract extends Test[Async]:
     assert(delegated.allowed)
     assert(delegated.actor.contains(anaAgent))
     assert(delegated.grantor.contains(ana))
-    assert(delegated.grant.contains(ok(GrantId.parse("agent-edit"))))
+    assert(delegated.grant.contains(must(GrantId.parse("agent-edit"))))
     assert(delegated.revision.contains(rev1))
     assert(!auth.decide(agentAccess, Request(opActivate, atlas), EpochSecond.of(15L)).allowed)
     assert(!auth.decide(agentAccess, Request(opEdit, beta), EpochSecond.of(15L)).allowed)
@@ -325,14 +331,14 @@ abstract class AuthPolicyContract extends Test[Async]:
   }
 
   "R130 equivalent JWT and opaque token providers produce identical decisions" in {
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = rev1,
         entitlements = Vector(read, manage),
         resources = Vector(north -> None, atlas -> Some(north)),
         implications = Vector(manage -> read),
-        grants = Vector(Grant(ok(GrantId.parse("g1")), ana, north, manage, Extent.Subtree))
+        grants = Vector(Grant(must(GrantId.parse("g1")), ana, north, manage, Extent.Subtree))
       )
     )
     val auth = authorityOf(policy)
@@ -357,7 +363,7 @@ abstract class AuthPolicyContract extends Test[Async]:
         audience = audience,
         start = EpochSecond.of(10L),
         expiry = EpochSecond.of(20L),
-        roles = Set(ok(Role.parse("manager"))),
+        roles = Set(must(Role.parse("manager"))),
         scopes = Set(scopeRead)
       ) match
         case Result.Success(a) => Verification.Verified(a)

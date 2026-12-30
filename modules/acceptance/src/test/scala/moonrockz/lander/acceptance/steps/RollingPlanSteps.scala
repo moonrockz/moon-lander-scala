@@ -4,6 +4,7 @@ import io.cucumber.datatable.DataTable
 import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.{Instant, Result}
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 import scala.jdk.CollectionConverters.*
 
 /** Steps of the J1.17 journey: an operator reads the plan for the next log file. The steps call the
@@ -18,15 +19,15 @@ final class RollingPlanSteps extends ScalaDsl with EN:
 
   private def set: FileSet = files.getOrElse(sys.error("no file set"))
   private def bytes(count: Long): ByteCount =
-    ByteCount.of(count).getOrElse(sys.error(s"not a byte count: $count"))
+    must(ByteCount.of(count))
   private def limit(count: Long): FileByteLimit =
-    FileByteLimit.bytes(count).getOrElse(sys.error(s"not a file byte limit: $count"))
+    must(FileByteLimit.bytes(count))
   private def format(word: String): FileFormat = word match
     case "text" => FileFormat.Text
     case "jsonl" => FileFormat.JsonLines
     case other => sys.error(s"not a file format: $other")
   private def fileSet(text: String, word: String, policy: RollingPolicy): Unit =
-    val parsed = Stem.parse(text).getOrElse(sys.error(s"not a stem: $text"))
+    val parsed = must(Stem.parse(text))
     files = Some(FileSet(parsed, format(word), policy))
   private def owned(text: String): LogFileName =
     set.parseName(text).getOrElse(sys.error(s"not an owned name: $text"))
@@ -104,7 +105,7 @@ final class RollingPlanSteps extends ScalaDsl with EN:
   }
   When("retention keeps the newest {int} files while {string} is active") {
     (count: Int, active: String) =>
-      val kept = RetainedFileCount.count(count).getOrElse(sys.error(s"not a file count: $count"))
+      val kept = must(RetainedFileCount.count(count))
       doomed = set.retention(Retention.KeepNewest(kept), listing, owned(active)).map(_.value)
   }
   When("retention keeps all files while {string} is active") { (active: String) =>

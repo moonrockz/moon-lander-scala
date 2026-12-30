@@ -5,13 +5,14 @@ import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
+import moonrockz.lander.testkit.must
 
 /** Public host contract. Record load and command calls in a separate effect. */
 abstract class HostContract extends Test[Any]:
   def host: Host
 
-  private val app = AppName.parse("hello").getOrElse(sys.error("app"))
-  private val key = KeyPath.parse("greeting.name").getOrElse(sys.error("key"))
+  private val app = must(AppName.parse("hello"))
+  private val key = must(KeyPath.parse("greeting.name"))
   private val expected = Vector(
     HostEvent.Source(app, key, Origin.Defaults),
     HostEvent.Started(app),

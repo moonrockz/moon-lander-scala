@@ -2,6 +2,7 @@ package moonrockz.lander.config
 
 import kyo.{Chunk, Maybe, Result, Schema}
 import kyo.test.*
+import moonrockz.lander.testkit.must
 
 object NestedFixtures:
   final case class Tls(enabled: Boolean, port: Int) derives ConfigCodec
@@ -45,8 +46,8 @@ object NestedFixtures:
 end NestedFixtures
 
 class NestedBindingTest extends Test[Any]:
+  import Names.key
   import NestedFixtures.*
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
   "R82 Root and nested product, collection, map, and Double binding with exact deep origins" in {
     val merged = MixedConfig
@@ -258,8 +259,8 @@ class NestedBindingTest extends Test[Any]:
       .getOrElse(fail("secret bind"))
     assert(
       ok.value == SecretHolder(
-        SecretRef.env("SERVICE_TOKEN").getOrElse(fail("env")),
-        Some(SecretRef.file("backup.key").getOrElse(fail("file")))
+        must(SecretRef.env("SERVICE_TOKEN")),
+        Some(must(SecretRef.file("backup.key")))
       )
     )
     assert(ok.origins(key("service.token")) == Origin.File("secrets.toml"))

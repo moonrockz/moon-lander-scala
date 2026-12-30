@@ -1,15 +1,17 @@
 package moonrockz.lander.core
 
 import kyo.Result
+import kyo.Frame
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 /** The three pinned tests of `pkgs/core/absolute_path_test.mbt` in `moonrockz/moon-lander`, with
   * the upstream rows.
   */
 class AbsolutePathTest extends Test[Any]:
-  private def parsed(text: String)(using AssertScope): AbsolutePath =
-    AbsolutePath.parse(text).getOrElse(fail(s"expected an absolute path: $text"))
+  private def parsed(text: String)(using Frame): AbsolutePath =
+    must(AbsolutePath.parse(text))
 
   private def rejected(text: String)(using AssertScope): AbsolutePathError =
     AbsolutePath.parse(text) match

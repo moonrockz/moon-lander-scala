@@ -4,12 +4,13 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.actors.AdmissionPolicy.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait AvailableCases:
   self: ActorPlatformContract =>
 
   private def limits(pending: Int, waiters: Int = 1) =
-    QueueLimits.of(pending, waiters).getOrElse(sys.error("queue limits"))
+    must(QueueLimits.of(pending, waiters))
 
   "R550 first finisher takes the third job and warm slots rotate by readiness" in check {
     for

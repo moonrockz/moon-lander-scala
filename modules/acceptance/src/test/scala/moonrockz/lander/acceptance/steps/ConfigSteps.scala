@@ -5,13 +5,14 @@ import kyo.Result
 import moonrockz.lander.TomlConfig
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 import scala.collection.immutable.VectorMap
 
 final class ConfigSteps extends ScalaDsl with EN:
-  private val nameKey = KeyPath.parse("greeting.name").getOrElse(sys.error("name"))
-  private val title = KeyPath.parse("greeting.title").getOrElse(sys.error("title"))
+  private val nameKey = must(KeyPath.parse("greeting.name"))
+  private val title = must(KeyPath.parse("greeting.title"))
   private val base = Inputs(
-    AppName.parse("hello").getOrElse(sys.error("app")),
+    must(AppName.parse("hello")),
     Map(nameKey -> "world", title -> "Dr")
   )
   private val file = TomlConfig.parse("[greeting]\nname = \"Grace\"")

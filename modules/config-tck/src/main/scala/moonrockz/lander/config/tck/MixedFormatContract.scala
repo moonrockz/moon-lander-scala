@@ -3,12 +3,12 @@ package moonrockz.lander.config.tck
 import kyo.Result
 import kyo.test.*
 import moonrockz.lander.config.*
+import moonrockz.lander.testkit.must
 
 /** Black-box contract for mixed-format parsing, precedence, provenance, redaction, and secrets. */
 abstract class MixedFormatContract extends Test[Any]:
+  import Names.key
   def registry: FormatRegistry
-
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
   "R79 Equivalent YAML, JSON, JSON5, and TOML layers parse identically and reject bad syntax safely" in {
     val layers = Vector(
@@ -67,7 +67,7 @@ abstract class MixedFormatContract extends Test[Any]:
   }
 
   "R80–81 List merge policies retain merge-order origins; redaction and secret isolation hold" in {
-    val mk = MergeKeyName.parse("name").getOrElse(fail("mk"))
+    val mk = must(MergeKeyName.parse("name"))
     val opts = MergeOptions(
       keyPolicies = Map(
         key("plugins") -> MergePolicy.Append,
@@ -119,7 +119,7 @@ abstract class MixedFormatContract extends Test[Any]:
     )
     assert(
       loaded.section(key("credentials.token")).get.value == Value.Secret(
-        SecretRef.file("secret.key").getOrElse(fail("ref"))
+        must(SecretRef.file("secret.key"))
       )
     )
     assert(!loaded.redacted().toString.contains("SENTINEL_PASSWORD"))

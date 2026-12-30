@@ -5,6 +5,7 @@ import kyo.{Chunk, Result, Schema}
 import moonrockz.lander.Reports
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 object MixedBddModels:
   final case class Tls(enabled: Boolean, port: Int) derives ConfigCodec
@@ -27,11 +28,8 @@ object MixedBddModels:
 end MixedBddModels
 
 final class MixedConfigSteps extends ScalaDsl with EN:
+  import ConfigNames.{fileExtension, key, virtualPath}
   import MixedBddModels.*
-
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
-  private def ext(s: String) = FormatExtension.parse(s).getOrElse(sys.error("ext"))
-  private def vp(s: String) = VirtualPath.parse(s).getOrElse(sys.error("vp"))
 
   private var discovered = Option.empty[MixedConfig]
   private var replaced = Option.empty[MixedConfig]
@@ -43,12 +41,12 @@ final class MixedConfigSteps extends ScalaDsl with EN:
   private var indexedFailure = Option.empty[ConfigError]
 
   When("I discover ordered JSON5, YAML, and TOML layers for {string}") { (name: String) =>
-    val app = AppName.parse(name).getOrElse(sys.error("app"))
-    val dir = vp("/workspace")
-    val gJson = FormatGroup.create(Vector(ext("json"), ext("json5"))).getOrElse(sys.error("g"))
-    val gYaml = FormatGroup.create(Vector(ext("yaml"), ext("yml"))).getOrElse(sys.error("g"))
-    val gToml = FormatGroup.create(Vector(ext("toml"))).getOrElse(sys.error("g"))
-    val layers = FormatLayers.create(Vector(gJson, gYaml, gToml)).getOrElse(sys.error("l"))
+    val app = must(AppName.parse(name))
+    val dir = virtualPath("/workspace")
+    val gJson = must(FormatGroup.create(Vector(fileExtension("json"), fileExtension("json5"))))
+    val gYaml = must(FormatGroup.create(Vector(fileExtension("yaml"), fileExtension("yml"))))
+    val gToml = must(FormatGroup.create(Vector(fileExtension("toml"))))
+    val layers = must(FormatLayers.create(Vector(gJson, gYaml, gToml)))
     val revRegistry = FormatRegistry.create(Vector(Formats.toml, Formats.yaml(), Formats.json5))
     discovered = Some(
       MixedDiscovery
@@ -57,9 +55,9 @@ final class MixedConfigSteps extends ScalaDsl with EN:
           directory = dir,
           rootEntries = Vector(s"$name.json5", s"$name.yaml", s"$name.toml"),
           files = Map(
-            vp(s"/workspace/$name.json5") -> "{ shared: 'json5', from_json5: true }",
-            vp(s"/workspace/$name.yaml") -> "shared: yaml\nfrom_yaml: 2\n",
-            vp(s"/workspace/$name.toml") -> "shared = \"toml\"\n"
+            virtualPath(s"/workspace/$name.json5") -> "{ shared: 'json5', from_json5: true }",
+            virtualPath(s"/workspace/$name.yaml") -> "shared: yaml\nfrom_yaml: 2\n",
+            virtualPath(s"/workspace/$name.toml") -> "shared = \"toml\"\n"
           ),
           registry = revRegistry,
           layers = Some(layers)
@@ -204,7 +202,7 @@ final class MixedConfigSteps extends ScalaDsl with EN:
     assert(!redacted.toString.contains("SENTINEL_PASSWORD"))
     assert(
       secretBind.exists(
-        _.map(_.value) == Result.succeed(SecretRef.env("SERVICE_TOKEN").getOrElse(sys.error("ref")))
+        _.map(_.value) == Result.succeed(must(SecretRef.env("SERVICE_TOKEN")))
       )
     )
     assert(plainSecretBind.exists {

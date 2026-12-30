@@ -5,6 +5,7 @@ import kyo.test.*
 import moonrockz.lander.logging.*
 import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.config.{MixedConfig, RawLayer}
+import moonrockz.lander.testkit.must
 
 /** The rolling file scenarios that a real file system can show, through a session and the file
   * writer on a file system adapter.
@@ -357,7 +358,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
         val config = MixedConfig
           .load(Vector(RawLayer("acme.toml", toml)), envPrefix = Some("ACME"), env = env)
           .getOrElse(fail("TOML did not load"))
-        val base = AbsolutePath.parse(fileIo.path(root)).getOrElse(fail("no absolute fixture path"))
+        val base = must(AbsolutePath.parse(fileIo.path(root)))
         LoggingSettings
           .bind(config.root.section(LoggingSettings.defaultPath), base) { directory =>
             Option.when(directory.value == s"${base.value}/logs")(child(root, "logs"))
@@ -792,11 +793,11 @@ final private case class ItemsValue(items: Vector[Boolean | Int]) derives Schema
 object FileDeliveryContract:
   /** The time of the pinned tests: 2026-10-27T14:23:07.024Z. */
   private val fixture: Instant =
-    Instant.parse("2026-10-27T14:23:07.024Z").getOrElse(sys.error("the fixture time"))
+    must(Instant.parse("2026-10-27T14:23:07.024Z"))
 
   /** The start of the next UTC day. */
   private val nextDay: Instant =
-    Instant.parse("2026-10-28T00:00:00Z").getOrElse(sys.error("the next day"))
+    must(Instant.parse("2026-10-28T00:00:00Z"))
 
   /** Run a leaf with the clock at the fixture time, and end its scope. */
   private def timed[A](body: Clock.TimeControl => A < (Async & Scope)): A < Async =
@@ -806,18 +807,18 @@ object FileDeliveryContract:
   private def line(text: String): String = s"2026-10-27T14:23:07.024Z [INF] $text\n"
 
   private def sinkName(text: String): SinkName =
-    SinkName.parse(text).getOrElse(sys.error(s"not a sink name: $text"))
+    must(SinkName.parse(text))
 
   private def fileSink(stem: String): SinkName = SinkName.file(sinkName(stem))
 
   private def stemOf(text: String): Stem =
-    Stem.parse(text).getOrElse(sys.error(s"not a stem: $text"))
+    must(Stem.parse(text))
 
   private def limit(bytes: Long): FileByteLimit =
-    FileByteLimit.bytes(bytes).getOrElse(sys.error(s"not a file byte limit: $bytes"))
+    must(FileByteLimit.bytes(bytes))
 
   private def fileCount(files: Int): RetainedFileCount =
-    RetainedFileCount.count(files).getOrElse(sys.error(s"not a file count: $files"))
+    must(RetainedFileCount.count(files))
 
   private def accepted(closed: LogClose): Long = closed match
     case LogClose.Acknowledged(delivery, _) => delivery.accepted

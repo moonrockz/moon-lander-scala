@@ -4,12 +4,13 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.config.*
+import moonrockz.lander.testkit.must
 
 class HostTest extends Test[Any]:
   "R6 Sources are reported in stable key order before the command" in {
-    val app = AppName.parse("app").getOrElse(fail("app"))
-    val a = KeyPath.parse("a").getOrElse(fail("a"))
-    val b = KeyPath.parse("b").getOrElse(fail("b"))
+    val app = must(AppName.parse("app"))
+    val a = must(KeyPath.parse("a"))
+    val b = must(KeyPath.parse("b"))
     val bound = Bound("ok", Map(b -> Origin.Defaults, a -> Origin.File("app.toml")))
     val program = Host.execute[String, Emit[HostEvent]](app, Vector.empty)(_ => bound) { text =>
       assert(text == "ok")

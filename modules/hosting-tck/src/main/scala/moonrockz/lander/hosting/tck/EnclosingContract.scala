@@ -4,19 +4,20 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
+import moonrockz.lander.testkit.must
 
 abstract class EnclosingContract extends Test[Async]:
   def runner(plan: ServicePlan[Unit], timeout: TimeLimit): Enclosing[Unit]
-  private val app = AppName.parse("child").getOrElse(sys.error("app"))
-  private def code(n: Int) = ExitCode.from(n).getOrElse(sys.error("code"))
+  private val app = must(AppName.parse("child"))
+  private def code(n: Int) = must(ExitCode.from(n))
   private def service(id: String, hooks: (Phase, Hook[Unit])*) =
-    Service(ServiceName.parse(id).getOrElse(sys.error("name")), hooks.toMap)
+    Service(must(ServiceName.parse(id)), hooks.toMap)
   private def plan(entries: Service[Unit]*) =
     runner(
       entries.foldLeft(ServicePlan.empty[Unit])((p, s) =>
         p.add(s).getOrElse(sys.error("duplicate"))
       ),
-      TimeLimit.ofMillis(100).getOrElse(sys.error("timeout"))
+      must(TimeLimit.ofMillis(100))
     )
   private def never: Unit < Async = Fiber.never.map(_.get)
   private type Trace = AtomicRef[Vector[String]]
@@ -328,7 +329,7 @@ abstract class EnclosingContract extends Test[Async]:
                   ctx =>
                     for
                       _ <- Scope.ensure(gate(Gate.Release).andThen(note(t, "command")))
-                      _ <- ctx.fork(ServiceName.parse("side").getOrElse(fail("name"))) {
+                      _ <- ctx.fork(must(ServiceName.parse("side"))) {
                         Scope
                           .ensure(note(t, "sibling"))
                           .andThen(sibling.completeUnitDiscard)

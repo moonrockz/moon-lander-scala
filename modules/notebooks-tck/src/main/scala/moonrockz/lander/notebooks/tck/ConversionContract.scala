@@ -6,14 +6,12 @@ import moonrockz.lander.notebooks.*
 import moonrockz.lander.notebooks.conversion.*
 import moonrockz.lander.notebooks.dib as sourceDib
 import moonrockz.lander.notebooks.nbformat as nb
+import moonrockz.lander.testkit.must
 
 /** Black-box conformance contract for source notebook conversion (`R180`–`R183`). */
 abstract class ConversionContract extends Test[Any]:
   def strictConverter: Converter = Converter.standard(LossPolicy.Reject)
   def sourceOnlyConverter: Converter = Converter.standard(LossPolicy.SourceOnly)
-
-  protected def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
 
   protected def err[E, A](r: Result[E, A]): E =
     r match
@@ -21,44 +19,44 @@ abstract class ConversionContract extends Test[Any]:
       case other => sys.error(s"Expected failure, got: $other")
 
   "R180 R181 DIB -> Jupyter preserves empty cells, kernel metadata, and plain text as raw cells" in {
-    val conv = ok(
+    val conv = must(
       strictConverter.withKernel(
         sourceDib.KernelInfo(
-          ok(sourceDib.KernelName.parse("scala")),
-          Vector(ok(sourceDib.KernelName.parse("sc"))),
+          must(sourceDib.KernelName.parse("scala")),
+          Vector(must(sourceDib.KernelName.parse("sc"))),
           Some(sourceDib.LanguageName.of("Scala"))
         )
       )
     )
-    val codec = ok(
+    val codec = must(
       sourceDib.Codec.lossless
         .withKernel(sourceDib.KernelInfo(sourceDib.KernelName.Text))
         .flatMap(
           _.withKernel(
             sourceDib.KernelInfo(
-              ok(sourceDib.KernelName.parse("scala")),
-              Vector(ok(sourceDib.KernelName.parse("sc")))
+              must(sourceDib.KernelName.parse("scala")),
+              Vector(must(sourceDib.KernelName.parse("sc")))
             )
           )
         )
     )
-    val dibNb = ok(
+    val dibNb = must(
       codec.notebook(
         Vector(
-          ok(codec.cell("# Title", Some(sourceDib.KernelName.Markdown))),
-          ok(codec.cell("", Some(sourceDib.KernelName.Text))),
-          ok(codec.cell("val n = 1", Some(ok(sourceDib.KernelName.parse("sc")))))
+          must(codec.cell("# Title", Some(sourceDib.KernelName.Markdown))),
+          must(codec.cell("", Some(sourceDib.KernelName.Text))),
+          must(codec.cell("val n = 1", Some(must(sourceDib.KernelName.parse("sc")))))
         )
       )
     )
-    val res = ok(conv.toJupyter(dibNb))
+    val res = must(conv.toJupyter(dibNb))
     assert(res.losses.isEmpty)
     assert(res.notebook.cells.size == 3)
     assert(res.notebook.cells(0).kind == CellKind.Markdown)
     assert(res.notebook.cells(1).kind == CellKind.Raw)
     assert(res.notebook.cells(2).kind == CellKind.Code)
-    assert(res.notebook.cells(0).id.contains(ok(nb.CellId.parse("cell-0"))))
-    assert(ok(nb.NbFormat.parse(res.text)) == res.notebook)
+    assert(res.notebook.cells(0).id.contains(must(nb.CellId.parse("cell-0"))))
+    assert(must(nb.NbFormat.parse(res.text)) == res.notebook)
   }
 
   "R182 LossPolicy.Reject fails with NonEmptyChunk[Loss] while SourceOnly converts with full loss report" in {
@@ -87,7 +85,7 @@ abstract class ConversionContract extends Test[Any]:
         |    }
         |  ]
         |}""".stripMargin
-    val jup = ok(nb.NbFormat.parse(rawIpynb))
+    val jup = must(nb.NbFormat.parse(rawIpynb))
 
     val strictErr = err(strictConverter.toDib(jup))
     strictErr match
@@ -102,7 +100,7 @@ abstract class ConversionContract extends Test[Any]:
         assert(vec.contains(Loss.Attachments(CellIndex.unsafe(1))))
       case other => fail(s"Expected Lossy, got $other")
 
-    val relaxed = ok(sourceOnlyConverter.toDib(jup))
+    val relaxed = must(sourceOnlyConverter.toDib(jup))
     assert(relaxed.losses.size == 8)
     assert(relaxed.notebook.cells.size == 2)
     assert(relaxed.notebook.cells(0).kernel == sourceDib.KernelName.CSharp)
@@ -117,10 +115,13 @@ abstract class ConversionContract extends Test[Any]:
         |  "metadata": {},
         |  "cells": [{"cell_type": "future_widget", "id": "u-0", "metadata": {}, "payload": 1}]
         |}""".stripMargin
-    val unknownNb = ok(nb.NbFormat.parse(unknownCellJson))
+    val unknownNb = must(nb.NbFormat.parse(unknownCellJson))
     assert(
       err(sourceOnlyConverter.toDib(unknownNb)) ==
-        ConversionError.UnsupportedCell(CellIndex.Zero, ok(UnknownCellType.parse("future_widget")))
+        ConversionError.UnsupportedCell(
+          CellIndex.Zero,
+          must(UnknownCellType.parse("future_widget"))
+        )
     )
 
     // Code cell with embedded #!csharp selector AND cell ID: UnrepresentableSource wins over Lossy
@@ -140,7 +141,7 @@ abstract class ConversionContract extends Test[Any]:
         |    }
         |  ]
         |}""".stripMargin
-    val conflictNb = ok(nb.NbFormat.parse(conflictJson))
+    val conflictNb = must(nb.NbFormat.parse(conflictJson))
     assert(
       err(strictConverter.toDib(conflictNb)) ==
         ConversionError.Dib(

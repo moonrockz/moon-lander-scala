@@ -4,6 +4,7 @@ import kyo.{Admission as _, *}
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 /** Supply any public actor factory. No access to the implementation is required. */
 abstract class ActorContract extends Test[Async]:
@@ -59,8 +60,8 @@ abstract class ActorContract extends Test[Async]:
   }
 
   private def bounded(n: Int) =
-    MailboxPolicy.Bounded(MailboxCapacity.of(n).getOrElse(sys.error("capacity")))
-  private val limit = TimeLimit.ofMillis(50).getOrElse(sys.error("deadline"))
+    MailboxPolicy.Bounded(must(MailboxCapacity.of(n)))
+  private val limit = must(TimeLimit.ofMillis(50))
   private val finite = WaitPolicy.Within(limit)
   private def gate = Fiber.Promise.init[Unit, Any]
 

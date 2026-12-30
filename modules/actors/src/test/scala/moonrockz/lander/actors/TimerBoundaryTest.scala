@@ -3,9 +3,10 @@ package moonrockz.lander.actors
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 class TimerBoundaryTest extends Test[Async]:
-  private def seconds(n: Int) = TimeLimit.ofSeconds(n).getOrElse(sys.error("time"))
+  private def seconds(n: Int) = must(TimeLimit.ofSeconds(n))
 
   "R578 Two polls arrive by second two and only one more by second ten" in ActorTestClock.run {
     time =>
@@ -20,7 +21,7 @@ class TimerBoundaryTest extends Test[Async]:
             }
             busy.get.andThen(read)
           }
-          three = MessageCount.of(3).getOrElse(fail("count"))
+          three = must(MessageCount.of(3))
           timer <- Actors.sendRepeated(
             actor.ref,
             ActorSchedule.fixed(seconds(1)).upTo(three),

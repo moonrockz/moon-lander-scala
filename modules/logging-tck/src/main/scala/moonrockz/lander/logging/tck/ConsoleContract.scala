@@ -3,6 +3,7 @@ package moonrockz.lander.logging.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 
 abstract class ConsoleContract extends Test[Async]:
   def render(record: LogRecord, includeContext: Boolean): String
@@ -47,11 +48,11 @@ abstract class ConsoleContract extends Test[Async]:
           () => closes.incrementAndGet.unit
         )
         broken = Destination(
-          SinkName.parse("other").getOrElse(fail("name")),
+          must(SinkName.parse("other")),
           _ => "",
           (_, _) => Sync.defer(sys.error("fault"))
         )
-        limits = Limits.create(3, 512, 100, 5.seconds).getOrElse(fail("limits"))
+        limits = must(Limits.create(3, 512, 100, 5.seconds))
         logger <- Session.open(Vector(sink, broken), limits = limits)
         _ <- logger.logger.withProperty("data", "🌙" * 30).info("short")
         _ <- logger.logger.info("one")

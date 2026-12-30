@@ -3,6 +3,7 @@ package moonrockz.lander.hosting
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 import scala.scalajs.js as sjs
 import scala.scalajs.js.annotation.JSExportTopLevel
@@ -19,8 +20,8 @@ object OwnedChild:
           case 2 => Some(SignalKind.Terminate)
           case _ => None
       }
-    val app = AppName.parse("child").getOrElse(sys.error("app"))
-    val name = ServiceName.parse("one").getOrElse(sys.error("name"))
+    val app = must(AppName.parse("child"))
+    val name = must(ServiceName.parse("one"))
     val hook: Hook[Unit] = ctx => ctx.reason.map(reason => send(reason.get.toString))
     val runner = ServicePlan
       .empty[Unit]
@@ -42,7 +43,7 @@ end OwnedChild
 
 class ForeignCallbackTest extends Test[Async]:
   "R45 timer callbacks can poll and request without a current task" in {
-    val app = AppName.parse("child").getOrElse(fail("name"))
+    val app = must(AppName.parse("child"))
     var trace = List.empty[Boolean]
     ServicePlan
       .empty[Unit]

@@ -3,10 +3,11 @@ package moonrockz.lander.logging
 import kyo.test.*
 import moonrockz.lander.config.{ConfigNode, ConfigValue}
 import moonrockz.lander.core.AbsolutePath
+import moonrockz.lander.testkit.must
 
 class SettingsTest extends Test[Any]:
   import ConfigValue.*
-  private val base = AbsolutePath.parse("/srv/acme").getOrElse(sys.error("base"))
+  private val base = must(AbsolutePath.parse("/srv/acme"))
   private def bind(fields: (String, ConfigValue)*) =
     LoggingSettings.bind(Some(ConfigNode.fromValue(Record(fields.toMap))), base)(Some(_))
   private val dir = "directory" -> Text("logs")

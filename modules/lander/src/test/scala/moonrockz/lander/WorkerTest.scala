@@ -6,6 +6,7 @@ import kyo.{Async, Scope, Sync}
 import kyo.test.*
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.Shutdown
+import moonrockz.lander.testkit.must
 import scala.util.Using
 import sun.misc.SignalHandler
 
@@ -13,8 +14,8 @@ class WorkerTest extends Test[Async]:
   "R40 the launcher binds once and preserves a missing override" in
     Using.resource(Jimfs.newFileSystem(Configuration.unix())) { fs =>
       val dir = Files.createDirectory(fs.getPath("/jobs"))
-      val app = AppName.parse("worker").getOrElse(fail("app"))
-      val five = TimeLimit.ofSeconds(5).getOrElse(fail("limit"))
+      val app = must(AppName.parse("worker"))
+      val five = must(TimeLimit.ofSeconds(5))
       def load(limit: TimeLimit) = TomlConfig
         .discover(dir, app, Check.discovery, Map.empty)
         .flatMap(Worker.bind(_, dir, limit))

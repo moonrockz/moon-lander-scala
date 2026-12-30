@@ -5,16 +5,17 @@ import kyo.test.*
 import moonrockz.eventing.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.logging.{Logger, Level}
+import moonrockz.lander.testkit.must
 
 class ObservationTest extends Test[Async]:
-  private val id = StreamId.parse("orders").getOrElse(sys.error("stream"))
-  private val kind = EventType.parse("placed").getOrElse(sys.error("event type"))
-  private val projection = ProjectionName.parse("summary").getOrElse(sys.error("projection"))
+  private val id = must(StreamId.parse("orders"))
+  private val kind = must(EventType.parse("placed"))
+  private val projection = must(ProjectionName.parse("summary"))
 
   "J2.4.configure R104 only typed conflicts are retryable conflicts" in {
     val errors = Vector(
       EventStoreError.ConcurrencyConflict(id, ExpectedVersion.NoStream, Absent),
-      EventStoreError.DuplicateEventId(id, EventId.parse("evt").getOrElse(fail("id"))),
+      EventStoreError.DuplicateEventId(id, must(EventId.parse("evt"))),
       EventStoreError.InvalidStream(id, "secret"),
       EventStoreError.CodecError(CodecError.UnknownEventType(kind)),
       EventStoreError.StorageError("ConcurrencyConflict")
@@ -80,10 +81,10 @@ class ObservationTest extends Test[Async]:
     }
 
   "J2.4.configure R104 inverted bounds and stop limit equality" in {
-    val small = TimeLimit.ofMillis(1).getOrElse(fail("first"))
-    val large = TimeLimit.ofMillis(50).getOrElse(fail("last"))
+    val small = must(TimeLimit.ofMillis(1))
+    val large = must(TimeLimit.ofMillis(50))
     val policy = FailurePolicy.StopAfter(
-      FailureLimit.of(2).getOrElse(fail("limit")),
+      must(FailureLimit.of(2)),
       BackoffPolicy.fixed(small)
     )
     assert(BackoffPolicy.of(large, small, 2).isFailure)

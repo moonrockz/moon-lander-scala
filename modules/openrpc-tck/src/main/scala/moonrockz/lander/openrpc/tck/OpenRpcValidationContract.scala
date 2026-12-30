@@ -1,8 +1,8 @@
 package moonrockz.lander.openrpc.tck
 
-import kyo.Result
 import kyo.test.*
 import moonrockz.lander.openrpc.*
+import moonrockz.lander.testkit.must
 
 /** Black-box five-facet validation, profile divergence (`Specification` vs
   * `MetaschemaCompatibility`), exact 1.3.2 vs 1.4.x parity, UTF-16 span accuracy, and closed
@@ -10,9 +10,6 @@ import moonrockz.lander.openrpc.*
   */
 abstract class OpenRpcValidationContract extends Test[Any]:
   def driver: OpenRpcDriver = OpenRpcDriver.Default
-
-  protected def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
 
   "R167 1.3.2 profile divergence downgrades only the frozen 3 discrepancies and never downgrades Link.name" in {
     val discrepantRaw =
@@ -30,7 +27,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         |    }
         |  ]
         |}""".stripMargin
-    val doc = ok(driver.read(discrepantRaw)).document.get
+    val doc = must(driver.read(discrepantRaw)).document.get
 
     val specClosed = driver.validateClosed(doc, profile = ValidationProfile.Specification)
     assert(specClosed.report.normative == Coverage.Failed)
@@ -64,7 +61,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         |  "info": {"title": "LinkName", "version": "1"},
         |  "methods": [{"name": "a", "params": [], "links": [{"method": "a"}]}]
         |}""".stripMargin
-    val linkDoc = ok(driver.read(missingLinkName)).document.get
+    val linkDoc = must(driver.read(missingLinkName)).document.get
     val linkSpec = driver.validateClosed(linkDoc, profile = ValidationProfile.Specification)
     val linkCompat =
       driver.validateClosed(linkDoc, profile = ValidationProfile.MetaschemaCompatibility)
@@ -80,7 +77,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         |  "methods": [],
         |  "components": {"examples": {"e1": {"summary": "no name or value"}}}
         |}""".stripMargin
-    val rep14 = driver.validate(ok(driver.read(v14MissingExampleVal)).document.get)
+    val rep14 = driver.validate(must(driver.read(v14MissingExampleVal)).document.get)
     assert(rep14.normative == Coverage.Failed)
     assert(
       rep14.findings.count(f =>
@@ -93,8 +90,8 @@ abstract class OpenRpcValidationContract extends Test[Any]:
       """{"openrpc":"1.3.2","info":{"title":"K","version":"1"},"methods":[],"components":{"schemas":{"bad key":{"type":"string"}}}}"""
     val badKey14 =
       """{"openrpc":"1.4.0","info":{"title":"K","version":"1"},"methods":[],"components":{"schemas":{"bad key":{"type":"string"}}}}"""
-    assert(driver.validate(ok(driver.read(badKey132)).document.get).normative == Coverage.Failed)
-    assert(driver.validate(ok(driver.read(badKey14)).document.get).normative == Coverage.Passed)
+    assert(driver.validate(must(driver.read(badKey132)).document.get).normative == Coverage.Failed)
+    assert(driver.validate(must(driver.read(badKey14)).document.get).normative == Coverage.Passed)
   }
 
   "R167 R168 semantic errors block ValidatedDocument under both profiles with UTF-16 spans after non-BMP text" in {
@@ -104,7 +101,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         "{\"name\":\"dup\",\"params\":[],\"errors\":[{\"code\":1000,\"message\":\"a\"},{\"code\":1e3,\"message\":\"b\"}]}," +
         "{\"name\":\"dup\",\"params\":[],\"links\":[{\"name\":\"broken\",\"method\":\"missing\"}]}" +
         "]}"
-    val read = ok(driver.read(raw, Some("sem.json")))
+    val read = must(driver.read(raw, Some("sem.json")))
     val doc = read.document.get
 
     val spec = driver.validateClosed(
@@ -142,7 +139,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         |    {"name": "local", "params": [], "links": [{"name": "go", "method": "remoteMethod"}]}
         |  ]
         |}""".stripMargin
-    val incRep = driver.validate(ok(driver.read(incompleteMethodRaw)).document.get)
+    val incRep = driver.validate(must(driver.read(incompleteMethodRaw)).document.get)
     assert(incRep.references == Coverage.Incomplete)
     assert(incRep.normative == Coverage.Incomplete)
     assert(
@@ -166,7 +163,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         |    }
         |  }
         |}""".stripMargin
-    val doc = ok(driver.read(raw)).document.get
+    val doc = must(driver.read(raw)).document.get
 
     val specClosed = driver.validateClosed(doc, profile = ValidationProfile.Specification)
     assert(
@@ -203,7 +200,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         |    }
         |  }
         |}""".stripMargin
-    val doc = ok(driver.read(raw)).document.get
+    val doc = must(driver.read(raw)).document.get
     val rep = driver.validate(doc)
     assert(rep.schemas == Coverage.Incomplete)
     assert(rep.findings.exists(_.diagnostic.code == DiagnosticCode.UnsupportedDialect))
@@ -227,7 +224,7 @@ abstract class OpenRpcValidationContract extends Test[Any]:
         |  "info": {"title": "Warn", "version": "1", "extraA": 1, "extraB": 2},
         |  "methods": []
         |}""".stripMargin
-    val warnDoc = ok(driver.read(warnOnlyRaw)).document.get
+    val warnDoc = must(driver.read(warnOnlyRaw)).document.get
     val truncRep = driver.validate(warnDoc, limits = JsonLimits(maxFindings = 1))
     assert(truncRep.normative == Coverage.Incomplete)
     assert(

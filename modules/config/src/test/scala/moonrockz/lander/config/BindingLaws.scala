@@ -3,12 +3,13 @@ package moonrockz.lander.config
 import kyo.Result
 import kyo.test.prop.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 import scala.collection.immutable.VectorMap
 
 class BindingLaws extends PropertyTest[Any]:
   final private case class Settings(port: Int, active: Boolean, name: String)
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
-  private def path(key: String) = KeyPath.parse(key).getOrElse(sys.error("key"))
+  private val app = must(AppName.parse("check"))
+  private def path(key: String) = must(KeyPath.parse(key))
   private val binding = Binding[Settings](path("server"))
   "R10–12 Rebinding preserves the default, snapshot and winner across permutations" -
     forAll(Gen.int) { n =>

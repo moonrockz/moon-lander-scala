@@ -5,6 +5,7 @@ import kyo.{Async, Result, Scope, Sync, <}
 import kyo.test.*
 import moonrockz.lander.logging.*
 import moonrockz.lander.logging.tck.FileIoContract
+import moonrockz.lander.testkit.must
 
 /** The JVM file system adapter under the contract of the TCK, on a temporary directory of the
   * process, and the rules that only this adapter has.
@@ -14,12 +15,12 @@ class JvmFileIoTest extends FileIoContract[Path] with JvmRealFiles:
 
   private def textSettings(directory: Path): FileSettings[Path] =
     FileSettings(
-      SinkName.file(SinkName.parse("acme.log").getOrElse(sys.error("a sink name"))),
+      SinkName.file(must(SinkName.parse("acme.log"))),
       directory,
       FileSet(
-        Stem.parse("acme").getOrElse(sys.error("a stem")),
+        must(Stem.parse("acme")),
         FileFormat.Text,
-        RollingPolicy.Size(FileByteLimit.bytes(1024L).getOrElse(sys.error("a limit")))
+        RollingPolicy.Size(must(FileByteLimit.bytes(1024L)))
       ),
       Retention.KeepAll,
       JsonProperties.OrderedArray,

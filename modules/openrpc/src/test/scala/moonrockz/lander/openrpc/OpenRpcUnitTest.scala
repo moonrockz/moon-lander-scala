@@ -2,10 +2,9 @@ package moonrockz.lander.openrpc
 
 import kyo.{Chunk, Result, Structure}
 import kyo.test.*
+import moonrockz.lander.testkit.must
 
 class OpenRpcUnitTest extends Test[Any]:
-  private def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
 
   private def err[E, A](r: Result[E, A]): E =
     r match
@@ -13,36 +12,36 @@ class OpenRpcUnitTest extends Test[Any]:
       case other => sys.error(s"Expected failure, got: $other")
 
   "R161 JsonNumber exact precision, zero-mantissa DoS safety, and comparison" in {
-    val big1 = ok(JsonNumber.parse("9007199254740993"))
-    val big2 = ok(JsonNumber.parse("9007199254740992"))
+    val big1 = must(JsonNumber.parse("9007199254740993"))
+    val big2 = must(JsonNumber.parse("9007199254740992"))
     assert(big1.token == "9007199254740993")
     assert(!big1.numericEqual(big2))
     assert(big1.numericCompare(big2) > 0)
 
-    val frac = ok(JsonNumber.parse("0.10000000000000000001"))
-    val frac2 = ok(JsonNumber.parse("0.1"))
+    val frac = must(JsonNumber.parse("0.10000000000000000001"))
+    val frac2 = must(JsonNumber.parse("0.1"))
     assert(frac.token == "0.10000000000000000001")
     assert(frac.numericCompare(frac2) > 0)
 
-    val huge = ok(JsonNumber.parse("1e400"))
-    val tiny = ok(JsonNumber.parse("1e-400"))
+    val huge = must(JsonNumber.parse("1e400"))
+    val tiny = must(JsonNumber.parse("1e-400"))
     assert(huge.isPositive && huge.isInteger)
     assert(tiny.isPositive && !tiny.isInteger)
     assert(huge.numericCompare(tiny) > 0)
 
     // Zero mantissas short-circuit before exponent parsing (DoS safe)
-    val negZero = ok(JsonNumber.parse("-0.00"))
-    val hugeZero = ok(JsonNumber.parse("0e99999999999999999999"))
-    val plusZero = ok(JsonNumber.parse("0.000e+99999999999999999999"))
+    val negZero = must(JsonNumber.parse("-0.00"))
+    val hugeZero = must(JsonNumber.parse("0e99999999999999999999"))
+    val plusZero = must(JsonNumber.parse("0.000e+99999999999999999999"))
     assert(negZero.token == "-0.00")
     assert(negZero.isZero && negZero.isInteger && !negZero.isPositive && !negZero.isNegative)
     assert(negZero.numericEqual(hugeZero) && hugeZero.numericEqual(plusZero))
     assert(negZero != hugeZero) // exact token equality
 
-    val oneA = ok(JsonNumber.parse("1"))
-    val oneB = ok(JsonNumber.parse("1.0"))
-    val oneC = ok(JsonNumber.parse("1e0"))
-    val oneD = ok(JsonNumber.parse("1.00e+0"))
+    val oneA = must(JsonNumber.parse("1"))
+    val oneB = must(JsonNumber.parse("1.0"))
+    val oneC = must(JsonNumber.parse("1e0"))
+    val oneD = must(JsonNumber.parse("1.00e+0"))
     assert(oneA.numericEqual(oneB) && oneB.numericEqual(oneC) && oneC.numericEqual(oneD))
     assert(oneA.isInteger && oneB.isInteger && oneC.isInteger)
     assert(oneA != oneB) // token equality
@@ -56,24 +55,24 @@ class OpenRpcUnitTest extends Test[Any]:
   }
 
   "R161 checked domain identifiers and duplicate-free JsonValue.Obj" in {
-    assert(ok(DocumentVersion.parse("1.3.2")).isLegacy132)
-    assert(ok(DocumentVersion.parse("1.4.0")).is14x)
-    assert(ok(DocumentVersion.parse("1.4.12")).is14x)
+    assert(must(DocumentVersion.parse("1.3.2")).isLegacy132)
+    assert(must(DocumentVersion.parse("1.4.0")).is14x)
+    assert(must(DocumentVersion.parse("1.4.12")).is14x)
     Vector("", "1.2.6", "2.0.0", "1.4.01", "1.4.", "1.4.a", null).foreach { bad =>
       assert(err(DocumentVersion.parse(bad)).code == DiagnosticCode.UnsupportedVersion)
     }
 
     assert(err(MethodName.parse("")).code == DiagnosticCode.InvalidValue)
     assert(err(ExtensionName.parse("vendor-data")).code == DiagnosticCode.InvalidValue)
-    assert(ok(ExtensionName.parse("x-vendor")).value == "x-vendor")
+    assert(must(ExtensionName.parse("x-vendor")).value == "x-vendor")
 
-    assert(ok(ComponentKey.parse("User.v1_a-b")).isConforming)
+    assert(must(ComponentKey.parse("User.v1_a-b")).isConforming)
     assert(err(ComponentKey.parse("bad key")).code == DiagnosticCode.InvalidValue)
     val wireBad = ComponentKey.fromWire("bad key")
     assert(!wireBad.isConforming && wireBad.value == "bad key")
 
-    val ec1 = ok(ErrorCode.parse("1000"))
-    val ec2 = ok(ErrorCode.parse("1e3"))
+    val ec1 = must(ErrorCode.parse("1000"))
+    val ec2 = must(ErrorCode.parse("1e3"))
     assert(ec1 == ec2 && ec1.hashCode == ec2.hashCode)
     assert(ec1.number.token == "1000" && ec2.number.token == "1e3")
     assert(err(ErrorCode.parse("1.5")).code == DiagnosticCode.InvalidValue)
@@ -88,7 +87,7 @@ class OpenRpcUnitTest extends Test[Any]:
 
   "R162 CST exact reproduction, duplicate decoded keys, ownership-checked replaceValue, and limits" in {
     val raw = "{\r\n  \"\\u006eame\" : 1.00,\r\n  \"name\" : 2\r\n}"
-    val cst = ok(ExactJson.parse(raw, Some("dup.json")))
+    val cst = must(ExactJson.parse(raw, Some("dup.json")))
     assert(cst.reproduce == raw)
     val dupErr = err(cst.lower())
     assert(dupErr.code == DiagnosticCode.DuplicateKey)
@@ -97,10 +96,10 @@ class OpenRpcUnitTest extends Test[Any]:
 
     val editable =
       "{\r\n  \"openrpc\": \"1.4.0\",\r\n  \"x-note\": 1.00,\r\n  \"info\": {\"title\": \"T\", \"version\": \"1\"},\r\n  \"methods\": []\r\n}"
-    val r1 = ok(OpenRpc.read(editable, Some("edit.json")))
+    val r1 = must(OpenRpc.read(editable, Some("edit.json")))
     assert(r1.isSuccess)
     val noteLoc = r1.cst.sourceMap.first(Vector("x-note")).get
-    val r2 = ok(OpenRpc.replaceValue(r1.cst, noteLoc.nodeId, JsonValue.Str("updated")))
+    val r2 = must(OpenRpc.replaceValue(r1.cst, noteLoc.nodeId, JsonValue.Str("updated")))
     assert(r2.isSuccess)
     assert(r2.cst.reproduce.contains("\"x-note\": \"updated\""))
     assert(r2.cst.reproduce.contains("\r\n"))
@@ -128,7 +127,7 @@ class OpenRpcUnitTest extends Test[Any]:
       ).code == DiagnosticCode.LimitExceeded
     )
     val validDeep = "[" * 200 + "]" * 200
-    assert(ok(ExactJson.parse(validDeep, limits = JsonLimits(maxDepth = 256))).lower().isSuccess)
+    assert(must(ExactJson.parse(validDeep, limits = JsonLimits(maxDepth = 256))).lower().isSuccess)
 
     // Non-JSON syntax failures
     assert(err(ExactJson.parse("/* comment */ {}")).code == DiagnosticCode.SyntaxError)
@@ -137,26 +136,26 @@ class OpenRpcUnitTest extends Test[Any]:
   }
 
   "R164 bounded fallible iterative Kyo Structure.Value interop" in {
-    val obj = ok(
+    val obj = must(
       JsonValue.obj(
-        "int" -> JsonValue.Num(ok(JsonNumber.parse("42"))),
-        "big" -> JsonValue.Num(ok(JsonNumber.parse("9007199254740993"))),
-        "dec" -> JsonValue.Num(ok(JsonNumber.parse("0.10000000000000000001"))),
+        "int" -> JsonValue.Num(must(JsonNumber.parse("42"))),
+        "big" -> JsonValue.Num(must(JsonNumber.parse("9007199254740993"))),
+        "dec" -> JsonValue.Num(must(JsonNumber.parse("0.10000000000000000001"))),
         "precise38" -> JsonValue.Num(
-          ok(JsonNumber.parse("0.10000000000000000000000000000000000001"))
+          must(JsonNumber.parse("0.10000000000000000000000000000000000001"))
         ),
         "arr" -> JsonValue.Arr(Vector(JsonValue.Null, JsonValue.Bool(true), JsonValue.Str("hi")))
       )
     )
-    val sv = ok(obj.toStructureValue())
-    val back = ok(JsonValue.fromStructureValue(sv))
-    assert(ok(obj.deepEquals(back, numeric = true)))
+    val sv = must(obj.toStructureValue())
+    val back = must(JsonValue.fromStructureValue(sv))
+    assert(must(obj.deepEquals(back, numeric = true)))
     // >34-digit decimal MUST NOT silently round via DECIMAL128
-    val p38 = ok(JsonNumber.parse("0.10000000000000000000000000000000000001"))
-    assert(ok(p38.toBigDecimal()).toString == "0.10000000000000000000000000000000000001")
+    val p38 = must(JsonNumber.parse("0.10000000000000000000000000000000000001"))
+    assert(must(p38.toBigDecimal()).toString == "0.10000000000000000000000000000000000001")
 
     // Out-of-range exponent fails cleanly instead of OOM / ArithmeticException
-    val huge = JsonValue.Num(ok(JsonNumber.parse("1e99999999999999999999")))
+    val huge = JsonValue.Num(must(JsonNumber.parse("1e99999999999999999999")))
     assert(err(huge.toStructureValue()).code == DiagnosticCode.LimitExceeded)
 
     // Non-finite Double fails cleanly
@@ -229,14 +228,14 @@ class OpenRpcUnitTest extends Test[Any]:
 
     // Duplicate named capture rejected through OpenRpc.validateSchema as well
     val dupCaptureSchema = SchemaDoc.ObjectSchema(
-      ok(JsonValue.obj("pattern" -> JsonValue.Str("(?<x>a)(?<x>b)")))
+      must(JsonValue.obj("pattern" -> JsonValue.Str("(?<x>a)(?<x>b)")))
     )
     assert(OpenRpc.validateSchema(dupCaptureSchema).schemas == Coverage.Failed)
 
     // All 4 draft-07 $schema URIs pass
     SchemaDoc.Draft07Uris.foreach { uri =>
       val s = SchemaDoc.ObjectSchema(
-        ok(JsonValue.obj("$schema" -> JsonValue.Str(uri), "type" -> JsonValue.Str("string")))
+        must(JsonValue.obj("$schema" -> JsonValue.Str(uri), "type" -> JsonValue.Str("string")))
       )
       val rep = OpenRpc.validateSchema(s)
       assert(
@@ -247,7 +246,7 @@ class OpenRpcUnitTest extends Test[Any]:
 
     // Foreign dialect -> Incomplete + UnsupportedDialect
     val s2020 = SchemaDoc.ObjectSchema(
-      ok(
+      must(
         JsonValue.obj(
           "$schema" -> JsonValue.Str("https://json-schema.org/draft/2020-12/schema"),
           "type" -> JsonValue.Str("string")
@@ -259,14 +258,14 @@ class OpenRpcUnitTest extends Test[Any]:
     assert(rep2020.diagnostics.exists(_.code == DiagnosticCode.UnsupportedDialect))
 
     // Draft-07 `$ref` short-circuits invalid sibling keywords while preserving raw JSON
-    val target = ok(JsonValue.obj("type" -> JsonValue.Str("integer")))
-    val targetUri = ok(UriReference.parse("https://example.test/target.json"))
-    val resSet = ok(ResourceSet.create(Vector(ok(Resource.schema(targetUri, target)))))
+    val target = must(JsonValue.obj("type" -> JsonValue.Str("integer")))
+    val targetUri = must(UriReference.parse("https://example.test/target.json"))
+    val resSet = must(ResourceSet.create(Vector(must(Resource.schema(targetUri, target)))))
     val withSibling = SchemaDoc.ObjectSchema(
-      ok(
+      must(
         JsonValue.obj(
           "$ref" -> JsonValue.Str("https://example.test/target.json"),
-          "multipleOf" -> JsonValue.Num(ok(JsonNumber.parse("0"))), // ignored in draft-07!
+          "multipleOf" -> JsonValue.Num(must(JsonNumber.parse("0"))), // ignored in draft-07!
           "pattern" -> JsonValue.Str("[unclosed") // ignored in draft-07!
         )
       )
@@ -277,12 +276,12 @@ class OpenRpcUnitTest extends Test[Any]:
 
     // Mathematical uniqueness in `enum` (`1` == `1.0`) and exact `multipleOf > 0`
     val badEnum = SchemaDoc.ObjectSchema(
-      ok(
+      must(
         JsonValue.obj(
           "enum" -> JsonValue.Arr(
             Vector(
-              JsonValue.Num(ok(JsonNumber.parse("1"))),
-              JsonValue.Num(ok(JsonNumber.parse("1.0")))
+              JsonValue.Num(must(JsonNumber.parse("1"))),
+              JsonValue.Num(must(JsonNumber.parse("1.0")))
             )
           )
         )
@@ -291,49 +290,49 @@ class OpenRpcUnitTest extends Test[Any]:
     assert(OpenRpc.validateSchema(badEnum).schemas == Coverage.Failed)
 
     val tinyMultipleOf = SchemaDoc.ObjectSchema(
-      ok(JsonValue.obj("multipleOf" -> JsonValue.Num(ok(JsonNumber.parse("1e-400")))))
+      must(JsonValue.obj("multipleOf" -> JsonValue.Num(must(JsonNumber.parse("1e-400")))))
     )
     assert(OpenRpc.validateSchema(tinyMultipleOf).schemas == Coverage.Passed)
 
     val negZeroMultipleOf = SchemaDoc.ObjectSchema(
-      ok(JsonValue.obj("multipleOf" -> JsonValue.Num(ok(JsonNumber.parse("-0.0")))))
+      must(JsonValue.obj("multipleOf" -> JsonValue.Num(must(JsonNumber.parse("-0.0")))))
     )
     assert(OpenRpc.validateSchema(negZeroMultipleOf).schemas == Coverage.Failed)
   }
 
   "R166 single-pass UTF-8 fragment percent-decoding, plain-name $id, and RFC 3986 resolution" in {
-    val u1 = ok(UriReference.parse("#/a%2Fb"))
+    val u1 = must(UriReference.parse("#/a%2Fb"))
     assert(
-      ok(u1.decodeFragment()) == ReferenceFragment.PointerFragment(
-        ok(JsonPointer.fromTokens(Vector("a", "b")))
+      must(u1.decodeFragment()) == ReferenceFragment.PointerFragment(
+        must(JsonPointer.fromTokens(Vector("a", "b")))
       )
     )
 
-    val u2 = ok(UriReference.parse("#/a%252Fb"))
+    val u2 = must(UriReference.parse("#/a%252Fb"))
     assert(
-      ok(u2.decodeFragment()) == ReferenceFragment.PointerFragment(
-        ok(JsonPointer.fromTokens(Vector("a%2Fb")))
+      must(u2.decodeFragment()) == ReferenceFragment.PointerFragment(
+        must(JsonPointer.fromTokens(Vector("a%2Fb")))
       )
     )
 
-    val u3 = ok(UriReference.parse("#/a~1b"))
+    val u3 = must(UriReference.parse("#/a~1b"))
     assert(
-      ok(u3.decodeFragment()) == ReferenceFragment.PointerFragment(
-        ok(JsonPointer.fromTokens(Vector("a/b")))
+      must(u3.decodeFragment()) == ReferenceFragment.PointerFragment(
+        must(JsonPointer.fromTokens(Vector("a/b")))
       )
     )
 
-    val uAnchor = ok(UriReference.parse("#my_Anchor-1"))
-    assert(ok(uAnchor.decodeFragment()) == ReferenceFragment.IdentifierFragment("my_Anchor-1"))
+    val uAnchor = must(UriReference.parse("#my_Anchor-1"))
+    assert(must(uAnchor.decodeFragment()) == ReferenceFragment.IdentifierFragment("my_Anchor-1"))
 
     // Bad percent encoding or invalid UTF-8 fails
     assert(err(UriReference.parse("#/bad%ZZ")).code == DiagnosticCode.InvalidReference)
-    val badUtf8 = ok(UriReference.parse("#/%FF"))
+    val badUtf8 = must(UriReference.parse("#/%FF"))
     assert(err(badUtf8.decodeFragment()).code == DiagnosticCode.InvalidReference)
 
     // RFC 3986 §5.2 relative resolution with dot-segment removal
-    val base = ok(UriReference.parse("https://example.test/a/b/c/spec.json"))
-    val rel = ok(UriReference.parse("../shared/types.json#/components/schemas/Item"))
+    val base = must(UriReference.parse("https://example.test/a/b/c/spec.json"))
+    val rel = must(UriReference.parse("../shared/types.json#/components/schemas/Item"))
     assert(
       base.resolve(rel).raw == "https://example.test/a/b/shared/types.json#/components/schemas/Item"
     )
@@ -350,7 +349,7 @@ class OpenRpcUnitTest extends Test[Any]:
         |    {"name": "dup", "params": []}
         |  ]
         |}""".stripMargin
-    val read = ok(OpenRpc.read(raw))
+    val read = must(OpenRpc.read(raw))
     val doc = read.document.get
     val report = OpenRpc.validate(doc, limits = JsonLimits(maxFindings = 1))
     // Normative failed before truncation (duplicate method + missing server.name) and MUST stay Failed
@@ -358,7 +357,7 @@ class OpenRpcUnitTest extends Test[Any]:
     assert(report.findings.exists(_.diagnostic.code == DiagnosticCode.LimitExceeded))
 
     // Pretty write with huge indent respects maxSource without OOM
-    val smallObj = ok(JsonValue.obj("a" -> JsonValue.Arr(Vector(JsonValue.Null))))
+    val smallObj = must(JsonValue.obj("a" -> JsonValue.Arr(Vector(JsonValue.Null))))
     assert(
       err(
         ExactJson.write(smallObj, WriteFormat.Pretty(10_000_000), JsonLimits(maxSource = 100))
@@ -370,14 +369,14 @@ class OpenRpcUnitTest extends Test[Any]:
     val selfCycleRaw =
       """{"openrpc":"1.4.0","info":{"title":"Self","version":"1"},"methods":[{"$ref":"#/methods/1"},{"$ref":"#/methods/0"}]}"""
     val selfCycleRep = OpenRpc.validate(
-      ok(OpenRpc.read(selfCycleRaw)).document.get,
+      must(OpenRpc.read(selfCycleRaw)).document.get,
       limits = JsonLimits(maxDepth = 2)
     )
     assert(selfCycleRep.references == Coverage.Failed)
     assert(selfCycleRep.findings.exists(_.diagnostic.code == DiagnosticCode.ReferenceCycle))
 
     // OpenRpc.validateSchema with non-empty path preserves embedded `$id` scopes & separates schema vs ref Incomplete
-    val extSchemaJson = ok(
+    val extSchemaJson = must(
       ExactJson
         .parse(
           """{"$id":"https://example.test/s.json","definitions":{"Id":{"type":"string"}},"properties":{"id":{"$ref":"#/definitions/Id"}}}"""
@@ -385,13 +384,13 @@ class OpenRpcUnitTest extends Test[Any]:
         .flatMap(_.lower())
     )
     val extRep = OpenRpc.validateSchema(
-      ok(SchemaDoc.fromJson(extSchemaJson)),
+      must(SchemaDoc.fromJson(extSchemaJson)),
       path = Vector("methods", "0", "x-ext")
     )
     assert(extRep.schemas == Coverage.Passed && extRep.references == Coverage.Passed)
 
     val missingExtSchema = SchemaDoc.ObjectSchema(
-      ok(JsonValue.obj("$ref" -> JsonValue.Str("https://example.test/missing.json")))
+      must(JsonValue.obj("$ref" -> JsonValue.Str("https://example.test/missing.json")))
     )
     val missingRep = OpenRpc.validateSchema(missingExtSchema, path = Vector("x-ext"))
     assert(missingRep.schemas == Coverage.Passed && missingRep.references == Coverage.Incomplete)
@@ -417,13 +416,13 @@ class OpenRpcUnitTest extends Test[Any]:
         |    }
         |  }
         |}""".stripMargin
-    val unboundRep = OpenRpc.validate(ok(OpenRpc.read(unboundRelRaw)).document.get)
+    val unboundRep = OpenRpc.validate(must(OpenRpc.read(unboundRelRaw)).document.get)
     assert(unboundRep.references == Coverage.Incomplete)
     assert(unboundRep.findings.exists(_.diagnostic.code == DiagnosticCode.MissingBaseUri))
 
     // Standalone OpenRpc.validateSchema enforces maxFindings while preserving Failed coverage
     val manyBadReq = SchemaDoc.ObjectSchema(
-      ok(
+      must(
         JsonValue.obj(
           "required" -> JsonValue.Arr(
             Vector(
@@ -441,7 +440,7 @@ class OpenRpcUnitTest extends Test[Any]:
     assert(cappedSchemaRep.diagnostics.exists(_.code == DiagnosticCode.LimitExceeded))
 
     // Immutable AST updates keep typed fields and serialized JSON strictly synchronized
-    val origDoc = ok(
+    val origDoc = must(
       OpenRpc.read(
         """{"openrpc":"1.4.0","info":{"title":"Old","version":"1"},"methods":[],"x-keep":true}"""
       )
@@ -449,10 +448,10 @@ class OpenRpcUnitTest extends Test[Any]:
     val updatedDoc = origDoc
       .withInfo(origDoc.info.withTitle("New title").withVersion("2"))
       .withMethods(
-        Vector(InlineOrRef.Inline(Method.create(ok(MethodName.parse("ping")), Vector.empty)))
+        Vector(InlineOrRef.Inline(Method.create(must(MethodName.parse("ping")), Vector.empty)))
       )
-    val emitted = ok(OpenRpc.write(updatedDoc, WriteFormat.Canonical))
-    val reparsed = ok(OpenRpc.read(emitted)).document.get
+    val emitted = must(OpenRpc.write(updatedDoc, WriteFormat.Canonical))
+    val reparsed = must(OpenRpc.read(emitted)).document.get
     assert(reparsed.info.title == "New title" && reparsed.info.version == "2")
     assert(reparsed.methods.length == 1)
     assert(reparsed.extensions.get("x-keep").contains(JsonValue.Bool(true)))

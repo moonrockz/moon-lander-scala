@@ -3,10 +3,9 @@ package moonrockz.lander.acceptance.steps
 import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.{Result, Structure}
 import moonrockz.lander.openrpc.*
+import moonrockz.lander.testkit.must
 
 final class OpenRpcSteps extends ScalaDsl with EN:
-  private def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected fixture error: $r"))
 
   final private case class EditJourneyResult(
       originalSource: String,
@@ -58,20 +57,23 @@ final class OpenRpcSteps extends ScalaDsl with EN:
         "  ],\r\n" +
         "  \"x-vendor\": 1.00\r\n" +
         "}"
-    val r1 = ok(OpenRpc.read(src, Some("ledger.openrpc.json")))
+    val r1 = must(OpenRpc.read(src, Some("ledger.openrpc.json")))
     val vendorNode = r1.cst.sourceMap.first(Vector("x-vendor")).get.nodeId
-    val r2 = ok(OpenRpc.replaceValue(r1.cst, vendorNode, JsonValue.Str("v2")))
+    val r2 = must(OpenRpc.replaceValue(r1.cst, vendorNode, JsonValue.Str("v2")))
     val staleErr = OpenRpc.replaceValue(r2.cst, vendorNode, JsonValue.Null) match
       case Result.Failure(d) => d.code
       case other => sys.error(s"Expected StaleNode, got $other")
-    val canonical = ok(OpenRpc.write(r2.document.get, WriteFormat.Canonical))
+    val canonical = must(OpenRpc.write(r2.document.get, WriteFormat.Canonical))
 
-    val sampleObj = ok(
-      JsonValue.obj("id" -> JsonValue.Num(ok(JsonNumber.parse("42"))), "tag" -> JsonValue.Str("ok"))
+    val sampleObj = must(
+      JsonValue.obj(
+        "id" -> JsonValue.Num(must(JsonNumber.parse("42"))),
+        "tag" -> JsonValue.Str("ok")
+      )
     )
-    val sv = ok(sampleObj.toStructureValue())
-    val back = ok(JsonValue.fromStructureValue(sv))
-    val svOk = ok(sampleObj.deepEquals(back, numeric = true))
+    val sv = must(sampleObj.toStructureValue())
+    val back = must(JsonValue.fromStructureValue(sv))
+    val svOk = must(sampleObj.deepEquals(back, numeric = true))
     val nanRejected = JsonValue.fromStructureValue(Structure.Value.Decimal(Double.NaN)).isFailure
 
     editJourney = Some(
@@ -143,18 +145,20 @@ final class OpenRpcSteps extends ScalaDsl with EN:
         |    }
         |  }
         |}""".stripMargin
-    val doc = ok(OpenRpc.read(raw)).document.get
+    val doc = must(OpenRpc.read(raw)).document.get
     val openMissing = OpenRpc.validate(doc)
     val closedMissing = OpenRpc.validateClosed(doc)
 
     val extJson =
-      ok(ExactJson.parse("""{"definitions":{"ExtId":{"type":"string"}}}""").flatMap(_.lower()))
-    val extUri = ok(UriReference.parse("https://example.test/ext.json"))
-    val resSet = ok(ResourceSet.create(Vector(ok(Resource.schema(extUri, extJson)))))
+      must(ExactJson.parse("""{"definitions":{"ExtId":{"type":"string"}}}""").flatMap(_.lower()))
+    val extUri = must(UriReference.parse("https://example.test/ext.json"))
+    val resSet = must(ResourceSet.create(Vector(must(Resource.schema(extUri, extJson)))))
     val closedPresent = OpenRpc.validateClosed(doc, resources = resSet)
 
     val s2020 = SchemaDoc.ObjectSchema(
-      ok(JsonValue.obj("$schema" -> JsonValue.Str("https://json-schema.org/draft/2020-12/schema")))
+      must(
+        JsonValue.obj("$schema" -> JsonValue.Str("https://json-schema.org/draft/2020-12/schema"))
+      )
     )
     val foreignRep = OpenRpc.validateSchema(s2020)
 
@@ -208,7 +212,7 @@ final class OpenRpcSteps extends ScalaDsl with EN:
           |    }
           |  ]
           |}""".stripMargin
-    val discDoc = ok(OpenRpc.read(discrepantRaw)).document.get
+    val discDoc = must(OpenRpc.read(discrepantRaw)).document.get
 
     val linkRaw =
       """{
@@ -216,7 +220,7 @@ final class OpenRpcSteps extends ScalaDsl with EN:
           |  "info": {"title": "Link", "version": "1"},
           |  "methods": [{"name": "a", "params": [], "links": [{"method": "a"}]}]
           |}""".stripMargin
-    val linkDoc = ok(OpenRpc.read(linkRaw)).document.get
+    val linkDoc = must(OpenRpc.read(linkRaw)).document.get
 
     val artifactRaw =
       """{
@@ -225,14 +229,14 @@ final class OpenRpcSteps extends ScalaDsl with EN:
           |  "methods": [],
           |  "components": {"examples": {"Ext": {"name": "e", "externalValue": "https://example.test/ex.json"}}}
           |}""".stripMargin
-    val artDoc = ok(OpenRpc.read(artifactRaw)).document.get
+    val artDoc = must(OpenRpc.read(artifactRaw)).document.get
 
     val semRaw =
       "{\"openrpc\":\"1.3.2\",\"info\":{\"title\":\"\uD83D\uDE80\",\"version\":\"1\"},\"methods\":[" +
         "{\"name\":\"dup\",\"params\":[],\"errors\":[{\"code\":1000,\"message\":\"a\"},{\"code\":1e3,\"message\":\"b\"}]}," +
         "{\"name\":\"dup\",\"params\":[],\"links\":[{\"name\":\"bad\",\"method\":\"ghost\"}]}" +
         "]}"
-    val semRead = ok(OpenRpc.read(semRaw, Some("sem.json")))
+    val semRead = must(OpenRpc.read(semRaw, Some("sem.json")))
     val semDoc = semRead.document.get
 
     profileJourney = Some(

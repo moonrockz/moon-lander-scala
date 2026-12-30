@@ -8,12 +8,13 @@ import moonrockz.lander.config.{ConfigError, DiscoveryOptions}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
 import moonrockz.lander.logging.{Destination, LogClose, Session, SinkName}
+import moonrockz.lander.testkit.must
 
 /** Probe the real stderr stream without changing the test runner's process-wide settings. */
 object NoProfilesWorker:
   def main(args: Array[String]): Unit =
     import kyo.AllowUnsafe.embrace.danger
-    val app = AppName.parse("worker").getOrElse(sys.error("name"))
+    val app = must(AppName.parse("worker"))
     val base = Path.of("").toAbsolutePath
     val run = ConfiguredHost.run[Worker.Settings, Unit](
       app,
@@ -60,10 +61,10 @@ class ConfiguredHostTest extends Test[Async]:
       )
     }
 
-  private val app = AppName.parse("worker").getOrElse(sys.error("name"))
-  private val shutdownLimit = TimeLimit.ofMillis(100).getOrElse(sys.error("timeout"))
+  private val app = must(AppName.parse("worker"))
+  private val shutdownLimit = must(TimeLimit.ofMillis(100))
   private val dir = Path.of("").toAbsolutePath.resolve("missing-child-test-directory")
-  private val sink = SinkName.parse("test").getOrElse(sys.error("name"))
+  private val sink = must(SinkName.parse("test"))
   private val pending = SignalSource.External(new SignalProbe:
     def read = Some(SignalKind.Interrupt))
   private type Factory = Session => Result[Fault, Child[Unit]]
@@ -182,7 +183,7 @@ class ConfiguredHostTest extends Test[Async]:
               source = source,
               outputs = () => Vector(dest)
             ) { session =>
-              val name = ServiceName.parse("one").getOrElse(fail("service"))
+              val name = must(ServiceName.parse("one"))
               val service = Service[Unit](
                 name,
                 Map(
@@ -207,7 +208,7 @@ class ConfiguredHostTest extends Test[Async]:
                         mode match
                           case Mode.Owner =>
                             ctx.control.stopFromEmbedder(
-                              Some(ExitCode.from(7).getOrElse(fail("code")))
+                              Some(must(ExitCode.from(7)))
                             )
                           case Mode.Usage => Abort.fail(HostedCommandError.Usage)
                           case Mode.Binding =>

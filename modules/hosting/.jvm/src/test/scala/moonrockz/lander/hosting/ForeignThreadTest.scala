@@ -3,10 +3,11 @@ package moonrockz.lander.hosting
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 class ForeignThreadTest extends Test[Async]:
   "R45 synchronous views agree on a foreign JVM thread" in {
-    val app = AppName.parse("child").getOrElse(fail("name"))
+    val app = must(AppName.parse("child"))
     val trace = new java.util.concurrent.CompletableFuture[List[Boolean]]
     ServicePlan
       .empty[Unit]

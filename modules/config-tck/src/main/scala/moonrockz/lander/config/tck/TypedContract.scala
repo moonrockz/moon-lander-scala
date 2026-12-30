@@ -4,14 +4,15 @@ import kyo.Result
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 /** Provider contract for typed sections, exact values and source attribution. */
 abstract class TypedContract extends Test[Any]:
   def provider: TypedProvider
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
+  private val app = must(AppName.parse("check"))
   private val base = Inputs(app, Map.empty)
-  private val port = KeyPath.parse("server.port").getOrElse(sys.error("key"))
-  private val server = KeyPath.parse("server").getOrElse(sys.error("key"))
+  private val port = must(KeyPath.parse("server.port"))
+  private val server = must(KeyPath.parse("server"))
   final private case class Settings(port: Int) derives ConfigDecoder
   private val binding = Binding[Settings](server)
   "R11–12 Typed default and override retain the selected origin" in {

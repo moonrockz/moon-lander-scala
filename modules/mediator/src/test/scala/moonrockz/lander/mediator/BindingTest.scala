@@ -3,6 +3,7 @@ package moonrockz.lander.mediator
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 import scala.compiletime.testing.typeChecks
 
 class BindingTest extends Test[Any]:
@@ -42,7 +43,7 @@ class BindingTest extends Test[Any]:
     assert(!typeChecks("""(r: PublishReport) => new MediatorError.PublishFailed(r)"""))
     assert(!typeChecks("""new PublishReport.Failure(0,Result.Failure("invalid"))"""))
     Vector(1, 50, Int.MaxValue).foreach { ms =>
-      val limit = TimeLimit.ofMillis(ms).getOrElse(fail("fixture"))
+      val limit = must(TimeLimit.ofMillis(ms))
       val error: MediatorError = MediatorError.TimedOut(limit)
       assert(error.message == s"Request timed out after $ms ms")
       error match

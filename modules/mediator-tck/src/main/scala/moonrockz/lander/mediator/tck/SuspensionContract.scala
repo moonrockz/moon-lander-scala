@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 /** Control the scheduler at public boundaries. Never infer a completed handler from elapsed wall
   * time.
@@ -15,7 +16,7 @@ abstract class SuspensionContract extends Test[Async]:
   private type Trace = AtomicRef[Vector[String]]
   private def trace = AtomicRef.init(Vector.empty[String])
   private def note(t: Trace, s: String) = t.updateAndGet(_ :+ s).unit
-  private def budget(ms: Int)(using AssertScope) = TimeLimit.ofMillis(ms).getOrElse(fail("limit"))
+  private def budget(ms: Int)(using Frame) = must(TimeLimit.ofMillis(ms))
   final private case class Ping(text: String)
   final private case class Closed(text: String)
   final private case class Services(greeting: String, events: Trace)

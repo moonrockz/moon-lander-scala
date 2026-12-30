@@ -6,6 +6,7 @@ import kyo.Result
 import moonrockz.lander.config.{ConfigError, DecodePath, MixedConfig, RawLayer}
 import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 import scala.jdk.CollectionConverters.*
 
 /** Steps of the J1.15 journey: an operator configures logging in layers and reads a failure. The
@@ -37,7 +38,7 @@ final class LoggingSettingsSteps extends ScalaDsl with EN:
     case other => sys.error(s"expected a logging settings failure with a path, found $other")
 
   private def bind(base: String, unknown: UnknownKeys): Unit =
-    val root = AbsolutePath.parse(base).getOrElse(sys.error(s"not an absolute path: $base"))
+    val root = must(AbsolutePath.parse(base))
     val config = MixedConfig
       .load(layers, envPrefix = Option.when(env.nonEmpty)("ACME"), env = env)
       .getOrElse(sys.error("the logging files did not load"))

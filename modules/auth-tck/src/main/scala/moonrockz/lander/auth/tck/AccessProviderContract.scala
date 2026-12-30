@@ -3,6 +3,7 @@ package moonrockz.lander.auth.tck
 import kyo.{Scope as _, *}
 import kyo.test.*
 import moonrockz.lander.auth.*
+import moonrockz.lander.testkit.must
 
 /** Reusable black-box TCK for a single `AccessProvider[Async]` implementation (`R130`, `R131`).
   *
@@ -44,26 +45,23 @@ abstract class AccessProviderContract extends Test[Async]:
     */
   def unavailableProvider: AccessProvider[Async]
 
-  private def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
-
-  private val read = ok(Entitlement.parse("reports.read"))
+  private val read = must(Entitlement.parse("reports.read"))
   private val atlas = Resource(
-    ok(Tenant.parse("North")),
-    ok(ResourceKind.parse("project")),
-    ok(ResourceId.parse("Atlas"))
+    must(Tenant.parse("North")),
+    must(ResourceKind.parse("project")),
+    must(ResourceId.parse("Atlas"))
   )
-  private val revision = ok(Revision.parse("tck-r1"))
+  private val revision = must(Revision.parse("tck-r1"))
 
   private def policy: Authority =
     Authority.Current(
-      ok(
+      must(
         Policy.create(
           profile = profile,
           revision = revision,
           entitlements = Vector(read),
           resources = Vector(atlas -> None),
-          grants = Vector(Grant(ok(GrantId.parse("tck-g1")), actor, atlas, read))
+          grants = Vector(Grant(must(GrantId.parse("tck-g1")), actor, atlas, read))
         )
       )
     )
@@ -72,7 +70,7 @@ abstract class AccessProviderContract extends Test[Async]:
     val auth = policy
     val req = Request(read, atlas, Set(grantedScope))
     val oracle = Verification.Verified(
-      ok(
+      must(
         profile.fromVerifiedTyped(
           actor = actor,
           audience = profile.audience,

@@ -7,12 +7,13 @@ import moonrockz.lander.{Check, Launcher, TomlConfig}
 import moonrockz.lander.config.KeyPath
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.CommandError
+import moonrockz.lander.testkit.must
 
 object ObservedFailure:
   def main(args: Array[String]): Unit =
-    val app = AppName.parse("check").getOrElse(sys.error("app"))
+    val app = must(AppName.parse("check"))
     val base = Path.of("").toAbsolutePath
-    val key = KeyPath.parse("logging").getOrElse(sys.error("key"))
+    val key = must(KeyPath.parse("logging"))
     val result =
       Launcher.configured[Check.Checked](app, args.toVector, Check.discovery, base) { opts =>
         Sync.defer(Abort.get(TomlConfig.discover(base, app, opts, sys.env).flatMap(Check.settings)))
@@ -112,9 +113,9 @@ level="Warning"
       import moonrockz.lander.logging.Session
       import moonrockz.lander.JvmLogging
       Files.writeString(dir.resolve("check.toml"), file)
-      val key = KeyPath.parse("logging").getOrElse(fail("key"))
+      val key = must(KeyPath.parse("logging"))
       val section = TomlConfig
-        .discover(dir, AppName.parse("check").getOrElse(fail("app")), Check.discovery, Map.empty)
+        .discover(dir, must(AppName.parse("check")), Check.discovery, Map.empty)
         .getOrElse(fail("snapshot"))
         .section(key)
       val settings = JvmLogging.bind(section, dir).getOrElse(fail("file settings"))

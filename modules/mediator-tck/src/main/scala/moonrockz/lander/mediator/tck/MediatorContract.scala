@@ -5,6 +5,7 @@ import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.logging.{LogEvent, Logger}
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 /** Extend with a factory to exercise a mediator through its public operations. */
 abstract class MediatorContract extends Test[Async]:
@@ -14,7 +15,7 @@ abstract class MediatorContract extends Test[Async]:
   private type Trace = AtomicRef[Vector[String]]
   private def trace = AtomicRef.init(Vector.empty[String])
   private def note(t: Trace, s: String) = t.updateAndGet(_ :+ s).unit
-  private val limit = TimeLimit.ofMillis(50).getOrElse(sys.error("limit"))
+  private val limit = must(TimeLimit.ofMillis(50))
   final private case class Closed(detail: String)
   private def report[E](result: Result[E, Unit])(using AssertScope): PublishReport = result match
     case Result.Failure(MediatorError.PublishFailed(value)) => value

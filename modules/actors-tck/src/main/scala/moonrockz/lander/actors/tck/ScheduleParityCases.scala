@@ -3,13 +3,14 @@ package moonrockz.lander.actors.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait ScheduleParityCases:
   self: ActorPlatformContract =>
 
   "R578 Count limit" in ActorTestClock.run { time =>
     check {
-      val schedule = ActorSchedule.fixed(ms(1000)).upTo(MessageCount.of(3).getOrElse(fail("count")))
+      val schedule = ActorSchedule.fixed(ms(1000)).upTo(must(MessageCount.of(3)))
       for
         log <- AtomicRef.init(Vector.empty[String])
         actor <- platform.start[Unit, String](())((_, m) =>
@@ -238,7 +239,7 @@ private[tck] trait ScheduleParityCases:
       _ <- TimerScope.run(
         _.sendRepeated(
           numbers,
-          ActorSchedule.fixed(ms(1)).upTo(MessageCount.of(2).getOrElse(fail("count"))),
+          ActorSchedule.fixed(ms(1)).upTo(must(MessageCount.of(2))),
           7
         ).map(_.join)
       )
@@ -358,7 +359,7 @@ private[tck] trait ScheduleParityCases:
         _ <- platform.receive[Unit, Unit]()(
           _.within(ms(2000)).andThen(log.updateAndGet(_ :+ "limit at 2")).unit
         )
-        _ <- time.awaitPending(MessageCount.of(3).getOrElse(fail("three alarms")))
+        _ <- time.awaitPending(must(MessageCount.of(3)))
         _ <- time.advanceAndAwait(ms(5000))(
           time.pending.map(_.value).map(left => await(log.get.map(_.size == 3 - left)))
         )

@@ -3,6 +3,7 @@ package moonrockz.lander.logging.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 
 /** The contract of a file system adapter, for each of the two ownership rules.
   *
@@ -374,18 +375,18 @@ object FileIoContract:
   private val clean: FileOutput.Written = FileOutput.Written(Vector.empty, None)
 
   private val sinkName: SinkName =
-    SinkName.file(SinkName.parse("acme.log").getOrElse(sys.error("a sink name")))
+    SinkName.file(must(SinkName.parse("acme.log")))
 
-  private val stem: Stem = Stem.parse("acme").getOrElse(sys.error("a stem"))
+  private val stem: Stem = must(Stem.parse("acme"))
 
   /** The name of the ownership marker of the file set of the contract. */
   private val marker = "acme.log.lock"
 
   private def byteLimit(bytes: Long): FileByteLimit =
-    FileByteLimit.bytes(bytes).getOrElse(sys.error(s"not a file byte limit: $bytes"))
+    must(FileByteLimit.bytes(bytes))
 
   private def fileCount(files: Int): RetainedFileCount =
-    RetainedFileCount.count(files).getOrElse(sys.error(s"not a file count: $files"))
+    must(RetainedFileCount.count(files))
 
   private def fileName(set: FileSet, text: String): LogFileName =
     set.parseName(text).getOrElse(sys.error(s"not owned: $text"))

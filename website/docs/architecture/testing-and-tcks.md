@@ -110,8 +110,10 @@ for
 yield assert(answer == Messages.failed(invocation("1"), "Invocation canceled."))
 ```
 
-Both modules are published, because the published SignalR TCK uses them in its
-main sources. The SignalR suites are the first ones to use them.
+Both modules are published, because the published TCKs use them in their main
+sources. Every area takes `must` from the shared module, and no suite has a copy
+of its own. The configuration suites have a small `Names` object per module for
+the keys and paths that they repeat.
 
 ## Testing time boundaries
 
