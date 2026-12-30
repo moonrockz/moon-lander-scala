@@ -69,7 +69,7 @@ enum PeerProfile derives CanEqual:
   */
 final class ProtocolState private (
     val role: Role,
-    private val phase: ProtocolState.Phase,
+    private[signalr] val phase: ProtocolState.Phase,
     private val frames: FrameBuffer,
     private val nextCounter: Long,
     private val started: Map[InvocationId, CallKind],

@@ -194,9 +194,9 @@ final class HubRuntime private (
       protoRef <- AtomicRef.init(
         ProtocolState.server(options.maxMessageSize, options.maxMessageDepth)
       )
-      keepAliveRef <- AtomicRef.init(
-        KeepAlive.create(
-          openedAtMillis = now.toJava.toEpochMilli,
+      timesRef <- AtomicRef.init(
+        ConnectionTimes.opened(
+          openedAt = now,
           interval = options.keepAliveInterval,
           timeout = options.clientTimeout,
           handshakeTimeout = options.handshakeTimeout
@@ -222,7 +222,7 @@ final class HubRuntime private (
         c2s = c2s,
         closedPromise = closedPromise,
         protoRef = protoRef,
-        keepAliveRef = keepAliveRef,
+        timesRef = timesRef,
         keepAliveSignal = keepAliveSignal,
         sendQueueRef = sendQueueRef,
         sendSignalRef = sendSignalRef,
@@ -539,7 +539,7 @@ object HubRuntime:
       val c2s: Channel[String],
       val closedPromise: Fiber.Promise[DisconnectCause, Any],
       val protoRef: AtomicRef[ProtocolState],
-      val keepAliveRef: AtomicRef[KeepAlive],
+      val timesRef: AtomicRef[ConnectionTimes],
       val keepAliveSignal: KeepAliveSignal,
       val sendQueueRef: AtomicRef[QueueState],
       val sendSignalRef: AtomicRef[Fiber.Promise[Unit, Any]],
@@ -633,7 +633,10 @@ object HubRuntime:
     def openCalls: Int < Sync = phaseRef.get.map(_.openCalls)
 
     /** True while the reader waits for room in an upload buffer. */
-    def readerWaits: Boolean < Sync = keepAliveRef.get.map(_.peer == PeerWatch.Paused)
+    def readerWaits: Boolean < Sync =
+      timesRef.get.map(_.peer match
+        case PeerSilence.Paused(_) => true
+        case PeerSilence.Counting(_) => false)
 
     /** True when a drain need not wait for this session: it is closing, or it has no open
       * invocation and no queued stream or hub message.
@@ -687,7 +690,7 @@ object HubRuntime:
         modifyRef(sendQueueRef)(_.offerItem(frame)).map {
           case Offer.Queued =>
             Clock.now
-              .map(now => updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli)))
+              .map(now => updateRef(timesRef)(_.sent(now)))
               .andThen(wakeReceiver)
           case Offer.Refused => ()
           case Offer.Full =>
@@ -711,7 +714,7 @@ object HubRuntime:
     private def enqueueStreamCompletionFrame(frame: HubFrame): Unit < Sync =
       for
         now <- Clock.now
-        _ <- updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli))
+        _ <- updateRef(timesRef)(_.sent(now))
         _ <- updateRef(sendQueueRef)(_.endStream(frame))
         _ <- wakeReceiver
       yield ()
@@ -719,7 +722,7 @@ object HubRuntime:
     private def enqueueProtocolFrame(frame: HubFrame): Unit < Sync =
       for
         now <- Clock.now
-        _ <- updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli))
+        _ <- updateRef(timesRef)(_.sent(now))
         _ <- updateRef(sendQueueRef)(_.reply(frame))
         _ <- wakeReceiver
       yield ()
@@ -734,7 +737,7 @@ object HubRuntime:
       modifyRef(sendQueueRef)(_.offerSends(Vector(frame), limit)).map {
         case Offer.Queued =>
           Clock.now
-            .map(now => updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli)))
+            .map(now => updateRef(timesRef)(_.sent(now)))
             .andThen(wakeReceiver)
         // The request does not wait for the close, so a slow client never delays the others.
         case Offer.Full => evictSlow
@@ -771,7 +774,7 @@ object HubRuntime:
                       modifyRef(sendQueueRef)(_.offerSends(sendFrames, limit)).map {
                         case Offer.Queued =>
                           Clock.now
-                            .map(now => updateRef(keepAliveRef)(_.sent(now.toJava.toEpochMilli)))
+                            .map(now => updateRef(timesRef)(_.sent(now)))
                             .andThen(wakeReceiver)
                             .andThen(reply.get)
                             .map {
@@ -959,9 +962,13 @@ object HubRuntime:
           .unit
       }
 
+    /** The deadlines of now. The protocol is read first, as `ConnectionTimes.keepAlive` asks. */
+    private def keepAlive: KeepAlive < Sync =
+      protoRef.get.map(protocol => timesRef.get.map(_.keepAlive(protocol)))
+
     private def timerLoop: Unit < Async =
       def loop: Unit < Async =
-        KeepAliveLoop.awaitNext(keepAliveRef.get, keepAliveSignal).map {
+        KeepAliveLoop.awaitNext(keepAlive, keepAliveSignal).map {
           case KeepAliveEvent.SendPing =>
             modifyRef(protoRef) { st =>
               st.ping match
@@ -993,10 +1000,9 @@ object HubRuntime:
             // that ends in `yield` would keep one continuation for each chunk of the connection.
             (for
               now <- Clock.now
-              nowMs = now.toJava.toEpochMilli
-              _ <- updateRef(keepAliveRef)(_.received(nowMs))
+              _ <- updateRef(timesRef)(_.received(now))
               outs <- modifyRef(protoRef)(_.receive(chunk))
-              keepGoing <- handleOutputs(outs, nowMs, queues)
+              keepGoing <- handleOutputs(outs, queues)
             yield keepGoing).map(keepGoing => if keepGoing then loop else ())
           case _ =>
             requestClose(SessionClose(DisconnectCause.ClientClosed(None)))
@@ -1006,7 +1012,6 @@ object HubRuntime:
 
     private def handleOutputs(
         outs: Vector[Output],
-        nowMillis: Long,
         queues: CallQueues
     ): Boolean < (Async & Scope) =
       def closeWith(close: SessionClose): Boolean < Sync = requestClose(close).andThen(false)
@@ -1020,7 +1025,6 @@ object HubRuntime:
 
             case Output.HandshakeCompleted =>
               for
-                _ <- updateRef(keepAliveRef)(_.handshakeCompleted(nowMillis))
                 _ <- Scope.acquireRelease(join)(_ => leave)
                 // The release is registered on the result of the handler itself. A step between the
                 // two would let a close lose a success that already happened.
@@ -1135,9 +1139,7 @@ object HubRuntime:
       // The wake makes the timer compute its wait again. The same fiber goes on, so a session never
       // has two timers that sleep.
       val prepareTimer: Unit < Sync =
-        if outs.contains(Output.HandshakeCompleted) then
-          updateRef(keepAliveRef)(_.handshakeCompleted(nowMillis))
-            .andThen(keepAliveSignal.notifyChanged)
+        if outs.contains(Output.HandshakeCompleted) then keepAliveSignal.notifyChanged
         else ()
       prepareTimer.andThen(step(0))
     end handleOutputs
@@ -1173,9 +1175,9 @@ object HubRuntime:
       Clock.use { clock =>
         val resume: Unit < Sync =
           clock.now
-            .map(now => updateRef(keepAliveRef)(_.resumed(now.toJava.toEpochMilli)))
+            .map(now => updateRef(timesRef)(_.resumed(now)))
             .andThen(keepAliveSignal.notifyChanged)
-        updateRef(keepAliveRef)(_.paused).andThen(
+        updateRef(timesRef)(_.paused).andThen(
           Sync.ensure(resume) {
             c2s.closed.map {
               case true => buf.channel.closeDiscard

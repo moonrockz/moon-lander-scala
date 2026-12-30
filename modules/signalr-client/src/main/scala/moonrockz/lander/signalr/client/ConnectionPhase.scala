@@ -82,6 +82,12 @@ private[client] enum ConnectionPhase:
       case Ended(_, pending) => pending.size
       case Closing => 0
 
+  /** The deadlines that count in this state. */
+  def keepAlive(times: ConnectionTimes): KeepAlive =
+    this match
+      case Live(protocol, _) => times.keepAlive(protocol)
+      case Ended(_, _) | Closing => times.ended
+
   /** Take out what waits for the answer to the call `id`. */
   def settle(id: InvocationId): (ConnectionPhase, Option[Pending]) =
     this match

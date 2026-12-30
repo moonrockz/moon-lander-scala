@@ -6,7 +6,7 @@ import moonrockz.lander.hubs.{KeepAliveEvent, KeepAliveLoop}
 import moonrockz.lander.signalr.*
 // `kyo-http` brings `kyo.Codec` on the JVM, so the hub codec is imported by name.
 import moonrockz.lander.signalr.Codec
-import moonrockz.lander.signalr.testkit.{Limits, Messages}
+import moonrockz.lander.signalr.testkit.{Limits, Messages, Protocols}
 import moonrockz.lander.signalr.testkit.Names.{invocation, method, stream}
 import moonrockz.lander.testkit.{Assertions, must, mustHave}
 
@@ -306,16 +306,18 @@ abstract class SignalRProtocolContract extends Test[Async] with Assertions:
 
       for
         start <- Clock.now
-        stateRef <- AtomicRef.init(
-          KeepAlive.create(
-            start.toJava.toEpochMilli,
+        timesRef <- AtomicRef.init(
+          ConnectionTimes.opened(
+            start,
             interval = pingLimit,
             timeout = peerLimit,
             handshakeTimeout = hsLimit
           )
         )
         // 1. Handshake timeout: still waiting at 99 ms, fires at 100 ms.
-        hsFiber <- Fiber.init(driver.awaitKeepAlive(stateRef.get))
+        hsFiber <- Fiber.init(
+          driver.awaitKeepAlive(timesRef.get.map(_.keepAlive(Protocols.awaitingHandshake)))
+        )
         _ <- control.awaitPendingSleepers(1)
         _ <- control.advance(99.millis, Duration.Zero)
         doneBeforeHs <- hsFiber.done
@@ -323,12 +325,10 @@ abstract class SignalRProtocolContract extends Test[Async] with Assertions:
         hsEvent <- hsFiber.get
         // 2. After handshake: keep-alive ping still waiting at +149 ms, fires at +150 ms.
         afterHs <- Clock.now
-        _ <- stateRef
-          .updateAndGet(
-            _.handshakeCompleted(afterHs.toJava.toEpochMilli).sent(afterHs.toJava.toEpochMilli)
-          )
-          .unit
-        pingFiber <- Fiber.init(driver.awaitKeepAlive(stateRef.get))
+        _ <- timesRef.updateAndGet(_.received(afterHs).sent(afterHs)).unit
+        pingFiber <- Fiber.init(
+          driver.awaitKeepAlive(timesRef.get.map(_.keepAlive(Protocols.open)))
+        )
         _ <- control.awaitPendingSleepers(1)
         _ <- control.advance(149.millis, Duration.Zero)
         doneBeforePing <- pingFiber.done
@@ -336,8 +336,10 @@ abstract class SignalRProtocolContract extends Test[Async] with Assertions:
         pingEvent <- pingFiber.get
         // 3. After sending ping (no peer traffic): peer timeout waits at 299 ms total, fires at 300 ms.
         afterPing <- Clock.now
-        _ <- stateRef.updateAndGet(_.sent(afterPing.toJava.toEpochMilli)).unit
-        timeoutFiber <- Fiber.init(driver.awaitKeepAlive(stateRef.get))
+        _ <- timesRef.updateAndGet(_.sent(afterPing)).unit
+        timeoutFiber <- Fiber.init(
+          driver.awaitKeepAlive(timesRef.get.map(_.keepAlive(Protocols.open)))
+        )
         _ <- control.awaitPendingSleepers(1)
         _ <- control.advance(149.millis, Duration.Zero)
         doneBeforeTimeout <- timeoutFiber.done
@@ -348,6 +350,26 @@ abstract class SignalRProtocolContract extends Test[Async] with Assertions:
         assert(!doneBeforePing && pingEvent == KeepAliveEvent.SendPing)
         assert(!doneBeforeTimeout && timeoutEvent == KeepAliveEvent.TimedOut)
       end for
+    }
+
+  "R114 a connection whose protocol ended gets no ping, and still times out when the peer stays silent" in
+    Clock.withTimeControl { control =>
+      for
+        start <- Clock.now
+        times = ConnectionTimes.opened(
+          start,
+          interval = Limits.millis(150),
+          timeout = Limits.millis(300)
+        )
+        timer <- Fiber.init(driver.awaitKeepAlive(times.keepAlive(Protocols.ended)))
+        _ <- control.awaitPendingSleepers(1)
+        // The time of the ping passes at 150 ms, and the timer waits on.
+        _ <- control.advance(299.millis, Duration.Zero)
+        _ <- control.awaitPendingSleepers(1)
+        doneBeforeTimeout <- timer.done
+        _ <- control.advance(1.millis, Duration.Zero)
+        event <- timer.get
+      yield assert(!doneBeforeTimeout && event == KeepAliveEvent.TimedOut)
     }
 
   "R115 R116 payload codecs enforce smart constructors with paths, arity checks, safe JS integers, and enum modes" in {

@@ -2316,6 +2316,7 @@ Documented idiomatic Scala divergences from the pinned MoonBit packages:
 1. **Core `TimeLimit` reuse:** `moon-lander-signalr` reuses `moonrockz.lander.core.TimeLimit` directly instead of defining a second `TimeLimit` type.
 2. **Same-direction `streamId` disjointness:** `ProtocolState` additionally rejects incoming `streamIds` colliding with open incoming `received` invocations or open outgoing `started` invocations so `StreamItem`/`Completion` frames in one direction cannot hijack `SingleClient.invoke`.
 3. **Pure zero-I/O protocol classpath:** `moon-lander-signalr` depends only on `moon-lander-core` (no `kyo-core`); Kyo `Clock`/`Async` execution (`KeepAliveLoop` and in-memory `HubRuntime`) lives in `moon-lander-hubs`.
+4. **One record of the handshake:** the pinned `keep_alive.mbt` keeps its own `handshake_done` flag next to the protocol state. Here `ConnectionTimes` holds only times, and it makes the `KeepAlive` deadlines from `ProtocolState` when the timer looks. A connection whose protocol ended while `onConnected` still runs gets no ping, and its timer sleeps (`SignalRProtocolContract` R114 and `HubSessionLifecycleTest` R114).
 
 Parity is partial. The HTTP/WebSocket server (`signalr-server`), the network client
 (`signalr-client`), and HTTP credential extraction (`signalr-authentication`) are
@@ -2519,7 +2520,7 @@ client timeout did not allow a reconnect. The fix brought more changes of the hu
 runtime, which [`design.md`](openspec/changes/archive/2026-12-30-add-signalr-compatibility/design.md) (SRV-1) of the change
 explains: a call of a method that takes
 an upload stream starts at once and is not counted by `parallelCalls`; the pause of the
-client timeout is a state of `KeepAlive`; the end of a session or of its transport
+client timeout is one value of `ConnectionTimes` (`PeerSilence`); the end of a session or of its transport
 closes the upload buffers; a handler that reads an upload whose connection ended gets a
 failure and no clean end; calls that have not answered hold at most `maxUploadStreams`
 upload streams; a stream that takes the ID of an ended one gives nothing to the call
@@ -2543,7 +2544,8 @@ ASP.NET Core column has that one measurement behind it:
 | An upload call while two regular calls use up the limit | Waits, and the hub reads no message | Starts at once |
 | Upload calls that have not answered | No bound found | At most `maxUploadStreams` streams, then an error on the call |
 
-`KeepAlive` loses its public fields for the peer timer, `MethodInfo` gains the field
+`ConnectionTimes` holds a `PeerSilence` where it held `lastReceived`, `KeepAlive` gains
+the case `Busy`, `MethodInfo` gains the field
 `uploads`, `BindError` gains the case `OtherUploads`, and `readUpload` now fails for a
 stream that the call does not have, also in `Recorder`. These change the public API of
 `moon-lander-signalr` and `moon-lander-hubs`.

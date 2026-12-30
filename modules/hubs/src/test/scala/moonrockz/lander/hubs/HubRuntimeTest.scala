@@ -3,7 +3,7 @@ package moonrockz.lander.hubs
 import kyo.{Hub as _, *}
 import kyo.test.*
 import moonrockz.lander.signalr.*
-import moonrockz.lander.signalr.testkit.{Contracts, Limits, Messages, Names}
+import moonrockz.lander.signalr.testkit.{Contracts, Limits, Messages, Names, Protocols}
 import moonrockz.lander.signalr.testkit.Names.{connection, invocation, method, stream}
 import moonrockz.lander.testkit.must
 import moonrockz.lander.testkit.Waits.{ends, eventually, settle}
@@ -1199,7 +1199,8 @@ class HubRuntimeTest extends Test[Async]:
           hs60 = Limits.seconds(60)
           ka15 = Limits.seconds(15)
           to30 = Limits.seconds(30)
-          kaRef <- AtomicRef.init(KeepAlive.create(t0.toJava.toEpochMilli, ka15, to30, hs60))
+          times = ConnectionTimes.opened(t0, ka15, to30, hs60)
+          kaRef <- AtomicRef.init(times.keepAlive(Protocols.awaitingHandshake))
           sig <- KeepAliveSignal.init
           reads <- AtomicInt.init(0)
           reentered <- Fiber.Promise.init[Unit, Any]
@@ -1209,7 +1210,7 @@ class HubRuntimeTest extends Test[Async]:
           }
           loopFiber <- Fiber.init(KeepAliveLoop.awaitNext(readWithHook, sig))
           _ <- control.awaitPendingSleepers(1)
-          _ <- kaRef.updateAndGet(_.handshakeCompleted(t0.toJava.toEpochMilli)).unit
+          _ <- kaRef.set(times.keepAlive(Protocols.open))
           _ <- sig.notifyChanged
           _ <- reentered.get
           _ <- control.awaitPendingSleepers(1)

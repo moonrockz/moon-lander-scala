@@ -1,6 +1,6 @@
 package moonrockz.lander.signalr.client
 
-import kyo.{Absent, AllowUnsafe, Fiber, Maybe, Present}
+import kyo.{Absent, AllowUnsafe, Fiber, Instant, Maybe, Present}
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.signalr.*
@@ -151,5 +151,19 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
       assert(phase.receive(message.text)._2.isEmpty)
       assert(phase.advance(_.ping)._2.isEmpty)
       assert(phase.settle(id(index))._2.isEmpty)
+    }
+
+  "R141 a client asks for a ping only while its protocol is open, whatever steps came before" -
+    forAll(Gen.list(genStep)) { steps =>
+      val phase = after(steps)._1
+      val times = ConnectionTimes.opened(Instant.Epoch)
+      // The deadlines of a pause ask for a ping in the same states.
+      Vector(times, times.paused).foreach { each =>
+        phase.keepAlive(each) match
+          case KeepAlive.Open(_, _) | KeepAlive.Busy(_) =>
+            assert(phase.advance(_.ping)._2 == Vector(Output.Send(HubMessage.Ping.toFrame)))
+          case KeepAlive.Ended(_) => assert(phase.advance(_.ping)._2.isEmpty)
+          case KeepAlive.AwaitingHandshake(_) => fail("The handshake is done.")
+      }
     }
 end ConnectionPhaseLaws

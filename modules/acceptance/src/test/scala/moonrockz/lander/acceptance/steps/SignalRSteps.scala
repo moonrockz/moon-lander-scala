@@ -5,7 +5,7 @@ import kyo.{Codec as _, Hub as _, *}
 import moonrockz.lander.hubs.*
 import moonrockz.lander.hubs.Pipes.*
 import moonrockz.lander.signalr.*
-import moonrockz.lander.signalr.testkit.{Contracts, Limits, Messages, Names}
+import moonrockz.lander.signalr.testkit.{Contracts, Limits, Messages, Names, Protocols}
 import moonrockz.lander.signalr.testkit.Names.{connection, group, invocation, method}
 import moonrockz.lander.testkit.must
 
@@ -221,20 +221,19 @@ final class SignalRSteps extends ScalaDsl with EN:
         val peerLimit = Limits.millis(200)
         for
           start <- Clock.now
-          stRef <- AtomicRef.init(
-            KeepAlive
-              .create(start.toJava.toEpochMilli, interval = pingLimit, timeout = peerLimit)
-              .handshakeCompleted(start.toJava.toEpochMilli)
+          timesRef <- AtomicRef.init(
+            ConnectionTimes.opened(start, interval = pingLimit, timeout = peerLimit)
           )
-          fPing <- Fiber.init(KeepAliveLoop.awaitNext(stRef.get))
+          open = timesRef.get.map(_.keepAlive(Protocols.open))
+          fPing <- Fiber.init(KeepAliveLoop.awaitNext(open))
           _ <- control.awaitPendingSleepers(1)
           _ <- control.advance(99.millis, Duration.Zero)
           beforePing <- fPing.done
           _ <- control.advance(1.millis, Duration.Zero)
           evPing <- fPing.get
           afterPing <- Clock.now
-          _ <- stRef.updateAndGet(_.sent(afterPing.toJava.toEpochMilli)).unit
-          fTimeout <- Fiber.init(KeepAliveLoop.awaitNext(stRef.get))
+          _ <- timesRef.updateAndGet(_.sent(afterPing)).unit
+          fTimeout <- Fiber.init(KeepAliveLoop.awaitNext(open))
           _ <- control.awaitPendingSleepers(1)
           _ <- control.advance(99.millis, Duration.Zero)
           beforeTimeout <- fTimeout.done
