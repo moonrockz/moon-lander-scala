@@ -1,4 +1,10 @@
-## ADDED Requirements
+# terminal-trees Specification
+
+## Purpose
+
+Let callers present finite trees of work in a report or keyboard control and mark shared prerequisites explicitly.
+
+## Requirements
 
 ### Requirement: R15 Build a finite plan
 

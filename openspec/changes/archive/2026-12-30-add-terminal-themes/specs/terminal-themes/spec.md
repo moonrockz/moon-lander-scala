@@ -1,3 +1,7 @@
+## Purpose
+
+Let applications style terminal reports, tables and grids with scoped themes and user preferences while preserving safe terminal output.
+
 ## ADDED Requirements
 
 ### Requirement: R12 Supply scoped styles
