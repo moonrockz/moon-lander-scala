@@ -1,11 +1,13 @@
 package moonrockz.lander.tui
 
-import java.io.{ByteArrayInputStream, ByteArrayOutputStream}
+import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets.UTF_8
 import kyo.*
 import kyo.test.*
 import org.jline.terminal.{Attributes, Size}
 import org.jline.terminal.impl.DumbTerminal
+import org.jline.utils.NonBlocking
+import scala.util.Using
 
 class TuiTest extends Test[Async]:
   import Tui.*
@@ -45,7 +47,13 @@ class TuiTest extends Test[Async]:
 
   final private class Fixture(keys: String)(using AssertScope):
     val output = new ByteArrayOutputStream()
-    val terminal = new DumbTerminal(new ByteArrayInputStream(keys.getBytes(UTF_8)), output)
+    // A plain InputStream makes JLine start a reader thread on the first timed read.
+    // Queue the bytes and EOF before the session so that read cannot race thread startup.
+    val terminal =
+      val bytes = keys.getBytes(UTF_8)
+      val input = NonBlocking.nonBlockingPumpInputStream(bytes.length.max(1))
+      Using.resource(input.getOutputStream)(_.write(bytes))
+      new DumbTerminal(input, output)
     terminal.setSize(new Size(50, 12))
     val cooked = terminal.getAttributes
     cooked.setLocalFlag(Attributes.LocalFlag.ISIG, true)
@@ -78,7 +86,7 @@ class TuiTest extends Test[Async]:
   }
 
   "JT.exit R4 Ctrl-C and end of input quit before polling" in
-    Kyo.foreachDiscard(Vector("\u0003", "")) { keys =>
+    Kyo.foreachDiscard(Vector("\u0003", "\u0004", "")) { keys =>
       val fixture = new Fixture(keys)
       fixture.run(fail("unexpected poll")).map { end =>
         assert(end.entries == board.entries)
