@@ -26,6 +26,8 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Mailbox admission** | Acceptance of a message into the actor's FIFO queue. A bounded mailbox counts queued messages and excludes the active handler. |
 | **Reply port** | Typed destination for the first answer to one request. The port expires on reply, abandonment or actor termination. |
 | **Branch** | A typed input with a stable identity in a single scatter-gather operation. |
+| **Gather state** | Immutable snapshot of a coordination run. Each event produces the next snapshot and ordered actions. |
+| **Gather report** | Completion status and one outcome per branch in submission order. |
 | **Fan-out limit** | Maximum concurrent branches for one coordination run. |
 | **Worker slot** | One fixed position with at most one active session call. Routed pools queue by slot. First-available pools share the two FIFO priority tiers. |
 | **First-available dispatch** | Assignment of the next independent job to the session that has been ready longest. |

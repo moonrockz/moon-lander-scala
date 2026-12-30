@@ -128,7 +128,10 @@ registration order.
 
 [J2.8 — Run independent exports on available workers](available-workers.md)
 adds fixed first-available dispatch, bounded producer waiting and separate
-admission and request deadlines. Actor and eventing capabilities remain partial.
+admission and request deadlines.
+[J2.9 — Collect a workspace board](coordination.md) covers the pure gather
+state machine, cleanup and ordered reduction. Actor coordination is ported.
+The remaining actor capabilities and eventing bridges are partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

@@ -217,10 +217,11 @@ capabilities:
       - moon-lander-actors-tck
   - source: actor-coordination
     target: actor-coordination
-    status: partial
+    status: ported
     note: >-
-      Bounded gather, four policies, ordered reduction and deadlines on JVM, JS and Native.
-      External cancellation can finish before scope cleanup.
+      J2.9 covers all ten scenarios, pure transitions and pinned acceptance rows on JVM,
+      Scala.js and Scala Native. Cleanup is observed at owning scope exit. See PORTING.md
+      for the API mapping, Scala additions and target limits.
       MoonBit JS and Scala JVM share @case.j2.gather.
     wave: J2
     modules:
