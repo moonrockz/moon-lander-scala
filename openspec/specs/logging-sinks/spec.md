@@ -1103,7 +1103,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 #### Scenario: @j1.files-deliver @R353 Concurrent owner: a second session fails, removes no marker and changes no file
 
 - **WHEN** a first session writes `first` to the daily set `acme` and drains, a second session on the same set takes `second` and `again` and closes, the first takes `more` and closes, and a third session takes `third`
-- **THEN** the second session accepted 2 events, has one `Write` failure for `file.acme` and the counts 0 confirmed and 2 lost, the directory holds `acme-20261027.log` and `acme.log.lock` while the first session is active, and the file holds `first`, `more` and `third` at the end
+- **THEN** the second session accepted `second`, and also `again` when it came before the failure, has one `Write` failure for `file.acme`, and counts each accepted event as lost and none as confirmed, the directory holds `acme-20261027.log` and `acme.log.lock` while the first session is active, and the file holds `first`, `more` and `third` at the end
 
 #### Scenario: @j1.files-deliver @R353 A file without a lock: a marker with no owner does not stop the session
 
@@ -1113,7 +1113,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 #### Scenario: @j1.files-deliver @R353 A stale ownership marker stops the session, and the marker and the files stay
 
 - **WHEN** the rule is `Marker`, the directory holds `acme.log.lock` with `left by a crash` and `acme-20261027.log` with `old`, and a session takes `after the crash` and `again`
-- **THEN** the session accepted 2 events and has one `Write` failure for `file.acme`, the directory holds the same two entries, the file holds only `old`, and the marker holds `left by a crash`
+- **THEN** the session accepted `after the crash`, and also `again` when it came before the failure, has one `Write` failure for `file.acme` and counts each accepted event as lost, the directory holds the same two entries, the file holds only `old`, and the marker holds `left by a crash`
 
 #### Scenario: @j1.files-deliver @R353 Restart after a clean close continues the newest file and truncates nothing
 

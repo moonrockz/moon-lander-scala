@@ -1,11 +1,12 @@
 package moonrockz.lander.signalr
 
+import kyo.Instant
 import moonrockz.lander.core.TimeLimit
 
-/** Timer decision computed by `KeepAlive` at a given millisecond timestamp. */
+/** Timer decision computed by `KeepAlive` at a given time. */
 enum TimerAction derives CanEqual:
-  /** Wait until `untilMillis` before the next timer deadline. */
-  case WaitUntil(untilMillis: Long)
+  /** Wait until the next timer deadline. */
+  case WaitUntil(deadline: Instant)
 
   /** Send a SignalR `Ping` message because the keep-alive interval elapsed. */
   case SendPing
@@ -16,62 +17,91 @@ enum TimerAction derives CanEqual:
   /** End the connection because no handshake completed within the handshake timeout. */
   case HandshakeTimedOut
 
-/** Pure, immutable SignalR keep-alive and timeout decision state machine.
+/** The deadlines of one connection in the state that its protocol has now.
   *
-  * Operates on explicit millisecond timestamps so tests can evaluate exact boundaries with zero
-  * real-time sleeps, and Kyo shells can drive it via `kyo.Clock`.
+  * Each case holds only the deadlines that count in that state. `ConnectionTimes.keepAlive` makes
+  * it from the protocol state each time a timer looks, so it is never stored next to that state and
+  * cannot contradict it.
   */
-final case class KeepAlive private (
+enum KeepAlive derives CanEqual:
+  /** The handshake has not completed. */
+  case AwaitingHandshake private[signalr] (timeoutAt: Instant)
+
+  /** The handshake completed, and messages can go both ways. */
+  case Open private[signalr] (pingAt: Instant, timeoutAt: Instant)
+
+  /** The protocol has ended, so there is no ping any more. A peer that stays silent still times
+    * out, also when the program is slow to end the connection.
+    */
+  case Ended private[signalr] (timeoutAt: Instant)
+
+  /** Compute the action due at `now`. A timeout always takes precedence over `SendPing`. */
+  def action(now: Instant): TimerAction =
+    this match
+      case AwaitingHandshake(timeoutAt) =>
+        if now >= timeoutAt then TimerAction.HandshakeTimedOut else TimerAction.WaitUntil(timeoutAt)
+      case Open(pingAt, timeoutAt) =>
+        if now >= timeoutAt then TimerAction.TimedOut
+        else if now >= pingAt then TimerAction.SendPing
+        else TimerAction.WaitUntil(if pingAt < timeoutAt then pingAt else timeoutAt)
+      case Ended(timeoutAt) =>
+        if now >= timeoutAt then TimerAction.TimedOut else TimerAction.WaitUntil(timeoutAt)
+end KeepAlive
+
+/** When a connection opened, and when each side last sent something, with the time limits that
+  * apply.
+  *
+  * These are facts about time only. Whether the handshake completed is known by `ProtocolState`
+  * alone, so there is no second record of it here.
+  */
+final case class ConnectionTimes private (
     interval: TimeLimit,
     timeout: TimeLimit,
     handshakeTimeout: TimeLimit,
-    openedAtMillis: Long,
-    handshakeDone: Boolean,
-    lastSentMillis: Long,
-    lastReceivedMillis: Long
+    openedAt: Instant,
+    lastSent: Instant,
+    lastReceived: Instant
 ) derives CanEqual:
-  /** Record that this endpoint sent a frame at `nowMillis`. */
-  def sent(nowMillis: Long): KeepAlive =
-    copy(lastSentMillis = nowMillis)
+  /** Record that this endpoint sent a frame at `at`. */
+  def sent(at: Instant): ConnectionTimes = copy(lastSent = at)
 
-  /** Record that this endpoint received a frame from the peer at `nowMillis`. */
-  def received(nowMillis: Long): KeepAlive =
-    copy(lastReceivedMillis = nowMillis)
+  /** Record that this endpoint received a frame from the peer at `at`. */
+  def received(at: Instant): ConnectionTimes = copy(lastReceived = at)
 
-  /** Record that the SignalR handshake completed at `nowMillis`. */
-  def handshakeCompleted(nowMillis: Long): KeepAlive =
-    copy(handshakeDone = true, lastReceivedMillis = nowMillis)
+  /** The deadlines that count in the state that `protocol` has.
+    *
+    * With the two values in separate references, read `protocol` first. A receiver records the time
+    * before it steps the protocol, so an open protocol then always comes with the time of its
+    * handshake.
+    */
+  def keepAlive(protocol: ProtocolState): KeepAlive =
+    protocol.phase match
+      case ProtocolState.Phase.Handshake =>
+        KeepAlive.AwaitingHandshake(timeoutAt = openedAt + handshakeTimeout.toKyoDuration)
+      case ProtocolState.Phase.Open =>
+        KeepAlive.Open(pingAt = lastSent + interval.toKyoDuration, timeoutAt = silentUntil)
+      case ProtocolState.Phase.Closed => ended
 
-  /** Compute the action due at `nowMillis`. Timeout always takes precedence over `SendPing`. */
-  def action(nowMillis: Long): TimerAction =
-    if !handshakeDone then
-      val deadline = openedAtMillis + handshakeTimeout.millis.toLong
-      if nowMillis >= deadline then TimerAction.HandshakeTimedOut
-      else TimerAction.WaitUntil(deadline)
-    else
-      val timeoutAt = lastReceivedMillis + timeout.millis.toLong
-      if nowMillis >= timeoutAt then TimerAction.TimedOut
-      else
-        val pingAt = lastSentMillis + interval.millis.toLong
-        if nowMillis >= pingAt then TimerAction.SendPing
-        else TimerAction.WaitUntil(math.min(pingAt, timeoutAt))
-end KeepAlive
+  /** The deadlines of a connection whose protocol has ended. */
+  def ended: KeepAlive = KeepAlive.Ended(timeoutAt = silentUntil)
 
-object KeepAlive:
-  /** Create initial keep-alive state for a connection opened at `openedAtMillis`. */
-  def create(
-      openedAtMillis: Long,
+  private def silentUntil: Instant = lastReceived + timeout.toKyoDuration
+end ConnectionTimes
+
+object ConnectionTimes:
+  /** The times of a connection that opened at `openedAt`. */
+  def opened(
+      openedAt: Instant,
       interval: TimeLimit = SignalRTimeDefaults.KeepAlive,
       timeout: TimeLimit = SignalRTimeDefaults.ClientTimeout,
       handshakeTimeout: TimeLimit = SignalRTimeDefaults.HandshakeTimeout
-  ): KeepAlive =
-    KeepAlive(
+  ): ConnectionTimes =
+    ConnectionTimes(
       interval = interval,
       timeout = timeout,
       handshakeTimeout = handshakeTimeout,
-      openedAtMillis = openedAtMillis,
-      handshakeDone = false,
-      lastSentMillis = openedAtMillis,
-      lastReceivedMillis = openedAtMillis
+      openedAt = openedAt,
+      lastSent = openedAt,
+      lastReceived = openedAt
     )
-end KeepAlive
+end ConnectionTimes
