@@ -58,8 +58,8 @@ names, ASCII controls and DEL are invalid.
 The coordinator marks unfinished rows cancelled after an early decision and
 expired at the deadline. Pass the same `Clock.Deadline` to each worker. Zero
 time remaining wins over a simultaneous reply. On external interruption Kyo
-can still be releasing branch resources after the caller joins. Use explicit
-cleanup signals when you need to observe those releases.
+can still be releasing branch resources after the caller joins. Inspect cleanup
+after the owning scope exits, as in [J2.9 coordination](coordination.md).
 
 ## Schedule the refresh
 

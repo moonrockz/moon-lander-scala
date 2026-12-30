@@ -106,7 +106,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | --- | --- | --- | --- |
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
-| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md) and [J2.8 first-available workers](website/docs/journeys/available-workers.md) available. |
+| **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md) and [J2.9 coordination](website/docs/journeys/coordination.md) available. |
 | **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). The peer matrix remains planned for J3.3. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc`, `notebooks`, `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md) available; Plugins, OpenRPC, Notebooks, Sigstore planned |
 
@@ -1821,14 +1821,14 @@ workers and eventing bridges have separate entries. J2.5 pairs a counter example
 
 ## J2.3 — Refresh a workspace board
 
-The [board journey](website/docs/journeys/actor-work.md) combines four partial
+The [board journey](website/docs/journeys/actor-work.md) combines four
 bindings from the pinned actor packages. Scala owns these local contracts.
 J2.5 pairs four examples. No Wasm, WasmGC,
 process transport or GraalVM Native Image qualification is claimed.
 
 | Source capability and pinned examples | Local evidence and limits |
 | --- | --- |
-| `actor-coordination`, `tests/actors-acceptance/coordination.mbt` | R90–93 cover checked IDs, bounded fan-out, all four policies, shared monotonic deadlines, cancellation and ordered map-reduce. External cancellation can return before the Kyo scope finishes draining. Tests await individual releases. |
+| `actor-coordination`, `tests/actors-acceptance/coordination.mbt` | R90–93 cover checked IDs, bounded fan-out, all four policies, shared monotonic deadlines, cancellation and ordered map-reduce. J2.9 proves cancellation at the owning scope boundary and adds the pure state machine. |
 | `actor-runtime-events`, `tests/actors-acceptance/events.mbt` | R94–96 cover opt-in observation, lifecycle order, rejected and discarded work, subscriber loss and scope exit. Read-only queues replace arbitrary destinations. No implicit child inheritance or Ion/JSON payloads. |
 | `actor-scheduling`, `pkgs/actors/runtime/timer_test.mbt` and `keyed_timer_test.mbt` | R97–99 cover fixed and capped doubling delays, counts, backpressure, cancellation and stale keyed ticks with virtual time. No receive runner, global timer tie ordering or general destinations. |
 | `actor-workers`, `tests/actors-acceptance/workers.mbt` | R100–103 cover fixed routes, bounded rejection, priority, cancellation, local session isolation, expiry and shutdown. J2.8 extends these with first-available dispatch and bounded producer waiting. |
@@ -2046,6 +2046,59 @@ matches must handle `AdmissionTimedOut`. Worker parity remains **partial**.
 Elastic growth, remote supervision and kill/exit protocol, restart budgets,
 idle retirement, metrics, coalescing, named pools, progress, retries and heartbeat
 remain outside this slice.
+
+## J2.9 — Actor coordination parity
+
+[Collect a workspace board](website/docs/journeys/coordination.md) covers the
+[pinned coordination package](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/actors/coordination)
+and [acceptance rows](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/actors-acceptance/coordination.mbt).
+The following comparison uses the source fixtures by inspection. The public
+`ActorPlatformContract` includes `CoordinationParityCases` under the source
+scenario names. Every scenario has a Scala equivalent.
+
+| Pinned scenario | Evidence through public APIs |
+| --- | --- |
+| Invalid configuration | R554 rejects empty plans, the repeated alpha and a quorum of three for two before invocation. |
+| Concurrency bound respected | R554 `coordination_concurrency_and_order` runs b0–b5, peaks at two and returns 0 through 50 by tens. |
+| FirstSuccessful short-circuits slow branches | R555 `coordination_first_successful_cancels_slow` returns fast-b with 200 and both slow siblings cleaned up. |
+| Quorum settles and fails early when unreachable | R555 `coordination_quorum_unreachable_fails_early` observes failed-1 and failed-2 under quorum three, then both releases. The pure case also reaches three successes. |
+| BestEffort returns partial results at deadline | R555 `coordination_best_effort_deadline` retains 10 and 30 and expires the two slow reads at 30 ms. A limit of two ensures both successes have reached the collector before the clock advances. |
+| All fails fast on required branch failure | R555 one failure interrupts two live siblings and preserves the error. |
+| Deadline expires before remaining branches start | R556 two of four start. `coordination_never_starts_expired_branches` also checks a 5 ms budget after 10 ms and a 15 ms budget with a 30 ms first read at limit one. |
+| Caller cancels an active scatter-gather | R556 `coordination_external_cancel_cleans_up` checks both releases immediately after the owner exits. Each release awaits its peer's cancellation. |
+| Deterministic reduction order | R557 gated partitions finish 4, 3, 2, 1. The reducer sees 1, 2, 3, 4. A partial reduction retains original indices. |
+| Portable across all targets | R557 `coordination_map_reduce_with_managed_pool` runs four interactive requests on four first-available sessions with queue limits 8 and 4. Rows 2 and 3 unblock the low rows. The result is 100, 101, 102, 103. |
+
+`GatherStateTest` checks the seven `coordination_test.mbt` rows. These include
+the exact identifier strings and typed errors, positive and nonpositive counts,
+rejected plans and all four action sequences. It also replays the package README
+quorum with alpha, beta and gamma. `GatherStateLaws` varies fan-out and branch
+count, checks each refill and replays duplicate and late events. R558 also
+checks cancellation, expiry in either order and failure precedence.
+
+### Target and API boundaries
+
+On macOS, `testFull` passed 25 actor tests and 66 actor TCK checks per target on
+JVM, Scala.js under Node and Scala Native. JVM Cucumber runs four more scenarios
+in `coordination.feature`. The MoonBit Wasm and WasmGC runners have no Scala
+target here. No WebAssembly or GraalVM Native Image qualification is implied.
+The existing MoonBit JS and Scala JVM `@case.j2.gather` is independent evidence.
+
+- Scala uses `Vector`, `Option`, opaque checked identifiers and counts, and
+  `Result[E, A]` or `Abort[CoordinationError]` for typed rejection. A callback
+  receives a `Branch` and the shared `Clock.Deadline`. Omitting the limit uses
+  `FanOutLimit.all`. The driver and `GatherState.create` use the same checks.
+- Update matches from `ControlCharacter` to `ControlCharacter(c)` and handle
+  `GatherStatus.Cancelled`. The pure cancel event exposes that report. As in
+  the pinned task-group test, observe interrupted children after the owning
+  scope exits. Kyo exposes external interruption through the fiber result and
+  can deliver it before asynchronous cleanup finishes. Neither the result
+  nor a raw fiber join is the owning scope's cleanup boundary.
+- Scala additions cover isolated UTF-16 surrogates (R90, R554), thrown defects
+  outside the typed error channel (R91, R555), and a simultaneous deadline
+  beating a reply (R92). See `WorkPolicyTest`, `GatherStateTest` and
+  `CoordinationCases`. They keep malformed JVM strings out of IDs, preserve
+  causes and make the deadline inclusive across schedulers.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

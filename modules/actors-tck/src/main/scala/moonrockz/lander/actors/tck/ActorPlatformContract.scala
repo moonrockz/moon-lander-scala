@@ -9,6 +9,7 @@ import moonrockz.lander.core.TimeLimit
 abstract class ActorPlatformContract
     extends Test[Async]
     with CoordinationCases
+    with CoordinationParityCases
     with ObservationCases
     with SchedulingCases
     with WorkerCases
