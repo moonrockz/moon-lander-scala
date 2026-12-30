@@ -36,19 +36,40 @@ end Problem
 /** Finds mutable boolean state in Scala sources.
   *
   * A `var` inside a method is not state, and the standards permit it. The scan sees the difference
-  * by its form: a field has an access modifier or a `Boolean` type, or it is atomic.
+  * by the line that encloses the `var`, which it finds by the indentation that `scalafmt` gives.
   */
 object StateFlags:
   /** The comment that explains a flag, on its line or in the comment lines just above it. */
   val Marker: String = "two-state:"
 
   private val access = """(?:private|protected)(?:\[\w+\])?"""
-  private val forms: Vector[Regex] = Vector(
+  private val atomic: Vector[Regex] = Vector(
     """(\w+)\s*(?::[^=<]+)?(?:<-|=)\s*(?:new\s+)?\w*AtomicBoolean\b[\w.]*\(""".r,
-    """(\w+)\s*(?::[^=<]+)?(?:<-|=)\s*(?:new\s+)?Atomic(?:Ref|Reference)\b(?:\.init)?(?:\[Boolean\])?\((?:true|false)\)""".r,
-    s"""$access\\s+(?:final\\s+)?var\\s+(\\w+)\\s*(?::\\s*Boolean\\s*)?=\\s*(?:true|false)\\b""".r,
-    """\bvar\s+(\w+)\s*:\s*Boolean\b""".r
+    """(\w+)\s*(?::[^=<]+)?(?:<-|=)\s*(?:new\s+)?Atomic(?:Ref|Reference)\b(?:\.init)?(?:\[Boolean\])?\((?:true|false)\)""".r
   )
+  private val variable: Regex =
+    """\bvar\s+(\w+)\s*(?::\s*Boolean\b|=\s*(?:true|false)\b)""".r
+  private val typeHeader: Regex =
+    s"""^(?:@\\w+\\s+|$access\\s+|(?:final|sealed|abstract|open|case|implicit)\\s+)*(?:class|object|trait|enum)\\s""".r
+  private val anonymousClass: Regex = """\bnew\b.*[:{]\s*$""".r
+
+  private def indent(line: String): Int = line.takeWhile(_ == ' ').length
+
+  /** True when the declaration on line `index` belongs to a type or to the file, and not to a
+    * method or to another block of code.
+    */
+  private def isField(lines: Vector[String], index: Int): Boolean =
+    // A line that starts with `)` ends a header, which began at the same indentation.
+    @annotation.tailrec
+    def loop(at: Int, below: Int): Boolean =
+      if at < 0 || below <= 0 then true
+      else
+        val line = lines(at)
+        if line.isBlank || isComment(line) || indent(line) >= below then loop(at - 1, below)
+        else if line.trim.startsWith(")") then loop(at - 1, indent(line) + 1)
+        else
+          typeHeader.findFirstIn(line.trim).isDefined || anonymousClass.findFirstIn(line).isDefined
+    loop(index - 1, indent(lines(index)))
 
   private def isComment(line: String): Boolean =
     val text = line.trim
@@ -65,7 +86,10 @@ object StateFlags:
     val lines = source.linesIterator.toVector
     lines.zipWithIndex.flatMap { (line, index) =>
       val code = if isComment(line) then "" else line.split("//", 2).head
-      val names = forms.flatMap(_.findAllMatchIn(code).map(_.group(1))).distinct
+      val fields = variable.findAllMatchIn(code).map(_.group(1)).toVector
+      val names =
+        (atomic.flatMap(_.findAllMatchIn(code).map(_.group(1))) ++
+          (if fields.nonEmpty && isField(lines, index) then fields else Vector.empty)).distinct
       val comments = line +: lines.take(index).reverseIterator.takeWhile(isComment).toVector
       val reason = comments.flatMap(markerIn).headOption.fold(Reason.Missing)(Reason.Given(_))
       names.map(Flag(path, _, index + 1, reason))

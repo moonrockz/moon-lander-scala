@@ -17,11 +17,39 @@ class StateFlagsTest extends Test[Any]:
   "boolean fields are state" in {
     assert(names("  private var frozen = false") == Vector("frozen"))
     assert(names("  @volatile private[actors] var admitted = true") == Vector("admitted"))
-    assert(names("      var dotted: Boolean = false,") == Vector("dotted"))
+    assert(
+      names("private final class Cursor(\n    var dotted: Boolean = false,") == Vector("dotted")
+    )
+    assert(
+      names(
+        "object A:\n  final class B(\n      x: Int\n  ) extends C:\n    var open = true"
+      ) == Vector("open")
+    )
+    assert(names("  val link = new Link:\n    var open: Boolean = true") == Vector("open"))
+  }
+
+  "a variable of a method is not state, with a type or without one" in {
+    val source =
+      """final class Reader(input: String):
+        |  private var ended: Boolean = false
+        |
+        |  def read(
+        |      from: Int
+        |  ): Int =
+        |    var done: Boolean = false
+        |    // A nested block.
+        |    while !done do
+        |      var quoted = false
+        |      done = true
+        |    from
+        |
+        |  var closed: Boolean = false
+        |""".stripMargin
+    assert(names(source) == Vector("ended", "closed"))
   }
 
   "a local loop variable, a comment, an import, a parameter and other state are not flags" in {
-    assert(names("      var done = false").isEmpty)
+    assert(names("  def f: Int =\n    var done = false").isEmpty)
     assert(names("  // private var frozen = false").isEmpty)
     assert(names("  * private var frozen = false").isEmpty)
     assert(names("import kyo.AtomicBoolean").isEmpty)
