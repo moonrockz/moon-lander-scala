@@ -2476,8 +2476,11 @@ upload stream that its handler has not read (R155), and makes a hub method decla
 upload stream that it takes (R156). `mise run check:signalr` runs the suite. The [guide](website/docs/journeys/signalr-compatibility.md) tells how to run and
 read it.
 
-A local run of 2026-12-30 on commit `47241b3` (Windows 11 ARM64, .NET runtimes 10.0.16
-and 11.0.1, Node.js 24.14.1, Bun 1.4.5) took 121 seconds with the builds and gave:
+The CI job `signalr` ran the suite on 2026-12-30 on commit `70c9fc8` (Ubuntu on x64,
+run 52778993735 of the workflow `CI`, the tools of the pins). The nine pairs took 93
+seconds after the builds and gave the table below. A local run of the same commit on
+Windows 11 ARM64 (.NET runtimes 10.0.16 and 11.0.1, Node.js 24.14.1, Bun 1.4.5) gave
+the same table in 130 seconds with the builds.
 
 | Pair | Server | Client | Passed | Not run |
 | --- | --- | --- | --- | --- |
@@ -2562,8 +2565,8 @@ Differences from the source, with the full list in `design.md` (PORT-1) of the c
 
 Not proven: the shutdown hook that ends a peer process when the runner is stopped, the
 order of the release of an upload stream and the answer to a cancel (two steps of one
-fiber that no test can part), any pair with the Scala.js client, a browser, TLS between the pairs, the
-suite on Linux before its first CI run, and a pair under load. Scala Native has no
+fiber that no test can part), any pair with the Scala.js client, a browser, TLS between the pairs, and a
+pair under load. Scala Native has no
 network side. `fragments` cannot see whether a peer split a message; it sends one that
 ASP.NET Core splits. A handler that waits for another message of its own client while it
 leaves a full upload unread stops its connection until the transport ends or the hub
