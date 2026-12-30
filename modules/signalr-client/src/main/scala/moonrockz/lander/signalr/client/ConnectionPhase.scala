@@ -3,6 +3,13 @@ package moonrockz.lander.signalr.client
 import kyo.{Absent, Maybe, Present, Result}
 import moonrockz.lander.signalr.*
 
+/** The upload streams that a call of the client opens. The client declares methods with at most
+  * one.
+  */
+private[client] enum UploadStreams(val count: Int) derives CanEqual:
+  case NoStream extends UploadStreams(0)
+  case OneStream extends UploadStreams(1)
+
 /** What a client connection can hold now.
   *
   * Only a live connection has a protocol state, so no message can be made once the protocol ended.
@@ -42,11 +49,11 @@ private[client] enum ConnectionPhase:
       name: MethodName,
       arguments: Vector[HubValue],
       entry: Maybe[Pending],
-      uploads: Int = 0
+      uploads: UploadStreams = UploadStreams.NoStream
   ): (ConnectionPhase, Maybe[(Invoked, Vector[Output])]) =
     this match
       case Live(protocol, pending) =>
-        protocol.call(mode, name, arguments, uploads) match
+        protocol.call(mode, name, arguments, uploads.count) match
           case Result.Success((next, invoked, outputs)) =>
             val waiting = (invoked.invocationId, entry) match
               case (Some(id), Present(waits)) => pending.updated(id, waits)

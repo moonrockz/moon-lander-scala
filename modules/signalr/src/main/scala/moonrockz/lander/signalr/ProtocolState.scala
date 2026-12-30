@@ -75,9 +75,8 @@ final class ProtocolState private (
     private val started: Map[InvocationId, CallKind],
     private val received: Map[InvocationId, ProtocolState.ReceivedCall],
     private val uploadsIn: Set[StreamId],
-    // Each outgoing upload stream with the invocation that it belongs to. A non-blocking
-    // invocation has no ID, so its uploads have no owner and end only with `endUpload`.
-    private val uploadsOut: Map[StreamId, Option[InvocationId]],
+    // Each outgoing upload stream that has not sent its end.
+    private val uploadsOut: Map[StreamId, ProtocolState.UploadOut],
     private val maxMessageSize: Option[SizeLimit],
     private val maxMessageDepth: DepthLimit
 ):
@@ -105,7 +104,7 @@ final class ProtocolState private (
       started: Map[InvocationId, CallKind] = this.started,
       received: Map[InvocationId, ReceivedCall] = this.received,
       uploadsIn: Set[StreamId] = this.uploadsIn,
-      uploadsOut: Map[StreamId, Option[InvocationId]] = this.uploadsOut
+      uploadsOut: Map[StreamId, UploadOut] = this.uploadsOut
   ): ProtocolState =
     new ProtocolState(
       role = role,
@@ -310,11 +309,16 @@ final class ProtocolState private (
               Result.fail(ProtocolError.ResultAfterStreamItems(id))
             case Some(_) =>
               outputs += Output.Completed(id, outcome)
-              // The uploads of the invocation end with it: the hub reads no item any more.
+              // The hub reads no item of the uploads of the invocation any more. Their ends are
+              // still owed, so the hub can forget the streams.
               Result.succeed(
                 copyState(
                   started = started - id,
-                  uploadsOut = uploadsOut.filterNot(_._2.contains(id))
+                  uploadsOut = uploadsOut.map {
+                    case (stream, UploadOut.Sending(Some(owner))) if owner == id =>
+                      stream -> UploadOut.Ending
+                    case kept => kept
+                  }
                 )
               )
         end if
@@ -397,7 +401,7 @@ final class ProtocolState private (
         val (sid, nextC) = nextAvailableStreamId(counter, newlyAllocated)
         counter = nextC
         newlyAllocated += sid
-        nextUploadsOut += (sid -> invIdOpt)
+        nextUploadsOut += (sid -> UploadOut.Sending(invIdOpt))
         sidsBuilder += sid
         i += 1
       val sids = sidsBuilder.result()
@@ -462,16 +466,23 @@ final class ProtocolState private (
           copyState(received = received - invocationId)
             .sendFrame(HubMessage.Completion(invocationId, outcome))
 
-  /** Send one item on an open outgoing upload stream. */
+  /** Send one item on an open outgoing upload stream. A stream whose invocation completed takes no
+    * item any more.
+    */
   def uploadItem(
       streamId: StreamId,
       item: HubValue
   ): Result[UsageError, (ProtocolState, Vector[Output])] =
     if phase != Phase.Open then Result.fail(UsageError.NotOpen)
-    else if !uploadsOut.contains(streamId) then Result.fail(UsageError.UnknownStream(streamId))
-    else sendFrame(HubMessage.StreamItem(InvocationId.fromStreamId(streamId), item))
+    else
+      uploadsOut.get(streamId) match
+        case Some(UploadOut.Sending(_)) =>
+          sendFrame(HubMessage.StreamItem(InvocationId.fromStreamId(streamId), item))
+        case Some(UploadOut.Ending) | None => Result.fail(UsageError.UnknownStream(streamId))
 
-  /** End an open outgoing upload stream with optional error text. */
+  /** End an outgoing upload stream with optional error text. A stream whose invocation completed
+    * first is ended this way too, once.
+    */
   def endUpload(
       streamId: StreamId,
       error: Option[String] = None
@@ -508,6 +519,16 @@ object ProtocolState:
     case Closed
 
   final private[signalr] case class ReceivedCall(kind: CallKind, cancelled: Boolean)
+
+  /** An outgoing upload stream that has not sent its end. */
+  private[signalr] enum UploadOut derives CanEqual:
+    /** Items go out. `owner` is the invocation of the stream. A non-blocking invocation has no ID,
+      * so its uploads have no owner and no completion that stops their items.
+      */
+    case Sending(owner: Option[InvocationId])
+
+    /** The invocation of the stream completed. No item goes out any more, only the end. */
+    case Ending
 
   /** Create a server-side `ProtocolState` waiting for the client handshake request. */
   def server(

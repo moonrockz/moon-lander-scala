@@ -370,7 +370,7 @@ final class HubConnection private (
       name: MethodName,
       arguments: Vector[HubValue],
       entry: Maybe[Pending],
-      uploads: Int = 0
+      uploads: UploadStreams = UploadStreams.NoStream
   ): Maybe[Started] < Sync =
     Sync.Unsafe.defer {
       @scala.annotation.tailrec
@@ -401,15 +401,15 @@ final class HubConnection private (
       arguments: Vector[HubValue],
       entry: Pending
   )(body: => A < (Async & Abort[ClientError] & S)): A < (Async & Abort[ClientError] & S) =
-    trackedWith(kind, name, arguments, entry, uploads = 0)(_ => body)
+    trackedWith(kind, name, arguments, entry, UploadStreams.NoStream)(_ => body)
 
-  /** As `tracked`, for a call with `uploads` upload streams. `body` gets their stream IDs. */
+  /** As `tracked`, for a call with upload streams. `body` gets their stream IDs. */
   private def trackedWith[A, S](
       kind: CallKind,
       name: MethodName,
       arguments: Vector[HubValue],
       entry: Pending,
-      uploads: Int
+      uploads: UploadStreams
   )(
       body: Vector[StreamId] => A < (Async & Abort[ClientError] & S)
   ): A < (Async & Abort[ClientError] & S) =
@@ -454,38 +454,62 @@ final class HubConnection private (
     * its typed result.
     *
     * The items go out one after another: the next item is taken from `items` only when the socket
-    * took the one before, so a slow server slows the producer. When the invocation ends, by its
-    * result, by an error of the hub, by an interrupt of the calling fiber or by the end of the
-    * connection, the client takes no further item and sends none.
+    * took the one before, so a slow server slows the producer. When the invocation ends before the
+    * stream, by its result, by an error of the hub or by an interrupt of the calling fiber, the
+    * client takes no further item and ends the stream with an error, so the hub can forget it.
+    * After the end of the connection the client takes no further item and sends nothing.
     */
   def invoke[A, U, R](method: UploadMethod[A, U, R], arguments: A, items: Stream[U, Async])(using
       Tag[Emit[Chunk[U]]]
   ): R < (Async & Abort[ClientError]) =
     encode(method.method.arguments, arguments).map { values =>
       Fiber.Promise.init[Either[ClientError, Outcome], Any].map { promise =>
-        trackedWith(CallKind.Single, method.name, values, Pending.Single(promise), uploads = 1) {
-          streams =>
-            val answer = promise.get.map {
-              case Left(error) => Abort.fail(error)
-              case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
-              case Right(Outcome.NoResult) =>
-                decodeValue(method.method.result, HubValue.Null, "result")
-              case Right(Outcome.Result(value)) =>
-                decodeValue(method.method.result, value, "result")
-            }
-            streams.headOption match
-              case None => answer
-              case Some(stream) =>
-                // The producer lives as long as the wait for the answer, and no longer.
-                Sync.acquireReleaseWith(Fiber.initUnscoped(upload(stream, method.item, items)))(
-                  _.interrupt.unit
-                )(_ => answer)
+        trackedWith(
+          CallKind.Single,
+          method.name,
+          values,
+          Pending.Single(promise),
+          UploadStreams.OneStream
+        ) { streams =>
+          val answer = promise.get.map {
+            case Left(error) => Abort.fail(error)
+            case Right(Outcome.Error(text)) => Abort.fail(ClientError.HubError(text))
+            case Right(Outcome.NoResult) =>
+              decodeValue(method.method.result, HubValue.Null, "result")
+            case Right(Outcome.Result(value)) =>
+              decodeValue(method.method.result, value, "result")
+          }
+          streams.headOption match
+            case None => answer
+            case Some(stream) =>
+              // The producer lives as long as the wait for the answer, and no longer.
+              Sync.acquireReleaseWith(Fiber.initUnscoped(upload(stream, method.item, items)))(
+                abandonUpload(stream, _)
+              )(_ => answer)
         }
       }
     }
 
-  /** Send each item of `items` on the upload stream, and then its end. An item that does not encode
-    * ends the stream with an error text that holds no value of the item.
+  /** Stop the producer of an upload stream, and end the stream if the producer did not.
+    *
+    * The end is written only after the producer ended. A fiber gives its result when it released
+    * all that it held, so no item of the producer can follow the end of its stream.
+    */
+  private def abandonUpload(stream: StreamId, producer: Fiber[Unit, Any]): Unit < Sync =
+    producer.interrupt.andThen(
+      Fiber
+        .initUnscoped(
+          producer.getResult.andThen(
+            modify(phaseRef)(_.advance(_.endUpload(stream, Some(UploadAbandonedText))))
+              .map(transmit)
+          )
+        )
+        .unit
+    )
+
+  /** Send each item of `items` on the upload stream, and then its end. An item that does not
+    * encode, or a source that fails, ends the stream with an error text that holds no value of an
+    * item. The producer stops without an end when the stream takes no item any more.
     */
   private def upload[U](stream: StreamId, codec: Codec[U], items: Stream[U, Async])(using
       Tag[Emit[Chunk[U]]]
@@ -498,12 +522,21 @@ final class HubConnection private (
       }
     val sent = items.foreach { item =>
       codec.encode(item, ValuePath.named("item")) match
-        case Result.Success(value) => write(_.uploadItem(stream, value)).unit
-        case _ => Abort.fail(UploadEncodeFailedText)
+        case Result.Success(value) =>
+          write(_.uploadItem(stream, value)).map {
+            case true => ()
+            case false => Abort.fail(UploadStop.NotTaken)
+          }
+        case _ => Abort.fail(UploadStop.NotEncoded)
     }
-    Abort.run[String](sent).map {
-      case Result.Failure(text) => write(_.endUpload(stream, Some(text))).unit
-      case _ => write(_.endUpload(stream)).unit
+    Abort.run[UploadStop](sent).map {
+      case Result.Success(_) => write(_.endUpload(stream)).unit
+      case Result.Failure(UploadStop.NotEncoded) =>
+        write(_.endUpload(stream, Some(UploadEncodeFailedText))).unit
+      // The invocation or the connection ended. The one that waits for the answer ends the stream.
+      case Result.Failure(UploadStop.NotTaken) => ()
+      // The text of what the source threw can hold a value of an item, so it stays here.
+      case Result.Panic(_) => write(_.endUpload(stream, Some(UploadSourceFailedText))).unit
     }
   end upload
 
@@ -568,7 +601,22 @@ object HubConnection:
     s"The WebSocket did not open within the handshake timeout: $TimedOutSuffix"
 
   /** Error text of an upload stream whose item did not encode. It holds nothing of the item. */
-  private val UploadEncodeFailedText = "An item of the upload stream could not be encoded."
+  private[client] val UploadEncodeFailedText = "An item of the upload stream could not be encoded."
+
+  /** Error text of an upload stream whose source failed. It holds nothing of the failure. */
+  private[client] val UploadSourceFailedText = "The source of the upload stream failed."
+
+  /** Error text of an upload stream whose invocation ended, or was given up, before the stream. */
+  private[client] val UploadAbandonedText =
+    "The client ended the upload stream before its last item."
+
+  /** Why the producer of an upload stream stops before the end of its source. */
+  private enum UploadStop derives CanEqual:
+    /** An item did not encode. */
+    case NotEncoded
+
+    /** The stream or the socket took no item any more. */
+    case NotTaken
   private val HandshakeTimeoutText =
     s"The server sent no handshake response within the handshake timeout: $TimedOutSuffix"
   private val TokenTimeoutText =
