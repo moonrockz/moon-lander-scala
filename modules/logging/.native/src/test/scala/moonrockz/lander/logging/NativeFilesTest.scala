@@ -4,7 +4,7 @@ import java.io.File
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Paths}
 import java.util.concurrent.atomic.AtomicLong
-import kyo.{Async, Result, Scope, Sync, <}
+import kyo.{Async, Kyo, Result, Scope, Sync, <}
 import kyo.test.*
 import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.testkit.must
@@ -20,6 +20,29 @@ class NativeFilesTest extends Test[Async]:
   import NativeFilesTest.*
 
   "R351 the Scala Native adapter" - {
+    "takes and directory steps that run at the same time leave no marker locked" in {
+      val markers = Vector("a.lock", "b.lock", "c.lock", "d.lock")
+      val round = Scope.run {
+        for
+          root <- emptyDirectory
+          io = NativeFiles.fileIo()
+          _ <- io.makeDirectory(root)
+          taken <- Async.foreach(markers)(marker =>
+            io.makeDirectory(root).andThen(io.takeOwnership(root, marker))
+          )
+          _ <- Kyo.foreachDiscard(taken)(_.foldError(_.release.unit, _ => ()))
+          // Another adapter gets each marker, one after the other, when none is locked any more.
+          next <- Kyo.foreach(markers) { marker =>
+            val other = NativeFiles.fileIo()
+            other.makeDirectory(root).andThen(other.takeOwnership(root, marker)).map { owned =>
+              owned.foldError(_.release.andThen(owned.isSuccess), _ => false)
+            }
+          }
+        yield (taken.count(_.isSuccess), next.forall(identity))
+      }
+      Kyo.fill(200)(round).map(rounds => assert(rounds.forall(_ == (1, true)), rounds.toString))
+    }
+
     "a failed marker close cannot authorize a roll under another writer's lock" in Scope.run {
       val calls = new NativeCalls:
         private var failNext = true

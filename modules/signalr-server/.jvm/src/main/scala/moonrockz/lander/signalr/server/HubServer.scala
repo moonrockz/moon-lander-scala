@@ -5,6 +5,7 @@ import kyo.{Hub as _, *}
 import kyo.net.{Connection, NetConfig, NetException, NetPlatform}
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.{DrainReport, Hub}
+import moonrockz.lander.signalr.CountLimit
 import moonrockz.lander.signalr.server.wire.{ByteLink, ConnectionLoop}
 import scala.annotation.tailrec
 
@@ -78,7 +79,7 @@ object HubServer:
   /** The links of one listener. A link has a place of the connection limit while it is in the set,
     * and whoever takes it out of the set closes its connection.
     */
-  final private class Links(limit: Int):
+  final private class Links(limit: CountLimit):
     private val state = new AtomicReference[Listening](Listening.Serving(Set.empty))
 
     def count: Int = state.get() match
@@ -87,7 +88,7 @@ object HubServer:
 
     /** Give `link` a place. `false` when the limit is reached or the listener stopped. */
     @tailrec def add(link: NetLink): Boolean = state.get() match
-      case current @ Listening.Serving(links) if links.size < limit =>
+      case current @ Listening.Serving(links) if links.size < limit.toInt =>
         state.compareAndSet(current, Listening.Serving(links + link)) || add(link)
       case _ => false
 
@@ -166,7 +167,7 @@ object HubServer:
         for
           endpoint <- HubEndpoint.start(hub, options, entropy)
           clock <- Clock.get
-          links = new Links(listener.maxConnections.toInt)
+          links = new Links(listener.maxConnections)
           accept = (connection: Connection) =>
             import AllowUnsafe.embrace.danger
             val link = new NetLink(connection, links)

@@ -128,6 +128,12 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
       catch case NonFatal(error) => Result.fail(describe(error))
     }
 
+  /** As `attempt`, for the steps that read what the writer owns and then record a new state. One at
+    * a time, so no step can overwrite a claim that another one just recorded. A claim that is lost
+    * could never be released.
+    */
+  private def exclusive[A](body: => A): Result[String, A] < Sync = attempt(synchronized(body))
+
   /** The directory that `makeDirectory` verified. It fails when `directory` is another path or does
     * not lead to that directory any more.
     */
@@ -145,7 +151,7 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
     val text = directory.value
     if text.endsWith("/") then text + entry else s"$text/$entry"
 
-  def makeDirectory(directory: LogDirectory): Result[String, Unit] < Async = attempt {
+  def makeDirectory(directory: LogDirectory): Result[String, Unit] < Async = exclusive {
     known.get() match
       case Some(seen) if seen.configured != directory =>
         throw new Refused("this adapter serves another log directory")
@@ -169,7 +175,7 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
   def takeOwnership(
       directory: LogDirectory,
       markerName: String
-  ): Result[String, Ownership] < Async = attempt {
+  ): Result[String, Ownership] < Async = exclusive {
     val seen = verified(directory)
     if seen.owned then throw new Refused("this adapter serves one writer")
     val marker = opened(path(directory, markerName), fcntl.O_WRONLY | fcntl.O_CREAT)

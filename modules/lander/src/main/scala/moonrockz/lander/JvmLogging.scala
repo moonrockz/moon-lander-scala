@@ -167,6 +167,12 @@ final private class JvmFileIo(
       catch case NonFatal(error) => Result.fail(describe(error))
     }
 
+  /** As `attempt`, for the steps that read what the writer owns and then record a new state. One at
+    * a time, so no step can overwrite a claim that another one just recorded. A claim that is lost
+    * could never be released.
+    */
+  private def exclusive[A](body: => A): Result[String, A] < Sync = attempt(synchronized(body))
+
   /** The directory that `makeDirectory` verified. It fails when `directory` is another path or does
     * not lead to that directory any more.
     */
@@ -183,7 +189,7 @@ final private class JvmFileIo(
 
   def path(directory: Path, entry: String): String = directory.resolve(entry).toString
 
-  def makeDirectory(directory: Path): Result[String, Unit] < Async = attempt {
+  def makeDirectory(directory: Path): Result[String, Unit] < Async = exclusive {
     known.get() match
       case Some(seen) if seen.configured != directory =>
         throw new Refused("this adapter serves another log directory")
@@ -199,7 +205,7 @@ final private class JvmFileIo(
   }
 
   def takeOwnership(directory: Path, markerName: String): Result[String, Ownership] < Async =
-    attempt {
+    exclusive {
       val seen = verified(directory)
       if seen.owned then throw new Refused("this adapter serves one writer")
       val marker = seen.real.resolve(markerName)
