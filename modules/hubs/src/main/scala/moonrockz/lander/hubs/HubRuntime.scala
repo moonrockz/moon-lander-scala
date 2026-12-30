@@ -650,26 +650,6 @@ object HubRuntime:
         _ <- bgFibersRef.set(Vector(readerFiber, dispatchFiber))
       yield ()
 
-    private def restartTimer: Unit < Async =
-      for
-        oldOpt <- timerFiberRef.getAndSet(None)
-        _ <- (oldOpt match
-          case Some(old) => old.interruptAwait.unit
-          case None => ()
-        ): Unit < Async
-        closed <- closingFlag.get
-        _ <- (if closed then ()
-              else
-                for
-                  fresh <- Fiber.initUnscoped(timerLoop)
-                  _ <- timerFiberRef.set(Some(fresh))
-                  closedNow <- closingFlag.get
-                  _ <- (if closedNow then timerFiberRef.set(None).andThen(fresh.interrupt.unit)
-                        else ()): Unit < Async
-                yield ()
-        ): Unit < Async
-      yield ()
-
     private def timerLoop: Unit < Async =
       def loop: Unit < Async =
         closingFlag.get.map {
@@ -869,11 +849,12 @@ object HubRuntime:
 
             case Output.ItemReceived(_, _) =>
               step(idx + 1)
-      val prepareTimer: Unit < Async =
+      // The wake makes the timer compute its wait again. The same fiber goes on, so a session never
+      // has two timers that sleep.
+      val prepareTimer: Unit < Sync =
         if outs.contains(Output.HandshakeCompleted) then
           updateRef(keepAliveRef)(_.handshakeCompleted(nowMillis))
             .andThen(keepAliveSignal.notifyChanged)
-            .andThen(restartTimer)
         else ()
       prepareTimer.andThen(step(0))
     end handleOutputs
