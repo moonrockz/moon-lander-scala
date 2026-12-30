@@ -2583,9 +2583,9 @@ silent runs. The [network guide](website/docs/journeys/signalr-network.md) tells
 use the transport, and the [compatibility guide](website/docs/journeys/signalr-compatibility.md)
 how to run and read the suite.
 
-A local run of 2026-12-30 on commit `615b047` (Windows 11 ARM64, .NET runtimes 10.0.16
-and 11.0.1, Node.js 24.14.1, Bun 1.4.5, Chromium of Playwright 1.66.0) took 244 seconds
-with the builds and the link, and gave:
+A local run of 2026-12-30 on commit `21bfaa9` (Windows 11 ARM64, .NET runtimes 10.0.16
+and 11.0.1, Node.js 24.14.1, Bun 1.4.5, Chromium of Playwright 1.66.0) took about 200
+seconds with the builds and the link, and gave:
 
 | Run | Server | Client | Passed | Not run |
 | --- | --- | --- | --- | --- |
