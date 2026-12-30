@@ -4,11 +4,12 @@ import kyo.Chunk
 import kyo.Result
 import scala.compiletime.testing.typeChecks
 import kyo.test.*
+import moonrockz.lander.testkit.{Assertions, must, mustHave}
 
 /** Unit and boundary tests for SignalR protocol parsing, depth/size limits, state machine, and
   * codecs (`R110–R116`).
   */
-class SignalRProtocolTest extends Test[Any]:
+class SignalRProtocolTest extends Test[Any] with Assertions:
 
   "R110 JSON nesting depth accepts 64 levels, rejects 65, ignores brackets in strings, and serializes 3000 levels" in {
     // {"type":1,"target":"m","arguments":[...]} uses 2 levels for outer object + arguments array,
@@ -41,7 +42,7 @@ class SignalRProtocolTest extends Test[Any]:
     val msg1 = HubMessage
       .Invocation(
         None,
-        MethodName.parse("m").getOrElse(sys.error("m")),
+        must(MethodName.parse("m")),
         Vector(HubValue.Str(payload20k))
       )
       .toFrame
@@ -85,14 +86,14 @@ class SignalRProtocolTest extends Test[Any]:
     // Negotiate v1 with unknown property + redaction.
     val negJson =
       """{"negotiateVersion":1,"connectionId":"conn-1","connectionToken":"super-secret-tok","useStatefulReconnect":true,"availableTransports":[{"transport":"WebSockets","transferFormats":["Text"]}]}"""
-    val parsed = NegotiateResponse.parse(negJson).getOrElse(sys.error("negotiate"))
+    val parsed = must(NegotiateResponse.parse(negJson))
     assert(parsed.toString.contains("conn-1"))
     assert(!parsed.toString.contains("super-secret-tok"))
     assert(parsed.toString.contains("[REDACTED]"))
 
     // Truncated token-bearing negotiate JSON must not leak the secret in InvalidJson.
     val truncated = """{"connectionId":"c1","connectionToken":"very-secret-bearer"""
-    val err = NegotiateResponse.parse(truncated).failure.getOrElse(sys.error("must fail"))
+    val err = failed(NegotiateResponse.parse(truncated))
     assert(
       !err.message.contains("very-secret-bearer") && !err.toString.contains("very-secret-bearer")
     )
@@ -201,18 +202,19 @@ class SignalRProtocolTest extends Test[Any]:
 
   "R113 Same-direction streamId vs server-started invocationId collision is rejected" in {
     val (pair0, _) = MemoryPair.connect()
-    val confirm = MethodName.parse("confirm").getOrElse(sys.error("confirm"))
-    val upload = MethodName.parse("upload").getOrElse(sys.error("upload"))
+    val confirm = must(MethodName.parse("confirm"))
+    val upload = must(MethodName.parse("upload"))
     // Server starts a client call -> allocates "s0" in Server.started.
-    val (server1, invoked, _) = pair0.serverState
-      .call(CallMode.Blocking, confirm, Vector.empty)
-      .getOrElse(sys.error("server call"))
-    val serverCallId = invoked.invocationId.getOrElse(sys.error("id"))
-    val collidingStream = StreamId.parse(serverCallId.value).getOrElse(sys.error("sid"))
+    val (server1, invoked, _) = must(
+      pair0.serverState
+        .call(CallMode.Blocking, confirm, Vector.empty)
+    )
+    val serverCallId = mustHave(invoked.invocationId)
+    val collidingStream = must(StreamId.parse(serverCallId.value))
 
     // Client sends Invocation declaring streamIds = [serverCallId] -> must be rejected!
     val hostile = HubMessage.Invocation(
-      Some(InvocationId.parse("99").getOrElse(sys.error("99"))),
+      Some(must(InvocationId.parse("99"))),
       upload,
       Vector.empty,
       Vector(collidingStream)
@@ -223,7 +225,7 @@ class SignalRProtocolTest extends Test[Any]:
   }
 
   "R115 R116 Timestamp 7-digit vs 8-digit precision, strict integers, and HubMap order" in {
-    val ts7 = Timestamp.parse("2026-12-01T10:15:00.1234567+02:00").getOrElse(sys.error("ts7"))
+    val ts7 = must(Timestamp.parse("2026-12-01T10:15:00.1234567+02:00"))
     assert(ts7.toString == "2026-12-01T08:15:00.1234567Z")
     val ts8 = Timestamp.parse("2026-12-01T10:15:00.12345678Z")
     assert(ts8.failure.exists(_.rule == TimestampRule.TooPrecise))
@@ -231,20 +233,21 @@ class SignalRProtocolTest extends Test[Any]:
       Timestamp.fromUnix(0L, 50).failure.exists(_.rule == TimestampRule.InvalidNanoseconds(50))
     )
 
-    val expInt = HubValue.parseJson("1e2").getOrElse(sys.error("1e2"))
+    val expInt = must(HubValue.parseJson("1e2"))
     assert(Codec.int.decode(expInt) == Result.succeed(100))
 
-    val frac = HubValue.parseJson("1.5").getOrElse(sys.error("1.5"))
+    val frac = must(HubValue.parseJson("1.5"))
     assert(Codec.int.decode(frac).failure.exists(_.isInstanceOf[CodecError.NotAnInteger]))
 
-    val map = HubMap.Empty
-      .add("b", HubValue.Int64(1L))
-      .flatMap(_.add("a", HubValue.Int64(2L)))
-      .getOrElse(sys.error("map"))
+    val map = must(
+      HubMap.Empty
+        .add("b", HubValue.Int64(1L))
+        .flatMap(_.add("a", HubValue.Int64(2L)))
+    )
     assert(HubValue.Obj(map).toJsonText == """{"b":1,"a":2}""")
     assert(map.add("a", HubValue.Int64(3L)).failure.contains(HubValueError.DuplicateKey("a")))
 
-    val bytesJson = Codec.bytes.encode(Chunk[Byte](1, 2)).getOrElse(sys.error("bytes")).toJsonText
+    val bytesJson = must(Codec.bytes.encode(Chunk[Byte](1, 2))).toJsonText
     assert(bytesJson == "\"AQI=\"")
   }
 

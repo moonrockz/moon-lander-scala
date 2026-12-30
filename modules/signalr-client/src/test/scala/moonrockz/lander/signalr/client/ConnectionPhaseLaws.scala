@@ -4,6 +4,7 @@ import kyo.{Absent, AllowUnsafe, Fiber, Maybe, Present}
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.testkit.{Messages, Names}
 
 /** Laws of the pure state of a client connection (`R141`): the close releases exactly what the
   * connection holds, and a closing connection never holds anything again.
@@ -23,17 +24,17 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
 
     def text: String = this match
       case Ping => HubMessage.Ping.toFrame.text
-      case Invocation => HubMessage.Invocation(None, target, Vector.empty).toFrame.text
-      case Close => HubMessage.Close(None, allowReconnect = false).toFrame.text
+      case Invocation => Messages.post(target).toFrame.text
+      case Close => Messages.close.toFrame.text
       case NotAMessage => Framing.frame("not a hub message")
 
     def ends: Boolean = this match
       case Ping | Invocation => false
       case Close | NotAMessage => true
 
-  private val target = MethodName.parse("m").getOrElse(sys.error("name"))
+  private val target = Names.method("m")
   private def id(index: Int): InvocationId =
-    InvocationId.parse(index.toString).getOrElse(sys.error("id"))
+    Names.invocation(index.toString)
 
   private val genIndex: Gen[Int] = Gen.oneOf(0, 1, 2, 3)
   private val genText: Gen[ServerText] = Gen.oneOf(ServerText.values.toSeq*)
@@ -125,7 +126,7 @@ class ConnectionPhaseLaws extends PropertyTest[Any]:
       )
       firstEnd match
         case None =>
-          assert(messages == Vector(Present(HubMessage.Close(None, allowReconnect = false))))
+          assert(messages == Vector(Present(Messages.close)))
         case Some(ServerText.NotAMessage) =>
           assert(messages.size == 1)
           assert(messages.forall {

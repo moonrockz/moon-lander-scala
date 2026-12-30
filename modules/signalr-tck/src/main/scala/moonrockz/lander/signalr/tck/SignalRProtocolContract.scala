@@ -2,11 +2,13 @@ package moonrockz.lander.signalr.tck
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.{KeepAliveEvent, KeepAliveLoop}
 import moonrockz.lander.signalr.*
 // `kyo-http` brings `kyo.Codec` on the JVM, so the hub codec is imported by name.
 import moonrockz.lander.signalr.Codec
+import moonrockz.lander.signalr.testkit.{Limits, Messages}
+import moonrockz.lander.signalr.testkit.Names.{invocation, method, stream}
+import moonrockz.lander.testkit.{Assertions, must, mustHave}
 
 /** Public black-box driver facade for `SignalRProtocolContract`.
   *
@@ -49,17 +51,8 @@ end SignalRProtocolDriver
 /** Reusable cross-platform black-box Technology Compatibility Kit for SignalR Hub Protocol v1,
   * payload codecs, and virtual-time keep-alive boundaries (`R110–R116`).
   */
-abstract class SignalRProtocolContract extends Test[Async]:
+abstract class SignalRProtocolContract extends Test[Async] with Assertions:
   def driver: SignalRProtocolDriver
-
-  private def method(name: String): MethodName =
-    MethodName.parse(name).getOrElse(sys.error(s"invalid method $name"))
-
-  private def invId(id: String): InvocationId =
-    InvocationId.parse(id).getOrElse(sys.error(s"invalid invId $id"))
-
-  private def streamId(id: String): StreamId =
-    StreamId.parse(id).getOrElse(sys.error(s"invalid streamId $id"))
 
   "R110 framing handles batched messages, split frames, surrogate pairs, depth 64/65, and per-message size limits" in {
     val rs = Framing.RecordSeparator
@@ -93,7 +86,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
     )
 
     // Oversized pre-handshake fragment closes with Violation and Closed, emitting NO type-7 Close frame.
-    val tinyLimit = SizeLimit.bytes(16).getOrElse(sys.error("tiny"))
+    val tinyLimit = Limits.bytes(16)
     val (sPreHs, preHsOuts) = driver.serverState(maxSize = tinyLimit).receive("a" * 20)
     assert(sPreHs.isClosed)
     assert(preHsOuts.contains(Output.Violation(ProtocolError.MessageTooLarge(16, 20))))
@@ -101,7 +94,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
 
     // Oversized incomplete trailing fragment closes immediately before 0x1E arrives.
     // Limit 40 allows the 31-byte JSON v1 handshake to open, then rejects a 41-byte fragment.
-    val smallLimit = SizeLimit.bytes(40).getOrElse(sys.error("size"))
+    val smallLimit = Limits.bytes(40)
     val (pair0, _) = driver.connectPair(serverMaxSize = smallLimit)
     assert(pair0.serverState.isOpen)
     val (sClosed, outs) = pair0.serverState.receive("a" * 41)
@@ -134,7 +127,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
 
     val negV1 =
       """{"negotiateVersion":1,"connectionId":"cid-9","connectionToken":"tok-secret-99","useStatefulReconnect":true,"availableTransports":[{"transport":"WebSockets","transferFormats":["Text"]}]}"""
-    val neg = driver.parseNegotiate(negV1).getOrElse(sys.error("neg"))
+    val neg = must(driver.parseNegotiate(negV1))
     assert(neg.toString.contains("cid-9") && !neg.toString.contains("tok-secret-99"))
 
     val negRefused = driver.parseNegotiate("""{"error":"This connection is not allowed."}""")
@@ -151,10 +144,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
     )
 
     val badNegErr =
-      driver
-        .parseNegotiate("""{"connectionId":"c1","connectionToken":"leak-me-not""")
-        .failure
-        .getOrElse(sys.error("fail"))
+      failed(driver.parseNegotiate("""{"connectionId":"c1","connectionToken":"leak-me-not"""))
     assert(
       !badNegErr.message.contains("leak-me-not") && !badNegErr.toString.contains("leak-me-not")
     )
@@ -195,23 +185,25 @@ abstract class SignalRProtocolContract extends Test[Async]:
       driver
         .parseMessage("""{"type":3,"invocationId":"1","result":1,"error":"x"}""")
         .failure
-        .contains(ProtocolError.ResultAndError(invId("1")))
+        .contains(ProtocolError.ResultAndError(invocation("1")))
     )
-    val withHeaders = driver
-      .parseMessage(
-        """{"type":1,"invocationId":"7","target":"send","arguments":["hi"],"streamIds":["s1"],"headers":{"trace":"abc"}}"""
-      )
-      .getOrElse(sys.error("valid inv"))
+    val withHeaders = must(
+      driver
+        .parseMessage(
+          """{"type":1,"invocationId":"7","target":"send","arguments":["hi"],"streamIds":["s1"],"headers":{"trace":"abc"}}"""
+        )
+    )
     withHeaders match
       case HubMessage.Invocation(Some(id), target, args, sids, headers) =>
-        assert(id == invId("7") && target == method("send"))
-        assert(args == Vector(HubValue.Str("hi")) && sids == Vector(streamId("s1")))
+        assert(id == invocation("7") && target == method("send"))
+        assert(args == Vector(HubValue.Str("hi")) && sids == Vector(stream("s1")))
         assert(headers.get("trace").contains("abc"))
       case other => fail(s"unexpected $other")
 
-    val close = driver
-      .parseMessage("""{"type":7,"error":"restart","allowReconnect":true}""")
-      .getOrElse(sys.error("close"))
+    val close = must(
+      driver
+        .parseMessage("""{"type":7,"error":"restart","allowReconnect":true}""")
+    )
     assert(close == HubMessage.Close(Some("restart"), allowReconnect = true))
   }
 
@@ -219,7 +211,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
     val (pair0, _) = driver.connectPair()
     // Opposite sides may independently use invocation ID "4".
     val clientInv4 =
-      HubMessage.Invocation(Some(invId("4")), method("echo"), Vector(HubValue.Int64(1L)))
+      Messages.invoke(invocation("4"), method("echo"), HubValue.Int64(1))
     val (s1, sOuts1) = pair0.serverState.receive(clientInv4.toFrame.text)
     assert(s1.isOpen && sOuts1.exists(_.isInstanceOf[Output.Dispatch]))
 
@@ -227,17 +219,17 @@ abstract class SignalRProtocolContract extends Test[Async]:
     val (sDup, dupOuts) = s1.receive(clientInv4.toFrame.text)
     assert(
       sDup.isClosed && dupOuts.contains(
-        Output.Violation(ProtocolError.InvocationIdInUse(invId("4")))
+        Output.Violation(ProtocolError.InvocationIdInUse(invocation("4")))
       )
     )
 
     // Server starts a client call and client tries to reuse that ID as an upload streamId -> rejected!
     val (s2, srvInvoked, _) =
-      s1.call(CallMode.Blocking, method("confirm"), Vector.empty).getOrElse(sys.error("call"))
-    val srvId = srvInvoked.invocationId.getOrElse(sys.error("srvId"))
-    val collidingSid = streamId(srvId.value)
+      must(s1.call(CallMode.Blocking, method("confirm"), Vector.empty))
+    val srvId = mustHave(srvInvoked.invocationId)
+    val collidingSid = stream(srvId.value)
     val hostileUpload =
-      HubMessage.Invocation(Some(invId("55")), method("upload"), Vector.empty, Vector(collidingSid))
+      Messages.invokeWithUploads(invocation("55"), method("upload"), collidingSid)
     val (sCollision, colOuts) = s2.receive(hostileUpload.toFrame.text)
     assert(
       sCollision.isClosed && colOuts.contains(
@@ -247,53 +239,56 @@ abstract class SignalRProtocolContract extends Test[Async]:
 
     // Streaming invocation: 3 items + completion, and cancellation suppresses further items.
     val (pair1, streamInvoked, _) =
-      pair0
-        .clientCall(CallMode.Streaming, method("ticks"), Vector.empty)
-        .getOrElse(sys.error("stream"))
-    val sInvId = streamInvoked.invocationId.getOrElse(sys.error("sInvId"))
+      must(
+        pair0
+          .clientCall(CallMode.Streaming, method("ticks"), Vector.empty)
+      )
+    val sInvId = mustHave(streamInvoked.invocationId)
     val (pair2, ev1) =
-      pair1.onServer(_.sendItem(sInvId, HubValue.Int64(1L))).getOrElse(sys.error("i1"))
-    assert(ev1.contains(PairEvent(Role.Client, Output.ItemReceived(sInvId, HubValue.Int64(1L)))))
-    val (pair3, evCancel) = pair2.onClient(_.cancel(sInvId)).getOrElse(sys.error("cancel"))
+      must(pair1.onServer(_.sendItem(sInvId, HubValue.Int64(1))))
+    assert(ev1.contains(PairEvent(Role.Client, Output.ItemReceived(sInvId, HubValue.Int64(1)))))
+    val (pair3, evCancel) = must(pair2.onClient(_.cancel(sInvId)))
     assert(evCancel.contains(PairEvent(Role.Server, Output.CancelRequested(sInvId))))
     // Sending another item after cancel is silently dropped; completion still flows.
     val (pair4, evDropped) =
-      pair3.onServer(_.sendItem(sInvId, HubValue.Int64(2L))).getOrElse(sys.error("i2"))
+      must(pair3.onServer(_.sendItem(sInvId, HubValue.Int64(2))))
     assert(evDropped.isEmpty)
     val (pair5, evDone) =
-      pair4.onServer(_.complete(sInvId, Outcome.NoResult)).getOrElse(sys.error("done"))
+      must(pair4.onServer(_.complete(sInvId, Outcome.NoResult)))
     assert(evDone.contains(PairEvent(Role.Client, Output.Completed(sInvId, Outcome.NoResult))))
     // Unknown cancel keeps connection open.
     val (sAfterUnknown, unknownCancelOuts) =
-      pair5.serverState.receive(HubMessage.CancelInvocation(invId("does-not-exist")).toFrame.text)
+      pair5.serverState.receive(Messages.cancel(invocation("does-not-exist")).toFrame.text)
     assert(sAfterUnknown.isOpen && unknownCancelOuts.isEmpty)
 
     // Upload stream: items + completion + duplicate streamId violation.
     val (pair6, upInvoked, _) =
-      pair5
-        .clientCall(CallMode.Blocking, method("sum"), Vector.empty, uploads = 1)
-        .getOrElse(sys.error("up"))
+      must(
+        pair5
+          .clientCall(CallMode.Blocking, method("sum"), Vector.empty, uploads = 1)
+      )
     val uSid = upInvoked.streamIds.head
     val (pair7, evU1) =
-      pair6.onClient(_.uploadItem(uSid, HubValue.Int64(10L))).getOrElse(sys.error("u1"))
-    assert(evU1.contains(PairEvent(Role.Server, Output.UploadItem(uSid, HubValue.Int64(10L)))))
-    val (pair8, evUEnd) = pair7.onClient(_.endUpload(uSid)).getOrElse(sys.error("uend"))
+      must(pair6.onClient(_.uploadItem(uSid, HubValue.Int64(10))))
+    assert(evU1.contains(PairEvent(Role.Server, Output.UploadItem(uSid, HubValue.Int64(10)))))
+    val (pair8, evUEnd) = must(pair7.onClient(_.endUpload(uSid)))
     assert(evUEnd.contains(PairEvent(Role.Server, Output.UploadEnded(uSid, None))))
     assert(pair8.serverState.openUploadCount == 0)
 
     // Upload stream ending with Outcome.Result violates the protocol (ResultAfterStreamItems).
     val (pair9, badUpInvoked, _) =
-      pair8
-        .clientCall(CallMode.Blocking, method("sum"), Vector.empty, uploads = 1)
-        .getOrElse(sys.error("up2"))
+      must(
+        pair8
+          .clientCall(CallMode.Blocking, method("sum"), Vector.empty, uploads = 1)
+      )
     val badSid = badUpInvoked.streamIds.head
     val illegalUploadResult =
-      HubMessage.Completion(invId(badSid.value), Outcome.Result(HubValue.Int64(42L)))
+      Messages.result(invocation(badSid.value), HubValue.Int64(42))
     val (sBadUp, badUpOuts) = pair9.serverState.receive(illegalUploadResult.toFrame.text)
     assert(sBadUp.isClosed)
     assert(
       badUpOuts.contains(
-        Output.Violation(ProtocolError.ResultAfterStreamItems(invId(badSid.value)))
+        Output.Violation(ProtocolError.ResultAfterStreamItems(invocation(badSid.value)))
       )
     )
     assert(badUpOuts.exists {
@@ -305,9 +300,9 @@ abstract class SignalRProtocolContract extends Test[Async]:
 
   "R114 virtual-time KeepAlive boundaries fire at exact handshake timeout, keep-alive interval, and peer timeout" in
     Clock.withTimeControl { control =>
-      val hsLimit = TimeLimit.ofMillis(100).getOrElse(sys.error("hs"))
-      val pingLimit = TimeLimit.ofMillis(150).getOrElse(sys.error("ping"))
-      val peerLimit = TimeLimit.ofMillis(300).getOrElse(sys.error("peer"))
+      val hsLimit = Limits.millis(100)
+      val pingLimit = Limits.millis(150)
+      val peerLimit = Limits.millis(300)
 
       for
         start <- Clock.now
@@ -359,7 +354,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
     val userCodec = Codec.string.parse(UserId.parse, _.value)(using _.message)
     val args = Arguments.args2(userCodec, Codec.int)
 
-    val badArg = args.decode(Vector(HubValue.Str(""), HubValue.Int64(1L)))
+    val badArg = args.decode(Vector(HubValue.Str(""), HubValue.Int64(1)))
     badArg match
       case Result.Failure(CodecError.Rejected(path, _, _)) =>
         assert(path == ValuePath.named("arguments").index(0))
@@ -383,7 +378,7 @@ abstract class SignalRProtocolContract extends Test[Async]:
 
     // Enum numeric default vs explicit string names.
     val mapping =
-      EnumMapping.from(Vector("low" -> "Low", "high" -> "High")).getOrElse(sys.error("map"))
+      must(EnumMapping.from(Vector("low" -> "Low", "high" -> "High")))
     val strEnum = Codec.enumNames(mapping)
     assert(strEnum.encode("high") == Result.succeed(HubValue.Str("High")))
     assert(strEnum.decode(HubValue.Str("high")) == Result.succeed("high"))

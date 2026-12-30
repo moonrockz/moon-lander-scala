@@ -5,17 +5,17 @@ import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.{AccessToken, Base64, HubUrl, SizeLimit, Utf8}
 import moonrockz.lander.signalr.client.{ClientSocket, ClientSocketEvent, TransportFailure}
+import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
 import moonrockz.lander.signalr.wire.WebSocketWire
 import moonrockz.lander.signalr.wire.WebSocketWire.Decoded
+import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.Waits.eventually
 
 /** The client WebSocket over a link that the test holds the server side of (`R141`, `R152`). */
 class WireSocketTest extends Test[Async]:
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
-  private val url: HubUrl = must(HubUrl.parse("http://hub.test:5000/chat?id=abc"))
-  private val closeWait: TimeLimit = must(TimeLimit.ofSeconds(5))
-  private val Big: SizeLimit = must(SizeLimit.bytes(1 << 16))
+  private val url: HubUrl = Names.url("http://hub.test:5000/chat?id=abc")
+  private val closeWait: TimeLimit = Limits.seconds(5)
+  private val Big: SizeLimit = Limits.bytes(1 << 16)
 
   /** A source that gives the same byte each time, so a test knows the handshake key. */
   private object Sevens extends WireEntropy:
@@ -38,15 +38,6 @@ class WireSocketTest extends Test[Async]:
 
   private def closeFrame(code: Int): Chunk[Byte] =
     frame(WebSocketWire.Close, WebSocketWire.closePayload(code, ""))
-
-  private def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
-
-  /** Read again until `done` holds, without a clock. Gives the last value after many tries. */
-  private def eventually[A](read: => A < Sync, tries: Int = 100000)(done: A => Boolean): A < Async =
-    read.map { value =>
-      if done(value) || tries <= 0 then value
-      else pause.andThen(eventually(read, tries - 1)(done))
-    }
 
   /** The frames the client wrote after its upgrade request, unmasked: opcode and payload. */
   private def clientFrames(link: MemoryLink): Vector[(Int, Chunk[Byte])] < Sync =
@@ -79,7 +70,7 @@ class WireSocketTest extends Test[Async]:
     for
       link <- MemoryLink.init
       _ <- link.serverSends(switched)
-      _ <- start(link, bearer = Some(must(AccessToken.parse("t-ana"))))
+      _ <- start(link, bearer = Some(Tokens.access("t-ana")))
       writes <- link.written
     yield assert(
       new String(writes.head.toArray.map(b => (b & 0xff).toChar)) ==
@@ -244,7 +235,7 @@ class WireSocketTest extends Test[Async]:
 
   "R152 fragments that pass the message bound together end the socket with the close code 1009" in {
     for
-      (link, socket) <- opened(maxMessage = must(SizeLimit.bytes(8)))
+      (link, socket) <- opened(maxMessage = Limits.bytes(8))
       _ <- link.serverSends(text("12345", fin = false))
       _ <- link.serverSends(frame(WebSocketWire.Continuation, Utf8.encode("6789")))
       event <- socket.receive
@@ -287,7 +278,7 @@ class WireSocketTest extends Test[Async]:
     for
       link <- MemoryLink.init
       _ <- link.serverSends(wrong)
-      result <- start(link, bearer = Some(must(AccessToken.parse("t-ana"))))
+      result <- start(link, bearer = Some(Tokens.access("t-ana")))
       closed <- link.isClosed
     yield
       assert(result == Result.fail(TransportFailure.Malformed("Upgrade.AcceptKey")))
@@ -318,7 +309,7 @@ class WireSocketTest extends Test[Async]:
   "R135 a token with a character beyond ASCII fails the open before any byte is written, and frees the link" in {
     for
       link <- MemoryLink.init
-      result <- start(link, bearer = Some(must(AccessToken.parse("a\u010d\u010aX-Evil:\u0120b"))))
+      result <- start(link, bearer = Some(Tokens.access("a\u010d\u010aX-Evil:\u0120b")))
       writes <- link.written
       closed <- link.isClosed
     yield

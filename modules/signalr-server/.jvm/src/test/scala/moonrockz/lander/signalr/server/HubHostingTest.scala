@@ -8,30 +8,29 @@ import moonrockz.lander.hosting.*
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
+import moonrockz.lander.signalr.testkit.{Limits, Names}
 import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.testkit.must
 
 /** The hub server as a hosted service (`R144`), on real loopback sockets. */
 class HubHostingTest extends Test[Async]:
   // These cases block on sockets, so they run one at a time.
   override def config: RunConfig = super.config.sequential
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
   private val app: AppName = must(AppName.parse("chat"))
   private val name: ServiceName = must(ServiceName.parse("chat-hub"))
   private val loopback: BindAddress = must(BindAddress.of("127.0.0.1", 0))
-  private val chat: EndpointPath = must(EndpointPath.parse("/chat"))
-  private val fiveSeconds: TimeLimit = must(TimeLimit.ofSeconds(5))
+  private val chat: EndpointPath = Names.path("/chat")
+  private val fiveSeconds: TimeLimit = Limits.seconds(5)
   private val Record = "\u001e"
 
   private val add: HubMethod[(Int, Int), Int] =
-    HubMethod.call(must(MethodName.parse("add")), Arguments.args2(Codec.int, Codec.int), Codec.int)
+    HubMethod.call(Names.method("add"), Arguments.args2(Codec.int, Codec.int), Codec.int)
 
   /** A hub that counts its disconnects in `gone`. */
   private def hubOf(gone: AtomicInteger): Hub = must(
     for
-      contract <- HubContract.create(must(HubName.parse("chat"))).server(add)
+      contract <- HubContract.create(Names.hub("chat")).server(add)
       bound <- Hub.bind(contract).on(add)((_, numbers) => numbers._1 + numbers._2)
       built <- bound.onDisconnected((_, _) => Sync.defer(gone.incrementAndGet()).unit).build
     yield built
@@ -95,7 +94,7 @@ class HubHostingTest extends Test[Async]:
           yield ()
         })
         (clients, answers) <- connected.get.map(
-          _.getOrElse(sys.error("The clients did not connect."))
+          must[Throwable, (Vector[RawClient], Vector[String])]
         )
         closing <- Sync.defer(clients.map(textsToClose))
         outcome <- run.get
@@ -119,7 +118,7 @@ class HubHostingTest extends Test[Async]:
         first <- Abort.run[ServerError](
           HubServer.bind(loopback, hubOf(new AtomicInteger(0)), ServerOptions(chat))
         )
-        taken = first.getOrElse(sys.error(s"The first server did not start: $first")).address
+        taken = must(first).address
         events <- AtomicRef.init(Vector.empty[ServerEvent])
         ran <- AtomicBoolean.init(false)
         started <- AtomicBoolean.init(false)
@@ -153,7 +152,7 @@ class HubHostingTest extends Test[Async]:
         first <- Abort.run[ServerError](
           HubServer.bind(loopback, hubOf(new AtomicInteger(0)), ServerOptions(chat))
         )
-        taken = first.getOrElse(sys.error(s"The first server did not start: $first")).address
+        taken = must(first).address
         service = HubHosting.service[Unit](
           name,
           taken,

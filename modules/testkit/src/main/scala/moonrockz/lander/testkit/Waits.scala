@@ -1,11 +1,12 @@
-package moonrockz.lander.signalr.tck
+package moonrockz.lander.testkit
 
 import kyo.*
 
-/** Waits for the contracts. Each one but `poll` uses no clock, so it works under
-  * `Clock.withTimeControl`.
+/** Waits for something that another fiber does. Each one but `poll` uses no clock, so it works
+  * under `Clock.withTimeControl`. A wait never fails: it gives what it saw last, for the test to
+  * check.
   */
-private[tck] object Waits:
+object Waits:
   /** Let other fibers run. A virtual clock does not move for it. */
   def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
 
@@ -19,8 +20,12 @@ private[tck] object Waits:
       else pause.andThen(eventually(read, tries - 1)(done))
     }
 
+  /** True when `fiber` ends without a move of the clock, false after many tries. */
+  def ends[A](fiber: Fiber[A, Any], tries: Int = 100000): Boolean < Async =
+    eventually(fiber.done, tries)(identity)
+
   /** Read again until `done` holds, with a short sleep between tries: about ten seconds in all. For
-    * a contract on a real clock, where another thread or a socket does the work.
+    * a test on a real clock, where another thread or a socket does the work.
     */
   def poll[A, S](read: => A < S, tries: Int = 5000)(done: A => Boolean): A < (S & Async) =
     read.map { value =>

@@ -10,6 +10,9 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{HttpMethod, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.testkit.{Limits, Messages, Names, Tokens}
+import moonrockz.lander.testkit.{Assertions, must}
+import moonrockz.lander.testkit.Waits.poll
 
 /** Reusable black-box contract for a served hub and a typed client, for any `NetworkFixture`: the
   * in-memory network on JVM, Scala.js, and Scala Native, and a loopback socket on the JVM.
@@ -18,45 +21,20 @@ import moonrockz.lander.signalr.server.*
   * refused request, with no upgrade; a typed client from its start to its stop; and the bearer
   * token on its way to the authenticator. No case measures a time.
   */
-abstract class SignalRNetworkContract extends Test[Async]:
+abstract class SignalRNetworkContract extends Test[Async] with Assertions:
   import RawPeer.{connect, negotiate, open, respond, status}
-  import Waits.poll
 
   /** The network under test. */
   def fixture: NetworkFixture
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
-  private def block(fill: Int): Chunk[Byte] = Chunk.from(Array.fill[Byte](16)(fill.toByte))
-
   /** Identifiers a test can predict: block 1 is the first connection ID and block 2 is its token.
     */
-  protected def entropy: Entropy = Entropy.fixed((1 to 64).map(block)*)
+  protected def entropy: Entropy = Entropies.counted
 
   private val Negotiate1 = "/chat/negotiate?negotiateVersion=1"
-  private val ana: UserId = must(UserId.parse("ana"))
-  private val AnaToken = "ana-token-0123456789"
-  private val UnknownToken = "unknown-token-0123456789"
 
   /** Longer than any case runs: no case waits for it. */
-  private val drainLimit: TimeLimit = must(TimeLimit.ofSeconds(60))
-
-  /** Accepts one token, takes a request with no token as anonymous, and refuses each other token
-    * with a reason that holds the token text.
-    */
-  private def authenticator(calls: AtomicRef[Vector[Option[String]]]): Authenticator =
-    credentials =>
-      val token = credentials.token.map(_.expose)
-      calls.updateAndGet(_ :+ token).andThen {
-        token match
-          case Some(AnaToken) => Identity.user(ana)
-          case Some(other) => Abort.fail(AuthRefused(s"The token $other is unknown."))
-          case None => Identity.Anonymous
-      }
-
-  private def tokenOf(text: String): Option[() => Option[AccessToken] < Async] =
-    Some(() => Option(must(AccessToken.parse(text))))
+  private val drainLimit: TimeLimit = Limits.seconds(60)
 
   protected def serveChat(
       probe: ChatProbe,
@@ -73,10 +51,7 @@ abstract class SignalRNetworkContract extends Test[Async]:
       .run[ClientError](
         HubConnection.connect(served.url, handlers, options)(using served.transport)
       )
-      .map {
-        case Result.Success(connection) => connection
-        case other => fail(s"The connection did not start: $other")
-      }
+      .map(succeeded[ClientError, HubConnection])
 
   /** The error of a start that must fail. */
   protected def startFailure(served: Served, options: ClientOptions)(using
@@ -86,26 +61,15 @@ abstract class SignalRNetworkContract extends Test[Async]:
       .run[ClientError](
         HubConnection.connect(served.url, ClientHandlers.empty, options)(using served.transport)
       )
-      .map {
-        case Result.Failure(error) => error
-        case other => fail(s"The connection start did not fail with a client error: $other")
-      }
+      .map(failed[ClientError, HubConnection])
 
   protected def call[A](work: A < (Async & Abort[ClientError]))(using AssertScope): A < Async =
-    Abort.run[ClientError](work).map {
-      case Result.Success(value) => value
-      case other => fail(s"The call failed: $other")
-    }
+    Abort.run[ClientError](work).map(succeeded[ClientError, A])
 
   private def text(answer: Answer.Responded): String = Utf8.decode(answer.body).getOrElse("")
 
   private def header(answer: Answer.Responded, name: String): Option[String] =
     answer.headers.collectFirst { case (key, value) if key.equalsIgnoreCase(name) => value }
-
-  private def int(value: Int): HubValue = HubValue.Int64(value.toLong)
-
-  private def completion(id: String, outcome: Outcome): HubMessage =
-    HubMessage.Completion(must(InvocationId.parse(id)), outcome)
 
   // ---- R120–R122: routing, negotiate, attach -----------------------------------------------------
 
@@ -138,9 +102,9 @@ abstract class SignalRNetworkContract extends Test[Async]:
           NegotiateResponse.parse(text(one)) == Result.succeed(
             NegotiateResponse.Connection(
               NegotiatedConnection(
-                must(ConnectionId.parse(Entropy.identifierText(block(1)))),
+                Names.connection(Entropy.identifierText(Entropies.block(1))),
                 NegotiatedToken.Version1(
-                  must(ConnectionToken.parse(Entropy.identifierText(block(2))))
+                  Tokens.connection(Entropy.identifierText(Entropies.block(2)))
                 ),
                 Vector(AvailableTransport.WebSocketsDefault)
               )
@@ -161,12 +125,12 @@ abstract class SignalRNetworkContract extends Test[Async]:
         peer <- open(served, Requests.upgrade(target))
         _ <- peer.handshake
         second <- status(served, Requests.upgrade(target))
-        _ <- peer.invoke("1", "add", int(20), int(22))
+        _ <- peer.invoke("1", "add", HubValue.Int64(20), HubValue.Int64(22))
         answer <- peer.message
         seen <- probe.connected
       yield
         assert(second == 409)
-        assert(answer == completion("1", Outcome.Result(int(42))))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Int64(42)))
         assert(seen.map(_._1) == Vector(connection.connectionId))
     }
 
@@ -194,7 +158,7 @@ abstract class SignalRNetworkContract extends Test[Async]:
         probe <- ChatProbe.init
         served <- serveChat(probe)
         peer <- connect(served)
-        _ <- peer.stream("1", "gated", int(2))
+        _ <- peer.stream("1", "gated", HubValue.Int64(2))
         first <- peer.message
         _ <- probe.awaitHeld(1)
         stop <- Fiber.init(served.endpoint.stop(drainLimit))
@@ -205,14 +169,14 @@ abstract class SignalRNetworkContract extends Test[Async]:
         rest <- peer.drain
         report <- stop.get
       yield
-        val id = must(InvocationId.parse("1"))
-        assert(first == HubMessage.StreamItem(id, int(1)))
+        val id = Names.invocation("1")
+        assert(first == Messages.item(id, HubValue.Int64(1)))
         assert(negotiated == 503 && upgraded == 503)
         assert(
           rest._1 == Vector(
-            HubMessage.StreamItem(id, int(2)),
-            HubMessage.Completion(id, Outcome.NoResult),
-            HubMessage.Close(None, allowReconnect = true)
+            Messages.item(id, HubValue.Int64(2)),
+            Messages.done(id),
+            Messages.closeForNow
           )
         )
         assert(report == DrainReport(connections = 1, cancelled = 0))
@@ -235,13 +199,13 @@ abstract class SignalRNetworkContract extends Test[Async]:
         seen <- probe.connected
         allowed <- open(served, Requests.upgrade("/chat", "origin" -> "https://chat.example"))
         _ <- allowed.handshake
-        _ <- allowed.invoke("1", "add", int(1), int(2))
+        _ <- allowed.invoke("1", "add", HubValue.Int64(1), HubValue.Int64(2))
         answer <- allowed.message
       yield
         assert(denied.status == 403)
         assert(denied.body.isEmpty)
         assert(seen.isEmpty)
-        assert(answer == completion("1", Outcome.Result(int(3))))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Int64(3)))
     }
 
   "R127 a fallback serves a page at the address of the hub, and a CONNECT request is 405" in
@@ -262,7 +226,7 @@ abstract class SignalRNetworkContract extends Test[Async]:
         )
         home <- respond(served, Requests.get("/?theme=dark"))
         peer <- connect(served)
-        _ <- peer.invoke("1", "add", int(1), int(2))
+        _ <- peer.invoke("1", "add", HubValue.Int64(1), HubValue.Int64(2))
         answer <- peer.message
         tunnel <- status(served, Requests.of(HttpMethod.Connect, "/"))
         seen <- paths.get
@@ -270,7 +234,7 @@ abstract class SignalRNetworkContract extends Test[Async]:
         assert(home.status == 200)
         assert(header(home, "content-type") == Some("text/html"))
         assert(text(home) == "<h1>chat</h1>")
-        assert(answer == completion("1", Outcome.Result(int(3))))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Int64(3)))
         assert(tunnel == 405)
         assert(seen == Vector("/"))
     }
@@ -282,17 +246,17 @@ abstract class SignalRNetworkContract extends Test[Async]:
       for
         probe <- ChatProbe.init
         calls <- AtomicRef.init(Vector.empty[Option[String]])
-        served <- serveChat(probe, _.copy(authenticate = Some(authenticator(calls))))
-        byHeader <- open(served, Requests.upgrade("/chat", Requests.bearer(AnaToken)))
+        served <- serveChat(probe, _.copy(authenticate = Some(SampleTokens.authenticator(calls))))
+        byHeader <- open(served, Requests.upgrade("/chat", Requests.bearer(SampleTokens.Ana)))
         _ <- byHeader.handshake
-        byQuery <- open(served, Requests.upgrade(s"/chat?access_token=$AnaToken"))
+        byQuery <- open(served, Requests.upgrade(s"/chat?access_token=${SampleTokens.Ana}"))
         _ <- byQuery.handshake
         _ <- Kyo.foreachDiscard(Seq(byHeader, byQuery))(_.invoke("1", "whoAmI"))
         answers <- Kyo.foreach(Seq(byHeader, byQuery))(_.message)
         seen <- calls.get
       yield
-        assert(seen == Vector(Some(AnaToken), Some(AnaToken)))
-        assert(answers == Seq.fill(2)(completion("1", Outcome.Result(HubValue.Str("ana")))))
+        assert(seen == Vector(Some(SampleTokens.Ana), Some(SampleTokens.Ana)))
+        assert(answers == Seq.fill(2)(Messages.result(Names.invocation("1"), HubValue.Str("ana"))))
     }
 
   "R132 a refused token is 401 at negotiate and at a WebSocket upgrade, with no upgrade and no connection" in
@@ -300,9 +264,15 @@ abstract class SignalRNetworkContract extends Test[Async]:
       for
         probe <- ChatProbe.init
         calls <- AtomicRef.init(Vector.empty[Option[String]])
-        served <- serveChat(probe, _.copy(authenticate = Some(authenticator(calls))))
-        negotiated <- respond(served, Requests.post(Negotiate1, Requests.bearer(UnknownToken)))
-        upgraded <- respond(served, Requests.upgrade("/chat", Requests.bearer(UnknownToken)))
+        served <- serveChat(probe, _.copy(authenticate = Some(SampleTokens.authenticator(calls))))
+        negotiated <- respond(
+          served,
+          Requests.post(Negotiate1, Requests.bearer(SampleTokens.Unknown))
+        )
+        upgraded <- respond(
+          served,
+          Requests.upgrade("/chat", Requests.bearer(SampleTokens.Unknown))
+        )
         pending <- served.endpoint.pendingNegotiations
         users <- probe.connected
       yield
@@ -317,8 +287,8 @@ abstract class SignalRNetworkContract extends Test[Async]:
       for
         probe <- ChatProbe.init
         calls <- AtomicRef.init(Vector.empty[Option[String]])
-        served <- serveChat(probe, _.copy(authenticate = Some(authenticator(calls))))
-        connection <- negotiate(served, Negotiate1, Requests.bearer(AnaToken))
+        served <- serveChat(probe, _.copy(authenticate = Some(SampleTokens.authenticator(calls))))
+        connection <- negotiate(served, Negotiate1, Requests.bearer(SampleTokens.Ana))
         // The WebSocket request has the connection token and no access token.
         peer <- open(served, Requests.upgrade(s"/chat?id=${connection.transportId}"))
         _ <- peer.handshake
@@ -326,8 +296,8 @@ abstract class SignalRNetworkContract extends Test[Async]:
         answer <- peer.message
         seen <- calls.get
       yield
-        assert(answer == completion("1", Outcome.Result(HubValue.Str("ana"))))
-        assert(seen == Vector(Some(AnaToken)))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Str("ana")))
+        assert(seen == Vector(Some(SampleTokens.Ana)))
     }
 
   "R134 a hub policy that needs a user ID refuses an anonymous negotiate and upgrade with 403 and no upgrade" in
@@ -337,20 +307,23 @@ abstract class SignalRNetworkContract extends Test[Async]:
         calls <- AtomicRef.init(Vector.empty[Option[String]])
         served <- serveChat(
           probe,
-          _.copy(authenticate = Some(authenticator(calls)), authorize = _.userId.isDefined)
+          _.copy(
+            authenticate = Some(SampleTokens.authenticator(calls)),
+            authorize = _.userId.isDefined
+          )
         )
         negotiated <- respond(served, Requests.post(Negotiate1))
         upgraded <- respond(served, Requests.upgrade("/chat"))
         users <- probe.connected
         // A request with a user still connects.
-        peer <- connect(served, Requests.bearer(AnaToken))
+        peer <- connect(served, Requests.bearer(SampleTokens.Ana))
         _ <- peer.invoke("1", "whoAmI")
         answer <- peer.message
       yield
         assert(negotiated.status == 403 && negotiated.body.isEmpty)
         assert(upgraded.status == 403 && upgraded.body.isEmpty)
         assert(users.isEmpty)
-        assert(answer == completion("1", Outcome.Result(HubValue.Str("ana"))))
+        assert(answer == Messages.result(Names.invocation("1"), HubValue.Str("ana")))
     }
 
   "R135 the event of a request shows its target with each id and access_token value replaced" in
@@ -380,15 +353,21 @@ abstract class SignalRNetworkContract extends Test[Async]:
         served <- serveChat(
           probe,
           _.copy(
-            authenticate = Some(authenticator(calls)),
+            authenticate = Some(SampleTokens.authenticator(calls)),
             onEvent = event => events.updateAndGet(_ :+ event).unit
           )
         )
         atUpgrade <- startFailure(
           served,
-          ClientOptions(skipNegotiation = true, accessToken = tokenOf(UnknownToken))
+          ClientOptions(
+            skipNegotiation = true,
+            accessToken = Tokens.always(Tokens.access(SampleTokens.Unknown))
+          )
         )
-        atNegotiate <- startFailure(served, ClientOptions(accessToken = tokenOf(UnknownToken)))
+        atNegotiate <- startFailure(
+          served,
+          ClientOptions(accessToken = Tokens.always(Tokens.access(SampleTokens.Unknown)))
+        )
         seen <- poll(events.get)(_.length >= 2)
         users <- probe.connected
       yield
@@ -402,13 +381,15 @@ abstract class SignalRNetworkContract extends Test[Async]:
           case ClientError.NegotiateFailed(detail) => detail.contains("401")
           case _ => false)
         assert(
-          !atUpgrade.message.contains(UnknownToken) && !atNegotiate.message.contains(UnknownToken)
+          !atUpgrade.message.contains(SampleTokens.Unknown) && !atNegotiate.message.contains(
+            SampleTokens.Unknown
+          )
         )
         assert(
           seen.collect { case ServerEvent.Refused(_, 401, reason) => reason } ==
             Vector.fill(2)(s"The token ${Redaction.Mask} is unknown.")
         )
-        assert(!seen.exists(_.toString.contains(UnknownToken)))
+        assert(!seen.exists(_.toString.contains(SampleTokens.Unknown)))
         assert(users.isEmpty)
     }
 
@@ -424,7 +405,9 @@ abstract class SignalRNetworkContract extends Test[Async]:
         seen <- probe.connected
       yield
         assert(sum == 3)
-        assert(connection.connectionId.map(_.value) == Some(Entropy.identifierText(block(1))))
+        assert(
+          connection.connectionId.map(_.value) == Some(Entropy.identifierText(Entropies.block(1)))
+        )
         assert(seen.map(_._1) == connection.connectionId.toVector)
     }
 
@@ -511,23 +494,28 @@ abstract class SignalRNetworkContract extends Test[Async]:
         served <- serveChat(
           probe,
           _.copy(
-            authenticate = Some(authenticator(calls)),
+            authenticate = Some(SampleTokens.authenticator(calls)),
             admit = request =>
               val _ = requests.updateAndGet(_ :+ request)
               RequestAdmission.Admit
           )
         )
-        connection <- connectTo(served, options = ClientOptions(accessToken = tokenOf(AnaToken)))
+        connection <- connectTo(
+          served,
+          options = ClientOptions(accessToken = Tokens.always(Tokens.access(SampleTokens.Ana)))
+        )
         name <- call(connection.invoke(ChatSample.whoAmI, ()))
         sent <- Sync.defer(requests.get())
         seen <- calls.get
       yield
         assert(name == "ana")
         assert(sent.map(_.method) == Vector(HttpMethod.Post, HttpMethod.Get))
-        assert(sent.map(_.header("authorization")) == Vector.fill(2)(Some(s"Bearer $AnaToken")))
-        assert(sent.forall(request => !request.target.contains(AnaToken)))
+        assert(
+          sent.map(_.header("authorization")) == Vector.fill(2)(Some(s"Bearer ${SampleTokens.Ana}"))
+        )
+        assert(sent.forall(request => !request.target.contains(SampleTokens.Ana)))
         assert(sent.forall(_.queryValue("access_token").isEmpty))
         // The connection keeps the identity of its negotiate request.
-        assert(seen == Vector(Some(AnaToken)))
+        assert(seen == Vector(Some(SampleTokens.Ana)))
     }
 end SignalRNetworkContract

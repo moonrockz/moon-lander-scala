@@ -4,6 +4,7 @@ import kyo.{AllowUnsafe, Fiber}
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.testkit.Names
 
 /** Laws of the pure hub session state (`R533`): the close releases exactly what the session holds,
   * and a closing session never holds anything again.
@@ -33,8 +34,8 @@ class SessionPhaseLaws extends PropertyTest[Any]:
     Fiber.Promise.Unsafe.init[A, Any]().safe
 
   private val ids =
-    Vector.tabulate(slots)(i => InvocationId.parse(i.toString).getOrElse(sys.error("id")))
-  private val target = MethodName.parse("m").getOrElse(sys.error("name"))
+    Vector.tabulate(slots)(i => Names.invocation(i.toString))
+  private val target = Names.method("m")
   private val calls = ids.map(id =>
     new OpenCall(
       Call(Some(id), CallKind.Single, target, Vector.empty, Vector.empty, Headers.Empty),

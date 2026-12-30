@@ -2,21 +2,12 @@ package moonrockz.lander.hubs
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.KeepAlive
+import moonrockz.lander.signalr.testkit.Limits
+import moonrockz.lander.testkit.Waits.ends
 
 /** Unit tests for the clock wait of `KeepAliveLoop` (`R114`). */
 class KeepAliveLoopTest extends Test[Async]:
-  private def limit(millis: Int): TimeLimit =
-    TimeLimit.ofMillis(millis).getOrElse(sys.error("limit"))
-
-  private def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
-
-  /** True when `fiber` ends without a move of the clock. */
-  private def ends(fiber: Fiber[KeepAliveEvent, Any], tries: Int = 100000): Boolean < Async =
-    fiber.done.map { done =>
-      if done || tries <= 0 then done else pause.andThen(ends(fiber, tries - 1))
-    }
 
   /** True when the loop gives the ping that is due in each of 200 rounds. Stops at the first miss.
     *
@@ -32,7 +23,7 @@ class KeepAliveLoopTest extends Test[Async]:
           for
             opened <- Clock.now.map(_.toJava.toEpochMilli)
             state = KeepAlive
-              .create(opened, interval = limit(150), timeout = limit(300))
+              .create(opened, interval = Limits.millis(150), timeout = Limits.millis(300))
               .handshakeCompleted(opened)
             read <- Fiber.Promise.init[Unit, Any]
             loop <- Fiber.init(awaitNext(read.completeUnitDiscard.andThen(state)))

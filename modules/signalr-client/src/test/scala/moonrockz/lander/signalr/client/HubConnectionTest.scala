@@ -2,30 +2,19 @@ package moonrockz.lander.signalr.client
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
+import moonrockz.lander.signalr.testkit.{Limits, Messages, Names}
+import moonrockz.lander.signalr.testkit.Names.{invocation, method}
+import moonrockz.lander.testkit.Assertions
+import moonrockz.lander.testkit.Waits.{ends, eventually, settle}
 
 /** Unit tests for what a connection does at its edges, over a socket that the test holds both ends
   * of (`R138`, `R139`, `R141`). The black-box client contract in `signalr-tck` covers the rest.
   */
-class HubConnectionTest extends Test[Async]:
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
+class HubConnectionTest extends Test[Async] with Assertions:
 
-  private def method(text: String): MethodName = must(MethodName.parse(text))
-  private def seconds(count: Long): TimeLimit = must(TimeLimit.ofSeconds(count))
-
-  /** Read `count` until it is above `floor`, without a clock. */
-  private def awaitAbove(count: Int < Sync, floor: Int, tries: Int = 100000): Boolean < Async =
-    count.map { now =>
-      if now > floor then true
-      else if tries <= 0 then false
-      else Fiber.initUnscoped(()).map(_.get).andThen(awaitAbove(count, floor, tries - 1))
-    }
-  private def invocation(text: String): InvocationId = must(InvocationId.parse(text))
-
-  private val url: HubUrl = must(HubUrl.parse("http://hub.test/chat"))
+  private val url: HubUrl = Names.url("http://hub.test/chat")
   private val echo: HubMethod[String, String] =
     HubMethod.call(method("echo"), Arguments.args1(Codec.string), Codec.string)
   private val measure: HubMethod[Double, Double] =
@@ -46,10 +35,7 @@ class HubConnectionTest extends Test[Async]:
       .run[ClientError](
         HubConnection.connect(url, handlers, options)(using FakeSocket.transport(socket))
       )
-      .map {
-        case Result.Success(connection) => connection
-        case other => fail(s"The connection did not start: $other")
-      }
+      .map(succeeded[ClientError, HubConnection])
 
   /** Ask for the client result of `confirm` and give the Completion that the client wrote. */
   private def asked(handlers: ClientHandlers, arguments: HubValue*)(using
@@ -60,14 +46,14 @@ class HubConnectionTest extends Test[Async]:
         socket <- FakeSocket.accepted
         _ <- connect(socket, handlers)
         _ <- socket.push(
-          HubMessage.Invocation(Some(invocation("s1")), method("confirm"), arguments.toVector)
+          Messages.invoke(invocation("s1"), method("confirm"), arguments*)
         )
         written <- socket.awaitMessages(1)
       yield written.headOption.getOrElse(fail("The client wrote no answer."))
     }
 
   private def errorOf(text: String): HubMessage =
-    HubMessage.Completion(invocation("s1"), Outcome.Error(text))
+    Messages.failed(invocation("s1"), text)
 
   "R139 a client call handler that fails sends its text as the error of the result" in
     asked(ClientHandlers.empty.onCall(confirm)(_ => Abort.fail("not now")), HubValue.Str("sure?"))
@@ -110,14 +96,10 @@ class HubConnectionTest extends Test[Async]:
           else seen.updateAndGet(_ :+ text).unit
         }
         _ <- connect(socket, handlers)
-        _ <- socket.push(HubMessage.Invocation(None, method("note"), Vector(HubValue.Str("bad"))))
-        _ <- socket.push(HubMessage.Invocation(None, method("note"), Vector(HubValue.Str("good"))))
+        _ <- socket.push(Messages.post(method("note"), HubValue.Str("bad")))
+        _ <- socket.push(Messages.post(method("note"), HubValue.Str("good")))
         _ <- socket.push(
-          HubMessage.Invocation(
-            Some(invocation("s1")),
-            method("confirm"),
-            Vector(HubValue.Str("x"))
-          )
+          Messages.invoke(invocation("s1"), method("confirm"), HubValue.Str("x"))
         )
         written <- socket.awaitMessages(1)
         got <- seen.get
@@ -171,7 +153,7 @@ class HubConnectionTest extends Test[Async]:
       later <- Abort.run[ClientError](connection.invoke(echo, "late"))
     yield
       assert(info == CloseInfo(CloseCause.Stopped, None, allowReconnect = false))
-      assert(written == Vector(HubMessage.Close(None, allowReconnect = false)))
+      assert(written == Vector(Messages.close))
       assert(ended)
       assert(later == Result.fail(ClientError.Disconnected(info)))
   }
@@ -184,7 +166,7 @@ class HubConnectionTest extends Test[Async]:
         before <- connection.closeWaits
         waiter <- Fiber.init(connection.closed)
         // The waiter started its wait for the end of the connection when the interrupt comes.
-        waiting <- awaitAbove(connection.closeWaits, before)
+        waiting <- eventually(connection.closeWaits)(_ > before).map(_ > before)
         _ <- waiter.interruptAwait
         _ <- connection.stop
         info <- Abort.run[Throwable](connection.closed)
@@ -208,7 +190,7 @@ class HubConnectionTest extends Test[Async]:
           stop <- Fiber.init(connection.stop)
           _ <- control.awaitPendingSleepers(2)
           _ <- control.advance(14999.millis, Duration.Zero)
-          _ <- Kyo.foreachDiscard(1 to 50)(_ => Fiber.initUnscoped(()).map(_.get))
+          _ <- settle()
           early <- stop.poll
           endedEarly <- socket.isEnded
           _ <- control.advance(1.millis, Duration.Zero)
@@ -222,15 +204,6 @@ class HubConnectionTest extends Test[Async]:
       }
     }
 
-  private def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
-  private def settle: Unit < Async = Kyo.foreachDiscard(1 to 50)(_ => pause)
-
-  /** Wait, without a clock, until `fiber` is done. Gives `false` when it is not done in time. */
-  private def isDone[A](fiber: Fiber[A, Any], tries: Int = 20000): Boolean < Async =
-    fiber.done.map { done =>
-      if done || tries <= 0 then done else pause.andThen(isDone(fiber, tries - 1))
-    }
-
   "R141 a keep-alive time and a server timeout that pass while the Close message waits do not end the WebSocket before it" in
     Clock.withTimeControl { control =>
       Scope.run {
@@ -238,17 +211,20 @@ class HubConnectionTest extends Test[Async]:
           socket <- FakeSocket.accepted
           connection <- connect(
             socket,
-            options = ClientOptions(keepAliveInterval = seconds(5), serverTimeout = seconds(10))
+            options = ClientOptions(
+              keepAliveInterval = Limits.seconds(5),
+              serverTimeout = Limits.seconds(10)
+            )
           )
           _ <- socket.stall
           _ <- control.awaitPendingSleepers(1)
           stop <- Fiber.init(connection.stop)
           _ <- control.awaitPendingSleepers(2)
           _ <- control.advance(5.seconds, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           endedAtPing <- socket.isEnded
           _ <- control.advance(5.seconds, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           endedAtTimeout <- socket.isEnded
           _ <- socket.resume
           _ <- stop.get
@@ -258,7 +234,7 @@ class HubConnectionTest extends Test[Async]:
         yield
           assert(!endedAtPing)
           assert(!endedAtTimeout)
-          assert(written == Vector(HubMessage.Close(None, allowReconnect = false)))
+          assert(written == Vector(Messages.close))
           assert(info == CloseInfo(CloseCause.Stopped, None, allowReconnect = false))
           assert(ended)
       }
@@ -275,7 +251,7 @@ class HubConnectionTest extends Test[Async]:
           _ <- socket.stall
           stop <- Fiber.init(connection.stop)
           waits <- socket.awaitStalled(1)
-          failed <- isDone(call)
+          failed <- ends(call)
           outcome <- (if failed then call.get.map(Some(_)) else None): Option[
             Result[ClientError, String]
           ] < Async
@@ -300,13 +276,13 @@ class HubConnectionTest extends Test[Async]:
         )
         connection <- connect(socket, handlers)
         _ <- self.completeDiscard(Result.succeed(connection))
-        _ <- socket.push(HubMessage.Invocation(None, method("note"), Vector(HubValue.Str("stop"))))
+        _ <- socket.push(Messages.post(method("note"), HubValue.Str("stop")))
         _ <- returned.get
         info <- connection.closed
         written <- socket.messages
       yield
         assert(info.cause == CloseCause.Stopped)
-        assert(written == Vector(HubMessage.Close(None, allowReconnect = false)))
+        assert(written == Vector(Messages.close))
     }
 
   "R141 a stop that is interrupted while its Close message waits still ends the connection, at the handshake timeout" in
@@ -323,10 +299,10 @@ class HubConnectionTest extends Test[Async]:
           _ <- stop.interruptAwait
           waiter <- Fiber.init(connection.closed)
           _ <- control.advance(14999.millis, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           early <- waiter.done
           _ <- control.advance(1.millis, Duration.Zero)
-          ended <- isDone(waiter)
+          ended <- ends(waiter)
           info <- (if ended then waiter.get.map(Some(_)) else None): Option[CloseInfo] < Async
           closed <- socket.isEnded
         yield
@@ -343,7 +319,7 @@ class HubConnectionTest extends Test[Async]:
           socket <- FakeSocket.accepted
           connection <- connect(
             socket,
-            options = ClientOptions(maxMessageSize = Some(must(SizeLimit.bytes(128))))
+            options = ClientOptions(maxMessageSize = Some(Limits.bytes(128)))
           )
           _ <- socket.stall
           _ <- control.awaitPendingSleepers(1)
@@ -351,12 +327,12 @@ class HubConnectionTest extends Test[Async]:
           _ <- socket.push("x" * 200)
           // The clock moves only once the Close message waits, so its time limit is set.
           waits <- socket.awaitStalled(1)
-          _ <- settle
+          _ <- settle()
           early <- waiter.done
           // The Close message of the client waits for a server that does not read. The connection
           // ends at the handshake timeout.
           _ <- control.advance(15.seconds, Duration.Zero)
-          ended <- isDone(waiter)
+          ended <- ends(waiter)
           info <- (if ended then waiter.get.map(Some(_)) else None): Option[CloseInfo] < Async
           closed <- socket.isEnded
         yield

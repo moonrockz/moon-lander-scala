@@ -4,11 +4,12 @@ import java.nio.charset.StandardCharsets
 import kyo.Result
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.{Assertions, must}
 
 /** Property-based algebraic and boundary laws for SignalR framing, limits, identifiers, and message
   * wire serialization (`R110–R113`).
   */
-class SignalRLaws extends PropertyTest[Any]:
+class SignalRLaws extends PropertyTest[Any] with Assertions:
 
   private val asciiLetters: Vector[Char] = (('a' to 'z') ++ ('A' to 'Z')).toVector
   private val hubChars: Vector[Char] = asciiLetters ++ ('0' to '9') ++ Vector('-', '_')
@@ -19,7 +20,7 @@ class SignalRLaws extends PropertyTest[Any]:
     for
       head <- Gen.oneOf(asciiLetters*)
       tail <- Gen.list(Gen.oneOf(hubChars*)).map(_.take(20))
-    yield HubName.parse(head.toString + tail.mkString).getOrElse(sys.error("valid hub name"))
+    yield must(HubName.parse(head.toString + tail.mkString))
 
   private val genSafeText: Gen[String] =
     for
@@ -28,13 +29,13 @@ class SignalRLaws extends PropertyTest[Any]:
     yield head.toString + tail.mkString
 
   private val genMethodName: Gen[MethodName] =
-    genSafeText.map(s => MethodName.parse(s).getOrElse(sys.error("valid method name")))
+    genSafeText.map(s => must(MethodName.parse(s)))
 
   private val genInvocationId: Gen[InvocationId] =
-    genSafeText.map(s => InvocationId.parse(s).getOrElse(sys.error("valid invocation id")))
+    genSafeText.map(s => must(InvocationId.parse(s)))
 
   private val genStreamId: Gen[StreamId] =
-    genSafeText.map(s => StreamId.parse(s).getOrElse(sys.error("valid stream id")))
+    genSafeText.map(s => must(StreamId.parse(s)))
 
   private val genSimpleHubValue: Gen[HubValue] =
     for
@@ -134,14 +135,14 @@ class SignalRLaws extends PropertyTest[Any]:
   "R111 ConnectionToken and AccessToken redact raw text in toString and parse errors" -
     forAll(genSafeText) { suffix =>
       val secret = s"tokSecret_$suffix"
-      val token = ConnectionToken.parse(secret).getOrElse(sys.error("valid token"))
-      val access = AccessToken.parse(secret).getOrElse(sys.error("valid access token"))
+      val token = must(ConnectionToken.parse(secret))
+      val access = must(AccessToken.parse(secret))
       assert(token.expose == secret && token.toString == "[REDACTED]")
       assert(access.expose == secret && access.toString == "[REDACTED]")
 
       val badInput = s"$secret bad-space"
-      val badConnErr = ConnectionToken.parse(badInput).failure.getOrElse(sys.error("must fail"))
-      val badAccessErr = AccessToken.parse(badInput).failure.getOrElse(sys.error("must fail"))
+      val badConnErr = failed(ConnectionToken.parse(badInput))
+      val badAccessErr = failed(AccessToken.parse(badInput))
       assert(!badConnErr.message.contains(secret) && !badConnErr.toString.contains(secret))
       assert(!badAccessErr.message.contains(secret) && !badAccessErr.toString.contains(secret))
     }

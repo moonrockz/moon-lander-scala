@@ -7,7 +7,10 @@ import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{Codec, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.testkit.{Limits, Messages, Names}
 import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.testkit.Waits.{eventually, settle}
+import moonrockz.lander.testkit.must
 
 /** The listener loop of one connection over an in-memory link (`R129`, `R130`): requests one after
   * another, the WebSocket of an upgrade, and every time limit on a virtual clock, one millisecond
@@ -16,10 +19,7 @@ import moonrockz.lander.signalr.wire.WebSocketWire
 class ConnectionLoopTest extends Test[Async]:
   import WebSocketWire.{Decoded, encode}
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
-
-  private val chat: EndpointPath = must(EndpointPath.parse("/chat"))
+  private val chat: EndpointPath = Names.path("/chat")
   private val limit: TimeLimit = SignalRTimeDefaults.HandshakeTimeout
   private val Key: Chunk[Byte] = Chunk.from(Array[Byte](0x37, 0xfa.toByte, 0x21, 0x3d))
   private val Big: Int = 64 * 1024 * 1024
@@ -28,11 +28,11 @@ class ConnectionLoopTest extends Test[Async]:
   private val HeadEnd = "\r\n\r\n"
 
   private val add: HubMethod[(Int, Int), Int] =
-    HubMethod.call(must(MethodName.parse("add")), Arguments.args2(Codec.int, Codec.int), Codec.int)
+    HubMethod.call(Names.method("add"), Arguments.args2(Codec.int, Codec.int), Codec.int)
 
   private def hub(gone: AtomicRef[Vector[DisconnectCause]]): Hub = must(
     for
-      contract <- HubContract.create(must(HubName.parse("chat"))).server(add)
+      contract <- HubContract.create(Names.hub("chat")).server(add)
       bound <- Hub.bind(contract).on(add)((_, numbers) => numbers._1 + numbers._2)
       built <- bound.onDisconnected((_, cause) => gone.updateAndGet(_ :+ cause).unit).build
     yield built
@@ -75,17 +75,6 @@ class ConnectionLoopTest extends Test[Async]:
       loop <- Fiber.init(ConnectionLoop.run(link, endpoint, listener, limit))
     yield new Served(link, loop, gone, endpoint)
 
-  private def pause: Unit < Async = Fiber.initUnscoped(()).map(_.get)
-  private def settle: Unit < Async = Kyo.foreachDiscard(1 to 50)(_ => pause)
-
-  private def eventually[A, S](read: => A < S, tries: Int = 100000)(
-      done: A => Boolean
-  ): A < (S & Async) =
-    read.map { value =>
-      if done(value) || tries <= 0 then value
-      else pause.andThen(eventually(read, tries - 1)(done))
-    }
-
   private def text(bytes: Chunk[Byte]): String = new String(
     bytes.toArray.map(b => (b & 0xff).toChar)
   )
@@ -105,12 +94,8 @@ class ConnectionLoopTest extends Test[Async]:
     encode(opcode, Utf8.encode(value), fin, Present(Key))
 
   private def invoke(id: String, a: Int, b: Int): String =
-    HubMessage
-      .Invocation(
-        Some(must(InvocationId.parse(id))),
-        add.name,
-        Vector(HubValue.Int64(a), HubValue.Int64(b))
-      )
+    Messages
+      .invoke(Names.invocation(id), add.name, HubValue.Int64(a), HubValue.Int64(b))
       .toFrame
       .text
 
@@ -146,14 +131,11 @@ class ConnectionLoopTest extends Test[Async]:
     yield ()
 
   private def completion(id: String, sum: Int): String =
-    HubMessage
-      .Completion(must(InvocationId.parse(id)), Outcome.Result(HubValue.Int64(sum)))
-      .toJsonText
+    Messages.result(Names.invocation(id), HubValue.Int64(sum)).toJsonText
 
   // ---- R129: requests -------------------------------------------------------------------------
 
   "R129 a writer that is interrupted while it waits lets the next writer in only after the first one ended" in {
-    def settle: Unit < Async = Kyo.foreachDiscard(1 to 50)(_ => Fiber.initUnscoped(()).map(_.get))
     for
       lock <- WriteLock.init
       order <- AtomicRef.init(Vector.empty[String])
@@ -168,11 +150,11 @@ class ConnectionLoopTest extends Test[Async]:
       )
       _ <- started.get
       second <- Fiber.initUnscoped(lock.run(order.updateAndGet(_ :+ "second").unit))
-      _ <- settle
+      _ <- settle()
       third <- Fiber.initUnscoped(lock.run(order.updateAndGet(_ :+ "third").unit))
-      _ <- settle
+      _ <- settle()
       _ <- second.interruptAwait
-      _ <- settle
+      _ <- settle()
       early <- order.get
       _ <- gate.completeUnitDiscard
       _ <- first.get
@@ -354,7 +336,7 @@ class ConnectionLoopTest extends Test[Async]:
 
   "R129 fragments that pass the WebSocket message bound close the connection with the close code 1009" in
     Scope.run {
-      val bound = ListenerOptions(maxWebSocketMessage = must(SizeLimit.bytes(40 * Kib)))
+      val bound = ListenerOptions(maxWebSocketMessage = Limits.bytes(40 * Kib))
       for
         served <- serve(listener = bound)
         _ <- attach(served)
@@ -403,9 +385,9 @@ class ConnectionLoopTest extends Test[Async]:
             )
             // The bound on a request is armed before its first read, so a wait for input proves it.
             _ <- eventually(served.link.waitsForInput)(_ >= 1)
-            _ <- settle
+            _ <- settle()
             _ <- control.advance(14999.millis, Duration.Zero)
-            _ <- settle
+            _ <- settle()
             early <- served.link.isClosed
             _ <- control.advance(1.millis, Duration.Zero)
             _ <- served.loop.get
@@ -427,9 +409,9 @@ class ConnectionLoopTest extends Test[Async]:
         for
           served <- serve()
           _ <- eventually(served.link.waitsForInput)(_ >= 1)
-          _ <- settle
+          _ <- settle()
           _ <- control.advance(14999.millis, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           early <- served.link.isClosed
           _ <- control.advance(1.millis, Duration.Zero)
           _ <- served.loop.get
@@ -449,9 +431,9 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- eventually(served.link.outputLength)(_ > 0L)
           // The second wait for input is the wait for the next request, with a bound of its own.
           _ <- eventually(served.link.waitsForInput)(_ >= 2)
-          _ <- settle
+          _ <- settle()
           _ <- control.advance(14999.millis, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           early <- served.link.isClosed
           _ <- control.advance(1.millis, Duration.Zero)
           _ <- served.loop.get
@@ -469,9 +451,9 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- served.link.send(get("/bytes/" + (4 * Mib)))
           // The bound on a write is armed before the write starts.
           _ <- eventually(served.link.waitsForOutput)(_ >= 1)
-          _ <- settle
+          _ <- settle()
           _ <- control.advance(14999.millis, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           early <- served.link.isClosed
           _ <- control.advance(1.millis, Duration.Zero)
           _ <- served.loop.get
@@ -491,7 +473,7 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- served.link.stall
           _ <- served.link.send(get("/bytes/" + (8 * Mib), connection = "close"))
           _ <- eventually(served.link.waitsForOutput)(_ >= 1)
-          _ <- settle
+          _ <- settle()
           _ <- control.advance(14999.millis, Duration.Zero)
           _ <- served.link.resume
           _ <- served.loop.get
@@ -512,9 +494,9 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- served.link.stall
           _ <- served.link.send(clientText(invoke("1", 1, 2)))
           _ <- eventually(served.link.waitsForOutput)(_ >= 1)
-          _ <- settle
+          _ <- settle()
           _ <- control.advance(14999.millis, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           early <- served.link.isClosed
           before <- served.gone.get
           _ <- control.advance(1.millis, Duration.Zero)
@@ -544,11 +526,11 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- served.link.stall
           _ <- served.link.send(clientText(invoke("1", 1, 2)))
           _ <- eventually(served.link.waitsForOutput)(_ >= 1)
-          _ <- settle
-          stop <- Fiber.init(served.endpoint.stop(must(TimeLimit.ofSeconds(1))))
+          _ <- settle()
+          stop <- Fiber.init(served.endpoint.stop(Limits.seconds(1)))
           _ <- eventually(served.endpoint.draining)(identity)
           gone <- eventually(served.gone.get)(_.nonEmpty)
-          _ <- settle
+          _ <- settle()
           early <- stop.done
           // The clock moves in steps of one second. The grace starts when the drain ended, which
           // the test cannot see, so the stop ends at the fifth or the sixth step. A loaded machine
@@ -560,7 +542,7 @@ class ConnectionLoopTest extends Test[Async]:
               else
                 control
                   .advance(1.second, Duration.Zero)
-                  .andThen(settle)
+                  .andThen(settle())
                   .andThen(Loop.continue(taken + 1))
             }
           }
@@ -579,7 +561,7 @@ class ConnectionLoopTest extends Test[Async]:
         for
           served <- serve()
           _ <- attach(served)
-          _ <- settle
+          _ <- settle()
           waits <- served.link.waitsForInput
           // A binary message breaks the hub protocol, so the server closes the WebSocket.
           _ <- served.link.send(
@@ -590,9 +572,9 @@ class ConnectionLoopTest extends Test[Async]:
           // After the binary message the session reads once more, and the wait for the Close frame
           // of the client is the read after that. Its time limit is set before that read starts.
           _ <- eventually(served.link.waitsForInput)(_ >= waits + 2)
-          _ <- settle
+          _ <- settle()
           _ <- control.advance(14999.millis, Duration.Zero)
-          _ <- settle
+          _ <- settle()
           early <- served.link.isClosed
           _ <- control.advance(1.millis, Duration.Zero)
           _ <- served.loop.get

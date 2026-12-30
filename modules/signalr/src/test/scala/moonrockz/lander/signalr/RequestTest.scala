@@ -4,26 +4,27 @@ import kyo.Chunk
 import kyo.Result
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.{Assertions, must}
 
 /** Unit and boundary tests for the pure request, response, route, negotiation, credential,
   * redaction, and hub URL values (`R120–R123`, `R126`, `R128`, `R131`, `R135`, `R136`).
   */
-class RequestTest extends Test[Any]:
+class RequestTest extends Test[Any] with Assertions:
 
-  private val chat: EndpointPath = EndpointPath.parse("/chat").getOrElse(sys.error("endpoint"))
+  private val chat: EndpointPath = must(EndpointPath.parse("/chat"))
 
   private def request(
       method: HttpMethod,
       target: String,
       headers: Vector[(String, String)] = Vector.empty
   ): HttpRequest =
-    HttpRequest.parse(method, target, headers).getOrElse(sys.error(s"request $target"))
+    must(HttpRequest.parse(method, target, headers))
 
   private def cid(text: String): ConnectionId =
-    ConnectionId.parse(text).getOrElse(sys.error(text))
+    must(ConnectionId.parse(text))
 
   private def token(text: String): ConnectionToken =
-    ConnectionToken.parse(text).getOrElse(sys.error(text))
+    must(ConnectionToken.parse(text))
 
   private def v1(id: String, tok: String): NegotiatedConnection =
     NegotiatedConnection(
@@ -93,7 +94,7 @@ class RequestTest extends Test[Any]:
   }
 
   "R122 Negotiations keeps the identity that a connection was negotiated for" in {
-    val ana = Identity.user(UserId.parse("ana").getOrElse(sys.error("ana")))
+    val ana = Identity.user(must(UserId.parse("ana")))
     val reg = Negotiations.empty().add(v1("c1", "t1"), ana, 0L)
     assert(reg.attach("t1", 5L)._2 == Lookup.Found(v1("c1", "t1"), ana))
   }
@@ -110,7 +111,7 @@ class RequestTest extends Test[Any]:
     assert(attached.expire(1000L + 60000L).attached == 1)
     // A custom timeout moves the boundary.
     val short = Negotiations
-      .empty(TimeLimit.ofMillis(10).getOrElse(sys.error("limit")))
+      .empty(must(TimeLimit.ofMillis(10)))
       .add(v1("c2", "t2"), Identity.Anonymous, 0L)
     assert(short.attach("t2", 9L)._2.isInstanceOf[Lookup.Found])
     assert(short.attach("t2", 10L)._2 == Lookup.NotFound)
@@ -285,7 +286,7 @@ class RequestTest extends Test[Any]:
   }
 
   "R133 an empty user ID is a typed error that names the empty text" in {
-    val error = UserId.parse("").failure.getOrElse(sys.error("must fail"))
+    val error = failed(UserId.parse(""))
     assert(error.kind == IdentifierKind.UserId && error.rule == IdentifierRule.Empty)
     assert(error.message.contains("empty"))
   }
@@ -373,9 +374,10 @@ class RequestTest extends Test[Any]:
     assert(shown.contains("POST /chat/negotiate?access_token=[REDACTED]"))
 
     val body = NegotiateResponse.Connection(v1("c1", "secret-token")).toJsonText
-    val response = HttpResponse
-      .make(200, Vector("Content-Type" -> "application/json"), Utf8.encode(body))
-      .getOrElse(sys.error("response"))
+    val response = must(
+      HttpResponse
+        .make(200, Vector("Content-Type" -> "application/json"), Utf8.encode(body))
+    )
     assert(response.toString == s"HttpResponse(200, ${Utf8.byteLength(body)} body bytes)")
     assert(
       !Negotiations
@@ -415,13 +417,13 @@ class RequestTest extends Test[Any]:
   }
 
   "R136 HubUrl renders the negotiate URL and the WebSocket URL" in {
-    val url = HubUrl.parse("http://127.0.0.1:5000/chat").getOrElse(sys.error("url"))
+    val url = must(HubUrl.parse("http://127.0.0.1:5000/chat"))
     assert(!url.secure && url.host == "127.0.0.1" && url.port.contains(5000) && url.path == "/chat")
     assert(url.negotiate.render == "http://127.0.0.1:5000/chat/negotiate?negotiateVersion=1")
     assert(url.negotiate.requestTarget == "/chat/negotiate?negotiateVersion=1")
     assert(url.connect(Some("tok"), None).renderWebSocket == "ws://127.0.0.1:5000/chat?id=tok")
 
-    val secure = HubUrl.parse("HTTPS://Example.Test/chat?tenant=a%20b").getOrElse(sys.error("url"))
+    val secure = must(HubUrl.parse("HTTPS://Example.Test/chat?tenant=a%20b"))
     assert(secure.secure && secure.host == "example.test" && secure.effectivePort == 443)
     assert(secure.queryValue("tenant").contains("a b"))
     assert(secure.connect(None, None).renderWebSocket == "wss://example.test/chat?tenant=a%20b")
@@ -429,15 +431,15 @@ class RequestTest extends Test[Any]:
       secure.negotiate.render ==
         "https://example.test/chat/negotiate?tenant=a%20b&negotiateVersion=1"
     )
-    val v6 = HubUrl.parse("ws://[::1]:8080/chat").getOrElse(sys.error("url"))
+    val v6 = must(HubUrl.parse("ws://[::1]:8080/chat"))
     assert(v6.host == "[::1]" && v6.port.contains(8080) && v6.render == "http://[::1]:8080/chat")
-    val bare = HubUrl.parse("http://example.test").getOrElse(sys.error("url"))
+    val bare = must(HubUrl.parse("http://example.test"))
     assert(bare.requestTarget == "/" && bare.negotiate.path == "/negotiate")
   }
 
   "R142 R135 a WebSocket URL holds the access token only for a transport and never in toString" in {
-    val url = HubUrl.parse("http://example.test/chat").getOrElse(sys.error("url"))
-    val access = AccessToken.parse("a-tok").getOrElse(sys.error("token"))
+    val url = must(HubUrl.parse("http://example.test/chat"))
+    val access = must(AccessToken.parse("a-tok"))
     val ws = url.connect(Some("c-tok"), Some(access))
     assert(ws.renderWebSocket == "ws://example.test/chat?id=c-tok&access_token=a-tok")
     assert(ws.toString == "http://example.test/chat?id=[REDACTED]&access_token=[REDACTED]")

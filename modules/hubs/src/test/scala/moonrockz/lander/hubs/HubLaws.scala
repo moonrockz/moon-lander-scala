@@ -3,6 +3,7 @@ package moonrockz.lander.hubs
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.testkit.Names
 
 /** Property-based invariants for pure `Membership` and `Target` resolution (`R118`). */
 class HubLaws extends PropertyTest[Any]:
@@ -10,15 +11,15 @@ class HubLaws extends PropertyTest[Any]:
   private val genConnId: Gen[ConnectionId] =
     Gen
       .oneOf("c1", "c2", "c3", "c4", "c5", "c6")
-      .map(s => ConnectionId.parse(s).getOrElse(sys.error("cid")))
+      .map(s => Names.connection(s))
 
   private val genUserId: Gen[UserId] =
-    Gen.oneOf("u1", "u2", "u3", "u4").map(s => UserId.parse(s).getOrElse(sys.error("uid")))
+    Gen.oneOf("u1", "u2", "u3", "u4").map(s => Names.user(s))
 
   private val genGroup: Gen[GroupName] =
     Gen
       .oneOf("room1", "room2", "room3", "room4")
-      .map(s => GroupName.parse(s).getOrElse(sys.error("group")))
+      .map(s => Names.group(s))
 
   private val genOptUserId: Gen[Option[UserId]] =
     for

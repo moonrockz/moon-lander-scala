@@ -4,12 +4,12 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
+import moonrockz.lander.signalr.testkit.Names.method
 
 /** Unit tests for the values of the client model: handler sets, options, failures, and the
   * negotiate response (`R135`, `R136`, `R139`, `R141`, `R143`).
   */
 class ClientModelTest extends Test[Async]:
-  private def method(text: String): MethodName = MethodName.parse(text).getOrElse(sys.error(text))
 
   private val receiveMessage: ClientMethod[(String, String)] =
     ClientMethod(method("receiveMessage"), Arguments.args2(Codec.string, Codec.string))

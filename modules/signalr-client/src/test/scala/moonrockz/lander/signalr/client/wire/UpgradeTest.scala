@@ -2,16 +2,14 @@ package moonrockz.lander.signalr.client.wire
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.signalr.{AccessToken, HubUrl, SizeLimit}
+import moonrockz.lander.signalr.HubUrl
+import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
 import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** The opening handshake of the client: its request head and its reading of the answer (`R136`).
   */
 class UpgradeTest extends Test[Any]:
   import Upgrade.{Answer, Fault}
-
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The test value is not valid: $result"))
 
   private val key: HandshakeKey =
     HandshakeKey.of(Chunk.from(Array.fill[Byte](16)(7))).getOrElse(sys.error("key"))
@@ -30,7 +28,7 @@ class UpgradeTest extends Test[Any]:
   )
 
   private def read(bytes: Chunk[Byte], maxHead: Int = 16384): Answer =
-    Upgrade.read(bytes, key, must(SizeLimit.bytes(maxHead)))
+    Upgrade.read(bytes, key, Limits.bytes(maxHead))
 
   private def shown(head: Maybe[Chunk[Byte]]): String =
     new String(head.getOrElse(sys.error("no request head")).toArray.map(b => (b & 0xff).toChar))
@@ -42,7 +40,7 @@ class UpgradeTest extends Test[Any]:
   }
 
   "R136 the request for a URL with no port and no token has no port in Host and no Authorization" in {
-    val url = must(HubUrl.parse("https://hub.test/chat"))
+    val url = Names.url("https://hub.test/chat")
     val head = shown(Upgrade.request(url, key, None))
     assert(
       head == "GET /chat HTTP/1.1\r\nHost: hub.test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
@@ -136,21 +134,21 @@ class UpgradeTest extends Test[Any]:
   }
 
   "R135 a token or a path with a character beyond visible ASCII gives no request head" in {
-    val plain = must(HubUrl.parse("http://hub.test/chat"))
+    val plain = Names.url("http://hub.test/chat")
     // U+010D and U+010A have the low bytes of a carriage return and a line feed.
-    val forged = must(AccessToken.parse("a\u010d\u010aX-Evil:\u0120b"))
+    val forged = Tokens.access("a\u010d\u010aX-Evil:\u0120b")
     assert(Upgrade.request(plain, key, Some(forged)).isEmpty)
-    assert(Upgrade.request(plain, key, Some(must(AccessToken.parse("t\u00e4")))).isEmpty)
-    val forgedPath = must(HubUrl.parse("http://hub.test/chat\u010d\u010aX-Evil:b"))
+    assert(Upgrade.request(plain, key, Some(Tokens.access("t\u00e4"))).isEmpty)
+    val forgedPath = Names.url("http://hub.test/chat\u010d\u010aX-Evil:b")
     assert(Upgrade.request(forgedPath, key, None).isEmpty)
-    assert(Upgrade.request(must(HubUrl.parse("http://hub.test/ch\u00e4t")), key, None).isEmpty)
+    assert(Upgrade.request(Names.url("http://hub.test/ch\u00e4t"), key, None).isEmpty)
     // A host beyond ASCII is no hub URL at all, so it never reaches a request head.
     assert(HubUrl.parse("http://h\u00fcb.test/chat").isFailure)
   }
 
   "R136 visible ASCII passes into the request head as it is: a token with marks, an escaped path, a query, an IPv6 host" in {
-    val url = must(HubUrl.parse("http://[::1]:5000/ch%C3%A4t?id=a%2Bb%2Fc%3D"))
-    val head = shown(Upgrade.request(url, key, Some(must(AccessToken.parse("t-ana~!.+/=")))))
+    val url = Names.url("http://[::1]:5000/ch%C3%A4t?id=a%2Bb%2Fc%3D")
+    val head = shown(Upgrade.request(url, key, Some(Tokens.access("t-ana~!.+/="))))
     assert(head.startsWith("GET /ch%C3%A4t?id=a%2Bb%2Fc%3D HTTP/1.1\r\nHost: [::1]:5000\r\n"))
     assert(head.contains("\r\nAuthorization: Bearer t-ana~!.+/=\r\n"))
   }

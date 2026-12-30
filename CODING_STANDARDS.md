@@ -96,6 +96,21 @@ list only gets shorter.
 - **Zero-Test Guard:** `TestCountPlugin` fails any `testFull` run that executes 0 test leaves.
   Always verify with `testFull` (never relying on cached sbt 2 `test`).
 
+### Test helpers and Object Mothers
+
+Write a test in the words of the case, not in the steps that build its values.
+
+- Take `must`, `mustHave`, `Assertions` and `Waits` from `modules/testkit`. Do not write a private
+  copy in a suite.
+- Use `must` for a value that the test itself needs, such as a valid name. Use `succeeded` and
+  `failed` for a result that the test checks.
+- Give each area one Object Mother for each kind of value, next to its types, such as
+  `Names.hub("chat")` or `Messages.cancel(id)`. It makes valid values only, and its name says what
+  the value means.
+- Keep each input that decides the outcome in the test. A Mother hides only what the case does not
+  depend on. Write the wire text by hand in a test of the encoding.
+- Do not add a Mother that only gives a constructor a second name.
+
 ### Timing tests
 
 Prefer Kyo virtual time for deadlines, retries, backoff, expiry and scheduled

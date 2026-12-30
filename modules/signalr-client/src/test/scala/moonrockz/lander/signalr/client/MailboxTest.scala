@@ -2,6 +2,7 @@ package moonrockz.lander.signalr.client
 
 import kyo.*
 import kyo.test.*
+import moonrockz.lander.testkit.Waits.settle
 
 /** Unit tests for the queue that carries stream items and client method calls to their reader. */
 class MailboxTest extends Test[Async]:
@@ -21,7 +22,7 @@ class MailboxTest extends Test[Async]:
       for
         mailbox <- Mailbox.init[String]
         reader <- Fiber.init(mailbox.take)
-        _ <- Kyo.foreachDiscard(1 to 50)(_ => Fiber.initUnscoped(()).map(_.get))
+        _ <- settle()
         early <- reader.poll
         _ <- mailbox.offer("late")
         item <- reader.get

@@ -177,6 +177,9 @@ lazy val root = (project in file("."))
     core.jvm,
     core.js,
     core.native,
+    testkit.jvm,
+    testkit.js,
+    testkit.native,
     config.jvm,
     config.js,
     config.native,
@@ -219,6 +222,9 @@ lazy val root = (project in file("."))
     signalr.jvm,
     signalr.js,
     signalr.native,
+    signalrTestkit.jvm,
+    signalrTestkit.js,
+    signalrTestkit.native,
     hubs.jvm,
     hubs.js,
     hubs.native,
@@ -272,6 +278,9 @@ lazy val root = (project in file("."))
         "coreJVM" -> (core.jvm / Test / testFull / testResultLogger).value,
         "coreJS" -> (core.js / Test / testFull / testResultLogger).value,
         "coreNative" -> (core.native / Test / testFull / testResultLogger).value,
+        "testkitJVM" -> (testkit.jvm / Test / testFull / testResultLogger).value,
+        "testkitJS" -> (testkit.js / Test / testFull / testResultLogger).value,
+        "testkitNative" -> (testkit.native / Test / testFull / testResultLogger).value,
         "configJVM" -> (config.jvm / Test / testFull / testResultLogger).value,
         "configJS" -> (config.js / Test / testFull / testResultLogger).value,
         "configNative" -> (config.native / Test / testFull / testResultLogger).value,
@@ -314,6 +323,9 @@ lazy val root = (project in file("."))
         "signalrJVM" -> (signalr.jvm / Test / testFull / testResultLogger).value,
         "signalrJS" -> (signalr.js / Test / testFull / testResultLogger).value,
         "signalrNative" -> (signalr.native / Test / testFull / testResultLogger).value,
+        "signalrTestkitJVM" -> (signalrTestkit.jvm / Test / testFull / testResultLogger).value,
+        "signalrTestkitJS" -> (signalrTestkit.js / Test / testFull / testResultLogger).value,
+        "signalrTestkitNative" -> (signalrTestkit.native / Test / testFull / testResultLogger).value,
         "hubsJVM" -> (hubs.jvm / Test / testFull / testResultLogger).value,
         "hubsJS" -> (hubs.js / Test / testFull / testResultLogger).value,
         "hubsNative" -> (hubs.native / Test / testFull / testResultLogger).value,
@@ -372,6 +384,18 @@ lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("modules/core"))
   .settings(sharedSettings, name := "moon-lander-core")
   .settings(libraryDependencies ++= Seq(kyo("kyo-data"), kyo("kyo-prelude")))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// Helpers that the tests of every area share. A TCK is published and uses them in its main sources,
+// so this module is published too.
+lazy val testkit = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/testkit"))
+  .settings(sharedSettings, name := "moon-lander-testkit")
+  .settings(libraryDependencies ++= Seq(kyo("kyo-core"), kyo("kyo-test-api")))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
@@ -541,8 +565,20 @@ lazy val signalr = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/signalr"))
-  .dependsOn(core)
+  .dependsOn(core, testkit % Test)
   .settings(sharedSettings, name := "moon-lander-signalr")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// The Object Mothers of SignalR values. It is a module of its own, because the hub, server, and
+// client tests need it and `signalrTck` depends on those three.
+lazy val signalrTestkit = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-testkit"))
+  .dependsOn(signalr, testkit)
+  .settings(sharedSettings, name := "moon-lander-signalr-testkit")
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
@@ -551,7 +587,7 @@ lazy val hubs = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/hubs"))
-  .dependsOn(signalr)
+  .dependsOn(signalr, signalrTestkit % Test)
   .settings(sharedSettings, name := "moon-lander-hubs")
   .settings(libraryDependencies += kyo("kyo-core"))
   .jvmSettings(kyoTestJvmSettings)
@@ -564,7 +600,7 @@ lazy val signalrServer = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/signalr-server"))
-  .dependsOn(hubs)
+  .dependsOn(hubs, signalrTestkit % Test)
   .settings(sharedSettings, name := "moon-lander-signalr-server")
   .settings(libraryDependencies += kyo("kyo-core"))
   .jvmConfigure(_.dependsOn(hosting.jvm))
@@ -579,7 +615,7 @@ lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/signalr-client"))
-  .dependsOn(hubs)
+  .dependsOn(hubs, signalrTestkit % Test)
   .settings(sharedSettings, name := "moon-lander-signalr-client")
   .settings(libraryDependencies += kyo("kyo-core"))
   .jvmSettings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")))
@@ -591,7 +627,7 @@ lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/signalr-tck"))
-  .dependsOn(signalr, hubs, signalrServer, signalrClient)
+  .dependsOn(signalr, hubs, signalrServer, signalrClient, signalrTestkit)
   .settings(sharedSettings, name := "moon-lander-signalr-tck")
   .settings(libraryDependencies += kyo("kyo-test-api"))
   // The live fixture reuses the raw socket client of the listener tests.
@@ -729,12 +765,13 @@ lazy val acceptance = (project in file("modules/acceptance"))
     actors.jvm,
     eventing.jvm,
     signalr.jvm,
-    hubs.jvm,
+    hubs.jvm % "compile->compile;test->test",
     signalrServer.jvm,
     signalrClient.jvm,
     auth.jvm,
     openrpc.jvm,
-    notebooks.jvm
+    notebooks.jvm,
+    signalrTestkit.jvm % Test
   )
   .settings(
     libraryDependencies += "io.github.moonrockz" %% "eventing-memory" % eventingVersion % Test

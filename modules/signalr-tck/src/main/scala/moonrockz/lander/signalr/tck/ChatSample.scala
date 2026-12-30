@@ -4,6 +4,9 @@ import kyo.{Hub as _, *}
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
+import moonrockz.lander.signalr.testkit.{Contracts, Names}
+import moonrockz.lander.signalr.testkit.Names.method
+import moonrockz.lander.testkit.must
 
 /** What a test sees of the sample chat hub, and the gates it holds its handlers with. */
 final class ChatProbe private (
@@ -117,10 +120,9 @@ end ChatProbe
 
 /** The hub that the network contracts serve: a small chat hub at `/chat`. */
 object ChatSample:
-  private def method(text: String): MethodName = MethodName.parse(text).getOrElse(sys.error(text))
 
   /** Endpoint path of the sample hub. */
-  val endpoint: EndpointPath = EndpointPath.parse("/chat").getOrElse(sys.error("/chat"))
+  val endpoint: EndpointPath = Names.path("/chat")
 
   /** `add(a, b)` gives the sum. */
   val add: HubMethod[(Int, Int), Int] =
@@ -201,32 +203,31 @@ object ChatSample:
   val echoAsInt: HubMethod[String, Int] =
     HubMethod.call(method("echo"), Arguments.args1(Codec.string), Codec.int)
 
-  private def must[E, A](result: Result[E, A]): A =
-    result.getOrElse(sys.error(s"The sample hub is not valid: $result"))
-
   /** Contract of the sample hub. */
   val contract: HubContract = must(
-    for
-      c1 <- HubContract.create(must(HubName.parse("chat"))).server(add)
-      c2 <- c1.server(echo)
-      c3 <- c2.server(log)
-      c4 <- c3.server(refuse)
-      c5 <- c4.server(whoAmI)
-      c6 <- c5.server(adminOnly)
-      c7 <- c6.server(hold)
-      c8 <- c7.server(holdResult)
-      c9 <- c8.server(ask)
-      c10 <- c9.server(shout)
-      c11 <- c10.server(whisper)
-      c12 <- c11.server(poke)
-      c13 <- c12.server(countTo)
-      c14 <- c13.server(ticks)
-      c15 <- c14.server(nap)
-      c16 <- c15.server(gated)
-      c17 <- c16.client(receiveMessage)
-      c18 <- c17.client(unknownMethod)
-      c19 <- c18.clientCall(confirm)
-    yield c19
+    Contracts
+      .serving(
+        Names.hub("chat"),
+        add,
+        echo,
+        log,
+        refuse,
+        whoAmI,
+        adminOnly,
+        hold,
+        holdResult,
+        ask,
+        shout,
+        whisper,
+        poke,
+        countTo,
+        ticks,
+        nap,
+        gated
+      )
+      .client(receiveMessage)
+      .flatMap(_.client(unknownMethod))
+      .flatMap(_.clientCall(confirm))
   )
 
   private def userName(context: HubContext): String =
