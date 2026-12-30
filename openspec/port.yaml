@@ -464,28 +464,54 @@ capabilities:
       - moon-lander-openrpc
   - source: notebook-file-trees
     target: notebook-file-trees
-    status: not-started
+    status: partial
+    note: >-
+      R176-R179 verify TreePath's six portability rules, immutable FileTree parent inference and
+      collision checks, lossless DIB #!file/#!tree projection with quoted paths, Jupyter VFS v1
+      nbformat v4.5 mapping, FileTrees.convertTree, and TreeFormatContract on JVM, JS, and Native
+      plus JVM Cucumber scenarios. Non-JSON DIB metadata codecs remain open.
     wave: J4-notebooks
     modules:
       - moon-lander-notebooks
+      - moon-lander-notebooks-tck
   - source: notebook-source-conversion
     target: notebook-source-conversion
-    status: not-started
+    status: partial
+    note: >-
+      R180-R183 verify Converter.toJupyter and Converter.toDib, unused-default kernelspec
+      short-circuiting, kernelspec-to-language_info fallback, LossPolicy.Reject with
+      NonEmptyChunk[Loss] vs LossPolicy.SourceOnly, UnsupportedCell, UnrepresentableSource
+      precedence, and ConversionContract on JVM, JS, and Native plus JVM Cucumber scenarios.
+      Non-JSON Ion metadata round-tripping remains open.
     wave: J4-notebooks
     modules:
       - moon-lander-notebooks
+      - moon-lander-notebooks-tck
   - source: configured-dib-codec
     target: configured-dib-codec
-    status: not-started
+    status: partial
+    note: >-
+      R174-R175 verify open KernelDescriptor, immutable Codec (standard, withDefault, lossless),
+      single-policy cell/notebook/parse/write operations, DuplicateKernelName collision checks,
+      and DibCodecContract on JVM, JS, and Native plus JVM Cucumber scenarios. Non-JSON DIB
+      metadata header codecs remain open.
     wave: J4-notebooks
     modules:
       - moon-lander-notebooks
+      - moon-lander-notebooks-tck
   - source: dib-source-roundtrip
     target: dib-source-roundtrip
-    status: not-started
+    status: partial
+    note: >-
+      R170-R173 verify Normalized and Lossless DIB modes (empty cells, leading/trailing blank
+      lines, BOM, framing sentinel), nested kernelInfo namespaces, protective #!meta header
+      emission, UnrepresentableSource diagnostics, shared Cursor/CellView/MimeTyped navigation,
+      and DibCodecContract/NavigationContract on JVM, JS, and Native plus JVM Cucumber scenarios.
+      Non-JSON #!meta yaml/toml/ion header codecs remain open.
     wave: J4-notebooks
     modules:
       - moon-lander-notebooks
+      - moon-lander-notebooks-tck
   - source: sigstore-bundle-verification
     target: sigstore-bundle-verification
     status: not-started

@@ -30,7 +30,7 @@ journey
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` |
 | **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) |
 | **J3** | Real-time hubs & SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) |
-| **J4+** | Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks, Sigstore (+ TCK) | Dedicated modules per capability |
+| **J4+** | Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks (+ TCK), Sigstore (+ TCK) | Dedicated modules per capability |
 
 ## J0.1 — Automate a checkout with the JDK
 
@@ -171,3 +171,12 @@ JSON numbers, source-preserving CST and ownership-checked value edits, bounded K
 `Structure.Value` interop, draft-07 schema-document validation with dialect gating,
 pure RFC 3986/6901 and plain-name `$id` reference resolution, five-facet profiled
 validation with pruned pinned metaschemas, and profile-gated `ValidatedDocument` tokens.
+
+## J4-notebooks — Author, project, and convert notebooks
+
+[J4.3 — Author, project, and convert notebooks](notebooks.md) adds
+`moon-lander-notebooks` and `moon-lander-notebooks-tck` across JVM, Scala.js, and Scala
+Native for zero-I/O Polyglot `.dib` source notebooks (`Normalized` and `Lossless`),
+immutable configured DIB codecs with open `KernelDescriptor` support, Jupyter `nbformat`
+v4 validation and traversal, virtual `FileTree` projections (`#!file`/`#!tree` and Jupyter
+VFS v1) with `FileTrees.convertTree`, and loss-aware source conversion (`Converter`).
