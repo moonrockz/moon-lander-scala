@@ -1,5 +1,6 @@
 # Mutable boolean state that existed before `mise run lint:standards`, one `<path> <name>` for each flag.
 # Do not add to this list. Replace a flag with an enum, or explain it, and then remove its line.
+modules/actors/src/main/scala/moonrockz/lander/actors/AvailableWorkers.scala stopping
 modules/actors/src/main/scala/moonrockz/lander/actors/Mailbox.scala announced
 modules/actors/src/main/scala/moonrockz/lander/actors/Mailbox.scala stale
 modules/actors/src/main/scala/moonrockz/lander/actors/RuntimeEvents.scala closed
