@@ -842,13 +842,15 @@ object HubConnection:
       val url = target.url.connect(transportId, if byHeader then None else token)
       def failed(status: Option[Int], detail: String): Nothing < Abort[ClientError] =
         Abort.fail(ClientError.WebSocketFailed(status, detail))
+      // The socket belongs to the scope of the caller from the step that opens it. So a timeout or an
+      // interrupt that comes before the connection owns the socket still ends it.
+      def opening: Result[TransportFailure, ClientSocket] < (Scope & Async) =
+        Abort.run[TransportFailure](
+          Sync.defer(transport.open(url, if byHeader then token else None))
+        )
       for
         opened <- Clock.now
-        attempt <- Deadline.within(options.handshakeTimeout)(
-          Abort.run[TransportFailure](
-            Async.defer(transport.open(url, if byHeader then token else None))
-          )
-        )
+        attempt <- Deadline.withinScope(options.handshakeTimeout)(opening)
         socket <- (attempt match
           case Absent => failed(None, OpenTimeoutText)
           case Present(Result.Success(socket)) => socket

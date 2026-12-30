@@ -328,13 +328,14 @@ object MemoryNetwork extends NetworkFixture:
       def open(
           url: HubUrl,
           bearer: Option[AccessToken]
-      ): ClientSocket < (Async & Abort[TransportFailure]) =
+      ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
         upgradeRequest(url, bearer) match
           case Result.Success(request) =>
             endpoint.handle(request).map {
               case Decision.Respond(response) =>
                 Abort.fail(TransportFailure.Rejected(Some(response.status)))
-              case Decision.Upgrade(session) => upgraded(session).map(_.client)
+              case Decision.Upgrade(session) =>
+                Scope.acquireRelease(upgraded(session).map(_.client))(_.close)
             }
           case _ => Abort.fail(TransportFailure.Malformed("The WebSocket URL makes no request."))
 

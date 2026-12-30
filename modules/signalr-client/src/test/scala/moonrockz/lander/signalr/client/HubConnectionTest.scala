@@ -445,6 +445,69 @@ class HubConnectionTest extends Test[Async] with Assertions:
       assert(later == Result.fail(ClientError.Disconnected(info)))
   }
 
+  /** A transport that opens `socket` and then never gives it to the caller. */
+  private def losing(socket: FakeSocket, opened: Fiber.Promise[Unit, Any]): ClientTransport =
+    new ClientTransport:
+      private val whole = FakeSocket.transport(socket)
+      def headerAuthorization: Boolean = whole.headerAuthorization
+      def negotiate(
+          url: HubUrl,
+          bearer: Option[AccessToken]
+      ): NegotiateHttpResponse < (Async & Abort[TransportFailure]) = whole.negotiate(url, bearer)
+      def open(
+          url: HubUrl,
+          bearer: Option[AccessToken]
+      ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
+        whole
+          .open(url, bearer)
+          .map(socket =>
+            opened.completeUnitDiscard.andThen(Async.never[Unit]).andThen(socket: ClientSocket)
+          )
+
+  "R141 an interrupt that comes after the socket opened, and before the connection has it, ends the socket" in
+    Clock.withTimeControl { _ =>
+      for
+        socket <- FakeSocket.accepted
+        opened <- Fiber.Promise.init[Unit, Any]
+        connecting <- Fiber.initUnscoped(
+          Scope.run(
+            Abort.run[ClientError](
+              HubConnection.connect(url, ClientHandlers.empty, ClientOptions())(using
+                losing(socket, opened)
+              )
+            )
+          )
+        )
+        _ <- opened.get
+        before <- socket.isEnded
+        _ <- connecting.interruptAwait
+        after <- eventually(socket.isEnded)(identity)
+      yield assert(!before && after)
+    }
+
+  "R141 a handshake timeout that comes after the socket opened, and before the connection has it, ends the socket" in
+    Clock.withTimeControl { control =>
+      for
+        socket <- FakeSocket.accepted
+        opened <- Fiber.Promise.init[Unit, Any]
+        connecting <- Fiber.initUnscoped(
+          Scope.run(
+            Abort.run[ClientError](
+              HubConnection
+                .connect(url, ClientHandlers.empty, ClientOptions())(using losing(socket, opened))
+                .unit
+            )
+          )
+        )
+        _ <- opened.get
+        _ <- control.advance(15.seconds, Duration.Zero)
+        result <- connecting.get
+        ended <- socket.isEnded
+      yield
+        val _ = failed[ClientError, Unit](result)
+        assert(ended)
+    }
+
   "R141 an interrupted wait for the end of a connection leaves the close information for the next one" in
     Scope.run {
       for

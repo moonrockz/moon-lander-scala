@@ -29,10 +29,24 @@ object Deadline:
     * the limit completes that promise for each of them.
     */
   def within[A](limit: TimeLimit)(work: => A < Async)(using Frame): Maybe[A] < Async =
+    bounded[A, Any](limit)(work)
+
+  /** As `within`, for work that acquires into the scope of the caller. That scope releases what the
+    * work acquired, also when the limit passed or the result was lost on its way.
+    */
+  def withinScope[A](limit: TimeLimit)(work: => A < (Scope & Async))(using
+      Frame
+  ): Maybe[A] < (Scope & Async) =
+    bounded[A, Scope](limit)(work)
+
+  private def bounded[A, S](limit: TimeLimit)(work: => A < (Async & S))(using
+      Isolate[S, Sync, S],
+      Frame
+  ): Maybe[A] < (Async & S) =
     for
       armed <- Fiber.Promise.init[Unit, Any]
       ended <- Fiber.Promise.init[Unit, Any]
-      out <- Fiber.use[Nothing, A, Any, Any](armed.get.andThen(work)) { worker =>
+      out <- Fiber.use[Nothing, A, S, S](armed.get.andThen(work)) { worker =>
         for
           _ <- worker.onComplete(_ => ended.completeUnitDiscard)
           // The body runs once the timer is armed, and it lets the work start.
@@ -48,7 +62,7 @@ object Deadline:
                       case Present(Result.Success(value)) => value.map(Maybe(_))
                       case _ => Maybe.empty[A]
                     }
-          ): Maybe[A] < Async
+          ): Maybe[A] < (Async & S)
         yield out
       }
     yield out

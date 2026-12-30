@@ -41,11 +41,11 @@ final class ScriptedTransport private (
   def open(
       url: HubUrl,
       bearer: Option[AccessToken]
-  ): ClientSocket < (Async & Abort[TransportFailure]) =
+  ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
     val entry: Sent.Open = Sent.Open(url.renderWebSocket, bearer.map(_.expose))
     record(entry).map { all =>
       val index = all.count(_.isInstanceOf[Sent.Open]) - 1
-      Abort.get(openStep(index, entry)).map(_.client)
+      Scope.acquireRelease(Abort.get(openStep(index, entry)).map(_.client))(_.close)
     }
 end ScriptedTransport
 

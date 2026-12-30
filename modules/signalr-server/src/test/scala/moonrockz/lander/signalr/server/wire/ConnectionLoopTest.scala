@@ -9,7 +9,7 @@ import moonrockz.lander.signalr.{Codec, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.server.*
 import moonrockz.lander.signalr.testkit.{Limits, Messages, Names}
 import moonrockz.lander.signalr.wire.WebSocketWire
-import moonrockz.lander.testkit.Waits.{eventually, settle}
+import moonrockz.lander.testkit.Waits.{ends, eventually, settle}
 import moonrockz.lander.testkit.must
 
 /** The listener loop of one connection over an in-memory link (`R129`, `R130`): requests one after
@@ -529,28 +529,19 @@ class ConnectionLoopTest extends Test[Async]:
           _ <- settle()
           stop <- Fiber.init(served.endpoint.stop(Limits.seconds(1)))
           _ <- eventually(served.endpoint.draining)(identity)
-          gone <- eventually(served.gone.get)(_.nonEmpty)
+          // The timer of the grace is set before the stop waits for the session.
+          _ <- eventually(served.endpoint.closeWaits)(_ >= 1)
+          _ <- control.advance(4999.millis, Duration.Zero)
           _ <- settle()
           early <- stop.done
-          // The clock moves in steps of one second. The grace starts when the drain ended, which
-          // the test cannot see, so the stop ends at the fifth or the sixth step. A loaded machine
-          // can show the end one or two steps later, so the bound is ten: still far before the
-          // fifteenth step, where the write itself would give up.
-          steps <- Loop(0) { taken =>
-            stop.done.map { done =>
-              if done || taken >= 20 then Loop.done(taken)
-              else
-                control
-                  .advance(1.second, Duration.Zero)
-                  .andThen(settle())
-                  .andThen(Loop.continue(taken + 1))
-            }
-          }
+          _ <- control.advance(1.millis, Duration.Zero)
+          onTime <- ends(stop)
           closed <- eventually(served.link.isClosed)(identity)
           _ <- served.loop.get
+          gone <- served.gone.get
         yield
           assert(gone.length == 1 && !early)
-          assert(steps >= 5 && steps <= 10)
+          assert(onTime)
           assert(closed)
       }
     }

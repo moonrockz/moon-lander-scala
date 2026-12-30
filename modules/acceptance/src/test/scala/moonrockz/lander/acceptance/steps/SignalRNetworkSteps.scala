@@ -120,7 +120,7 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
           sys.error(s"The negotiate response ${reply.status} holds no connection: $other")
     }
 
-  private def open(url: HubUrl): Result[TransportFailure, ClientSocket] < Async =
+  private def open(url: HubUrl): Result[TransportFailure, ClientSocket] < (Scope & Async) =
     Abort.run[TransportFailure](transport.open(url, None))
 
   private def rejected(result: Result[TransportFailure, ClientSocket], status: Int): Boolean =

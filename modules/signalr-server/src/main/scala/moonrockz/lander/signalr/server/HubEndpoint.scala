@@ -356,6 +356,12 @@ final class HubEndpoint private (
     * was queued, so a contract that saw the answer waits for this before it moves a virtual clock.
     */
   private[signalr] def openInvocations: Int < Sync = runtime.openInvocations
+
+  /** How many waits for the end of a session were started. The close grace runs once a `stop` waits
+    * here, so a test reads this before it moves a virtual clock.
+    */
+  private[server] def closeWaits: Int < Sync =
+    bridgesRef.get.map(bridges => Kyo.foreach(bridges.toVector)(_.done.waiters).map(_.sum))
 end HubEndpoint
 
 object HubEndpoint:

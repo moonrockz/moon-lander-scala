@@ -114,5 +114,6 @@ object FakeSocket:
     def open(
         url: HubUrl,
         bearer: Option[AccessToken]
-    ): ClientSocket < (Async & Abort[TransportFailure]) = socket
+    ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
+      Scope.acquireRelease(Sync.defer(socket))(_.close)
 end FakeSocket

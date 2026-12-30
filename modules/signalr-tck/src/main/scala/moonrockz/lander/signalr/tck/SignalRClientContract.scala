@@ -195,7 +195,7 @@ abstract class SignalRClientContract extends Test[Async] with Assertions:
       def open(
           url: HubUrl,
           bearer: Option[AccessToken]
-      ): ClientSocket < (Async & Abort[TransportFailure]) = noSocket.get
+      ): ClientSocket < (Scope & Async & Abort[TransportFailure]) = noSocket.get
 
   /** JSON text with `levels` of nesting: one object and nested arrays. */
   private def deepJson(levels: Int): String =

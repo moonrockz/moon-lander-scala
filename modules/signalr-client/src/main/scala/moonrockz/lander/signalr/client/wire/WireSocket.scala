@@ -125,6 +125,9 @@ final private[client] class WireSocket private (
   /** Free the link and wake a `close` that waits. Runs after each move to `Ended`. */
   private def release: Unit < Sync = link.close.andThen(ended.completeUnitDiscard)
 
+  /** End the socket with no Close frame and no wait. It does nothing more for one that ended. */
+  private def free: Unit < Sync = end(Absent).andThen(release)
+
   private def report: ClientSocketEvent < Sync =
     phase.get.map {
       case Phase.Ended(status) => closed(status)
@@ -214,7 +217,7 @@ final private[client] class WireSocket private (
       case true => write(Out.Close(CloseStatus.Code(CloseCode.Normal))).andThen(link.flushed).unit
       case false => ()
     }
-    Sync.ensure(end(Absent).andThen(release)) {
+    Sync.ensure(free) {
       Deadline.within(closeWait)(goodbye.andThen(ended.uninterruptible.map(_.get))).unit
     }
 end WireSocket
@@ -275,12 +278,8 @@ private[client] object WireSocket:
   /** Make `link` ready with `prepare`, run the opening handshake on it, and give the open socket.
     *
     * The socket owns the link from the first step: the link is closed when `prepare` or the
-    * handshake fails, and when the fiber is interrupted while they run. After that the caller ends
-    * the socket with `ClientSocket.close`.
-    *
-    * One gap is left. An interrupt that comes after the last step of this call, and before the
-    * caller holds the socket, leaves an open socket that nobody ends. The port `ClientTransport`
-    * gives a socket as a plain value, so only a scope in that port can close the gap.
+    * handshake fails, and when the fiber is interrupted while they run. An open socket belongs to
+    * the scope of the caller, which frees the link when nobody closed the socket before.
     */
   def open(
       link: ClientLink,
@@ -291,7 +290,7 @@ private[client] object WireSocket:
       maxMessage: SizeLimit,
       maxHead: SizeLimit = SizeLimit.DefaultRequestHead,
       prepare: Unit < (Async & Abort[TransportFailure]) = ()
-  ): ClientSocket < (Async & Abort[TransportFailure]) =
+  ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
     // A method, and deferred below: no step of the handshake may run before `prepare` did.
     def handshake: Chunk[Byte] < (Async & Abort[TransportFailure]) =
       entropy.bytes(HandshakeKey.Bytes).map(HandshakeKey.of).map {
@@ -318,13 +317,15 @@ private[client] object WireSocket:
       phase <- AtomicRef.init[Phase](Phase.Handshaking)
       reading <- AtomicRef.init(Maybe.empty[Reading])
       ended <- Fiber.Promise.init[Unit, Any]
-      socket = new WireSocket(link, entropy, closeWait, phase, reading, ended)
+      socket <- Scope.acquireRelease(
+        Sync.defer(new WireSocket(link, entropy, closeWait, phase, reading, ended))
+      )(_.free)
       // A failure leaves the phase at `Handshaking`, and an interrupt can come at any step, also
       // after the move to `Open`: both end the socket here, because no caller has it yet.
       opened <- Sync.ensure((failure: Maybe[Result.Error[Any]]) =>
         phase.get.map {
           case Phase.Open if failure.isEmpty => ()
-          case _ => socket.end(Absent).andThen(socket.release)
+          case _ => socket.free
         }
       ) {
         Abort.run[TransportFailure](prepare.andThen(Sync.defer(handshake))).map {

@@ -37,7 +37,7 @@ class KyoNetTransportTest extends Test[Async]:
       transport: ClientTransport,
       address: HubUrl,
       served: CompletableFuture[Seen]
-  ): (ClientSocketEvent, ClientSocketEvent, Seen) < (Async & Abort[TransportFailure]) =
+  ): (ClientSocketEvent, ClientSocketEvent, Seen) < (Scope & Async & Abort[TransportFailure]) =
     for
       socket <- transport.open(address, Some(token))
       first <- socket.receive
@@ -235,16 +235,17 @@ class KyoNetTransportTest extends Test[Async]:
         out.flush()
         Vector.empty
       }
-      Abort
-        .run[TransportFailure](new KyoNetTransport().open(url("http", server.getLocalPort), None))
-        .map { opened =>
-          val socket = must(opened)
-          for
-            first <- socket.receive
-            second <- socket.receive
-            _ <- socket.close
-          yield (first, second)
-        }
+      Scope.run {
+        for
+          opened <- Abort.run[TransportFailure](
+            new KyoNetTransport().open(url("http", server.getLocalPort), None)
+          )
+          socket = must(opened)
+          first <- socket.receive
+          second <- socket.receive
+          _ <- socket.close
+        yield (first, second)
+      }
     end once
     Kyo.foreach(1 to 50)(_ => once).map { results =>
       val whole = (ClientSocketEvent.Text("last"), ClientSocketEvent.Closed(Some(1000)))
