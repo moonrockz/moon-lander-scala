@@ -41,11 +41,12 @@ private[client] enum ConnectionPhase:
       mode: CallMode,
       name: MethodName,
       arguments: Vector[HubValue],
-      entry: Maybe[Pending]
+      entry: Maybe[Pending],
+      uploads: Int = 0
   ): (ConnectionPhase, Maybe[(Invoked, Vector[Output])]) =
     this match
       case Live(protocol, pending) =>
-        protocol.call(mode, name, arguments) match
+        protocol.call(mode, name, arguments, uploads) match
           case Result.Success((next, invoked, outputs)) =>
             val waiting = (invoked.invocationId, entry) match
               case (Some(id), Present(waits)) => pending.updated(id, waits)

@@ -19,6 +19,22 @@ object HubMethod:
   def stream[A, R](name: MethodName, arguments: Arguments[A], item: Codec[R]): HubMethod[A, R] =
     HubMethod(name, CallKind.Stream, arguments, item)
 
+/** A single-result hub method that also takes one upload stream of `U` from the client. `method`
+  * is the method as a hub binds it; its handler reads the items of the stream.
+  */
+final case class UploadMethod[A, U, R](method: HubMethod[A, R], item: Codec[U]):
+  def name: MethodName = method.name
+
+object UploadMethod:
+  /** Declare a single-result hub method with one upload stream of `U`. */
+  def call[A, U, R](
+      name: MethodName,
+      arguments: Arguments[A],
+      item: Codec[U],
+      result: Codec[R]
+  ): UploadMethod[A, U, R] =
+    UploadMethod(HubMethod.call(name, arguments, result), item)
+
 /** Typed descriptor of a fire-and-forget client method invoked by the hub. */
 final case class ClientMethod[A](
     name: MethodName,

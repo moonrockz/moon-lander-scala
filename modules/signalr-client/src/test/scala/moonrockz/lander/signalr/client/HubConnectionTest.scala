@@ -120,6 +120,54 @@ class HubConnectionTest extends Test[Async] with Assertions:
         case other => fail(s"The call did not fail with an encode failure: $other")
     }
 
+  private val total: UploadMethod[Int, Int, Int] =
+    UploadMethod.call(method("total"), Arguments.args1(Codec.int), Codec.int, Codec.int)
+
+  "R153 a socket that takes nothing holds the producer back, and then the items follow the invocation in order" in
+    Scope.run {
+      for
+        socket <- FakeSocket.accepted
+        connection <- connect(socket)
+        taken <- AtomicInt.init(0)
+        numbers = Stream[Int, Async] {
+          Loop(1) { next =>
+            if next > 3 then Loop.done(())
+            else taken.incrementAndGet.andThen(Emit.value(Chunk(next))).andThen(Loop.continue(next + 1))
+          }
+        }
+        _ <- socket.stall
+        calling <- Fiber.init(Abort.run[ClientError](connection.invoke(total, 5, numbers)))
+        stalled <- socket.awaitStalled(1)
+        _ <- settle
+        held <- taken.get
+        _ <- socket.resume
+        written <- eventuallyMessages(socket, 5)
+        _ <- calling.interrupt
+      yield
+        assert(stalled)
+        assert(held <= 1)
+        written match
+          case Vector(
+                HubMessage.Invocation(Some(_), name, arguments, Vector(stream), _),
+                HubMessage.StreamItem(one, HubValue.Int64(1L), _),
+                HubMessage.StreamItem(two, HubValue.Int64(2L), _),
+                HubMessage.StreamItem(three, HubValue.Int64(3L), _),
+                HubMessage.Completion(ended, Outcome.NoResult, _)
+              ) =>
+            assert(name == total.name && arguments == Vector(HubValue.Int64(5L)))
+            assert(Vector(one, two, three, ended).forall(_.value == stream.value))
+          case other => fail(s"The client wrote $other")
+    }
+
+  /** Read the messages of the client until there are `count`, without a clock. */
+  private def eventuallyMessages(socket: FakeSocket, count: Int, tries: Int = 100000)(using
+      AssertScope
+  ): Vector[HubMessage] < Async =
+    socket.messages.map { written =>
+      if written.length >= count || tries <= 0 then written
+      else Fiber.initUnscoped(()).map(_.get).andThen(eventuallyMessages(socket, count, tries - 1))
+    }
+
   "R140 a call that is interrupted at any moment leaves nothing in the connection" in
     Scope.run {
       for

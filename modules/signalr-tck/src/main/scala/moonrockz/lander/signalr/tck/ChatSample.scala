@@ -188,6 +188,14 @@ object ChatSample:
   val gated: HubMethod[Int, Int] =
     HubMethod.stream(method("gated"), Arguments.args1(Codec.int), Codec.int)
 
+  /** `total(start)` with an upload stream of numbers gives `start` plus their sum. */
+  val total: UploadMethod[Int, Int, Int] =
+    UploadMethod.call(method("total"), Arguments.args1(Codec.int), Codec.int, Codec.int)
+
+  /** `refuseUpload()` with an upload stream fails at once and reads no item. */
+  val refuseUpload: UploadMethod[Unit, Int, Unit] =
+    UploadMethod.call(method("refuseUpload"), Arguments.args0, Codec.int, Codec.unit)
+
   /** Client method `receiveMessage(user, text)`. */
   val receiveMessage: ClientMethod[(String, String)] =
     ClientMethod(method("receiveMessage"), Arguments.args2(Codec.string, Codec.string))
@@ -223,7 +231,9 @@ object ChatSample:
         countTo,
         ticks,
         nap,
-        gated
+        gated,
+        total.method,
+        refuseUpload.method
       )
       .client(receiveMessage)
       .flatMap(_.client(unknownMethod))
@@ -278,7 +288,19 @@ object ChatSample:
           .andThen(probe.hold)
           .andThen(emitUpTo(limit, emit, from = 2))
       }
-      built <- b16
+      b17 <- b16.on(total.method) { (context, start) =>
+        context.uploads.headOption match
+          case None => Abort.fail(HubFailure.HubError("The call has no upload stream."))
+          case Some(stream) =>
+            def read(sum: Int): Int < (Async & Abort[HubFailure]) =
+              context.readUpload(stream, Codec.int).map {
+                case Some(number) => read(sum + number)
+                case None => sum
+              }
+            read(start)
+      }
+      b18 <- b17.on(refuseUpload.method)((_, _) => Abort.fail(HubFailure.HubError("no uploads here")))
+      built <- b18
         .onConnected { context =>
           probe.sawConnect(context).andThen(probe.greeting).map {
             case Some(message) => context.clients.caller.send(receiveMessage, message)

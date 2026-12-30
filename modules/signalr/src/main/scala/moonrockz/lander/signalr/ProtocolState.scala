@@ -75,7 +75,9 @@ final class ProtocolState private (
     private val started: Map[InvocationId, CallKind],
     private val received: Map[InvocationId, ProtocolState.ReceivedCall],
     private val uploadsIn: Set[StreamId],
-    private val uploadsOut: Set[StreamId],
+    // Each outgoing upload stream with the invocation that it belongs to. A non-blocking
+    // invocation has no ID, so its uploads have no owner and end only with `endUpload`.
+    private val uploadsOut: Map[StreamId, Option[InvocationId]],
     private val maxMessageSize: Option[SizeLimit],
     private val maxMessageDepth: DepthLimit
 ):
@@ -103,7 +105,7 @@ final class ProtocolState private (
       started: Map[InvocationId, CallKind] = this.started,
       received: Map[InvocationId, ReceivedCall] = this.received,
       uploadsIn: Set[StreamId] = this.uploadsIn,
-      uploadsOut: Set[StreamId] = this.uploadsOut
+      uploadsOut: Map[StreamId, Option[InvocationId]] = this.uploadsOut
   ): ProtocolState =
     new ProtocolState(
       role = role,
@@ -308,7 +310,13 @@ final class ProtocolState private (
               Result.fail(ProtocolError.ResultAfterStreamItems(id))
             case Some(_) =>
               outputs += Output.Completed(id, outcome)
-              Result.succeed(copyState(started = started - id))
+              // The uploads of the invocation end with it: the hub reads no item any more.
+              Result.succeed(
+                copyState(
+                  started = started - id,
+                  uploadsOut = uploadsOut.filterNot(_._2.contains(id))
+                )
+              )
         end if
 
       case HubMessage.CancelInvocation(id, _) =>
@@ -389,7 +397,7 @@ final class ProtocolState private (
         val (sid, nextC) = nextAvailableStreamId(counter, newlyAllocated)
         counter = nextC
         newlyAllocated += sid
-        nextUploadsOut += sid
+        nextUploadsOut += (sid -> invIdOpt)
         sidsBuilder += sid
         i += 1
       val sids = sidsBuilder.result()
@@ -514,7 +522,7 @@ object ProtocolState:
       started = Map.empty,
       received = Map.empty,
       uploadsIn = Set.empty,
-      uploadsOut = Set.empty,
+      uploadsOut = Map.empty,
       maxMessageSize = Some(maxMessageSize),
       maxMessageDepth = maxMessageDepth
     )
@@ -532,7 +540,7 @@ object ProtocolState:
       started = Map.empty,
       received = Map.empty,
       uploadsIn = Set.empty,
-      uploadsOut = Set.empty,
+      uploadsOut = Map.empty,
       maxMessageSize = maxMessageSize,
       maxMessageDepth = maxMessageDepth
     )
