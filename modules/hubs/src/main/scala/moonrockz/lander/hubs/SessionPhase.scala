@@ -13,8 +13,8 @@ final private[hubs] case class SessionClose(
 /** What the reader of a session does with the messages of its client.
   *
   * The client timeout counts only in `Reading`. In `WaitingForHandler` the reader holds an upload
-  * item that the buffer of its stream has no room for, so the messages that the client sent after
-  * it wait unread, and the silence is the one of the hub.
+  * item, or the end of an upload, that the buffer of its stream has no room for, so the messages
+  * that the client sent after it wait unread, and the silence is the one of the hub.
   */
 private[hubs] enum ReaderState derives CanEqual:
   case Reading

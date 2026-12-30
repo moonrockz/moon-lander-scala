@@ -41,7 +41,8 @@ final class FramePipe private[hubs] (
     private val clientToServer: Channel[String],
     private val dequeueFrame: () => Option[HubFrame] < Async,
     private val closedPromise: Fiber.Promise[DisconnectCause, Any],
-    private val violate: String => Unit < Async
+    private val violate: String => Unit < Async,
+    private val transportClosed: Unit < Sync
 ):
   /** Send a raw text chunk (zero, one, or more `0x1E`-framed messages) to the server. */
   def sendChunk(chunk: String): Unit < Async =
@@ -53,9 +54,11 @@ final class FramePipe private[hubs] (
   def receiveFrame: Option[HubFrame] < Async =
     dequeueFrame()
 
-  /** Close the client side of the transport pipe. */
+  /** Close the client side of the transport pipe. The session ends as closed by the client, also
+    * while it reads no message because an upload waits for its handler.
+    */
   def closeTransport: Unit < Async =
-    clientToServer.close.unit
+    clientToServer.close.andThen(transportClosed)
 
   /** End the session because the transport saw input that the hub protocol cannot carry, such as a
     * binary WebSocket message on a JSON connection. An open session gets a `Close` message with
@@ -230,7 +233,8 @@ final class HubRuntime private (
       detail =>
         session.requestClose(
           SessionClose(DisconnectCause.ProtocolViolation(detail), Some(detail))
-        )
+        ),
+      session.requestClose(SessionClose(DisconnectCause.ClientClosed(None)))
     )
 
   /** Close all active and pending sessions with `DisconnectCause.ServerStopped` and
@@ -956,20 +960,7 @@ object HubRuntime:
             case Output.UploadItem(sid, item) =>
               uploadsRef.get.map(_.get(sid)).map {
                 case None => step(idx + 1)
-                case Some(buf) =>
-                  // The buffer holds `maxUploadItems` items. A further item waits here until the
-                  // handler read one, and the session reads no other message meanwhile, so a
-                  // client that sends faster than the handler reads is slowed and not closed.
-                  // The official clients send a whole stream at once. The end of the invocation
-                  // closes the buffer, which ends the wait.
-                  readerRef
-                    .set(ReaderState.WaitingForHandler)
-                    .andThen(
-                      Sync.ensure(readerRef.set(ReaderState.Reading))(
-                        Abort.run[Closed](buf.channel.put(Right(item)))
-                      )
-                    )
-                    .andThen(step(idx + 1))
+                case Some(buf) => offer(buf, Right(item)).andThen(step(idx + 1))
               }
 
             case Output.UploadEnded(sid, errOpt) =>
@@ -978,9 +969,7 @@ object HubRuntime:
                 case Some(buf) =>
                   // Enqueue the terminal sentinel without closing the channel early so the
                   // handler drains all buffered items before observing stream end/error.
-                  Abort
-                    .run[Closed](buf.channel.put(Left(errOpt.map(redact))))
-                    .andThen(step(idx + 1))
+                  offer(buf, Left(errOpt.map(redact))).andThen(step(idx + 1))
               }
 
             case Output.Completed(invId, outcome) =>
@@ -1023,6 +1012,23 @@ object HubRuntime:
         else ()
       prepareTimer.andThen(step(0))
     end handleOutputs
+
+    /** Give an item of an upload stream, or its end, to the handler that reads it.
+      *
+      * The buffer holds `maxUploadItems` entries. A further one waits here until the handler read
+      * one, and the session reads no other message meanwhile, so a client that sends faster than
+      * the handler reads is slowed and not closed. The official clients send a whole stream at
+      * once. The end of the invocation and the end of the session close the buffer, which ends the
+      * wait. While it lasts the client timeout does not count, and the end of the transport still
+      * ends the session, because `FramePipe.closeTransport` asks for the close itself.
+      */
+    private def offer(buf: UploadBuffer, entry: Either[Option[String], HubValue]): Unit < Async =
+      readerRef
+        .set(ReaderState.WaitingForHandler)
+        .andThen(
+          Sync.ensure(readerRef.set(ReaderState.Reading))(Abort.run[Closed](buf.channel.put(entry)))
+        )
+        .unit
 
     private def callEnded(open: OpenCall): Unit < Sync =
       updateRef(phaseRef)(_.end(open)).andThen(notifyDrain)
