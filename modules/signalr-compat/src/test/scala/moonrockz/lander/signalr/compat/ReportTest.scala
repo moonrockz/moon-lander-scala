@@ -201,7 +201,9 @@ class ReportTest extends Test[Any]:
   "R149 the exit code of a client is a failure only when it is not 0 and no line names a scenario that failed" in {
     val passed = Vector(ReportLine.Passed(Scenario.Invoke))
     val failed = passed :+ ReportLine.Failed(Scenario.Send, "no answer")
-    val said = ClientTail("The page threw TypeError.")
+    val said = ClientTail.of("The page threw TypeError.")
+    // What a client wrote is one line in a report, whatever it holds.
+    assert(ClientTail.of("first\nFAIL x\r\npass y").text == "first FAIL x  pass y")
     assert(Judge.clientExit(passed, 0, said).isEmpty)
     assert(Judge.clientExit(failed, 1, said).isEmpty)
     // The failure holds what the client wrote last, which is where a client says its reason.
@@ -262,12 +264,21 @@ class ReportTest extends Test[Any]:
     // What a run asks for goes with its kind.
     assert(Asked.of(Run.OfPair(ours), Some(invoke)) == Asked.OfPair(ours, invoke))
     assert(Asked.of(silent, Some(invoke)) == asked)
-    val pair = Run.OfPair(ours) -> Verdict.Passed(Vector.empty)
-    assert(Judge.summaryOf(Vector(pair), None) == "1 of 1 pairs passed")
+    val whole = Asked.of(Run.OfPair(ours))
+    val pair = whole -> Verdict.Passed(Vector.empty)
+    assert(Judge.summaryOf(Vector(pair)) == "1 of 1 pairs passed")
     assert(
-      Judge.summaryOf(Vector(pair, silent -> passedRun, silent -> late), None) ==
+      Judge.summaryOf(Vector(pair, asked -> passedRun, asked -> late)) ==
         "1 of 1 pairs passed, 1 of 2 silent runs passed"
     )
-    assert(Judge.summaryOf(Vector(silent -> passedRun), None) == "1 of 1 silent runs passed")
+    assert(Judge.summaryOf(Vector(asked -> passedRun)) == "1 of 1 silent runs passed")
+    // The last line names the scenarios of a run that was limited, from what was asked.
+    val limited = Asked.OfPair(ours, invoke) -> Verdict.Passed(Vector.empty)
+    assert(Judge.limitOf(Vector(whole, asked)).isEmpty)
+    assert(Judge.limitOf(Vector(limited._1, asked)) == Some(invoke))
+    assert(
+      Judge.summaryOf(Vector(limited, asked -> passedRun)) ==
+        "1 of 1 pairs passed, with only the scenarios invoke, 1 of 1 silent runs passed"
+    )
   }
 end ReportTest

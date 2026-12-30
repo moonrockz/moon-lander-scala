@@ -27,10 +27,35 @@ object UnsentBytes:
   def of(reported: Double): UnsentBytes =
     new UnsentBytes(if reported.isNaN || reported < 0 then 0 else reported)
 
-/** The `name` of an error of the host, such as `TypeError`. Only `WebHost.nameOf` makes one: the
-  * message of an error can hold the URL with its token, and must never stand in its place.
+/** The `name` of an error of the host, such as `TypeError`. Only `of` makes one: the message of an
+  * error can hold the URL with its token, and must never stand in its place.
   */
-final case class ErrorName private[client] (text: String) derives CanEqual
+final case class ErrorName private (text: String) derives CanEqual
+
+object ErrorName:
+  private val Unnamed = new ErrorName("Error")
+
+  /** A name is a word of letters and digits, as the names of the errors of JavaScript are. A `name`
+    * of another shape could hold a URL.
+    */
+  private def isWord(text: String): Boolean =
+    text.nonEmpty && text.length <= 64 &&
+      text.forall(c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+
+  /** The `name` of what a promise of the host was rejected with, or of what a call of the host
+    * threw. Its message, its `cause` and each other property can hold the URL, so none is read. A
+    * value with no name of the shape of a name has the name `Error`.
+    */
+  def of(error: Any): ErrorName =
+    error match
+      case js.JavaScriptException(thrown) => of(thrown)
+      case _ =>
+        val value = error.asInstanceOf[js.Dynamic]
+        if js.typeOf(value) != "object" || value == null then Unnamed
+        else if js.typeOf(value.name) == "string" && isWord(value.name.asInstanceOf[String]) then
+          new ErrorName(value.name.asInstanceOf[String])
+        else Unnamed
+end ErrorName
 
 /** What a WebSocket of the host tells the transport. A host calls these from its own callbacks.
   * None of them throws: the transport ends the socket when one of its own steps fails.
@@ -73,18 +98,6 @@ object WebHost:
   private def guarded(body: => Unit): Unit =
     try body
     catch case _: Throwable => ()
-
-  /** The `name` of what a promise of the host was rejected with, or of what a call of the host
-    * threw. Its message, its `cause` and each other property can hold the URL, so none is read.
-    */
-  def nameOf(error: Any): ErrorName =
-    error match
-      case js.JavaScriptException(thrown) => nameOf(thrown)
-      case _ =>
-        val value = error.asInstanceOf[js.Dynamic]
-        if js.typeOf(value) != "object" || value == null then ErrorName("Error")
-        else if js.typeOf(value.name) == "string" then ErrorName(value.name.asInstanceOf[String])
-        else ErrorName("Error")
 
   /** The globals `fetch` and `WebSocket` of a browser, of Node.js or of Bun. The one place of the
     * transport that reads a global.

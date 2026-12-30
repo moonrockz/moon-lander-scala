@@ -2647,7 +2647,8 @@ Not proven: a browser other than Chromium, a page of another origin than its hub
 server sends no CORS header), the browser pair against ASP.NET Core, the close codes, a
 binary message and the unsent amount of a real host (the connection core does not use
 the code, no hub of the suite sends binary data, and no scenario writes 1 MiB; tests
-with a host of the test cover the three), `chromium.mjs` beyond the one pair that runs it, a silent run in
+with a host of the test cover the three), the end of a socket whose own step throws (no
+test can make a step throw), `chromium.mjs` beyond the one pair that runs it, a silent run in
 a browser, the suite on Linux before its first CI run, and a Scala Native transport.
 Parity of `signalr-compatibility` and of `signalr-client` stays `partial`: the pairs and
 the targets of the source that have no counterpart here are listed above.

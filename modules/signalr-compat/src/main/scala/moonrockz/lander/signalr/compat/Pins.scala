@@ -23,9 +23,11 @@ final case class MiseConfig(text: String)
 opaque type PackageVersion = String
 
 object PackageVersion:
-  private val Shape = """[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[0-9A-Za-z.]{1,40})?""".r
+  private val Shape = """[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[0-9A-Za-z.-]{1,60})?""".r
 
-  /** A version of three numeric parts and at most one pre-release label. A range is none. */
+  /** A version of three numeric parts and at most one pre-release label, which can hold hyphens as
+    * the labels of Playwright do. A range is none.
+    */
   def parse(text: String): Option[PackageVersion] =
     if Shape.matches(text) then Some(text) else None
 

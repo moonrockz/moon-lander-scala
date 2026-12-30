@@ -127,11 +127,29 @@ class SocketLifeLaws extends Test[Any]:
   "R157 after each order of five of the nine events the open has at most one answer, the reader at most one end behind its texts, and each socket of the host is held, was closed one time, or was ended by the host" in {
     val holds = orders(5).map { order =>
       val events = order.zipWithIndex.map((kind, index) => eventOf(kind, index))
-      val (last, effects) = events.foldLeft((Unmade: Life, Vector.empty[SocketEffect[Int]])) {
-        case ((life, done), event) =>
-          val (next, more) = step(life, event)
-          (next, done ++ more)
+      val steps = events.scanLeft((Unmade: Life, Vector.empty[SocketEffect[Int]])) {
+        case ((life, _), event) => step(life, event)
       }
+      // `lives(index + 1)` is the life after the event at `index`.
+      val lives = steps.map(_._1)
+      val last = lives.last
+      val effects = steps.flatMap(_._2)
+      val waitEnded = order.indexOf(Kind.WaitEnded)
+      val isOpen = (life: Life) =>
+        life match
+          case Open(_) => true
+          case _ => false
+      val isEnded = (life: Life) =>
+        life match
+          case Ended(_) => true
+          case _ => false
+      // After the end of the wait a socket is with the program or ended: none is left open with
+      // nobody to close it.
+      val nothingLeft =
+        waitEnded < 0 || lives.drop(waitEnded + 1).forall(life => isOpen(life) || isEnded(life))
+      // The program has a socket only when the fiber took it before its wait ended.
+      val takenInTime =
+        !isOpen(last) || waitEnded < 0 || lives.take(waitEnded + 1).exists(isOpen)
       val answers = effects.count(effect => effect == OpenSucceeded || effect == OpenFailed)
       val ends = effects.collect { case end @ DeliverEnd(_) => end }
       val succeeded = effects.indexOf(OpenSucceeded)
@@ -151,11 +169,7 @@ class SocketLifeLaws extends Test[Any]:
         case Unmade => made.isEmpty
         case Opening(socket) => open == Set(socket)
         case Opened(socket) => open == Set(socket)
-        // Only the fiber that waited takes a socket, so the wait had not ended before.
-        case Open(socket) =>
-          open == Set(socket) && order.indexOf(Kind.Taken) >= 0 &&
-          (order.indexOf(Kind.WaitEnded) < 0 || order
-            .indexOf(Kind.WaitEnded) > order.indexOf(Kind.Opened))
+        case Open(socket) => open == Set(socket) && order.contains(Kind.Taken)
         // The transport ended the socket itself, so it closed each one that the host made.
         case Ended(None) => open.isEmpty
         // The host ended the one socket of the life, and each other one was closed.
@@ -168,7 +182,8 @@ class SocketLifeLaws extends Test[Any]:
         case Ended(code) =>
           answers == 1 && (if succeeded >= 0 then ends == Vector(DeliverEnd(code))
                            else ends.isEmpty && effects.contains(OpenFailed))
-      answers <= 1 && ends.size <= 1 && readerInOrder && socketsAgree && lifeAgrees
+      answers <= 1 && ends.size <= 1 && readerInOrder && socketsAgree && lifeAgrees &&
+      nothingLeft && takenInTime
     }
     assert(holds.size == 59049)
     assert(holds.forall(identity))

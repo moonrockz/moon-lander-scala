@@ -100,7 +100,7 @@ object WebHost:
 
 `WebHost.global` is the one place that reads a global. Each callback of the host catches what its body throws, because an exception in `onmessage` ends a Node.js process, and a step of the transport that fails ends the socket.
 
-`WebSocketEvents.text` and `WebSocketHandle.send` take a plain text, as `ClientSocket.send` and `ClientSocketEvent.Text` of the port do, which they only pass on.
+`WebSocketEvents.text` and `WebSocketHandle.send` take a plain text. At the host each text is a valid WebSocket message, so there is no rule for a type to state here. The rule that a text holds hub frames belongs to `ClientSocket.send` and `ClientSocketEvent.Text` of the port, which are older than this change and plain too; a type for them is a change of its own.
 
 Alternatives: the `ws` package or `node:http` (a Node.js module, which R151 forbids and a browser lacks), `scalajs-dom` (a dependency for two calls, and its types name browser objects that Node.js lacks), and a transport for each host (three sources to keep equal).
 
@@ -132,7 +132,7 @@ One atomic reference holds it, with the socket of the host inside, so there is n
 | Host: data that is not text | no change | no change | `Ended(None)`; close; end to the reader | the same | no change |
 | Host: error | no change (the close follows) | no change | no change | no change | no change |
 | Host: closed with `code`, or made no socket | `Ended`; the open fails | `Ended(code)`; the open fails | `Ended(code)`; end to the reader | the same | no change |
-| Fiber: its wait is over | `Ended(None)`; the open fails | `Ended(None)`; close; the open fails | `Ended(None)`; close | no change: the program has the socket | no change |
+| Fiber: its wait is over | `Ended(None)`; the open fails | `Ended(None)`; close; the open fails | `Ended(None)`; close; end to the reader | no change: the program has the socket | no change |
 | Program: `close` | `Ended(None)`; the open fails | `Ended(None)`; close; the open fails | `Ended(None)`; close; end to the reader | the same | no change |
 
 - The steps are pure, and `SocketLifeLaws` states them for every order of five of the nine events.
@@ -200,7 +200,7 @@ A page reaches a hub of another origin only with CORS headers, which the server 
 
 The hub with the short client timeout listens on another port, so it has another origin and the page cannot negotiate with it. `ours-chromium` does not run `keep-alive-timeout` and `close-reconnect`, with the new `SkipReason.OtherOrigin` in the report. Seventeen scenarios run in the page.
 
-The client of `ours-chromium` is `node chromium.mjs <time limit> <arguments>` in `signalr-peers/js`. It starts Chromium with the `playwright` package (1.66.0, pinned in `package-lock.json`), attaches to the console before it opens `http://127.0.0.1:<port>/client.html#<fragment>`, copies each line of the console to its standard output, and ends with the code of the `exit` line. It ends with 1, and says why on its standard error, when the page throws, crashes, does not load `main.js`, or writes no `exit` line within the time limit that the runner gave it, which counts from the start of the program. The runner puts the last lines of a client into the failure of a client that ended with a fault, so the reason is in the report. The pin check of the runner (`--pins`, which each run makes first) fails when `signalr-peers/js` and `browser-tests` pin different Playwright versions, with `PinsTest` for the rule.
+The client of `ours-chromium` is `node chromium.mjs <time limit> <arguments>` in `signalr-peers/js`. It starts Chromium with the `playwright` package (1.66.0, pinned in `package-lock.json`), attaches to the console before it opens `http://127.0.0.1:<port>/client.html#<fragment>`, copies each line of the console to its standard output, and ends with the code of the `exit` line. It ends with 1, and says why on its standard error, when the page throws, crashes, does not load `main.js`, or writes no `exit` line within the time limit that the runner gave it, which counts from the start of the program. The runner waits a moment for both outputs of a client that ended, and puts their last lines into the failure of a client that ended with a fault, so the reason is in the report. The pin check of the runner (`--pins`, which each run makes first) fails when `signalr-peers/js` and `browser-tests` pin different Playwright versions, with `PinsTest` for the rule.
 
 Alternatives: CORS in `moon-lander-signalr-server` (a new feature of the server with its own rules for credentials, and not what the source does), no negotiation for the short hub in a page (the two scenarios would then test another start than on each other pair), and a Playwright spec in `browser-tests` (a second runner for one pair, with its own report).
 

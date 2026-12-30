@@ -28,7 +28,8 @@ const finished = new Promise((resolve) => {
 const timer = setTimeout(() => finish(1, `The page wrote no exit line within ${limit} milliseconds.`), limit);
 
 let browser = null;
-try {
+// The page is set up beside the wait for the end, so the limit also ends a setup that hangs.
+const setup = async () => {
   browser = await chromium.launch();
   browser.on("disconnected", () => finish(1, "The browser ended before the page did."));
   const page = await browser.newPage();
@@ -52,9 +53,8 @@ try {
   // The page can write its exit line before this call returns, which is fine: the end is settled.
   const response = await page.goto(`${origin}/client.html#${fragment}`);
   if (!response || !response.ok()) finish(1, "The hub program did not serve the page.");
-} catch (error) {
-  finish(1, `The browser failed with ${error.name}.`);
-}
+};
+setup().catch((error) => finish(1, `The browser failed with ${error.name}.`));
 
 const { code, reason } = await finished;
 clearTimeout(timer);

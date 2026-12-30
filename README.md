@@ -113,7 +113,8 @@ browser job without reuse. A manual browser run always starts fresh and
 cannot consume a two-engine PR pass.
 
 PRs automatically select the SignalR peers for a change of a SignalR module, of
-`modules/hubs`, of `signalr-peers/` or of the task that runs them.
+`modules/hubs`, of `signalr-peers/`, of the task that runs them, or of
+`browser-tests/package.json`, whose Playwright pin the suite compares with its own.
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
 all three Scala targets. Manual runs start fresh. Main pushes run Linux,

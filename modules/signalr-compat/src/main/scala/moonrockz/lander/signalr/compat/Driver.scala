@@ -415,6 +415,9 @@ object Driver:
                 // ends it, and not a failure that came before.
                 waited <- call.done.map(!_)
                 (ended, took) <- timed(call.interruptAwait.andThen(call.getResult))
+                // A close that the cancel asked for would come a moment later, so the look at
+                // the connection waits as long as the cancel did.
+                _ <- Async.sleep(CancelAfter)
                 open <- watch.done.map(!_)
               yield (waited, ended.isPanic, took, open)
             }

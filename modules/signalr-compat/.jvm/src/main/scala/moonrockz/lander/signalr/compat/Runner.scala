@@ -283,7 +283,7 @@ object Runner extends KyoApp:
             client.exitCode(until.remaining).map {
               // What the client wrote last can name its reason, such as a page that threw.
               case Present(code) =>
-                client.tail.map(tail => Judge.clientExit(lines, code, ClientTail(tail)).toVector)
+                client.tail.map(tail => Judge.clientExit(lines, code, ClientTail.of(tail)).toVector)
               case Absent => Vector(Failure.TimedOut(Step.ClientRun))
             }
           case ClientRead.TimedOut(_) => Vector(Failure.TimedOut(Step.ClientRun))
@@ -325,10 +325,8 @@ object Runner extends KyoApp:
     /** Compare the SDK pins and run nothing. The task asks for this before it builds a fixture. */
     case Pins
 
-    /** Run what each of `asked` asks for. `only` holds the scenarios when the run was limited to
-      * some, for the last line of the report.
-      */
-    case Runs(asked: Vector[Asked], only: Option[Vector[Scenario]])
+    /** Run what each of `asked` asks for. */
+    case Runs(asked: Vector[Asked])
 
   /** Read `--pair <name>` and `--scenario <name>`, each any number of times. `--pair` names a pair
     * or a silent run. No `--pair` means every pair and every silent run, and with `--scenario`
@@ -370,7 +368,7 @@ object Runner extends KyoApp:
               if pairs.nonEmpty then pairs.distinct
               else if only.isEmpty then Run.all
               else Run.pairs
-            Right(Request.Runs(runs.map(Asked.of(_, only)), only))
+            Right(Request.Runs(runs.map(Asked.of(_, only))))
         case other :: _ =>
           Left(s"The argument '$other' is not known. Use --pair, --scenario, or --pins alone.")
     loop(arguments.toList, Vector.empty, Vector.empty)
@@ -423,7 +421,7 @@ object Runner extends KyoApp:
                     "package files pin one Playwright"
                 )
                   .andThen(exit(0))
-              case Request.Runs(asked, only) =>
+              case Request.Runs(asked) =>
                 val stamp = java.lang.System.currentTimeMillis()
                 Kyo
                   .foreach(asked.zipWithIndex) { case (each, index) =>
@@ -431,12 +429,12 @@ object Runner extends KyoApp:
                     run(each, layout, key).map { verdict =>
                       Kyo
                         .foreachDiscard(Judge.report(each, verdict))(say)
-                        .andThen(each.run -> verdict)
+                        .andThen(each -> verdict)
                     }
                   }
                   .map { results =>
                     val verdicts = results.toVector.map(_._2)
-                    say(Judge.summaryOf(results.toVector, only))
+                    say(Judge.summaryOf(results.toVector))
                       .andThen(exit(Judge.exitCode(verdicts)))
                   }
         }

@@ -116,8 +116,15 @@ object FaultCode:
   /** The fault of an exit code, and none for the code 0. */
   def of(code: Int): Option[FaultCode] = if code == 0 then None else Some(new FaultCode(code))
 
-/** The last lines that a client wrote to its two outputs, as one line of text. */
-final case class ClientTail(text: String) derives CanEqual
+/** The last lines that a client wrote to its two outputs, as one line of text. Only `of` makes one,
+  * so no text of a client can add a line to a report.
+  */
+final case class ClientTail private (text: String) derives CanEqual
+
+object ClientTail:
+  /** The text on one line: each line break becomes a space. */
+  def of(text: String): ClientTail =
+    new ClientTail(text.map(c => if c == '\n' || c == '\r' then ' ' else c))
 
 /** Why the run of a pair is not a pass. */
 enum Failure derives CanEqual:
@@ -341,12 +348,23 @@ object Judge:
     )
     s"$passed of ${verdicts.length} pairs passed$limit"
 
+  /** The scenarios that a run was limited to, and none when each pair was asked for all that it
+    * runs. It comes from what was asked, so the last line of a report cannot disagree with it.
+    */
+  def limitOf(asked: Vector[Asked]): Option[Vector[Scenario]] =
+    val ofPairs = asked.collect { case Asked.OfPair(pair, scenarios) => pair -> scenarios }
+    if ofPairs.forall((pair, scenarios) => scenarios == Support.expected(pair)) then None
+    else
+      val named = ofPairs.flatMap(_._2).toSet
+      Some(Scenario.values.toVector.filter(named.contains))
+
   /** The last line of a report with the pairs and the silent runs of `results`, each kind counted
     * by itself.
     */
-  def summaryOf(results: Vector[(Run, Verdict)], only: Option[Vector[Scenario]]): String =
-    val ofPairs = results.collect { case (Run.OfPair(_), verdict) => verdict }
-    val ofSilent = results.collect { case (Run.Silent(_), verdict) => verdict }
+  def summaryOf(results: Vector[(Asked, Verdict)]): String =
+    val only = limitOf(results.map(_._1))
+    val ofPairs = results.collect { case (Asked.OfPair(_, _), verdict) => verdict }
+    val ofSilent = results.collect { case (Asked.Silent(_, _), verdict) => verdict }
     val silent =
       s"${ofSilent.count(_.failures.isEmpty)} of ${ofSilent.length} silent runs passed"
     if ofSilent.isEmpty then summary(ofPairs, only)

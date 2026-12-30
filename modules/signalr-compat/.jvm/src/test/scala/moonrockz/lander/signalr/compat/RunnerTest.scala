@@ -68,6 +68,13 @@ class RunnerTest extends Test[Async]:
       |        System.out.flush();
       |        System.exit(Integer.parseInt(args[1]));
       |        break;
+      |      case "client-fault":
+      |        System.out.println(args[2]);
+      |        System.out.flush();
+      |        System.err.println(args[3]);
+      |        System.err.flush();
+      |        System.exit(Integer.parseInt(args[1]));
+      |        break;
       |      default:
       |        Thread.sleep(600000);
       |    }
@@ -145,7 +152,7 @@ class RunnerTest extends Test[Async]:
     for
       crashed <- failuresOf(
         playing("hub", "0"),
-        playing("client-exit", "3", "pass invoke")
+        playing("client-fault", "3", "pass invoke", "The page threw TypeError.")
       )
       // A client that says which scenario failed ends with another code by design.
       said <- failuresOf(
@@ -158,7 +165,8 @@ class RunnerTest extends Test[Async]:
         case Vector(Failure.ClientExit(code, said)) => Some((code.value, said.text))
         case _ => None
       assert(
-        shown.exists((code, said) => code == 3 && said.contains("pass invoke")),
+        // The reason of a client that ends with a fault is on its standard error.
+        shown.exists((code, said) => code == 3 && said.contains("The page threw TypeError.")),
         crashed.toString
       )
       assert(said == Vector(Failure.ScenarioFailed(Scenario.Invoke, "no answer")))
@@ -356,13 +364,12 @@ class RunnerTest extends Test[Async]:
   "R149 R158 the arguments name pairs, silent runs and scenarios, and no name means each pair and each silent run" in {
     val jvm = Run.OfPair(Pair.Ours(OurClient.Jvm))
     val silentNode = Run.Silent(OurClient.Js(JsHost.Node))
-    assert(Runner.parse(Vector.empty) == Right(Runner.Request.Runs(Run.all.map(Asked.of(_)), None)))
+    assert(Runner.parse(Vector.empty) == Right(Runner.Request.Runs(Run.all.map(Asked.of(_)))))
     assert(
       Runner.parse(Vector("--pair", "ours-jvm", "--scenario", "invoke", "--pair", "ours-jvm")) ==
         Right(
           Runner.Request.Runs(
-            Vector(Asked.OfPair(Pair.Ours(OurClient.Jvm), Vector(Scenario.Invoke))),
-            Some(Vector(Scenario.Invoke))
+            Vector(Asked.OfPair(Pair.Ours(OurClient.Jvm), Vector(Scenario.Invoke)))
           )
         )
     )
@@ -370,15 +377,12 @@ class RunnerTest extends Test[Async]:
     assert(
       Runner.parse(Vector("--scenario", "invoke")) ==
         Right(
-          Runner.Request.Runs(
-            Pair.all.map(Asked.OfPair(_, Vector(Scenario.Invoke))),
-            Some(Vector(Scenario.Invoke))
-          )
+          Runner.Request.Runs(Pair.all.map(Asked.OfPair(_, Vector(Scenario.Invoke))))
         )
     )
     assert(
       Runner.parse(Vector("--pair", "silent-node", "--pair", "ours-jvm")) ==
-        Right(Runner.Request.Runs(Vector(Asked.of(silentNode), Asked.of(jvm)), None))
+        Right(Runner.Request.Runs(Vector(Asked.of(silentNode), Asked.of(jvm))))
     )
     assert(Runner.parse(Vector("--pair", "silent-node", "--scenario", "invoke")).isLeft)
     assert(Runner.parse(Vector("--pair", "silent-chromium")).isLeft)
@@ -389,7 +393,7 @@ class RunnerTest extends Test[Async]:
       Runner.parse(Vector("--pair", "ours-node")) ==
         Right(
           Runner.Request
-            .Runs(Vector(Asked.of(Run.OfPair(Pair.Ours(OurClient.Js(JsHost.Node))))), None)
+            .Runs(Vector(Asked.of(Run.OfPair(Pair.Ours(OurClient.Js(JsHost.Node))))))
         )
     )
     assert(Runner.parse(Vector("--pair", "nothing")).isLeft)

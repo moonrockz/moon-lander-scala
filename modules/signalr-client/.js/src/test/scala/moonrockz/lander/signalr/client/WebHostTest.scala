@@ -120,7 +120,7 @@ class WebHostTest extends Test[Async]:
     }
 
   "R157 the name of an error is its `name`, and a value with none has the name Error" in {
-    def name(value: Any): String = WebHost.nameOf(value).text
+    def name(value: Any): String = ErrorName.of(value).text
     assert(
       name(sjs.Dynamic.literal(name = "TypeError", message = "http://hub.test")) == "TypeError"
     )
@@ -130,6 +130,13 @@ class WebHostTest extends Test[Async]:
     assert(name("http://hub.test/chat?access_token=t") == "Error")
     assert(name(null) == "Error" && name(sjs.undefined) == "Error" && name(7) == "Error")
     assert(name(sjs.Dynamic.literal(name = 7, message = "http://hub.test")) == "Error")
+    // A name that is no word could hold a URL, so it is no name.
+    assert(name(sjs.Dynamic.literal(name = "http://hub.test/chat?access_token=t")) == "Error")
+    assert(
+      name(sjs.Dynamic.literal(name = "")) == "Error" && name(
+        new IllegalStateException("x")
+      ) == "Error"
+    )
   }
 
   /** The events that a host gave, as texts. */

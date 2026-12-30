@@ -76,12 +76,12 @@ object FetchTransport:
             val _ = promise.`then`[Unit](
               (value: A) => done.unsafe.completeDiscard(Result.succeed(Right(value))),
               js.defined((error: Any) =>
-                done.unsafe.completeDiscard(Result.succeed(Left(WebHost.nameOf(error))))
+                done.unsafe.completeDiscard(Result.succeed(Left(ErrorName.of(error))))
               )
             )
           catch
             case error: Throwable =>
-              done.unsafe.completeDiscard(Result.succeed(Left(WebHost.nameOf(error))))
+              done.unsafe.completeDiscard(Result.succeed(Left(ErrorName.of(error))))
         }
         .andThen(done.get)
     }
