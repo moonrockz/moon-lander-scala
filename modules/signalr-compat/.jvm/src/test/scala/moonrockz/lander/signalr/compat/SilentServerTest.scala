@@ -18,10 +18,15 @@ class SilentServerTest extends Test[Async]:
 
   "R158 the silent server answers the upgrade with the accept value of RFC 6455" in {
     // The example of RFC 6455, section 1.3.
-    assert(SilentServer.acceptOf("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
-    val head =
-      "GET /silent HTTP/1.1\r\nHost: x\r\nsec-websocket-key:  abc== \r\nUpgrade: websocket\r\n\r\n"
-    assert(SilentServer.keyOf(head) == Some("abc=="))
+    val key = WebSocketKey.parse("dGhlIHNhbXBsZSBub25jZQ==")
+    assert(key.map(WebSocketAccept.of(_).text) == Some("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="))
+    // A key is the Base64 text of 16 bytes. An accept value has 20 bytes, so it is no key.
+    assert(WebSocketKey.parse("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=").isEmpty)
+    assert(WebSocketKey.parse("abc==").isEmpty && WebSocketKey.parse("not base64!").isEmpty)
+    def head(value: String): String =
+      s"GET /silent HTTP/1.1\r\nHost: x\r\nsec-websocket-key:  $value \r\nUpgrade: websocket\r\n\r\n"
+    assert(SilentServer.keyOf(head("dGhlIHNhbXBsZSBub25jZQ==")) == key && key.nonEmpty)
+    assert(SilentServer.keyOf(head("abc==")).isEmpty)
     assert(SilentServer.keyOf("GET / HTTP/1.1\r\nHost: x\r\n\r\n").isEmpty)
   }
 

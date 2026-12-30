@@ -7,6 +7,32 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
+/** The value of `Sec-WebSocket-Key` of an upgrade request: the Base64 text of 16 bytes (RFC 6455,
+  * section 4.1). Only `parse` makes one, so another header value, or an accept value, is no key.
+  */
+final case class WebSocketKey private (text: String) derives CanEqual
+
+object WebSocketKey:
+  /** The key with this text, when it is the Base64 text of 16 bytes. */
+  def parse(text: String): Option[WebSocketKey] =
+    try if Base64.getDecoder.decode(text).length == 16 then Some(new WebSocketKey(text)) else None
+    catch case _: IllegalArgumentException => None
+
+/** The value of `Sec-WebSocket-Accept` that answers a key. Only `of` makes one. */
+final case class WebSocketAccept private (text: String) derives CanEqual
+
+object WebSocketAccept:
+  private val Guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+  /** The accept value for `key`: the Base64 text of the SHA-1 hash of the key and a fixed GUID. */
+  def of(key: WebSocketKey): WebSocketAccept =
+    val digest = MessageDigest.getInstance("SHA-1")
+    new WebSocketAccept(
+      Base64.getEncoder.encodeToString(
+        digest.digest((key.text + Guid).getBytes(StandardCharsets.US_ASCII))
+      )
+    )
+
 /** A server that accepts a WebSocket and then stays silent, for the silent leg of the suite.
   *
   * It is a plain socket server of the JDK with the upgrade of RFC 6455. It uses no module of this
@@ -58,8 +84,6 @@ object SilentServer:
     /** It answers the handshake request, and then nothing. */
     case Quiet
 
-  private val Guid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-
   /** Most bytes of a request head. */
   private val HeadLimit = 16 * 1024
 
@@ -92,15 +116,10 @@ object SilentServer:
     thread.setDaemon(true)
     thread.start()
 
-  /** The value of `Sec-WebSocket-Accept` for the key of a request. */
-  def acceptOf(key: String): String =
-    val digest = MessageDigest.getInstance("SHA-1")
-    Base64.getEncoder.encodeToString(
-      digest.digest((key + Guid).getBytes(StandardCharsets.US_ASCII))
-    )
-
-  /** The value of `Sec-WebSocket-Key` in a request head, in any letter case of its name. */
-  def keyOf(head: String): Option[String] =
+  /** The key of an upgrade request in a request head, in any letter case of the header name. None
+    * when the head has no such header, or its value is no key.
+    */
+  def keyOf(head: String): Option[WebSocketKey] =
     head
       .split("\r\n")
       .iterator
@@ -108,6 +127,7 @@ object SilentServer:
       .collectFirst {
         case Array(name, value) if name.trim.equalsIgnoreCase("Sec-WebSocket-Key") => value.trim
       }
+      .flatMap(WebSocketKey.parse)
 
   /** Read a request head, to the empty line. None when the peer ended or sent too much. */
   private def readHead(in: InputStream): Option[String] =
@@ -144,7 +164,7 @@ object SilentServer:
         write(
           out,
           "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
-            s"Sec-WebSocket-Accept: ${acceptOf(key)}\r\n\r\n"
+            s"Sec-WebSocket-Accept: ${WebSocketAccept.of(key).text}\r\n\r\n"
         )
         mode match
           case Mode.Mute => drain(in)
