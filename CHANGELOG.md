@@ -7,10 +7,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
+First public release of Moon-Lander for Scala, built with Scala 3.9.0 and Kyo 1.0.0-RC7.
+
 ### Added
 
-- Initial Journey 0 repository scaffold: sbt 2 (`2.1.2`), Scala `3.9.0`, Kyo (`1.0.0-RC7`),
-  `kyo-test` + `kyo-test-prop` across JVM, Scala.js, and Scala Native, `cucumber-scala` JVM BDD
-  acceptance harness, Docusaurus documentation site with Scala-twisted Moon-Lander branding, and
-  Mission Control software factory (`scala3-sbt-kyo` profile, OpenSpec `moonrockz-design`, and
-  `openspec/port.yaml`).
+- Typed configuration, application hosting, diagnostics and structured logging for JVM,
+  Scala.js and Scala Native applications.
+- Optional terminal views with scoped styles, custom table themes, editable grids and tree
+  reports. The interactive JLine driver runs on the JVM.
+- Actors, mediator and eventing modules, SignalR clients and servers, and modules for
+  authentication, OpenRPC and notebooks.
+- Browser storage and navigation for Scala.js, plus test kits for checking implementations
+  against the framework contracts.
+
+### Getting started
+
+Add `"io.github.moonrockz" %% "moon-lander-core" % "0.1.0"` to your JVM dependencies.
+For an interactive application add `"io.github.moonrockz" %% "moon-lander-tui-terminal" % "0.1.0"`.
+See the [terminal demo](https://github.com/moonrockz/moon-lander-scala/blob/v0.1.0/website/docs/journeys/terminal-progress.md)
+for a simulated toolchain and task board.

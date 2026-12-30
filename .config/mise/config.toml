@@ -86,7 +86,8 @@ run = "yamllint --strict ."
 [tasks."lint:ci"]
 description = "Validate workflow syntax and exercise CI scope and aggregation with local Git fixtures"
 run = [
-  "actionlint .github/workflows/ci.yml",
+  "actionlint .github/workflows/*.yml",
+  "bash scripts/release/test.sh",
   "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf --check",
   "scala-cli test scripts/ci --server=false --require-tests",
 ]
@@ -250,6 +251,11 @@ run = [
   'sbt "Compile/packageBin; makePom"',
   "git-cliff --unreleased --output target/release-notes.md",
 ]
+
+[tasks."release:stage"]
+description = "Sign locally with an ephemeral key and verify the Maven release without uploading"
+usage = 'arg "<version>"'
+run = 'bash scripts/release/stage.sh "$usage_version" dry-run'
 
 [tasks."hooks:install"]
 description = "Install the git hooks from lefthook.yml"

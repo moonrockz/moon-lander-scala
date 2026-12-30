@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version in version.sbt without the v prefix
+        required: true
+        type: string
+      commit:
+        description: Full main commit SHA approved for release
+        required: true
+        type: string
+      dry_run:
+        description: Rehearse signing without uploading or tagging
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  MISE_EXPERIMENTAL: 'true'
+  MISE_TASK_RUN_AUTO_INSTALL: 'false'
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check the release commit, main CI and unused tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.commit }}
+        run: bash scripts/release/check.sh
+      - uses: ./.github/actions/setup
+        with:
+          tools: java sbt
+      - name: Verify the complete publication with a temporary key
+        run: bash scripts/release/stage.sh "$VERSION"
+
+  publish:
+    needs: stage
+    if: ${{ !inputs.dry_run && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: java sbt
+      - name: Sign, verify and publish to Maven Central
+        env:
+          PGP_SECRET: ${{ secrets.PGP_SECRET }}
+          PGP_PASSPHRASE: ${{ secrets.PGP_PASSPHRASE }}
+          SONATYPE_USERNAME: ${{ secrets.SONATYPE_USERNAME }}
+          SONATYPE_PASSWORD: ${{ secrets.SONATYPE_PASSWORD }}
+        run: bash scripts/release/stage.sh "$VERSION" publish
+
+  github:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Tag the published commit and create its release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          awk -v heading="## [$VERSION] - " '
+            /^## / { active = index($0, heading) == 1; next }
+            active { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$GITHUB_SHA" ||
+            [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" --jq .object.sha) == "$GITHUB_SHA" ]]
+          gh release create "v$VERSION" --verify-tag --title "Moon-Lander for Scala $VERSION" --notes-file notes.md
