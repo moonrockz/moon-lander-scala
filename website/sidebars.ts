@@ -39,6 +39,7 @@ const sidebars: SidebarsConfig = {
         'journeys/available-workers',
         'journeys/coordination',
         'journeys/runtime-events',
+        'journeys/actor-scheduling',
         'journeys/signalr',
         'journeys/signalr-network',
         'journeys/authorization',

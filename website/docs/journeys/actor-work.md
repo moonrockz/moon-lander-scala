@@ -78,7 +78,8 @@ For debouncing, use `Actors.startTimed[State, Message, Key]`. The handler receiv
 `(timers, state, message)`. Calling `timers.startSingle(key, delay, message)`
 replaces that key and removes its old queued tick. `timers.cancel(key)` also
 removes pending ticks. Keys are local to this actor. No ordering guarantee applies
-to simultaneous timers on independent fibers.
+to simultaneous timers on independent live fibers. For deterministic tests and
+selective receive, see [Poll and renew a session](actor-scheduling.md).
 
 ## Observe the actor
 

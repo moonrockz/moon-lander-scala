@@ -15,6 +15,10 @@ abstract class ActorPlatformContract
     with UndeliveredCases
     with EventPayloadCases
     with SchedulingCases
+    with ScheduleParityCases
+    with ClockCases
+    with SchedulingBoundaryCases
+    with KeyedCases
     with WorkerCases
     with AvailableCases:
   def platform: ActorPlatform

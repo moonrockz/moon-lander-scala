@@ -66,12 +66,11 @@ trait ActorRef[M]:
   def waitingSenders: Int < Sync
   def trySend(message: M): Admission < Sync
   def send(message: M): Unit < (Async & Abort[ActorError])
-  // Record a final timer admission independently of the sender fiber's completion.
-  private[actors] def sendFinal(
-      message: M,
-      marker: AdmissionMarker
-  ): Unit < (Async & Abort[ActorError]) =
-    send(message).ensureMap(_ => marker.record())
+
+  /** Forward both arguments when wrapping a reference. A custom mailbox signals when it parks and
+    * records admission in the same step as accepting the message.
+    */
+  def sendTick(message: M, admission: TimerAdmission): Unit < (Async & Abort[ActorError])
   def ask[A](
       build: Reply[A] => M,
       wait: WaitPolicy = WaitPolicy.default
@@ -108,6 +107,19 @@ trait ActorContext[M]:
   def reenqueue(message: M): Admission < Sync
 
 trait ActorRuntime:
+  /** Start a scoped program with one consumer and one timer table. */
+  def receive[M, K](
+      mailbox: MailboxPolicy = MailboxPolicy.default,
+      cleanup: ActorCleanup = ActorCleanup.None
+  )(
+      program: ActorInbox[M, K] => Unit < (Scope & Async & Abort[Throwable])
+  ): Actor[M] < (Scope & Sync)
+
+  /** Start an actor with one typed timer table bound to its lifetime. */
+  def startTimed[S, M, K](initial: S, mailbox: MailboxPolicy = MailboxPolicy.default)(
+      handle: (ActorTimers[K, M], S, M) => Next[S] < (Async & Abort[Throwable])
+  ): Actor[M] < (Sync & Scope)
+
   def start[S, M](
       initial: S,
       mailbox: MailboxPolicy = MailboxPolicy.default,

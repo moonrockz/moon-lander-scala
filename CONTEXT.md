@@ -34,6 +34,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Worker slot** | One fixed position with at most one active session call. Routed pools queue by slot. First-available pools share the two FIFO priority tiers. |
 | **First-available dispatch** | Assignment of the next independent job to the session that has been ready longest. |
 | **Queue limits** | Separate pool-wide bounds for pending calls awaiting dispatch and blocked producers awaiting admission. |
+| **Scheduled send** | A scope-owned send. Cancellation stops future admissions and keeps already admitted messages. |
+| **Fixed delay** | Time from admission of one tick to the next attempt. A blocked tick postpones the following delay. |
+| **Actor test clock** | A virtual clock that orders actor deadlines by due time and registration. Tests can await application work between deadlines. |
 | **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
 | **Decider actor** | A mailbox that serializes commands for one event stream and owns its hydrated state and version. |
 | **Reactor** | A pure mapping from an event to zero or more commands, in emission order. |
