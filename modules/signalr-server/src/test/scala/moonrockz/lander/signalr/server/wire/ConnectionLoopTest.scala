@@ -7,6 +7,7 @@ import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{Codec, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** The listener loop of one connection over an in-memory link (`R129`, `R130`): requests one after
   * another, the WebSocket of an upgrade, and every time limit on a virtual clock, one millisecond

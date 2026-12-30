@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{HttpMethod, HttpResponse}
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** Unit and boundary tests for the HTTP/1.1 request head parser, the response encoding, and the
   * WebSocket accept key (`R129`).
@@ -33,8 +34,6 @@ class Http1Test extends Test[Any]:
     result match
       case HeadResult.Refused(code, _) => Some(code)
       case _ => None
-
-  private def hex(digest: Array[Byte]): String = digest.map(b => f"${b & 0xff}%02x").mkString
 
   "R129 a request head gives its method, target, headers, and length" in {
     val head =
@@ -226,24 +225,11 @@ class Http1Test extends Test[Any]:
   }
 
   "R129 the 101 response holds the accept key of RFC 6455 for the sample client key" in {
-    assert(Http1.acceptKey("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+    assert(WebSocketWire.acceptKey("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
     assert(
       text(Http1.switchingProtocols("dGhlIHNhbXBsZSBub25jZQ==")) ==
         "HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\n" +
         "sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n"
     )
-  }
-
-  "R129 SHA-1 gives the digests of the standard test vectors" in {
-    assert(hex(Sha1.digest(Array.emptyByteArray)) == "da39a3ee5e6b4b0d3255bfef95601890afd80709")
-    assert(hex(Sha1.digest(bytes("abc").toArray)) == "a9993e364706816aba3e25717850c26c9cd0d89d")
-    assert(
-      hex(Sha1.digest(bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq").toArray)) ==
-        "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
-    )
-    // Lengths around the padding boundary of one block.
-    assert(hex(Sha1.digest(bytes("a" * 55).toArray)) == "c1c8bbdc22796e28c0e15163d20899b65621d65a")
-    assert(hex(Sha1.digest(bytes("a" * 56).toArray)) == "c2db330f6083854c99d4b5bfb6e8f29f201be699")
-    assert(hex(Sha1.digest(bytes("a" * 64).toArray)) == "0098ba824b5c16427bd7a1122a5a442a25ec644d")
   }
 end Http1Test

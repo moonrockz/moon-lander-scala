@@ -4,7 +4,7 @@ import java.io.IOException
 import java.net.{InetSocketAddress, Socket}
 import java.nio.charset.StandardCharsets
 import kyo.{Absent, Chunk, Present}
-import moonrockz.lander.signalr.server.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** One HTTP response as a raw client read it. */
 final case class RawResponse(status: Int, headers: Vector[(String, String)], body: Array[Byte]):

@@ -1,9 +1,12 @@
-package moonrockz.lander.signalr.server.wire
+package moonrockz.lander.signalr.wire
 
 import kyo.*
-import moonrockz.lander.signalr.Utf8
+import moonrockz.lander.signalr.{Base64, Utf8}
 
-/** RFC 6455 frames: decoding with the checks a server needs, and encoding for both sides. */
+/** RFC 6455 frames for both sides of a WebSocket: decoding with the checks of the reading side,
+  * encoding with or without a masking key, the joining of fragments, and the accept key of the
+  * opening handshake.
+  */
 object WebSocketWire:
   val Continuation: Int = 0
   val Text: Int = 1
@@ -206,4 +209,76 @@ object WebSocketWire:
   object Assembler:
     /** An assembler with no message in progress. */
     def empty(maxMessage: Int): Assembler = Assembler(Continuation, Chunk.empty, maxMessage)
+
+  /** The `Sec-WebSocket-Accept` value for a client key (RFC 6455, section 4.2.2). */
+  def acceptKey(key: String): String =
+    val joined = key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+    Base64.encode(Chunk.from(Sha1.digest(Chunk.from(joined.map(_.toByte)).toArray)))
 end WebSocketWire
+
+/** SHA-1, which the WebSocket opening handshake needs. It is here because no digest API exists on
+  * all three targets. It is not used for any secret.
+  */
+private[wire] object Sha1:
+  def digest(message: Array[Byte]): Array[Byte] =
+    val bits = message.length.toLong * 8
+    val padded = new Array[Byte](((message.length + 8) / 64 + 1) * 64)
+    java.lang.System.arraycopy(message, 0, padded, 0, message.length)
+    padded(message.length) = 0x80.toByte
+    var index = 0
+    while index < 8 do
+      padded(padded.length - 1 - index) = (bits >>> (8 * index)).toByte
+      index += 1
+    var h0 = 0x67452301
+    var h1 = 0xefcdab89
+    var h2 = 0x98badcfe
+    var h3 = 0x10325476
+    var h4 = 0xc3d2e1f0
+    val words = new Array[Int](80)
+    var block = 0
+    while block < padded.length do
+      var t = 0
+      while t < 16 do
+        val at = block + 4 * t
+        words(t) = ((padded(at) & 0xff) << 24) | ((padded(at + 1) & 0xff) << 16) |
+          ((padded(at + 2) & 0xff) << 8) | (padded(at + 3) & 0xff)
+        t += 1
+      while t < 80 do
+        words(t) =
+          Integer.rotateLeft(words(t - 3) ^ words(t - 8) ^ words(t - 14) ^ words(t - 16), 1)
+        t += 1
+      var a = h0
+      var b = h1
+      var c = h2
+      var d = h3
+      var e = h4
+      t = 0
+      while t < 80 do
+        val mixed =
+          if t < 20 then ((b & c) | (~b & d)) + 0x5a827999
+          else if t < 40 then (b ^ c ^ d) + 0x6ed9eba1
+          else if t < 60 then ((b & c) | (b & d) | (c & d)) + 0x8f1bbcdc
+          else (b ^ c ^ d) + 0xca62c1d6
+        val next = Integer.rotateLeft(a, 5) + mixed + e + words(t)
+        e = d
+        d = c
+        c = Integer.rotateLeft(b, 30)
+        b = a
+        a = next
+        t += 1
+      h0 += a
+      h1 += b
+      h2 += c
+      h3 += d
+      h4 += e
+      block += 64
+    end while
+    val out = new Array[Byte](20)
+    val state = Array(h0, h1, h2, h3, h4)
+    index = 0
+    while index < 20 do
+      out(index) = (state(index / 4) >>> (24 - 8 * (index % 4))).toByte
+      index += 1
+    out
+  end digest
+end Sha1

@@ -8,7 +8,7 @@ import moonrockz.lander.hosting.*
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
-import moonrockz.lander.signalr.server.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** The hub server as a hosted service (`R144`), on real loopback sockets. */
 class HubHostingTest extends Test[Async]:

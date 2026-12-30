@@ -9,7 +9,7 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.HttpRequest
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
-import moonrockz.lander.signalr.server.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** The network contracts on a loopback socket: a bound `HubServer`, a `KyoHttpTransport` client,
   * and a plain socket for the requests a typed client never sends.
