@@ -242,6 +242,8 @@ lazy val root = (project in file("."))
     signalrTck.jvm,
     signalrTck.js,
     signalrTck.native,
+    signalrCompat.jvm,
+    signalrCompat.js,
     auth.jvm,
     auth.js,
     auth.native,
@@ -347,6 +349,8 @@ lazy val root = (project in file("."))
         "signalrTckJVM" -> (signalrTck.jvm / Test / testFull / testResultLogger).value,
         "signalrTckJS" -> (signalrTck.js / Test / testFull / testResultLogger).value,
         "signalrTckNative" -> (signalrTck.native / Test / testFull / testResultLogger).value,
+        "signalrCompatJVM" -> (signalrCompat.jvm / Test / testFull / testResultLogger).value,
+        "signalrCompatJS" -> (signalrCompat.js / Test / testFull / testResultLogger).value,
         "authJVM" -> (auth.jvm / Test / testFull / testResultLogger).value,
         "authJS" -> (auth.js / Test / testFull / testResultLogger).value,
         "authNative" -> (auth.native / Test / testFull / testResultLogger).value,
@@ -680,6 +684,33 @@ lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
+
+// The compatibility suite: the scenario list, the scenario hub and the driver are shared sources,
+// and the JVM holds the fixture programs and the runner that starts each pair. Not published.
+lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-compat"))
+  .dependsOn(signalrServer, signalrClient)
+  .settings(sharedSettings, name := "moon-lander-signalr-compat", publish / skip := true)
+  .settings(libraryDependencies += kyo("kyo-core"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jvmSettings(
+    Compile / run / fork := true,
+    Compile / run / mainClass := Some("moonrockz.lander.signalr.compat.Runner"),
+    Compile / run / baseDirectory := (LocalRootProject / baseDirectory).value,
+    Compile / run / javaOptions += "-Dsignalr.compat.root=" +
+      (LocalRootProject / baseDirectory).value.getAbsolutePath,
+    // sbt 2 starts a forked program with the launcher on its class path only. The runner gives the
+    // class path of the fixture programs to each child JVM.
+    Compile / run / javaOptions += {
+      val converter = fileConverter.value
+      val paths = (Compile / fullClasspath).value
+        .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
+      "-Dsignalr.compat.classpath=" + paths.mkString(java.io.File.pathSeparator)
+    }
+  )
+  .jsSettings(kyoTestJsSettings)
 
 lazy val auth = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)

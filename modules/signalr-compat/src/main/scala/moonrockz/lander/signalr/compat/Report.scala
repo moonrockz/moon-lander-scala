@@ -1,0 +1,227 @@
+package moonrockz.lander.signalr.compat
+
+/** A TCP port that a hub program bound: 1 to 65535. */
+opaque type Port = Int
+
+object Port:
+  /** Parse a port from its decimal text. */
+  def parse(text: String): Option[Port] =
+    text.toIntOption.filter(value => value >= 1 && value <= 65535 && value.toString == text)
+
+  extension (port: Port) def number: Int = port
+  given CanEqual[Port, Port] = CanEqual.derived
+
+/** A version of a .NET runtime, as `Environment.Version` prints it. */
+final case class RuntimeVersion private (major: Int, minor: Int, patch: Int) derives CanEqual:
+  def text: String = s"$major.$minor.$patch"
+
+object RuntimeVersion:
+  /** Parse `major.minor.patch`, with each part a number of at most four digits. */
+  def parse(text: String): Option[RuntimeVersion] =
+    text.split('.') match
+      case Array(major, minor, patch) =>
+        def part(value: String): Option[Int] =
+          if value.nonEmpty && value.length <= 4 && value.forall(c => c >= '0' && c <= '9') then
+            Some(value.toInt)
+          else None
+        for
+          a <- part(major)
+          b <- part(minor)
+          c <- part(patch)
+        yield RuntimeVersion(a, b, c)
+      case _ => None
+end RuntimeVersion
+
+/** One line that a fixture program writes to its standard output. */
+enum ReportLine derives CanEqual:
+  /** A hub program listens: on `port` for the hub, and on `shortPort` for the hub with the short
+    * client timeout.
+    */
+  case Ready(port: Port, shortPort: Port)
+
+  /** A .NET program says which runtime runs it. */
+  case Runtime(version: RuntimeVersion)
+
+  /** A client says that a scenario passed. */
+  case Passed(scenario: Scenario)
+
+  /** A client says that a scenario failed, and why. */
+  case Failed(scenario: Scenario, reason: String)
+
+  /** A line that is none of these, such as a log line of the runtime. */
+  case Other(text: String)
+end ReportLine
+
+object ReportLine:
+  /** Read one line. A line that names no scenario of the list, or a value that is no port or no
+    * version, is `Other`.
+    */
+  def parse(line: String): ReportLine =
+    val text = line.stripSuffix("\r")
+    def other: ReportLine = Other(text)
+    text.split(" ", 2) match
+      case Array("ready", rest) =>
+        rest.split(' ') match
+          case Array(first, second) =>
+            (for
+              port <- Port.parse(first)
+              shortPort <- Port.parse(second)
+            yield Ready(port, shortPort)).getOrElse(other)
+          case _ => other
+      case Array("runtime", rest) => RuntimeVersion.parse(rest).fold(other)(Runtime(_))
+      case Array("pass", rest) => Scenario.named(rest).fold(other)(Passed(_))
+      case Array("fail", rest) =>
+        val colon = rest.indexOf(": ")
+        if colon <= 0 then other
+        else Scenario.named(rest.take(colon)).fold(other)(Failed(_, rest.drop(colon + 2)))
+      case _ => other
+    end match
+  end parse
+
+  /** The line that a program of this port writes for `line`. `parse` reads it back. */
+  def render(line: ReportLine): String = line match
+    case Ready(port, shortPort) => s"ready ${port.number} ${shortPort.number}"
+    case Runtime(version) => s"runtime ${version.text}"
+    case Passed(scenario) => s"pass ${scenario.id.text}"
+    case Failed(scenario, reason) => s"fail ${scenario.id.text}: ${oneLine(reason)}"
+    case Other(text) => oneLine(text)
+
+  /** A reason is one line, so a line break in it cannot look like another result. */
+  private def oneLine(text: String): String =
+    text.map(c => if c == '\n' || c == '\r' then ' ' else c)
+end ReportLine
+
+/** A step of the run of one pair that has a time limit. */
+enum Step derives CanEqual:
+  case ServerStart, ClientRun, ServerStop
+
+/** Why the run of a pair is not a pass. */
+enum Failure derives CanEqual:
+  /** The client said that the scenario failed. */
+  case ScenarioFailed(scenario: Scenario, reason: String)
+
+  /** The client gave no result line for a scenario that the pair runs. */
+  case NoResult(scenario: Scenario)
+
+  /** The client gave a result for a scenario that the pair does not run. */
+  case NotExpected(scenario: Scenario)
+
+  /** The pair runs no scenario at all. */
+  case NoScenario
+
+  /** A .NET program of the pair runs on a runtime of another major version. */
+  case WrongRuntime(expected: DotNet, found: RuntimeVersion)
+
+  /** A .NET program of the pair did not say which runtime runs it. */
+  case NoRuntime(expected: DotNet)
+
+  /** The server did not say that it listens. `detail` is the end of what it wrote. */
+  case ServerNotReady(detail: String)
+
+  /** The server ended with another exit code than 0 after the scenario that stops it passed. */
+  case ServerExit(code: Int)
+
+  /** A step did not end within its time limit. */
+  case TimedOut(step: Step)
+
+  /** The text of the failure in a report. */
+  def text: String = this match
+    case ScenarioFailed(scenario, reason) => s"${scenario.id.text}: $reason"
+    case NoResult(scenario) => s"${scenario.id.text}: the scenario did not run"
+    case NotExpected(scenario) => s"${scenario.id.text}: the pair does not run this scenario"
+    case NoScenario => "the pair ran no scenario"
+    case WrongRuntime(expected, found) =>
+      s"a .NET ${expected.major} program ran on the runtime ${found.text}"
+    case NoRuntime(expected) => s"a .NET ${expected.major} program did not report its runtime"
+    case ServerNotReady(detail) => s"the server did not start: $detail"
+    case ServerExit(code) => s"the server ended with the exit code $code after it was stopped"
+    case TimedOut(step) =>
+      step match
+        case Step.ServerStart => "the server did not start within its time limit"
+        case Step.ClientRun => "the client did not end within its time limit"
+        case Step.ServerStop => "the server did not end within its time limit"
+end Failure
+
+/** The result of one pair. */
+enum Verdict derives CanEqual:
+  /** Every scenario that the pair runs passed. `skipped` holds the others, each with its reason.
+    */
+  case Passed(skipped: Vector[(Scenario, SkipReason)])
+
+  /** At least one failure. */
+  case Failed(first: Failure, rest: Vector[Failure])
+
+  def failures: Vector[Failure] = this match
+    case Passed(_) => Vector.empty
+    case Failed(first, rest) => first +: rest
+
+object Verdict:
+  /** `Failed` when there is a failure, and `Passed` with the skipped scenarios of the pair when
+    * there is none.
+    */
+  def of(pair: Pair, failures: Vector[Failure]): Verdict =
+    failures match
+      case first +: rest => Failed(first, rest)
+      case _ => Passed(Support.skipped(pair))
+
+/** The rules that turn the lines of a pair into its verdict. Pure. */
+object Judge:
+  /** The failures in the result lines of a client that was asked for `expected`: a scenario that
+    * failed, one with no result, and a result for a scenario that was not asked for. The first
+    * result of a scenario counts.
+    */
+  def scenarios(expected: Vector[Scenario], lines: Vector[ReportLine]): Vector[Failure] =
+    val results = lines.collect {
+      case ReportLine.Passed(scenario) => scenario -> Option.empty[String]
+      case ReportLine.Failed(scenario, reason) => scenario -> Some(reason)
+    }
+    val first = results.distinctBy(_._1).toMap
+    val asked = expected.flatMap { scenario =>
+      first.get(scenario) match
+        case None => Some(Failure.NoResult(scenario))
+        case Some(Some(reason)) => Some(Failure.ScenarioFailed(scenario, reason))
+        case Some(None) => None
+    }
+    val extra = results.map(_._1).distinct.filterNot(expected.contains).map(Failure.NotExpected(_))
+    asked ++ extra
+
+  /** The failure in the runtime line of a .NET program that must run on `expected`. */
+  def runtime(expected: DotNet, lines: Vector[ReportLine]): Option[Failure] =
+    lines.collectFirst { case ReportLine.Runtime(version) => version } match
+      case None => Some(Failure.NoRuntime(expected))
+      case Some(found) if found.major != expected.major =>
+        Some(Failure.WrongRuntime(expected, found))
+      case Some(_) => None
+
+  /** The verdict of `pair` from the lines of its server and of its client, for a client that was
+    * asked for the scenarios `asked`. A pair that runs no scenario fails.
+    */
+  def verdict(
+      pair: Pair,
+      asked: Vector[Scenario],
+      serverLines: Vector[ReportLine],
+      clientLines: Vector[ReportLine]
+  ): Verdict =
+    val none = if asked.isEmpty then Vector(Failure.NoScenario) else Vector.empty
+    val runtimes = pair match
+      case Pair.Ours(_) => Vector.empty
+      case Pair.OurServerWith(Partner.DotNetClient(version)) =>
+        runtime(version, clientLines).toVector
+      case Pair.OurServerWith(_: Partner.OfficialJs) => Vector.empty
+      case Pair.OurClientWith(_, hub) => runtime(hub, serverLines).toVector
+    Verdict.of(pair, none ++ runtimes ++ scenarios(asked, clientLines))
+
+  /** The report lines for the result of one pair that was asked for `asked`. */
+  def report(pair: Pair, asked: Vector[Scenario], verdict: Verdict): Vector[String] =
+    verdict match
+      case Verdict.Passed(skipped) =>
+        s"pass ${pair.name}: ${asked.length} scenarios" +: skipped.map { case (scenario, reason) =>
+          s"  not run ${scenario.id.text}: ${reason.text}"
+        }
+      case failed: Verdict.Failed =>
+        failed.failures.map(failure => s"FAIL ${pair.name}: ${failure.text}")
+
+  /** The exit code of the task for the verdicts of a run. */
+  def exitCode(verdicts: Vector[Verdict]): Int =
+    if verdicts.nonEmpty && verdicts.forall(_.failures.isEmpty) then 0 else 1
+end Judge
