@@ -24,6 +24,8 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Actor** | Scoped consumer that processes one typed message at a time and owns its current state. |
 | **Actor reference** | Send-only access to a single actor lifetime. Its owner keeps a handle that can shut the actor down. |
 | **Mailbox admission** | Acceptance of a message into the actor's FIFO queue. A bounded mailbox counts queued messages and excludes the active handler. |
+| **Runtime event** | An optional observation of an actor starting, ending or missing a message. A channel has no application publishing operation. |
+| **Payload policy** | A typed choice of which message data an undelivered event can disclose. Omission is the default. |
 | **Reply port** | Typed destination for the first answer to one request. The port expires on reply, abandonment or actor termination. |
 | **Branch** | A typed input with a stable identity in a single scatter-gather operation. |
 | **Gather state** | Immutable snapshot of a coordination run. Each event produces the next snapshot and ordered actions. |

@@ -59,6 +59,8 @@ trait Reply[-A]:
   def send(value: A): ReplyOutcome < Sync
 
 trait ActorRef[M]:
+  /** Wrap events in a protocol case. Use a pure, non-blocking constructor. */
+  def eventTarget(wrap: ActorEvent => M): EventTarget
   def address: ActorAddress
   def queuedCount: Int < Sync
   def waitingSenders: Int < Sync
@@ -96,11 +98,47 @@ trait Actor[M]:
   def drain: ActorEnd < Async
   def cancel: ActorEnd < Async
 
+/** Operations available to a contextual receive loop. */
+trait ActorContext[M]:
+  /** Starts in the handler's Scope inherit the parent channel. */
+  def runtime: ActorRuntime
+
+  /** Try the tail of this mailbox without waiting for room. Rejections follow the payload policy.
+    */
+  def reenqueue(message: M): Admission < Sync
+
 trait ActorRuntime:
   def start[S, M](
       initial: S,
       mailbox: MailboxPolicy = MailboxPolicy.default,
-      onStop: () => Unit < Sync = () => ()
+      onStop: () => Unit < Sync = () => (),
+      payload: PayloadPolicy[M] = PayloadPolicy.default
   )(
       handle: (S, M) => Next[S] < (Async & Abort[Throwable])
   ): Actor[M] < (Scope & Sync)
+
+  /** Initialize before announcement. The handler's scope spans the entire receive loop. */
+  def startWith[S, M](
+      initial: => S < (Async & Abort[Throwable]),
+      mailbox: MailboxPolicy = MailboxPolicy.default,
+      onStop: () => Unit < Sync = () => (),
+      payload: PayloadPolicy[M] = PayloadPolicy.default
+  )(
+      handle: (ActorContext[M], S, M) => Next[S] < (Scope & Async & Abort[Throwable])
+  ): Actor[M] < (Scope & Async & Abort[Throwable])
+
+  /** Serialize state transformations. A service never encodes closures. */
+  final def create[S](initial: S): Actor[S => S] < (Scope & Sync) =
+    start[S, S => S](initial)((state, update) => Next.Continue(update(state)))
+
+  /** Only the protocol request can be disclosed, never its reply port. */
+  final def respond[Q, A](payload: PayloadPolicy[Q] = PayloadPolicy.default)(
+      answer: Q => A < (Async & Abort[Throwable])
+  ): Actor[ActorRequest[Q, A]] < (Scope & Sync) =
+    start[Unit, ActorRequest[Q, A]]((), payload = payload.contramap(_.value)) { (_, request) =>
+      answer(request.value).map(request.reply.send).andThen(Next.Continue(()))
+    }
+end ActorRuntime
+
+/** A responder's request and its one-shot reply destination. */
+final case class ActorRequest[Q, A](value: Q, reply: Reply[A])

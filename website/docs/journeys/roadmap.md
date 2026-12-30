@@ -131,7 +131,11 @@ adds fixed first-available dispatch, bounded producer waiting and separate
 admission and request deadlines.
 [J2.9 — Collect a workspace board](coordination.md) covers the pure gather
 state machine, cleanup and ordered reduction. Actor coordination is ported.
-The remaining actor capabilities and eventing bridges are partial.
+[J2.10 — Trace missing orders](runtime-events.md) covers scoped actor
+subscribers, parent and child lifetimes, dead letters and payload redaction.
+Runtime events are ported. Only a send racing cleanup after close may
+report rejection on either side of the end event. Base actors, scheduling,
+workers and eventing bridges remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 
