@@ -48,6 +48,21 @@ mise exec -- java @target/hello.args
 HELLO_GREETING__NAME=Ada mise exec -- java @target/hello.args
 ```
 
+Try the optional [terminal UI](website/docs/journeys/terminal-progress.md)
+with a simulated toolchain. Use the arrow keys to move, Enter to inspect,
+Tab to focus the activity log, `g` to edit the task grid, `/` for commands
+and `q` to quit.
+
+```sh
+mise exec -- sbt "tuiDemo/prepareTui"
+mise exec -- java @target/tui.args
+```
+
+The [terminal module guide](modules/tui/README.md) covers dependencies,
+headless tests and output modes. See the website guides to
+[compose an application](website/docs/journeys/terminal-apps.md) or
+[build an editable grid](website/docs/journeys/terminal-grids.md).
+
 The [settings check](website/docs/journeys/check.md) binds a typed record,
 traces deployment and profile overrides, reports validation failures and demonstrates in-memory Scala codecs.
 

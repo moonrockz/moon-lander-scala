@@ -18,6 +18,15 @@ const sidebars: SidebarsConfig = {
         'journeys/roadmap',
         'journeys/hello',
         'journeys/check',
+        {
+          type: 'category',
+          label: 'Terminal UI',
+          items: [
+            'journeys/terminal-progress',
+            'journeys/terminal-apps',
+            'journeys/terminal-grids',
+          ],
+        },
         'journeys/observe',
         'journeys/worker',
         'journeys/parent',

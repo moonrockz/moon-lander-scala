@@ -25,7 +25,7 @@ private[acceptance] object HelloProcess:
   ): Output =
     val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
     val runtime =
-      if main.endsWith(".Parent") || main.endsWith(
+      if main.endsWith(".Toolchain") || main.endsWith(".Parent") || main.endsWith(
           "Worker"
         ) || main == "moonrockz.lander.Check" || main.endsWith(
           ".ObservedFailure"

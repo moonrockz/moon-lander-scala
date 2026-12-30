@@ -1,0 +1,62 @@
+# Moon Lander terminal UI
+
+The UI is optional. Applications provide work and own cancellation. The
+portable model describes what to display and how keys change the state.
+Only the JVM driver acquires a terminal.
+
+## Choose a module
+
+| Use case | sbt project in this checkout | Artifact |
+| --- | --- | --- |
+| Render and test in memory | `tui.jvm`, `tui.js`, `tui.native` | `moon-lander-tui` |
+| Run a JVM terminal session | `tuiTerminal` | `moon-lander-tui-terminal` |
+| Try the simulated toolchain and task plan | `tuiDemo` | Local example only |
+
+In this build, use `.dependsOn(tuiTerminal)` for a JVM app. The driver
+includes the portable model, Kyo and JLine. Shared sources can use the
+portable project with `.dependsOn(tui)` from a cross-project. Both library
+artifacts use the `io.github.moonrockz` organization.
+
+## Try the demo
+
+From the repository root, run Java separately so sbt leaves the terminal
+available to the application.
+
+```sh
+mise exec -- sbt "tuiDemo/prepareTui"
+mise exec -- java @target/tui.args
+```
+
+Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
+edit a task plan. Press `q` on the dashboard to quit. The demo never
+installs tools or executes tasks. The sbt checksum failure is simulated.
+
+Use `--plain` for one report on stderr or `--machine` to suppress all UI
+output. Redirection and CI select plain output automatically. When a
+caller owns both streams, select `Output.Machine` explicitly. Use
+`--no-color` or set `NO_COLOR=1` to disable color.
+
+## Build a workflow
+
+- [Track progress](../../website/docs/journeys/terminal-progress.md) with
+  `Board[A]`, `ProgressView[A]` and `Tui.run`. See this guide for JVM native
+  access, terminal cleanup and platform limits.
+- [Compose an app](../../website/docs/journeys/terminal-apps.md) with
+  `App[S, M]`, `View[M]`, `Kit.table` and `Tui.runApp`.
+- [Create a dashboard and data grid](../../website/docs/journeys/terminal-grids.md)
+  with `View.grid` and `Kit.grid`. The app decides whether to persist edits.
+- [Read the fixture](../tui-demo/src/main/scala/moonrockz/lander/tui/demo/Toolchain.scala)
+  for a scoped Kyo producer and a nonblocking message poll.
+
+## Verify locally
+
+`TestApp` runs the same layout, focus and update functions as the JVM driver.
+The [grid tests](src/test/scala/moonrockz/lander/tui/GridTest.scala) show how to
+send keys, resize, check validation errors and inspect immutable state.
+
+```sh
+mise exec -- sbt "tuiJVM/testFull; tuiJS/testFull; tuiNative/testFull; tuiTerminal/testFull; acceptance/testFull"
+```
+
+For the full repository check, including browser tests and the documentation
+build, follow the [quick start](../../README.md#quick-start).

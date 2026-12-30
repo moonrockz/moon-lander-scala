@@ -174,6 +174,11 @@ lazy val checkTestCounts =
 
 lazy val root = (project in file("."))
   .aggregate(
+    tui.jvm,
+    tui.js,
+    tui.native,
+    tuiTerminal,
+    tuiDemo,
     core.jvm,
     core.js,
     core.native,
@@ -275,6 +280,10 @@ lazy val root = (project in file("."))
         Nil
       )
       val modules = Seq(
+        "tuiJVM" -> (tui.jvm / Test / testFull / testResultLogger).value,
+        "tuiJS" -> (tui.js / Test / testFull / testResultLogger).value,
+        "tuiNative" -> (tui.native / Test / testFull / testResultLogger).value,
+        "tuiTerminal" -> (tuiTerminal / Test / testFull / testResultLogger).value,
         "coreJVM" -> (core.jvm / Test / testFull / testResultLogger).value,
         "coreJS" -> (core.js / Test / testFull / testResultLogger).value,
         "coreNative" -> (core.native / Test / testFull / testResultLogger).value,
@@ -377,6 +386,42 @@ lazy val root = (project in file("."))
 lazy val sharedSettings = Seq(
   scalacOptions ++= commonScalacOptions
 ) ++ kyoDependencyCheckSettings
+
+lazy val tui = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/tui"))
+  .settings(sharedSettings, name := "moon-lander-tui")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// Only the JVM driver and its standalone demo need JLine's native system terminal.
+lazy val tuiTerminal = (project in file("modules/tui-terminal"))
+  .enablePlugins(TestCountPlugin)
+  .dependsOn(tui.jvm)
+  .settings(
+    sharedSettings,
+    kyoTestJvmSettings,
+    name := "moon-lander-tui-terminal",
+    libraryDependencies ++= Seq(kyo("kyo-core"), "org.jline" % "jline-terminal-jni" % "3.30.17")
+  )
+
+lazy val prepareTui = taskKey[Unit]("Write an argument file to run the terminal demo outside sbt")
+lazy val tuiDemo = (project in file("modules/tui-demo"))
+  .dependsOn(tuiTerminal)
+  .settings(
+    sharedSettings,
+    publish / skip := true,
+    exampleClasspathSettings,
+    prepareTui := Def.uncached {
+      IO.write(
+        file("target/tui.args"),
+        s"""$checkRuntimeOption --enable-native-access=ALL-UNNAMED -cp "${exampleClasspath.value}" moonrockz.lander.tui.demo.Toolchain
+           |""".stripMargin
+      )
+    }
+  )
 
 lazy val core = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
@@ -703,6 +748,14 @@ lazy val notebooksTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .nativeSettings(kyoTestNativeSettings)
 
 lazy val exampleClasspath = taskKey[String]("Escaped JVM classpath for the example argument files")
+lazy val exampleClasspathSettings = Seq(
+  exampleClasspath := Def.uncached {
+    val converter = fileConverter.value
+    val paths = (Runtime / fullClasspath).value
+      .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
+    paths.mkString(java.io.File.pathSeparator).replace("\\", "\\\\").replace("\"", "\\\"")
+  }
+)
 lazy val prepareHello = taskKey[Unit]("Write an argument file for running hello outside sbt")
 // Scala 3.9 lazy vals in Kyo RC7 scheduler initialization emit a JVM warning on stderr.
 // Remove this JDK 25 launcher option once those lazy vals no longer use sun.misc.Unsafe.
@@ -747,12 +800,7 @@ lazy val lander = (project in file("modules/lander"))
         s"-cp \"${exampleClasspath.value}\" moonrockz.lander.Hello\n"
       )
     },
-    exampleClasspath := Def.uncached {
-      val converter = fileConverter.value
-      val paths = (Runtime / fullClasspath).value
-        .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
-      paths.mkString(java.io.File.pathSeparator).replace("\\", "\\\\").replace("\"", "\\\"")
-    }
+    exampleClasspathSettings
   )
 
 // JVM-only BDD acceptance module: cucumber-scala 9.x targets the JVM runtime and executes
@@ -761,6 +809,7 @@ lazy val acceptance = (project in file("modules/acceptance"))
   .enablePlugins(TestCountPlugin)
   .dependsOn(
     lander,
+    tuiDemo % Test,
     mediator.jvm,
     actors.jvm,
     eventing.jvm,
