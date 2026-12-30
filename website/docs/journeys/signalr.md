@@ -112,6 +112,8 @@ group changes.
   them ended. [Set the time of the connect and disconnect handlers](#set-the-time-of-the-connect-and-disconnect-handlers)
   tells how long it waits. Per-connection
   invocations run sequentially by default (`CountLimit.DefaultParallelCalls = 1`).
+  An invocation with an upload stream is the exception: it starts at once, so
+  the session can read its items.
   Broadcast sends use a bounded queue (`CountLimit.DefaultOutgoingMessages = 128`)
   that closes stalled peers with `DisconnectCause.SlowClient` without delaying
   healthy peers, while `onStream` applies bounded backpressure.

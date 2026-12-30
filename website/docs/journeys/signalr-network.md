@@ -329,14 +329,31 @@ connection.invoke(total, 5, Stream.init(1 to 200))
 
 The client sends one item at a time. It takes the next item from your stream
 only when the socket took the one before, so a slow server slows your stream and
-no item waits in the client. When the call ends, by its result, by an error of
-the hub, by an interrupt of the calling fiber or by the end of the connection,
-the client takes no further item.
+no item waits in the client.
+
+| What ends the upload | What the client does |
+| --- | --- |
+| Your stream ends | Sends the end of the upload |
+| The hub answers the call before your stream ends | Takes no further item, and ends the upload with an error |
+| The calling fiber is interrupted | Releases your stream, and then ends the upload with an error |
+| Your stream throws | Ends the upload with an error that holds nothing of what was thrown |
+| An item does not encode | Ends the upload with an error that holds nothing of the item |
+| The connection ends | Takes no further item |
 
 The server holds `maxUploadItems` items (64) of a stream that its handler has
 not read. A client that sends more waits for room and is not closed. While it
 waits, the server reads no other message of that connection and does not count
 the client timeout. A method has one upload stream in this slice.
+
+A call with an upload stream starts at once, beside the other calls of its
+connection. `parallelCalls` does not count it; `maxUploadStreams` bounds how many
+run. Read the upload before you wait for anything else from the same client: a
+handler that waits for a client result while it leaves a full upload unread
+stops its connection, because the server reads the result only after the items.
+
+When the connection ends before the upload does, `readUpload` fails with
+`HubRuntime.UploadCutShort`. It gives `None` only for a stream that the client
+ended.
 
 ## Keep-alive, limits, and close
 

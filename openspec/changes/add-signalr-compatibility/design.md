@@ -84,8 +84,8 @@ Alternatives: add Scala Native sides (no transport exists there), or run the Sca
 The scenario list needs a client that sends an upload stream, and the source client has one. The contract states the upload, so a call with a wrong number or type of streams does not compile:
 
 ```scala
-/** A hub method with one upload stream of `U`. */
-final case class UploadMethod[A, U, R](method: HubMethod[A, R], item: Codec[U])
+/** A hub method with one upload stream of `U`. Only `UploadMethod.call` makes one. */
+final class UploadMethod[A, U, R] private (val method: HubMethod[A, R], val item: Codec[U])
 
 def invoke[A, U, R](method: UploadMethod[A, U, R], arguments: A, items: Stream[U, Async])(using
     Tag[Emit[Chunk[U]]]
@@ -96,10 +96,13 @@ One upload stream for each method covers the source contract (`sum`). A method w
 
 The invocation carries the stream ID. A producer fiber sends each item as a `StreamItem` and the end as a `Completion`. It takes the next item from the stream of the program only after the socket took the item before, so a slow socket slows the program and no item waits in a buffer of the client. (The source lets 32 items of one connection wait. One item at a time needs no bound and no second number to tune.)
 
-Lifecycle. Before this change `ProtocolState.uploadsOut` held stream IDs with no owning invocation, and only `endUpload` removed one. Two things change:
+Lifecycle. Before this change `ProtocolState.uploadsOut` held stream IDs with no owning invocation, and only `endUpload` removed one. Three things change:
 
-- `ProtocolState` records which invocation owns each outgoing upload (`Map[StreamId, Option[InvocationId]]`), and a received `Completion` of the invocation drops its uploads. `UploadOwnershipTest` states that an upload stream takes no item after its invocation completed, and that a completion ends only the uploads of its own invocation.
-- The producer has no state of its own. `invoke` starts it and waits for the answer inside one `Sync.acquireReleaseWith`, whose release interrupts the fiber. So the producer lives exactly as long as the wait for the answer: a result, a hub error, an interrupt of the caller and the end of the connection all go through the same release, and no field can say "running" for an invocation that ended.
+- `ProtocolState` holds each outgoing upload as `UploadOut.Sending(owner)` or `UploadOut.Ending`. A received `Completion` of the invocation moves its uploads to `Ending`: no item goes out any more, and the end of the stream is still owed. `UploadOwnershipTest` states that an upload stream takes no item after its invocation completed, that its end still goes out one time, and that a completion touches only the uploads of its own invocation.
+- The producer has no state of its own. `invoke` starts it and waits for the answer inside one `Sync.acquireReleaseWith`. So the producer lives exactly as long as the wait for the answer: a result, a hub error, an interrupt of the caller and the end of the connection all go through the same release, and no field can say "running" for an invocation that ended.
+- The release interrupts the producer, waits for its end, and then sends the end of the stream with an error when the producer did not send one. A Kyo fiber gives its result only when it released all that it held, so no item can follow the end of its stream. The hub needs that end: our server counts each open upload stream against `maxUploadStreams`, and a hub method of .NET 10 that still reads has no cancel that would tell it. The official clients always send the end too.
+
+A source that throws ends the stream with an error and not with a clean end, which would let the hub answer with a part of the stream. The error text holds nothing of what was thrown. The producer stops when the stream takes no item any more.
 
 An earlier draft of this design held the producer in an enum (`NotStarted`, `Running`, `Stopped`) inside the pending entry. The bracket makes those states unnecessary, because the fiber is made and released in one place.
 
@@ -170,18 +173,19 @@ The module is not published and its JVM `run` is forked. The driver is shared so
 | Our JVM client | `java … ClientProgram <args>` | result lines |
 | Our Scala.js client | `node main.js <args>` or `bun main.js <args>` | result lines |
 | .NET client | `dotnet Client/bin/Release/net10.0/Client.dll <args>` | `runtime <version>`, then result lines |
-| Official client | `node client.mjs signalr-10 <args>` or `bun …` | result lines |
+| Official client | `node client.mjs signalr-10 <args>` or `bun …` | `package <version>`, then result lines |
 
 Client arguments: `<hub URL> <short hub URL> <peer> <run key> <scenario ID>…`, as in the source. Every hub binds port 0 on `127.0.0.1` and prints the bound ports, so two runs on one machine do not collide. (The source uses fixed ports.)
 
 ```scala
 opaque type Port = Int // 1 to 65535, made by `Port.parse`
-/** A .NET runtime version, made by `RuntimeVersion.parse` from `major.minor.patch`. */
+/** A version of a .NET runtime or of the official JavaScript package, made by `RuntimeVersion.parse` from `major.minor.patch`. */
 final case class RuntimeVersion private (major: Int, minor: Int, patch: Int)
 
 enum ReportLine derives CanEqual:
   case Ready(port: Port, shortPort: Port)
   case Runtime(version: RuntimeVersion)
+  case Package(version: RuntimeVersion)
   case Passed(id: ScenarioId)
   case Failed(id: ScenarioId, reason: String)
   case Other(text: String)
@@ -192,6 +196,10 @@ enum Failure derives CanEqual:
   case NoScenario
   case WrongRuntime(expected: DotNet, found: RuntimeVersion)
   case NoRuntime(expected: DotNet)
+  case WrongPackage(expected: DotNet, found: RuntimeVersion)
+  case NoPackage(expected: DotNet)
+  case NotStarted(side: Side, program: String, reason: String)
+  case NoClient(reason: String)
   case ServerNotReady(detail: String)
   case ServerExit(code: Int)
   case TimedOut(step: Step)
@@ -203,17 +211,26 @@ enum Verdict derives CanEqual:
 object Judge: // pure
   def verdict(pair: Pair, asked: Vector[Scenario], serverLines: Vector[ReportLine], clientLines: Vector[ReportLine]): Verdict
   def report(pair: Pair, asked: Vector[Scenario], verdict: Verdict): Vector[String]
+  def summary(verdicts: Vector[Verdict], only: Option[Vector[Scenario]]): String
   def exitCode(verdicts: Vector[Verdict]): Int
 ```
 
-`Failure` also has `NotExpected(scenario)`: a result line for a scenario that the client was not asked for fails the pair, so a client cannot pass a scenario that the list says it does not support.
+`Failure` also has `NotExpected(scenario)`: a result line for a scenario that the client was not asked for fails the pair, so a client cannot pass a scenario that the list says it does not support. A scenario that failed one time failed, also when another line says that it passed.
+
+The partner says what it is. A .NET program writes its runtime, and the official JavaScript client writes the `VERSION` of the package that it loaded. A line of another major version, or no line, fails the pair, so an install that took another package cannot pass in the name of the pinned one.
+
+A run that `--scenario` limits says so: a pair reports `pass ours-jvm: 1 of 19 scenarios`, and the last line names the scenarios. Nobody can take that report for the report of a whole run.
+
+A program that the system cannot start, such as a runtime that is not installed, is the failure `NotStarted` of its pair. The other pairs still run.
+
+The run of one pair takes its two processes and its limits as values (`PairLaunch`, `RunLimits`), so `RunnerTest` runs it with small Java programs in place of the peers: a server that does not listen, one that ends before it listens, one that ends with another exit code, a client that hangs, and a program that does not exist. A deadline is an `Until`, the read of a client ends as `ClientRead.Ended` or `ClientRead.TimedOut`, and a `Launch` always has a program.
 
 One pair is one function, and each step gives the data of the next, so the run has no state field:
 
 | Step | Holds | Ends in a failure when |
 | --- | --- | --- |
-| Start the server | The process, in a `Scope` | No `ready` line within 60 seconds |
-| Start the client | Both processes and the ports | Never |
+| Start the server | The process, in a `Scope` | The program does not start, or no `ready` line within 60 seconds |
+| Start the client | Both processes and the ports | The program does not start |
 | Read the client | The result lines | No end within 60 seconds plus 15 seconds for each scenario |
 | Judge | The verdict | Never |
 | Stop the server | The exit code | After a passed `ServerStop`, the server does not end with the code 0 within 10 seconds |
@@ -222,7 +239,7 @@ The release of a process ends its whole tree (`ProcessHandle.descendants`, then 
 
 The runner sets `DOTNET_ROLL_FORWARD=LatestPatch`, `DOTNET_CLI_TELEMETRY_OPTOUT=1` and `DOTNET_NOLOGO=1` for each .NET process, as the source does, and builds the fixtures with `signalr-peers/dotnet` as the working directory, because `dotnet` reads `global.json` from there upward.
 
-Pairs run one after another. `KeepAliveTimeout` and `CloseReconnect` measure a timeout of a few seconds, and cold processes that start together starve each other (`build.sbt` records the same effect for the acceptance suite). The source runs four at once; a `--parallel` option is not in this change, because the whole matrix takes about three minutes after the builds.
+Pairs run one after another. `KeepAliveTimeout` and `CloseReconnect` measure a timeout of a few seconds, and cold processes that start together starve each other (`build.sbt` records the same effect for the acceptance suite). The source runs four at once; a `--parallel` option is not in this change, because the whole matrix takes about two minutes on the development host, with the builds.
 
 The silent server leg of the source is not in this stage. It runs each client of the source against a server that stays silent (`mute`: upgrade and nothing; `quiet`: handshake and nothing; a cancel of a call that gets no answer), and the source says that its JavaScript builds need it most, because a wait on a promise cannot be cancelled there without an abort signal. Stage C brings the Scala.js client and the leg with it. For the JVM client the three behaviours are proven without a peer: `SignalRClientContract` R136 (no handshake response fails the start at the handshake timeout), R141 (a silent server gives a timeout), R140 (a cancelled invocation ends), and `WireSocketTest` and `KyoNetTransportTest` of stage A (a close that the server never answers).
 
@@ -267,12 +284,12 @@ The source runs its suite on each push and pull request, on Ubuntu and macOS. Al
 | --- | --- | --- |
 | R145 baseline | `CompatLaws`: no regular cancel toward .NET 10; `signalr_compatibility.feature` | Every pair passes its scenarios |
 | R146 one list | `CompatLaws`; `ReportTest` and the feature for a missing pair and a missing result; the counts of nine and fifteen pairs | The run report lists each pair |
-| R147 real peers | `ReportTest` and the feature for a wrong runtime and for no runtime line | Runtime lines of each .NET process |
+| R147 real peers | `ReportTest` and the feature for a wrong runtime, a wrong package, and a partner that names none | Runtime line of each .NET process, package line of each official JavaScript client |
 | R148 payloads | `SampleTest`: the wire text of the .NET fixture is read as the sample, and the sample is written as that text | `PayloadRoundTrip`, `PayloadFromServer` |
-| R149 task | `ReportTest` and the feature for the report text and the exit code; `RunnerTest` for the process tree and the arguments | The CI job |
+| R149 task | `ReportTest` and the feature for the report text and the exit code; `RunnerTest` for the process tree, the arguments, and each way a run of one pair fails without a scenario result | The CI job |
 | R150 pins | `PinsTest`, `RunnerTest` and the feature for the drift check, also on the files of the repository; `publish / skip` of the module | The CI job installs from the pins and restores in locked mode |
-| R153 uploads | `SignalRClientContract` over `MemoryNetwork`; `HubConnectionTest` for the slow socket; `UploadOwnershipTest` | `UploadStream` |
-| R155 uploads that wait | `HubRuntimeTest` on JVM, Scala.js and Scala Native: a burst of 50 items into a buffer of 2, five client timeouts while an item or the end of a stream waits, a client that goes away, and the reconnect hint of a client timeout | `UploadStream` (200 items at once from the official clients), `CloseReconnect` |
+| R153 uploads | `SignalRClientContract` over `MemoryNetwork`; `HubConnectionTest` for the slow socket, the hub that answers first, the caller that is interrupted and the source that fails; `UploadOwnershipTest` | `UploadStream` |
+| R155 uploads that wait | `HubRuntimeTest` on JVM, Scala.js and Scala Native: a burst of 50 items into a buffer of 2, two uploads whose items interleave, an upload beside a call that holds the only lane, five client timeouts while an item or the end of a stream waits, a client that goes away, a stop of the runtime, a handler that still reads, and the reconnect hint of a client timeout. `KeepAliveTest` for the pause of the timeout | `UploadStream` (200 items at once from the official clients), `CloseReconnect` |
 | R152 fragments (stage A) | Proven in stage A | `Fragments` against ASP.NET Core adds the real peer |
 
 `PORTING.md` gets one table with a row for each pair and the scenarios it ran and skipped, with the date, commit and host of the run. The first table comes from a local run; a later commit of the same pull request replaces it with the run of the CI job. It states that Scala Native has no network side.
@@ -281,13 +298,18 @@ The source runs its suite on each push and pull request, on Ubuntu and macOS. Al
 
 The trial did not run upload streams or timeouts. The full list found three things in `moon-lander-hubs`. R155 states the new rules, and each has a unit test in `HubRuntimeTest`:
 
-1. **An upload stream longer than the buffer closed the connection.** The session closed a client that sent more than `maxUploadItems` items before the handler read them ("exceeded buffer limit"). The official clients send a whole stream at once, so `sum` of 200 items failed. Now the reader waits until the buffer has room (`ReaderState.WaitingForHandler`) and reads no other message of that connection meanwhile. The stream stays bounded, which R119 asks for, and a fast client is slowed and not closed. The source uses a queue without a bound.
+1. **An upload stream longer than the buffer closed the connection.** The session closed a client that sent more than `maxUploadItems` items before the handler read them ("exceeded buffer limit"). The official clients send a whole stream at once, so `sum` of 200 items failed. Now the reader waits until the buffer has room and reads no other message of that connection meanwhile. The stream stays bounded, which R119 asks for, and a fast client is slowed and not closed. The source uses a queue without a bound.
 2. **The client timeout does not count while the reader waits for a handler**, because the silence is then the one of the hub: the messages of the client wait unread. The source does the same while a session is paused.
 3. **The Close message of a client timeout allows a reconnect** (`allowReconnect = true`), as ASP.NET Core and the source send it. A client that was only late can connect again.
 
-One more change follows from the first. While the reader waits it does not see the end of the transport, so `FramePipe.closeTransport` now asks for the close of the session itself. A client that goes away while its upload waits ends the session and cancels the handler.
+Four more changes follow from the first, and the review of this change asked for each:
 
-Not changed: while the reader waits for room it also reads no `CancelInvocation` and no Close message of that client. The end of the invocation, the end of the transport and a stop of the hub end the wait.
+- **A call with an upload stream starts at once, on a fiber of its own.** It does not wait for its turn on a lane of `parallelCalls`. With the wait, a second upload call stayed in the queue while its items filled its buffer, the reader stopped, and the first call waited for its own items behind them: the connection stood still for good, with the timeout stopped. The same happened when a call without an upload held the only lane. ASP.NET Core starts these calls at once too. `maxUploadStreams` bounds how many run, because each holds a stream. A hub that relied on one call at a time for each connection now sees an upload handler beside another handler of the same connection.
+- **The pause of the client timeout is a state of `KeepAlive`** (`PeerWatch.AwaitingHandshake`, `Counting(since)`, `Paused`), in the one atomic value that already held the time of the last message. A first draft kept a second atomic reference for the reader, and the two could disagree: after the wait, a reader that reads again with an old time of the last message was timed out at once. `resumed(now)` gives the client its whole timeout again, and `KeepAliveTest` states the rules without a clock.
+- **The end of the session and the end of the transport close the upload buffers.** A reader that waits for room sees neither, because it reads nothing. Closing the buffers ends its wait, and it goes on to the next read, where it finds the end. So the reader stays the one place that names the cause of a close by the client, and a Close message with an error that the client sent just before is not lost to a second path.
+- **A handler that reads from a closed buffer gets a failure**, `HubRuntime.UploadCutShort`, and no clean end of the stream. Before, a closed buffer read as the end of the upload, which was harmless only because nothing closed a buffer under a handler.
+
+Not changed: while the reader waits for room it also reads no `CancelInvocation`, no Close message and no client result of that client. So a handler that waits for another message of its own client while it leaves its upload unread stops its connection, until the transport ends or the hub stops. ASP.NET Core has the same shape.
 
 ### PORT-1. Differences from the source (Call)
 
@@ -301,19 +323,23 @@ Not changed: while the reader waits for room it also reads no `CancelInvocation`
 8. Node.js 24.14.1, not 26.15.0.
 9. The signal leg is not ported (RUN-2), and the silent server leg comes with stage C (RUN-2).
 10. The suite runs in CI for a SignalR change and on `main`, on Ubuntu; the source runs it on each push and pull request, on Ubuntu and macOS (CI-1).
-11. `npm ci` installs the JavaScript packages; the source uses `bun install`. A .NET program reports its runtime on standard output; the source hub has a `/runtime` path. `--scenario` takes IDs of the list only.
+11. `npm ci` installs the JavaScript packages; the source uses `bun install`. A .NET program reports its runtime on standard output; the source hub has a `/runtime` path. The official JavaScript client reports its package version, which the source does not check. `--scenario` takes IDs of the list only.
 12. Pairs run one after another; the source runs four at once.
 13. The client sends one upload item at a time and keeps no buffer; the source lets 32 items of a connection wait (CLI-3).
 14. The server holds `maxUploadItems` items of an upload stream and makes the client wait for room; the source queue has no bound (SRV-1).
+15. A call with an upload stream starts at once and does not count against `parallelCalls` (SRV-1).
+16. The client ends an upload stream with an error when its invocation ends first (CLI-3).
 
 ## Performance and ergonomics
 
-- The suite is not on a hot path. One pair starts two processes; the whole matrix is expected to take a few minutes after the builds. The first CI runs will give the real number, and the guide will state it.
+- The suite is not on a hot path. One pair starts two processes; the whole matrix takes about two minutes on the development host, with the builds. The first CI run gives the number for Linux.
+- An upload item that finds room in its buffer costs one `offer` and no change of the timer state. Only an item that waits stops and restarts the client timeout.
 
 ## Risks / Trade-offs
 
 - [The full scenario list finds server defects that the trial did not] → It did: SRV-1 lists them. Each was a failing pair first, then a unit test and a fix in `moon-lander-hubs`, inside this change.
 - [A handler that never reads its upload stream holds the reader of that connection] → The wait ends with the invocation, with the transport and with a stop of the hub. A handler that never ends is bounded by nothing in this port today, with or without an upload.
+- [Upload calls run beside the calls of the lanes] → `maxUploadStreams` bounds them. The guide says that `parallelCalls` does not count them.
 - [The official client in Node.js uses the `ws` package, not the built-in `WebSocket`] → That is the client as its users run it.
 - [Timing in real processes] → Each wait is a bound on a failure, not a condition of a pass, except `KeepAliveTimeout` and `CloseReconnect`, which measure a timeout of 1 to 5 seconds as the source does. Pairs run one after another in CI for that reason.
 - [Bun with packages that npm installed under an alias, and the `CLASSPATH` variable under a forked sbt 2 `run`] → Both work on this host; the CI job is the first run on Linux.

@@ -93,6 +93,14 @@ projects in locked mode, and then starts each pair: the hub program first, and
 the client program when the hub printed its port. Every hub binds port 0, so two
 runs on one machine do not collide.
 
+A run of a part says so in its report, so nobody takes it for a whole run:
+
+```text
+pass dotnet10-client: 2 of 18 scenarios
+  not run regular-cancel: .NET 10 has no cancel of a regular invocation
+1 of 1 pairs passed, with only the scenarios group, user
+```
+
 ## Read the report
 
 A pair that passed gets one line, and one more for each scenario it did not run:
@@ -117,14 +125,21 @@ The suite never passes in silence. Each of these fails its pair:
 | What happened | Report |
 | --- | --- |
 | The client gave no result line for a scenario | `group: the scenario did not run` |
+| The client said that a scenario failed, and also that it passed | The reason of the failure |
+| The client gave a result for a scenario that the pair does not run | `regular-cancel: the pair does not run this scenario` |
 | The pair ran no scenario at all | `the pair ran no scenario` |
 | A .NET program ran on a runtime of another major version | `a .NET 10 program ran on the runtime 11.0.1` |
 | A .NET program did not print its runtime | `a .NET 10 program did not report its runtime` |
+| An official JavaScript client loaded a package of another major version | `the official JavaScript client 10 loaded the package 11.0.0` |
+| An official JavaScript client did not print its package | `the official JavaScript client 10 did not report its package` |
+| A program is not installed | `the client program 'bun' did not start:` and the reason of the system |
 | The hub did not print its port within 60 seconds | `the server did not start within its time limit` |
+| The hub ended before it printed its port | `the server did not start:` and the last lines that it wrote |
+| The client did not end in 60 seconds plus 15 seconds for each scenario | `the client did not end within its time limit` |
 | The hub did not end with the exit code 0 after `server-stop` passed | `the server ended with the exit code 1 after it was stopped` |
 
 When a step fails or times out, the runner ends the whole process tree of the
-pair before it goes on.
+pair before it goes on. The other pairs still run.
 
 ## Pinned peers
 
@@ -156,6 +171,14 @@ The full list found three faults in the hub runtime, and this slice fixed them:
   [upload streams](signalr-network.md#send-an-upload-stream).
 - A client was timed out while its messages waited behind a busy handler.
 - The Close message of a client timeout did not allow a reconnect.
+
+The first fix brought two more rules, which the review of this slice asked for:
+
+- A call with an upload stream starts at once and does not wait for its turn.
+  With the wait, two uploads of one connection could stop each other for good.
+- When a call ends before its upload stream, the client of this port ends the
+  stream with an error, as the official clients end theirs. The hub can then
+  forget the stream.
 
 Stage A of this journey had already moved the JVM client to a WebSocket that
 joins fragments, which `kyo-http` 1.0.0-RC7 does not

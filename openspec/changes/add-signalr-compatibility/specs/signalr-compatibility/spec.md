@@ -55,7 +55,7 @@ The compatibility suite SHALL describe each scenario one time, as data, with the
 
 ### Requirement: R147 Real peers
 
-The partners SHALL be real SignalR software: an ASP.NET Core hub and a .NET client built for `net10.0` and for `net11.0`, and `@microsoft/signalr` 10.x and 11.x run in Node.js and in Bun. Each .NET build SHALL run on a runtime of its own major version. If a .NET process reports a runtime of another major version, then the suite SHALL fail and SHALL name the pair.
+The partners SHALL be real SignalR software: an ASP.NET Core hub and a .NET client built for `net10.0` and for `net11.0`, and `@microsoft/signalr` 10.x and 11.x run in Node.js and in Bun. Each .NET build SHALL report its runtime, and each JavaScript client the package that it loaded. If a partner reports a runtime or a package of another major version, or reports none, then the suite SHALL fail and SHALL name the pair.
 
 #### Scenario: @j33.peers @R147 .NET 10 build
 - **WHEN** the suite runs the `net10.0` hub
@@ -63,6 +63,10 @@ The partners SHALL be real SignalR software: an ASP.NET Core hub and a .NET clie
 
 #### Scenario: @j33.peers @R147 Runtime of another version
 - **WHEN** the `net10.0` client reports the runtime `11.0.1`
+- **THEN** the suite fails and names the pair
+
+#### Scenario: @j33.peers @R147 Package of another version
+- **WHEN** the official JavaScript client 10 reports the package `11.0.0`
 - **THEN** the suite fails and names the pair
 
 ### Requirement: R148 Payload compatibility

@@ -317,8 +317,8 @@ capabilities:
       redacted failures, all 9 Target variants, pure Membership, Recorder, and in-memory
       Kyo HubRuntime (lifecycle guards, sequential calls, streaming backpressure, upload
       cleanup, slow-client eviction) verified in signalrTck. R125 adds HubRuntime.drain.
-      R155 makes a client wait for room in an upload buffer, and lets a client that was
-      timed out connect again.
+      R155 makes a client wait for room in an upload buffer, starts a call with an upload
+      stream at once, and lets a client that was timed out connect again.
       R144 adds the hosted hub service (HubHosting) with JVM-only evidence in
       HubHostingTest: a stop request drains connected clients and a bind failure fails
       the start hook.
@@ -378,7 +378,8 @@ capabilities:
       limits. HubConnection runs on JVM, JS and Native over a supplied ClientTransport.
       KyoNetTransport is JVM-only: kyo-http sends negotiate, and a WebSocket of this
       port over kyo-net reads messages in fragments (R152) and connects with TLS (R154),
-      with loopback evidence. R153 adds an upload stream to an invocation. The timers of
+      with loopback evidence. R153 adds an upload stream to an invocation, and ends it with
+      an error when the invocation ends first. The timers of
       R141 have memory evidence only. No JS or Native transport, and no automatic
       reconnect.
     wave: J3

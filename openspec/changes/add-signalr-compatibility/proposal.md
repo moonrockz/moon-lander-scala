@@ -22,8 +22,8 @@ journey
       j33.pins Pin the peer toolchain and refuse drift: 4: Operator
 ```
 
-- Change `moon-lander-signalr` (pure, JVM / Scala.js / Scala Native): a hub method with an upload stream in the contract (`UploadMethod`), and `ProtocolState` records which invocation owns an outgoing upload.
-- Change `moon-lander-signalr-client` (JVM / Scala.js / Scala Native): `HubConnection.invoke` with an upload stream.
+- Change `moon-lander-signalr` (pure, JVM / Scala.js / Scala Native): a hub method with an upload stream in the contract (`UploadMethod`), and `ProtocolState` records which invocation owns an outgoing upload and keeps the end of the stream owed when the invocation ends first.
+- Change `moon-lander-signalr-client` (JVM / Scala.js / Scala Native): `HubConnection.invoke` with an upload stream, which ends with an error when the invocation ends first or the source fails.
 - Change `moon-lander-hubs` (JVM / Scala.js / Scala Native), for what the scenario list found: an upload stream longer than its buffer makes the client wait and no longer closes the connection; the client timeout does not count while the reader waits for a handler; the Close message of a client timeout allows a reconnect; and the end of the transport ends a session whose reader waits.
 - Add `moon-lander-signalr-compat` (`modules/signalr-compat`, JVM / Scala.js, not published): the scenario list as data, the scenario hub contract with its typed sample payload, the scenario driver for the Scala client (shared source), the JVM hub program, the JVM client program, and the JVM runner that starts each pair and reads its report. The Scala.js side holds the shared sources and their tests; its client program is stage C.
 - Add the peer fixtures under `signalr-peers/` (not Scala, not published):
@@ -65,7 +65,8 @@ Wave J3 Slice J3.3 ports `openspec/specs/signalr-compatibility` from `moonrockz/
 
 - `modules/signalr`: `UploadMethod` in the contract, and the owner of an outgoing upload in `ProtocolState`. No new dependency.
 - `modules/signalr-client`: `HubConnection.invoke` with an upload stream, and its tests in `signalr-tck`.
-- `modules/hubs`: the reader of a session waits for room in an upload buffer (`ReaderState`), and `FramePipe.closeTransport` ends the session. No public signature changes.
+- `modules/hubs`: the reader of a session waits for room in an upload buffer, a call with an upload stream starts at once, and the end of a session or of its transport closes the upload buffers. `HubRuntime.UploadCutShort` is new. A call with an upload stream no longer counts against `parallelCalls`.
+- `modules/signalr`: `KeepAlive` holds what the peer timeout counts in one `PeerWatch` value, with `paused` and `resumed`. Its fields `handshakeDone` and `lastReceivedMillis` are gone.
 - New sbt module `signalrCompat` (`CrossType.Pure` with `.jvm` platform sources, `TestCountPlugin` enabled, `publish / skip := true`): depends on `signalrServer` and `signalrClient`. It joins the root aggregate, `checkTestCounts`, `test:jvm` and `test:js`.
 - New directories `signalr-peers/dotnet` and `signalr-peers/js`, with lock files. No lint task reads C# or JavaScript today, and this change adds none; `.gitignore` gains the build outputs there (`bin/`, `obj/`, `node_modules/`).
 - `.config/mise/config.toml`: `dotnet = ["11.0.101", "10.0.405"]`, `bun = "1.4.5"`, and the task. `mise run check` does not run it; the CI slice does.

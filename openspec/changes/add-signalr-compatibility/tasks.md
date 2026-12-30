@@ -12,7 +12,7 @@
 
 ## 2. Upload streams from the client
 
-- [x] 2.1 Make `ProtocolState` record the invocation that owns each outgoing upload and drop the uploads of an ended invocation, with `UploadOwnershipTest`; verify with `sbt "signalrJVM/testFull; signalrJS/testFull"`.
+- [x] 2.1 Make `ProtocolState` record the invocation that owns each outgoing upload, stop its items when the invocation ended and keep its end owed, with `UploadOwnershipTest`; verify with `sbt "signalrJVM/testFull; signalrJS/testFull"`.
 - [x] 2.2 Add `UploadMethod` and `HubConnection.invoke` with an upload stream (one item at a time, the producer held by the bracket of the invocation), and the cases of R153 to `SignalRClientContract` over `MemoryNetwork` and to `HubConnectionTest`; verify with `sbt "signalrTckJVM/testFull; signalrTckJS/testFull; signalrClientNative/Test/compile"`.
 - [x] 2.3 Add the upload section to `website/docs/journeys/signalr-network.md`; verify with `mise run check:docs`.
 
@@ -32,7 +32,7 @@
 
 ## 5. Port parity, review and delivery
 
-- [ ] 5.1 Update `PORTING.md` (the stage B section, the pair table from a local run with its date, commit and host, the differences of PORT-1), `openspec/port.yaml` and `CONTEXT.md` (pair, scenario, peer); replace the table with the run of the CI job in a later commit of the pull request; verify with `mise run validate` and `mise run check:docs`.
+- [x] 5.1 Update `PORTING.md` (the stage B section, the pair table from a local run with its date, commit and host, the differences of PORT-1), `openspec/port.yaml` and `CONTEXT.md` (pair, scenario, peer); replace the table with the run of the CI job in a later commit of the pull request; verify with `mise run validate` and `mise run check:docs`.
 - [ ] 5.2 Run the independent code review and fix its findings.
 - [ ] 5.3 Run the `Strict` gate (`mise run format`, `lint`, `validate`, `build`, `test:jvm`, `test:js`, `check:docs`) and `mise run check:signalr` locally, reading each log for error lines; Scala Native and the `signalr` slice run in CI.
 - [ ] 5.4 Sync the specs, archive the change, and open the pull request against `main` with the labels `ci:js`, `ci:native` and `ci:signalr`.

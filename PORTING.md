@@ -2468,6 +2468,78 @@ interrupt in the last step of an open, after its handshake succeeded, and the `e
 backend, which nothing here ran. `kyo-http` decides the trust of an `https`
 negotiate request, and no test covers that path.
 
+## J3.3 stage B — compatibility with real peers
+
+Stage B ports the compatibility suite of the source (`signalr-compatibility`, R145 to
+R150), adds upload streams to the client (R153), and changes how the hub runtime treats
+an upload stream that its handler has not read (R155). `mise run check:signalr` runs the
+suite. The [guide](website/docs/journeys/signalr-compatibility.md) tells how to run and
+read it.
+
+A local run of 2026-12-30 on commit `f75c26d` (Windows 11 ARM64, .NET runtimes 10.0.16
+and 11.0.1, Node.js 24.14.1, Bun 1.4.5) took 109 seconds with the builds and gave:
+
+| Pair | Server | Client | Passed | Not run |
+| --- | --- | --- | --- | --- |
+| `ours-jvm` | This port, JVM | This port, JVM | 19 | none |
+| `dotnet10-client` | This port, JVM | `Microsoft.AspNetCore.SignalR.Client` 10.0.14 | 18 | `regular-cancel` |
+| `dotnet11-client` | This port, JVM | `Microsoft.AspNetCore.SignalR.Client` 11.0.0 | 19 | none |
+| `official10-node` | This port, JVM | `@microsoft/signalr` 10.0.11 in Node.js | 18 | `regular-cancel` |
+| `official10-bun` | This port, JVM | `@microsoft/signalr` 10.0.11 in Bun | 18 | `regular-cancel` |
+| `official11-node` | This port, JVM | `@microsoft/signalr` 11.0.0 in Node.js | 18 | `regular-cancel` |
+| `official11-bun` | This port, JVM | `@microsoft/signalr` 11.0.0 in Bun | 18 | `regular-cancel` |
+| `aspnet10-jvm` | ASP.NET Core, .NET 10 | This port, JVM | 17 | `regular-cancel`, `server-stop` |
+| `aspnet11-jvm` | ASP.NET Core, .NET 11 | This port, JVM | 18 | `server-stop` |
+
+`regular-cancel` needs .NET 11 on the .NET side, and the official JavaScript client has
+no call for it. `server-stop` needs our server, because an ASP.NET Core hub sends no
+Close message when it stops. The report of each run names these with the reason. The CI
+job `signalr` runs the same task on Ubuntu for each push to `main` and for each pull
+request that changes a SignalR input.
+
+| Requirement | Without a peer | With peers |
+| --- | --- | --- |
+| R145 baseline | `CompatLaws`, `signalr_compatibility.feature` | Every pair passes its scenarios |
+| R146 one list | `CompatLaws` (the nineteen names, the nine and fifteen pairs), `ReportTest`, the feature | The report lists each pair |
+| R147 real peers | `ReportTest` and the feature: a runtime or a package of another major version, and a partner that names none | The runtime line of each .NET program and the package line of each official JavaScript client |
+| R148 payloads | `SampleTest` | `payload-round-trip`, `payload-from-server` |
+| R149 task | `ReportTest`, the feature, and `RunnerTest`, which runs one pair with small Java programs in place of the peers | The CI job |
+| R150 pins | `PinsTest`, `RunnerTest`, the feature | The CI job installs from the pins and restores in locked mode |
+| R153 uploads from the client | `SignalRClientContract`, `HubConnectionTest`, `UploadOwnershipTest` | `upload-stream` |
+| R155 uploads that wait | `HubRuntimeTest` and `KeepAliveTest` on JVM, Scala.js and Scala Native | `upload-stream` with 200 items at once, `close-reconnect` |
+
+The full scenario list found three faults in `moon-lander-hubs`, and this stage fixed
+them: an upload stream longer than `maxUploadItems` closed the connection, a client was
+timed out while its messages waited behind a busy handler, and the Close message of a
+client timeout did not allow a reconnect. The fix brought four more changes of the hub
+runtime, which `design.md` (SRV-1) of the change explains: a call with an upload stream
+starts at once and is not counted by `parallelCalls`; the pause of the client timeout is
+a state of `KeepAlive`; the end of a session or of its transport closes the upload
+buffers; and a handler that reads an upload whose connection ended gets a failure and no
+clean end. Thirteen mutations of the hub runtime, the client and `KeepAlive` each failed
+a test.
+
+Differences from the source, with the full list in `design.md` (PORT-1):
+
+- One server of ours where the source has two, and nine pairs where the source has 24.
+  Stage C adds the six pairs of the Scala.js client.
+- Hubs bind port 0 and print it; the source uses fixed ports.
+- One more scenario, `fragments`.
+- The official JavaScript client reports its package version, and the runner checks it.
+- The server bounds an upload stream at `maxUploadItems` and makes the client wait; the
+  source queue has no bound. The client sends one item at a time and keeps no buffer.
+- The client ends an upload stream with an error when its invocation ends first.
+- Pairs run one after another; the source runs four at once.
+- The silent server leg comes with stage C, and the signal leg is not ported.
+
+Not proven: any pair with the Scala.js client, a browser, TLS between the pairs, the
+suite on Linux before its first CI run, and a pair under load. Scala Native has no
+network side. `fragments` cannot see whether a peer split a message; it sends one that
+ASP.NET Core splits. A handler that waits for another message of its own client while it
+leaves a full upload unread stops its connection until the transport ends or the hub
+stops, as with ASP.NET Core. Parity of `signalr-compatibility` stays `partial` until
+stage C.
+
 ## J4.1 — Authorization evidence
 
 The [authorization journey](website/docs/journeys/authorization.md) ports the pinned
