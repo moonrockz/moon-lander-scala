@@ -64,6 +64,9 @@ over boolean flags or separate atomic references. Read
   the state modelling gate in [.agents/factory/local.md](.agents/factory/local.md).
 - Report as `P1` an acquire whose release another path can skip, run twice or interrupt.
 - Report as `P1` a `two-state:` comment whose claim is false.
+- Report as `P1` a new or changed `String`, number or `Boolean` in a signature that carries a rule its
+  type does not state, such as an encoded frame passed as `String`. Name a wrong call that compiles.
+  Follow the plain type gate in [.agents/factory/local.md](.agents/factory/local.md).
 
 ## Working documents (`.dev/`)
 

@@ -46,6 +46,22 @@ An invalid state must be impossible to express. The rule is
 `mise run lint:standards` finds only boolean fields and atomic flags. A pass says nothing about other
 fields that contradict each other, so it never replaces the review.
 
+## Plain type gate
+
+A `String`, a number or a `Boolean` must not carry a rule that its type does not state. The rule is
+"Parse, Don't Validate" in [CODING_STANDARDS.md](../../CODING_STANDARDS.md).
+
+- **Writing:** for each new or changed parameter, field, result and queue element of a plain type, ask
+  what a wrong value would be. If there is one, give the value its own type, and let only the code
+  that makes the rule true create it.
+- **Review:** list the plain types in changed signatures, private ones too. Report a `P1` finding when a
+  value has a rule that the type does not state, or when two arguments or two kinds of value can be
+  exchanged and still compile. Name a wrong call that compiles. "The source does it too" and "the code
+  only passes it on" are no reasons to leave it. A type that was there before the change is a
+  follow-up: name it in the report.
+
+No tool checks this.
+
 ## CI scope
 
 See [CI slices](../../README.md#ci-slices) for labels, dispatch inputs and pass reuse.

@@ -19,6 +19,11 @@ while taking full advantage of Scala 3 and Kyo:
      Scala 3 `opaque type` (zero-allocation wrappers!) or `final case class` with a private
      constructor and a smart constructor returning `Result[DomainError, T]` (pure core) or
      `T < Abort[DomainError]` (effectful shell).
+   - This holds for text and numbers that the program makes itself, and for internal code. When two
+     values of one plain type must not be exchanged, such as an encoded frame and the text inside
+     it, each needs its own type. Turn it back into a plain value only where it leaves the program.
+   - A plain type is right for a value with no rule, such as a log text or bytes that nobody parsed
+     yet.
    - Never throw exceptions for expected domain or input errors. Reserve `assert` / `require` for
      internal programming invariants only.
 3. **Immutability by Default:**
