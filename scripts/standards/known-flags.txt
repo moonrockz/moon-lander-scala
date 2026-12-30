@@ -23,7 +23,6 @@ modules/logging/.native/src/main/scala/moonrockz/lander/logging/NativeFiles.scal
 modules/logging/.native/src/main/scala/moonrockz/lander/logging/NativeFiles.scala open
 modules/logging/src/main/scala/moonrockz/lander/logging/Session.scala open
 modules/logging/src/main/scala/moonrockz/lander/logging/Session.scala frozen
-modules/signalr-client/.jvm/src/main/scala/moonrockz/lander/signalr/client/KyoHttpTransport.scala handed
 modules/signalr-server/.jvm/src/main/scala/moonrockz/lander/signalr/server/HubServer.scala closed
 modules/signalr-server/.jvm/src/main/scala/moonrockz/lander/signalr/server/HubServer.scala stopped
 modules/signalr-server/src/main/scala/moonrockz/lander/signalr/server/HubEndpoint.scala draining

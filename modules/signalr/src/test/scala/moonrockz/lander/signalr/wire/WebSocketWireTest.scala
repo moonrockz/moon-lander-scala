@@ -1,4 +1,4 @@
-package moonrockz.lander.signalr.server.wire
+package moonrockz.lander.signalr.wire
 
 import kyo.*
 import kyo.test.*
@@ -13,6 +13,8 @@ class WebSocketWireTest extends Test[Any]:
 
   private def raw(values: Int*): Chunk[Byte] = Chunk.from(values.map(_.toByte).toArray)
   private def utf8(text: String): Chunk[Byte] = Utf8.encode(text)
+  private def ascii(text: String): Chunk[Byte] = Chunk.from(text.map(_.toByte).toArray)
+  private def hex(digest: Array[Byte]): String = digest.map(b => f"${b & 0xff}%02x").mkString
   private def fill(count: Int): Chunk[Byte] = Chunk.from(Array.fill[Byte](count)('a'.toByte))
 
   private def fromClient(input: Chunk[Byte], maxData: Int = Big): Decoded =
@@ -243,5 +245,21 @@ class WebSocketWireTest extends Test[Any]:
       feed(Assembler.empty(Big), frame(Text, utf8("He"), fin = false), frame(Close, Chunk.empty))
     val (_, rest) = feed(during, frame(Continuation, utf8("y")))
     assert(rest == Vector(Inbound.TextMessage("Hey")))
+  }
+
+  "R129 the accept key of RFC 6455 for the sample client key" in
+    assert(WebSocketWire.acceptKey("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+  "R129 SHA-1 gives the digests of the standard test vectors" in {
+    assert(hex(Sha1.digest(Array.emptyByteArray)) == "da39a3ee5e6b4b0d3255bfef95601890afd80709")
+    assert(hex(Sha1.digest(ascii("abc").toArray)) == "a9993e364706816aba3e25717850c26c9cd0d89d")
+    assert(
+      hex(Sha1.digest(ascii("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq").toArray)) ==
+        "84983e441c3bd26ebaae4aa1f95129e5e54670f1"
+    )
+    // Lengths around the padding boundary of one block.
+    assert(hex(Sha1.digest(ascii("a" * 55).toArray)) == "c1c8bbdc22796e28c0e15163d20899b65621d65a")
+    assert(hex(Sha1.digest(ascii("a" * 56).toArray)) == "c2db330f6083854c99d4b5bfb6e8f29f201be699")
+    assert(hex(Sha1.digest(ascii("a" * 64).toArray)) == "0098ba824b5c16427bd7a1122a5a442a25ec644d")
   }
 end WebSocketWireTest

@@ -573,7 +573,8 @@ lazy val signalrServer = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
-// The connection core is a shared source over a transport port. `kyo-http` backs the JVM transport.
+// The connection core and the WebSocket of the client are shared sources over a transport port.
+// On the JVM `kyo-http` sends the negotiate request and `kyo-net` carries the WebSocket.
 lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
@@ -581,7 +582,7 @@ lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .dependsOn(hubs)
   .settings(sharedSettings, name := "moon-lander-signalr-client")
   .settings(libraryDependencies += kyo("kyo-core"))
-  .jvmSettings(libraryDependencies += kyo("kyo-http"))
+  .jvmSettings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)

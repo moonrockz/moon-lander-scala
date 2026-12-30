@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** Property-based laws for the wire codecs of the hub listener (`R129`): WebSocket frames
   * round-trip and decode the same however their bytes are split, masking is its own inverse, a

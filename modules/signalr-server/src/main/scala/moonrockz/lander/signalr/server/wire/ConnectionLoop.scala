@@ -5,6 +5,7 @@ import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.Deadline
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.server.*
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** One accepted connection, as bytes. */
 trait ByteLink:

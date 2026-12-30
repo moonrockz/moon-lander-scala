@@ -10,7 +10,7 @@ import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
-import moonrockz.lander.signalr.server.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.WebSocketWire
 
 /** The JVM listener on real loopback sockets (`R129`, `R130`): what reaches a client around a
   * close, and what a close frees. Each client is a plain `java.net.Socket`, so a test sees the
