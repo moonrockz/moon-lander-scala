@@ -33,7 +33,9 @@ final case class NotStarted(program: Program, reason: String) derives CanEqual
 final class Child private (
     process: java.lang.Process,
     output: LinkedBlockingQueue[Output],
-    recent: ConcurrentLinkedDeque[String]
+    recent: ConcurrentLinkedDeque[String],
+    // Counted down by each of the two readers of the outputs when its output ended.
+    read: java.util.concurrent.CountDownLatch
 ):
   /** Ends the process when the JVM of the runner ends before the scope does, such as after an
     * interrupt from the keyboard.
@@ -61,9 +63,12 @@ final class Child private (
       catch case _: java.io.IOException => ()
     }
 
-  /** The last lines of both outputs, for the text of a failure. */
+  /** The last lines of both outputs, for the text of a failure. It waits a moment for the two
+    * readers to reach the end, so the last words of a process that just ended are there.
+    */
   def tail: String < Sync =
     Sync.defer {
+      val _ = read.await(Child.TailWaitSeconds, TimeUnit.SECONDS)
       val lines = recent.toArray(Array.empty[String])
       if lines.isEmpty then "it wrote nothing" else lines.mkString(" | ")
     }
@@ -94,6 +99,9 @@ end Child
 
 object Child:
   private val EndWaitSeconds = 10L
+
+  /** Most time that `tail` waits for the readers of the two outputs. */
+  private val TailWaitSeconds = 2L
 
   /** Lines of each output that are kept for the text of a failure. */
   private val RecentLines = 12
@@ -128,6 +136,7 @@ object Child:
           val process = builder.start()
           val output = new LinkedBlockingQueue[Output]()
           val recent = new ConcurrentLinkedDeque[String]()
+          val read = new java.util.concurrent.CountDownLatch(2)
           def remember(line: String): Unit =
             recent.addLast(line)
             while recent.size() > RecentLines do
@@ -136,13 +145,15 @@ object Child:
             case Present(line) =>
               remember(line)
               output.put(Output.Line(line))
-            case Absent => output.put(Output.End)
+            case Absent =>
+              read.countDown()
+              output.put(Output.End)
           }
           pump(s"${launch.program.name}-err", process.getErrorStream) {
             case Present(line) => remember(line)
-            case Absent => ()
+            case Absent => read.countDown()
           }
-          Right(new Child(process, output, recent).watched())
+          Right(new Child(process, output, recent, read).watched())
         catch
           case error: java.io.IOException =>
             val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)

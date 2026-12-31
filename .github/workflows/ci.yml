@@ -229,8 +229,9 @@ jobs:
       - run: mise run test:browser:full
         if: github.event_name == 'workflow_dispatch'
 
-  # The SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes, and
-  # the official JavaScript client in Node.js and Bun. Only this job installs the .NET SDKs and Bun.
+  # The SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes, the
+  # official JavaScript client in Node.js and Bun, and the Scala.js client in Node.js, Bun and
+  # Chromium. Only this job installs the .NET SDKs and Bun.
   signalr:
     name: SignalR peers
     needs: scope
@@ -244,6 +245,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: java sbt node dotnet bun
+      # The browser pair needs Chromium with its system packages, in the version of the lock file.
+      - run: npm ci --no-audit --no-fund
+        working-directory: signalr-peers/js
+      - run: npx --no-install playwright install --with-deps chromium
+        working-directory: signalr-peers/js
       - run: mise run check:signalr
 
   # This is the only check to require on main. Keep evidence from successful siblings before failing.

@@ -33,7 +33,7 @@ object Driver:
   final private case class Unmet(detail: String)
 
   private type Effects = Async & Abort[ClientError] & Abort[Unmet]
-  private type Check = Unit < (Scope & Effects)
+  private type Body = Unit < (Scope & Effects)
 
   private def must[E, A](result: Result[E, A]): A =
     result.getOrElse(sys.error(s"The driver has a value that is not valid: $result"))
@@ -114,7 +114,7 @@ object Driver:
   /** Two connections of one user and one connection of another user. */
   private def withThree(target: Target)(body: (Member, Member, Member) => Unit < Effects)(using
       ClientTransport
-  ): Check =
+  ): Body =
     def open(user: String): Member < (Scope & Async & Abort[ClientError]) =
       for
         notes <- AtomicRef.init(Vector.empty[String])
@@ -158,7 +158,7 @@ object Driver:
 
   private def limit(millis: Long): TimeLimit = must(TimeLimit.ofMillis(millis))
 
-  private def check(scenario: Scenario, target: Target)(using ClientTransport): Check =
+  private def check(scenario: Scenario, target: Target)(using ClientTransport): Body =
     val key = target.runKey.text
     scenario match
       case Scenario.Invoke =>
@@ -301,7 +301,11 @@ object Driver:
     * client error, a defect, and a scenario that passes its time limit.
     */
   def run(scenario: Scenario, target: Target)(using ClientTransport): ReportLine < Async =
-    val work = Abort.run[Unmet](Abort.run[ClientError](Scope.run(check(scenario, target))))
+    judged(scenario, Scope.run(check(scenario, target)))
+
+  /** The result line of `scenario` for the work that proves it. */
+  private def judged(scenario: RunCheck, proof: Unit < Effects): ReportLine < Async =
+    val work = Abort.run[Unmet](Abort.run[ClientError](proof))
     Abort.run[Timeout](Async.timeout(ScenarioLimit)(work)).map {
       case Result.Success(Result.Success(Result.Success(_))) => ReportLine.Passed(scenario)
       case Result.Success(Result.Success(Result.Failure(error))) =>
@@ -315,7 +319,7 @@ object Driver:
         ReportLine.Failed(scenario, s"no result within ${ScenarioLimit.toSeconds} seconds")
       case Result.Panic(error) => ReportLine.Failed(scenario, s"defect ${error.getClass.getName}")
     }
-  end run
+  end judged
 
   /** Run the scenarios one after another, and give each line to `report` as it comes. */
   def runAll(scenarios: Vector[Scenario], target: Target)(
@@ -323,5 +327,121 @@ object Driver:
   )(using ClientTransport): Vector[ReportLine] < Async =
     Kyo
       .foreach(scenarios)(scenario => run(scenario, target).map(line => report(line).andThen(line)))
+      .map(_.toVector)
+
+  // ---- the silent leg -----------------------------------------------------------------------------
+
+  /** The handshake timeout and the server timeout of a client in a silent check. */
+  val SilentTimeout: Duration = 2.seconds
+
+  /** Most time from the start of a silent check to its end. A check that ends later than this did
+    * not end at its timeout.
+    */
+  val SilentWindow: Duration = 6.seconds
+
+  /** How long the program waits before it cancels the invocation that gets no answer. */
+  val CancelAfter: Duration = 300.millis
+
+  /** Most time for a cancelled invocation to end. */
+  val CancelWindow: Duration = 1.seconds
+
+  private def silentOptions(tune: ClientOptions => ClientOptions): ClientOptions =
+    // The silent server answers no negotiate request: the checks are about its WebSocket.
+    tune(ClientOptions(skipNegotiation = true))
+
+  /** The time that `work` took on the clock, with its result. */
+  private def timed[A, S](work: A < S): (A, Duration) < (S & Sync) =
+    Clock.now.map(start =>
+      work.map(result =>
+        Clock.now.map(end => (result, (end.toJava.toEpochMilli - start.toJava.toEpochMilli).millis))
+      )
+    )
+
+  /** True when a silent check that took `took` ended at its timeout: not before it, and within the
+    * window.
+    */
+  def endedAtTimeout(took: Duration): Boolean = took >= SilentTimeout && took <= SilentWindow
+
+  private def inWindow(took: Duration, what: String): Unit < Abort[Unmet] =
+    expect(
+      endedAtTimeout(took),
+      s"$what after ${took.toMillis} milliseconds, with a timeout of ${SilentTimeout.toMillis}"
+    )
+
+  private def silentCheck(check: SilentCheck, mute: MuteServer, quiet: QuietServer)(using
+      ClientTransport
+  ): Unit < Effects =
+    val timeout = limit(SilentTimeout.toMillis)
+    check match
+      case SilentCheck.MuteStart =>
+        val options = silentOptions(_.copy(handshakeTimeout = timeout))
+        timed(
+          Abort.run[ClientError](
+            Scope.run(HubConnection.connect(mute.url, ClientHandlers.empty, options).unit)
+          )
+        ).map {
+          case (Result.Failure(ClientError.HandshakeFailed(_)), took) =>
+            inWindow(took, "the start failed")
+          case (other, _) => unmet(s"the start ended with $other")
+        }
+      case SilentCheck.QuietTimeout =>
+        // The handshake timeout is short too, so a server that answers no handshake fails the
+        // check at once and not at the limit of a scenario.
+        val options = silentOptions(
+          _.copy(
+            serverTimeout = timeout,
+            handshakeTimeout = timeout,
+            keepAliveInterval = limit(500)
+          )
+        )
+        timed(
+          Scope.run(HubConnection.connect(quiet.url, ClientHandlers.empty, options).map(_.closed))
+        ).map { (info, took) =>
+          expect(info.cause == CloseCause.TimedOut, s"the connection ended with $info")
+            .andThen(inWindow(took, "the connection ended"))
+        }
+      case SilentCheck.QuietCancel =>
+        val options = silentOptions(_.copy(handshakeTimeout = timeout))
+        timed(
+          Scope.run(
+            HubConnection.connect(quiet.url, ClientHandlers.empty, options).map { connection =>
+              for
+                call <- Fiber.init(
+                  Abort.run[ClientError](connection.invoke(ScenarioHub.wasSeen, "silent"))
+                )
+                watch <- Fiber.init(connection.closed)
+                _ <- Async.sleep(CancelAfter)
+                // The server answers nothing, so the invocation still waits: the cancel is what
+                // ends it, and not a failure that came before.
+                waited <- call.done.map(!_)
+                (ended, took) <- timed(call.interruptAwait.andThen(call.getResult))
+                // A close that the cancel asked for would come a moment later, so the look at
+                // the connection waits as long as the cancel did.
+                _ <- Async.sleep(CancelAfter)
+                open <- watch.done.map(!_)
+              yield (waited, ended.isPanic, took, open)
+            }
+          )
+        ).map { case ((waited, cancelled, cancel, open), whole) =>
+          expect(waited, "the invocation ended before the cancel")
+            .andThen(expect(cancelled, "the invocation did not end by its cancel"))
+            .andThen(
+              expect(cancel <= CancelWindow, s"the cancel took ${cancel.toMillis} milliseconds")
+            )
+            .andThen(expect(open, "the connection ended with the cancel"))
+            // The end of the scope stopped the connection.
+            .andThen(expect(whole <= SilentWindow, s"the stop took ${whole.toMillis} milliseconds"))
+        }
+    end match
+  end silentCheck
+
+  /** Run the silent checks one after another, and give each line to `report` as it comes. */
+  def runSilent(checks: Vector[SilentCheck], mute: MuteServer, quiet: QuietServer)(
+      report: ReportLine => Unit < Sync
+  )(using ClientTransport): Vector[ReportLine] < Async =
+    Kyo
+      .foreach(checks) { check =>
+        judged(check, silentCheck(check, mute, quiet)).map(line => report(line).andThen(line))
+      }
       .map(_.toVector)
 end Driver

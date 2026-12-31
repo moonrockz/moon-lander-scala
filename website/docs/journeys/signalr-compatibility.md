@@ -15,8 +15,10 @@ mise run check:signalr
 ```
 
 The task needs the two .NET SDKs and Bun that `.config/mise/config.toml` pins.
-`mise install` installs them. `mise run check` does not run the suite; CI runs
-it for a change of a SignalR module and for each push to `main`.
+`mise install` installs them. The task itself installs the JavaScript packages
+and the Chromium of Playwright, and links the Scala.js client. `mise run check`
+does not run the suite; CI runs it for a change of a SignalR module and for
+each push to `main`.
 
 ## The pairs
 
@@ -25,15 +27,44 @@ A pair is one server and one client, and at least one of them is ours.
 | Pair | Server | Client |
 | --- | --- | --- |
 | `ours-jvm` | Moon-Lander `HubServer` | Moon-Lander client, JVM |
+| `ours-node`, `ours-bun` | Moon-Lander `HubServer` | Moon-Lander client, Scala.js in Node.js and in Bun |
+| `ours-chromium` | Moon-Lander `HubServer` | Moon-Lander client, Scala.js in a page of Chromium |
 | `dotnet10-client` | Moon-Lander `HubServer` | .NET client 10.0.14 on a .NET 10 runtime |
 | `dotnet11-client` | Moon-Lander `HubServer` | .NET client 11.0.0 on a .NET 11 runtime |
 | `official10-node`, `official10-bun` | Moon-Lander `HubServer` | `@microsoft/signalr` 10.0.11 in Node.js and in Bun |
 | `official11-node`, `official11-bun` | Moon-Lander `HubServer` | `@microsoft/signalr` 11.0.0 in Node.js and in Bun |
-| `aspnet10-jvm` | ASP.NET Core hub on .NET 10 | Moon-Lander client, JVM |
-| `aspnet11-jvm` | ASP.NET Core hub on .NET 11 | Moon-Lander client, JVM |
+| `aspnet10-jvm`, `aspnet10-node`, `aspnet10-bun` | ASP.NET Core hub on .NET 10 | Moon-Lander client on the JVM, and on Scala.js in Node.js and in Bun |
+| `aspnet11-jvm`, `aspnet11-node`, `aspnet11-bun` | ASP.NET Core hub on .NET 11 | Moon-Lander client on the JVM, and on Scala.js in Node.js and in Bun |
 
-These are nine pairs. The Scala.js client has no network transport yet, so its
-six pairs are not in the suite, and Scala Native has no network side at all.
+These are sixteen pairs. Scala Native has no network side.
+
+The Scala.js client is one linked script, `signalr-peers/scala-js/linked/main.js`.
+Node.js, Bun and the page load the same file. For `ours-chromium` the hub
+program serves a page and that script beside the hub, so page and hub have one
+origin, and a small Playwright program starts Chromium and copies the lines of
+the page. The hub with the short client timeout listens on another port, which
+is another origin, so the page does not run `keep-alive-timeout` and
+`close-reconnect`. The report says so.
+
+## The silent leg
+
+After the pairs, each client of this port that is a process runs against a
+server that stays silent. The silent server is a plain socket server with no
+code of our server in it.
+
+| Run | Client |
+| --- | --- |
+| `silent-jvm` | Moon-Lander client, JVM |
+| `silent-node`, `silent-bun` | Moon-Lander client, Scala.js in Node.js and in Bun |
+
+| Check | The server | The client must |
+| --- | --- | --- |
+| `silent-mute-start` | Accepts the WebSocket and sends nothing | Fail its start at the handshake timeout of 2 seconds |
+| `silent-quiet-timeout` | Answers the handshake and sends nothing more | End the connection as timed out at the server timeout of 2 seconds |
+| `silent-quiet-cancel` | Answers the handshake and sends nothing more | End an invocation within 1 second of its cancel, and stop |
+
+A timeout check passes when it ends not before 2 seconds and within 6. A page
+has no silent run: the silent server is no hub and serves no page.
 
 ## The scenarios
 
@@ -86,10 +117,15 @@ of times.
 ```bash
 mise run check:signalr -- --pair aspnet11-jvm
 mise run check:signalr -- --pair dotnet10-client --scenario group --scenario user
+mise run check:signalr -- --pair silent-node --pair ours-chromium
 ```
 
-The task installs the JavaScript packages with `npm ci`, builds the two .NET
-projects in locked mode, and then starts each pair: the hub program first, and
+`--pair` takes the name of a pair or of a silent run. `--scenario` limits the
+pairs, so a run with `--scenario` and no `--pair` runs no silent run.
+
+The task installs the JavaScript packages with `npm ci` and Chromium with
+Playwright, builds the two .NET projects in locked mode, links the Scala.js
+client, and then starts each pair: the hub program first, and
 the client program when the hub printed its port. Every hub binds port 0, so two
 runs on one machine do not collide.
 
@@ -109,7 +145,8 @@ A pair that passed gets one line, and one more for each scenario it did not run:
 pass aspnet10-jvm: 17 scenarios
   not run regular-cancel: .NET 10 has no cancel of a regular invocation
   not run server-stop: an ASP.NET Core hub sends no Close message when it stops
-9 of 9 pairs passed
+pass silent-node: 3 silent checks
+16 of 16 pairs passed, 3 of 3 silent runs passed
 ```
 
 A failure names the pair, the scenario, and the reason that the client gave. The
@@ -136,7 +173,7 @@ The suite never passes in silence. Each of these fails its pair:
 | The hub did not print its port within 60 seconds | `the server did not start within its time limit` |
 | The hub ended before it printed its port | `the server did not start:` and the last lines that it wrote |
 | The client did not end in 60 seconds plus 15 seconds for each scenario | `the client did not end within its time limit` |
-| The client reported no failed scenario and did not end with the exit code 0 | `the client ended with the exit code 3 and reported no scenario that failed` |
+| The client reported no failed scenario and did not end with the exit code 0 | `the client ended with the exit code 3 and reported no scenario that failed; its last lines:` and what the client wrote last, such as `The page threw TypeError.` |
 | The hub did not end with the exit code 0 after `server-stop` passed | `the server ended with the exit code 1 after it was stopped` |
 
 When a step fails or times out, the runner ends the whole process tree of the
@@ -187,10 +224,9 @@ joins fragments, which `kyo-http` 1.0.0-RC7 does not
 
 ## What is not in this slice
 
-- The Scala.js client transport, its six pairs, and a check in a browser. They
-  are the next stage of J3.3.
-- A run against a server that stays silent. It comes with the Scala.js client;
-  tests without a peer cover the JVM client.
+- A browser other than Chromium, the browser pair against an ASP.NET Core hub,
+  and a page of another origin than its hub.
+- A silent run in a browser.
 - TLS between the pairs. Every pair runs on plain HTTP on the loopback address.
 - MessagePack, Server-Sent Events, long polling, and automatic reconnect.
 - A comparison of speed with ASP.NET Core.

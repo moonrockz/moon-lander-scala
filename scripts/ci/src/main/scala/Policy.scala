@@ -64,8 +64,9 @@ object Policy:
     * peer fixtures, and the task that runs them.
     */
   def signalrInput(path: String): Boolean =
+    // The pin check of the suite compares the Playwright of the browser tests with its own.
     List("signalr-peers/", "modules/signalr", "modules/hubs/", "mise-tasks/check/signalr")
-      .exists(path.startsWith)
+      .exists(path.startsWith) || path == "browser-tests/package.json"
 
   def plan(selection: Selection, hits: Set[Slice]): Map[Slice, Decision] =
     slices.map { slice =>
