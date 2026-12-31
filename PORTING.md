@@ -1820,7 +1820,7 @@ Where each suite ran, with no failure:
 | Suite | Windows 11 ARM64, as an x64 program | Linux ARM64 under WSL |
 | --- | --- | --- |
 | `hostingNative` | 19 | 19 |
-| `hostingTckNative` | 62 | 62 in J1.20 |
+| `hostingTckNative` | 62 | 62 |
 
 26 of the 28 Scala Native projects link and pass on Windows. `loggingNative` and
 `loggingTckNative` do not link there, because `NativeFiles` and its tests need POSIX file calls.
