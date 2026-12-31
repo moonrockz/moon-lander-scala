@@ -305,6 +305,45 @@ background = "#0000aa"
       results
     )
   }
+  When("I load a cursor skin alone and with a table preset") { () =>
+    val cursor = "[tui.skin.cursor]\nforeground = \"red\"\n"
+    val baseline = HelloProcess.inDirectory(dir =>
+      HelloProcess(
+        dir,
+        Vector("--table", "--plain"),
+        main = "moonrockz.lander.tui.demo.Toolchain",
+        console = Some(StandardCharsets.UTF_8)
+      )
+    )
+    results = Vector(
+      baseline,
+      run(cursor, "--table", "--plain"),
+      run(cursor + "[tui.table]\npreset = \"basic\"", "--table", "--plain")
+    )
+  }
+  Then("the cursor skin keeps the report defaults and an explicit table preset wins") { () =>
+    assert(results.forall(r => r.status == 0 && r.out.isEmpty), results)
+    assert(results.head.err.startsWith("╭") && results.head.err.contains("│ # │"), results)
+    assert(results(1) == results.head, results)
+    assert(results.last.err.startsWith("+") && !results.last.err.contains("| # |"), results)
+  }
+  When("I supply a theme at the byte limit and one byte over it") { () =>
+    val exact = "[tui.skin]\nborders = \"basic\"\n#".padTo(1024 * 1024, 'a')
+    val over = exact + "b"
+    results = Vector(
+      run(exact, "--panes", "--plain"),
+      run(over, "--panes"),
+      run(over, "--panes", "--machine")
+    )
+  }
+  Then("the demo accepts the limit and rejects the extra byte before display") { () =>
+    assert(results.head.status == 0 && results.head.err.contains("README.md"), results)
+    assert(
+      results(1).status == 2 && results(1).out.isEmpty && results(1).err.contains("1 MiB"),
+      results
+    )
+    assert(results.last == Output(2, "", ""), results)
+  }
 end ThemeSteps
 
 final class PaneSteps extends ScalaDsl with EN:

@@ -1,7 +1,9 @@
 package moonrockz.lander.tui.demo
 
 import java.nio.file.{Files, Path}
-import scala.util.Try
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import scala.util.Using
 import kyo.Result
 import moonrockz.lander.config.{TomlFormat, Value}
 import moonrockz.lander.tui.*
@@ -41,41 +43,54 @@ private object DemoThemes:
         }
     }
 
+  private val maxBytes = 1024 * 1024
+
+  private def read(path: String): Either[String, String] =
+    Using(Files.newInputStream(Path.of(path))) { input =>
+      val bytes = input.readNBytes(maxBytes + 1)
+      Either.cond(
+        bytes.length <= maxBytes,
+        StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString,
+        "theme file exceeds 1 MiB"
+      )
+    }.toEither.left.map(_ => "cannot read theme file").flatten
+
   private def file(path: String, base: Theme): Either[String, Theme] =
-    Try(Files.readString(Path.of(path))).toEither.left.map(_ => "cannot read theme file").flatMap {
-      text =>
-        TomlFormat.parse(text, path) match
-          case Result.Success(root) =>
-            root.get("tui") match
-              case Some(Value.Table(sections)) =>
-                for
-                  start <- sections.get("skin") match
-                    case None if sections.contains("table") => Right(base)
-                    case Some(Value.Table(values)) if values.nonEmpty =>
-                      fields(values, "").flatMap(Theme.fromSettings(_, base))
-                    case _ => Left("expected [tui.skin] or [tui.table]")
-                  theme <- sections.get("table") match
-                    case None => Right(start)
-                    case Some(Value.Table(values)) =>
-                      fields(values, "")
-                        .flatMap(TableTheme.fromSettings(_, presets))
-                        .map(t => start.copy(table = t))
-                    case _ => Left("expected [tui.table]")
-                yield theme
-              case _ => Left("expected [tui.skin] or [tui.table]")
-          case Result.Failure(_) => Left("invalid theme TOML")
-          case Result.Panic(error) => throw error
+    read(path).flatMap { text =>
+      TomlFormat.parse(text, path) match
+        case Result.Success(root) =>
+          root.get("tui") match
+            case Some(Value.Table(sections)) =>
+              for
+                start <- sections.get("skin") match
+                  case None if sections.contains("table") => Right(base)
+                  case Some(Value.Table(values)) if values.nonEmpty =>
+                    fields(values, "").flatMap(Theme.fromSettings(_, base))
+                  case _ => Left("expected [tui.skin] or [tui.table]")
+                theme <- sections.get("table") match
+                  case None => Right(start)
+                  case Some(Value.Table(values)) =>
+                    fields(values, "")
+                      .flatMap(TableTheme.fromSettings(_, presets))
+                      .map(t => start.copy(table = t))
+                  case _ => Left("expected [tui.table]")
+              yield theme
+            case _ => Left("expected [tui.skin] or [tui.table]")
+        case Result.Failure(_) => Left("invalid theme TOML")
+        case Result.Panic(error) => throw error
     }
 
   def load(args: Vector[String], base: Theme = Theme.dark): Either[String, Theme] =
+    def defaults(theme: Theme) =
+      if args.contains("--table") then theme.copy(table = TableTheme.rounded) else theme
     val options = args.filterNot(Set("--machine", "--plain", "--no-color", "--table"))
     options match
       case Vector() =>
-        Right(if args.contains("--table") then base.copy(table = TableTheme.rounded) else base)
-      case Vector("--theme", "midnight") => Right(Theme.midnight)
-      case Vector("--theme", "dark") => Right(Theme.dark)
+        Right(defaults(base))
+      case Vector("--theme", "midnight") => Right(defaults(Theme.midnight))
+      case Vector("--theme", "dark") => Right(defaults(Theme.dark))
       case Vector("--theme", name) =>
         TableTheme.fromSettings(Map("preset" -> name), presets).map(t => base.copy(table = t))
-      case Vector("--theme-file", path) => file(path, base)
+      case Vector("--theme-file", path) => file(path, defaults(base))
       case _ => Left("expected --theme NAME or --theme-file PATH")
 end DemoThemes

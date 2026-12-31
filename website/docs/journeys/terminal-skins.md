@@ -80,7 +80,8 @@ The table's border and separator policy remains independent of the panel.
 ## Supply a user skin
 
 Copy `modules/tui-demo/harbor.toml` or start with these overrides. Missing
-settings keep the base palette. A file can also contain a
+settings keep the base palette. A skin alone keeps the rounded frame and
+index of the `--table` report. To choose a different report layout, include a
 [`[tui.table]` section](terminal-themes.md#load-user-preferences).
 
 ```toml
@@ -119,7 +120,7 @@ yellow, blue, magenta, cyan and white. Use booleans for `bold`, `dim`,
 
 The pure decoder accepts relative keys, for example
 `Theme.fromSettings(Map("cursor.background" -> "cyan"), Theme.midnight)`.
-It returns an `Either[String, Theme]`. The JVM demo reads TOML and rejects
+It returns an `Either[String, Theme]`. The JVM demo accepts UTF-8 TOML files up to 1 MiB. It rejects
 unknown roles, invalid colors and incorrect value types with exit status 2.
 It sanitizes any diagnostic before printing it. This is Moon Lander's own
 format. It does not read Midnight Commander INI files.
