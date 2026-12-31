@@ -306,7 +306,13 @@ object Runner extends KyoApp:
 
   /** The limits of a signal run. */
   val signalLimits: SignalLimits =
-    SignalLimits(ServerStartLimit, ClientStartLimit, SendLimit, SignalLimit, ServerStopLimit)
+    SignalLimits(
+      serverStart = ServerStartLimit,
+      connect = ClientStartLimit,
+      send = SendLimit,
+      afterSignal = SignalLimit,
+      serverStop = ServerStopLimit
+    )
 
   /** The limits of a run that asks its client for `asked`. */
   def limits(asked: Vector[RunCheck]): RunLimits =
@@ -456,7 +462,7 @@ object Runner extends KyoApp:
       (server, serverLines, client) =>
         awaitConnected(client, Until.after(limits.connect), Vector.empty).map {
           // No signal is sent to a server whose client never held a connection.
-          case Held.TimedOut(_) => failed(Vector(Failure.TimedOut(Step.ClientRun)))
+          case Held.TimedOut(_) => failed(Vector(Failure.TimedOut(Step.ClientConnect)))
           case Held.Ended(lines) =>
             clientEnd(client, lines, Until.after(limits.connect)).map { exit =>
               failed(exit ++ Judge.verdict(asked, serverLines, lines).failures)
@@ -543,8 +549,9 @@ object Runner extends KyoApp:
     ): Either[String, Request] =
       rest match
         case "--pins" :: tail =>
-          val alone = tail.isEmpty && pairs.isEmpty && scenarios.isEmpty &&
-            signalRuns == SignalRuns.WhereSupported
+          // The task adds the rule of the signal runs to each call on Linux. The pins start no
+          // run, so the rule changes nothing for them.
+          val alone = tail.forall(_ == RequireSignalRuns) && pairs.isEmpty && scenarios.isEmpty
           if alone then Right(Request.Pins) else Left("The argument --pins stands alone.")
         case RequireSignalRuns :: tail => loop(tail, pairs, scenarios, SignalRuns.Required)
         case "--pair" :: name :: tail =>
@@ -599,6 +606,14 @@ object Runner extends KyoApp:
       yield sdk
     }
 
+  /** The result of `asked` on `host`. A signal run that `host` cannot run starts no process: `ran`
+    * is not looked at for it.
+    */
+  def result(host: SignalHost, asked: Asked)(ran: => Verdict < Async): SuiteResult < Async =
+    SuiteResult.notRunOn(host, asked) match
+      case Some(notRun) => notRun
+      case None => ran.map(SuiteResult.Ran(asked, _))
+
   private def exit(code: Int): Unit < Sync = Sync.defer(java.lang.System.exit(code))
 
   private def say(line: String): Unit < Sync =
@@ -636,11 +651,7 @@ object Runner extends KyoApp:
                 Kyo
                   .foreach(asked.zipWithIndex) { case (each, index) =>
                     val key = RunKey.parse(s"run-$stamp-$index").getOrElse(sys.error("run key"))
-                    val result: SuiteResult < Async =
-                      SuiteResult.notRunOn(host, each) match
-                        case Some(notRun) => notRun
-                        case None => run(each, layout, key).map(SuiteResult.Ran(each, _))
-                    result.map { known =>
+                    result(host, each)(run(each, layout, key)).map { known =>
                       Kyo
                         .foreachDiscard(Judge.reportOf(known, signalRuns))(say)
                         .andThen(known)

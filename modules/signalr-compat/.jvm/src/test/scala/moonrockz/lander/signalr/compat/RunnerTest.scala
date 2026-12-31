@@ -437,7 +437,9 @@ class RunnerTest extends Test[Async]:
       Runner.parse(Vector("--pair", "signal-term-ours", "--require-signal-runs")) ==
         Right(Runner.Request.Runs(Vector(term), SignalRuns.Required))
     )
-    assert(Runner.parse(Vector("--require-signal-runs", "--pins")).isLeft)
+    // The task adds the rule of the signal runs on Linux, and the pins start no run.
+    assert(Runner.parse(Vector("--require-signal-runs", "--pins")) == Right(Runner.Request.Pins))
+    assert(Runner.parse(Vector("--pins", "--require-signal-runs")) == Right(Runner.Request.Pins))
     assert(Runner.parse(Vector("--pins")) == Right(Runner.Request.Pins))
     assert(Runner.parse(Vector("--pins", "--pair", "ours-jvm")).isLeft)
     assert(Runner.parse(Vector("--scenario", "invoke", "--pins")).isLeft)
@@ -578,7 +580,13 @@ class RunnerTest extends Test[Async]:
   private val ourTerm = new Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
   private val afterClose = "pass signal-reconnect-after-close"
   private val signalQuick: SignalLimits =
-    SignalLimits(60.seconds, 60.seconds, 30.seconds, 30.seconds, 30.seconds)
+    SignalLimits(
+      serverStart = 60.seconds,
+      connect = 60.seconds,
+      send = 30.seconds,
+      afterSignal = 30.seconds,
+      serverStop = 30.seconds
+    )
 
   /** The verdict of a signal run with fixture programs, and whether the signal was sent. The sender
     * makes the file that `hub` and `client` get, and a side that gets `elsewhere` never sees it.
@@ -594,6 +602,8 @@ class RunnerTest extends Test[Async]:
     val directory = Files.createTempDirectory("signalr-compat-signal")
     directory.toFile.deleteOnExit()
     val stop = directory.resolve("stop")
+    // The file is registered after its directory, so the exit deletes it first.
+    stop.toFile.deleteOnExit()
     val elsewhere = directory.resolve("never")
     Runner
       .run(
@@ -659,6 +669,31 @@ class RunnerTest extends Test[Async]:
     end for
   }
 
+  "R159 a server that drops its client and does not end fails the run, because its input stays open" in
+    // The client ends as after a stop. This server ends only when its input ends, as a hub
+    // program that reads it in the foreground: a runner that closed the input after the client
+    // would see the exit code 0 of a server that the signal did not end.
+    signalled(ourTerm, signalQuick.copy(serverStop = 3.seconds))(
+      (_, _) => playing("hub", "0"),
+      holder(0, afterClose)
+    ).map { result =>
+      assert(result == (Vector(Failure.TimedOut(Step.ServerStop)), true))
+    }
+
+  "R159 Host that is not Linux: a signal run starts no process, and each other run still runs" in {
+    val pair = new Asked.OfPair(ourPair, Vector(Scenario.Invoke))
+    def never: Verdict < Async = fail("a process of a signal run started")
+    val ran = Verdict.of(pair.run, Vector.empty)
+    for
+      skipped <- Runner.result(SignalHost.Other, ourTerm)(never)
+      elsewhere <- Runner.result(SignalHost.Other, pair)(ran)
+      onLinux <- Runner.result(SignalHost.Linux, ourTerm)(Verdict.of(ourTerm.run, Vector.empty))
+    yield
+      assert(skipped == SuiteResult.SignalNotRun(ourTerm, NotRunReason.NeedsLinux))
+      assert(elsewhere == SuiteResult.Ran(pair, ran))
+      assert(onLinux == SuiteResult.Ran(ourTerm, Verdict.of(ourTerm.run, Vector.empty)))
+  }
+
   "R159 Client that does not reconnect: the run fails with its reason, and the server still has to end with 0" in {
     val reason = "the connection closed and no reconnect began: no error"
     signalled(ourTerm)(
@@ -697,7 +732,8 @@ class RunnerTest extends Test[Async]:
           false
         )
       )
-      assert(silent == (Vector(Failure.TimedOut(Step.ClientRun)), false))
+      assert(silent == (Vector(Failure.TimedOut(Step.ClientConnect)), false))
+      assert(silent._1.map(_.text) == Vector("the client did not connect within its time limit"))
     end for
   }
 

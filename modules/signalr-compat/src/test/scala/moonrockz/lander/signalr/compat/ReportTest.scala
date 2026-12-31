@@ -188,13 +188,17 @@ class ReportTest extends Test[Any]:
 
   "R149 a program that did not start, and a pair with no client, say so in the report" in {
     val missing =
-      Failure.NotStarted(Side.Client, Program("bun"), "the system cannot find the file")
+      Failure.NotStarted(
+        Side.Client,
+        Program("bun"),
+        StartReason.of("the system cannot find the file")
+      )
     assert(
       missing.text == "the client program 'bun' did not start: the system cannot find the file"
     )
     assert(
-      Failure.NotStarted(Side.Server, Program("dotnet"), "no").text ==
-        "the server program 'dotnet' did not start: no"
+      Failure.NotStarted(Side.Server, Program("dotnet"), StartReason.of("no\nFAIL x")).text ==
+        "the server program 'dotnet' did not start: no FAIL x"
     )
   }
 
@@ -380,8 +384,12 @@ class ReportTest extends Test[Any]:
         "the signal was not sent: the program that sends it ended with the exit code 1"
     )
     assert(
-      Failure.SignalNotSent(SendFault.NotStarted(Program("kill"), "not found")).text ==
-        "the signal was not sent: the program 'kill' did not start: not found"
+      Failure
+        .SignalNotSent(
+          SendFault.NotStarted(Program("kill"), StartReason.of("not found\npass signal-term-ours"))
+        )
+        .text ==
+        "the signal was not sent: the program 'kill' did not start: not found pass signal-term-ours"
     )
     assert(
       Failure.SignalNotSent(SendFault.Slow).text ==

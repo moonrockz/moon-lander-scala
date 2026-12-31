@@ -13,8 +13,9 @@ import java.util.concurrent.{
 import kyo.*
 import scala.jdk.CollectionConverters.*
 
-/** The number that the system gave a process. Only a `Child` makes one, so a signal goes to a
-  * process that the runner started.
+/** The number that the system gave a process. Only this package makes one: a `Child` for the
+  * process that it started, and a test that reads a launch. So no caller outside of the suite can
+  * send a signal to a process that the runner did not start.
   */
 opaque type ProcessId = Long
 
@@ -41,7 +42,7 @@ final case class Launch(
 /** A program that the system did not start, such as a runtime that is not installed. `reason` is
   * the text of the system.
   */
-final case class NotStarted(program: Program, reason: String) derives CanEqual
+final case class NotStarted(program: Program, reason: StartReason) derives CanEqual
 
 /** A fixture process that the runner started. Its release ends the process and every process it
   * started, whatever the run met, so a failed pair leaves nothing behind.
@@ -183,7 +184,7 @@ object Child:
         catch
           case error: java.io.IOException =>
             val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
-            Left(NotStarted(launch.program, reason))
+            Left(NotStarted(launch.program, StartReason.of(reason)))
         end try
       }
     }(started => Sync.defer(started.foreach(_.release())))

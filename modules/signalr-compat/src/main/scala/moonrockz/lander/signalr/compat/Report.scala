@@ -98,9 +98,11 @@ object ReportLine:
     text.map(c => if c == '\n' || c == '\r' then ' ' else c)
 end ReportLine
 
-/** A step of the run of one pair that has a time limit. */
+/** A step of a run that has a time limit. `ClientConnect` is the step of a signal run in which its
+  * client has to say that it holds a connection.
+  */
 enum Step derives CanEqual:
-  case ServerStart, ClientRun, ServerStop
+  case ServerStart, ClientConnect, ClientRun, ServerStop
 
 /** A side of a pair. */
 enum Side derives CanEqual:
@@ -126,10 +128,19 @@ object ClientTail:
   def of(text: String): ClientTail =
     new ClientTail(text.map(c => if c == '\n' || c == '\r' then ' ' else c))
 
+/** Why the system did not start a program, as one line of text. Only `of` makes one, so no text of
+  * the system can add a line to a report.
+  */
+final case class StartReason private (text: String) derives CanEqual
+
+object StartReason:
+  /** The text on one line: each line break becomes a space. */
+  def of(text: String): StartReason = new StartReason(ClientTail.of(text).text)
+
 /** Why the program that sends a signal did not send it. */
 enum SendFault derives CanEqual:
   /** The system could not start the program. `reason` is the text of the system. */
-  case NotStarted(program: Program, reason: String)
+  case NotStarted(program: Program, reason: StartReason)
 
   /** The program ended with another exit code than 0, such as for a process that is gone. */
   case Refused(code: FaultCode)
@@ -138,9 +149,11 @@ enum SendFault derives CanEqual:
   case Slow
 
   def text: String = this match
-    case NotStarted(program, reason) => s"the program '${program.name}' did not start: $reason"
+    case NotStarted(program, reason) =>
+      s"the program '${program.name}' did not start: ${reason.text}"
     case Refused(code) => s"the program that sends it ended with the exit code ${code.value}"
     case Slow => "the program that sends it did not end within its time limit"
+end SendFault
 
 /** Why the run of a pair is not a pass. */
 enum Failure derives CanEqual:
@@ -169,7 +182,7 @@ enum Failure derives CanEqual:
   case NoPackage(expected: DotNet)
 
   /** The program of a side could not be started, such as a runtime that is not installed. */
-  case NotStarted(side: Side, program: Program, reason: String)
+  case NotStarted(side: Side, program: Program, reason: StartReason)
 
   /** The server did not say that it listens. `detail` is the end of what it wrote. */
   case ServerNotReady(detail: String)
@@ -218,7 +231,7 @@ enum Failure derives CanEqual:
       val name = side match
         case Side.Server => "server"
         case Side.Client => "client"
-      s"the $name program '${program.name}' did not start: $reason"
+      s"the $name program '${program.name}' did not start: ${reason.text}"
     case ServerNotReady(detail) => s"the server did not start: $detail"
     case ServerExit(code) =>
       s"the server ended with the exit code ${code.value} after it was stopped"
@@ -228,6 +241,7 @@ enum Failure derives CanEqual:
     case TimedOut(step) =>
       step match
         case Step.ServerStart => "the server did not start within its time limit"
+        case Step.ClientConnect => "the client did not connect within its time limit"
         case Step.ClientRun => "the client did not end within its time limit"
         case Step.ServerStop => "the server did not end within its time limit"
     case SignalNotSent(fault) => s"the signal was not sent: ${fault.text}"
