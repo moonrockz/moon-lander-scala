@@ -1870,7 +1870,15 @@ The counts differ in the leaves of one platform. Windows has no FIFO in a direct
 leaves on Linux use. Three leaves run only on Windows: a junction, the lock of a JVM and a network
 share. The leaf of the network share needs an administrator and is cancelled without one.
 
-@@FAULTS@@
+Seeded faults: 21 faults were put one at a time into `moonrockz_lander_files_windows.c` and
+`WindowsCalls.scala`, and 20 fail at least one test on Windows. They change the lock, its range and
+its end, the links and junctions, the append, the inherited handle, the file number, the forms of a
+path and the error numbers. A lock on only the byte of the pinned adapter fails just the leaf of the
+JVM writer, and a lock on only the bytes of a JVM fails just the leaf of the marker lock.
+
+One fault passes: the close without `UnlockFileEx`. Windows then ends the lock at a time of its own,
+and in these runs that was before the next lock. The documentation of `LockFileEx` promises no such
+time, so the call stays, without a test that proves its need.
 
 The runner of the Windows tests now limits the heap of each test program. The garbage collector of
 Scala Native commits 1/16 of its largest heap at the start, and the default of that heap is the
