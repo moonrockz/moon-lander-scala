@@ -39,7 +39,7 @@ trait EventSubscription extends EventRegistration:
 
 trait RuntimeEvents:
   /** Use this factory to explicitly share observations across actor scopes. */
-  def runtime: ActorRuntime
+  def runtime: ActorRuntime & ReceiveRuntime
 
   /** Attach a bounded read-only queue until unsubscribe or subscriber scope exit. */
   def subscribe(
@@ -59,7 +59,7 @@ end RuntimeEvents
 /** Order publications on this channel. Quiet offers take only a destination mailbox lock. */
 final private[actors] class EventHub extends RuntimeEvents:
   private var registry: Subscriptions[Registration] = Subscriptions.Open(Vector.empty)
-  val runtime: ActorRuntime = new LocalRuntime:
+  val runtime: ActorRuntime & ReceiveRuntime = new LocalRuntime:
     def observation = Some(EventHub.this)
 
   abstract private class Registration extends EventRegistration:

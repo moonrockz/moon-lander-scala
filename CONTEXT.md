@@ -36,6 +36,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Queue limits** | Separate pool-wide bounds for pending calls awaiting dispatch and blocked producers awaiting admission. |
 | **Scheduled send** | A scope-owned send. Cancellation stops future admissions and keeps already admitted messages. |
 | **Fixed delay** | Time from admission of one tick to the next attempt. A blocked tick postpones the following delay. |
+| **Receive program** | A reusable description of what a single consumer reads, how it continues and which value it produces. |
+| **Receive projection** | The value a synchronous selector extracts from a matching message. Skipped messages retain their order and capacity cost. |
+| **Receive completion** | The outcome visible to every joiner after cleanup, carrying the final value, mailbox closure, cancellation or a failure cause. |
 | **Actor test clock** | A virtual clock that orders actor deadlines by due time and registration. Tests can await application work between deadlines. |
 | **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
 | **Decider actor** | A mailbox that serializes commands for one event stream and owns its hydrated state and version. |

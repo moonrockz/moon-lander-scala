@@ -52,6 +52,7 @@ const sidebars: SidebarsConfig = {
         'journeys/coordination',
         'journeys/runtime-events',
         'journeys/actor-scheduling',
+        'journeys/receive-programs',
         'journeys/signalr',
         'journeys/signalr-network',
         'journeys/signalr-compatibility',

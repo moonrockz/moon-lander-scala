@@ -14,7 +14,9 @@ final private[actors] class Timeline[A <: AnyRef] private (
     this(Duration.Zero, TreeMap.empty(using Ordering.by[Duration, Long](_.toNanos)), Map.empty)
   def pending = ActorCount.sizeOf(deadlines)
   def add(delay: TimeLimit, alarm: A): Timeline[A] =
-    val due = now + delay.toKyoDuration
+    addAfter(delay.toKyoDuration, alarm)
+  def addAfter(delay: Duration, alarm: A): Timeline[A] =
+    val due = now + delay
     new Timeline(
       now,
       entries.updated(due, entries.getOrElse(due, Vector.empty) :+ alarm),

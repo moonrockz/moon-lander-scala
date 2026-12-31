@@ -138,6 +138,8 @@ report rejection on either side of the end event.
 [J2.11 — Poll and renew a session](actor-scheduling.md) covers ordered
 virtual deadlines, admission, bounded cleanup and keyed timers. Scheduling is ported. Tests use
 explicit completion signals when subsequent deadlines depend on handler work.
+[J2.12 — Run a receive program in a test and an actor](receive-programs.md)
+covers typed results, selective reads, wait budgets and deterministic scripts.
 Base actors, workers and eventing bridges remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs

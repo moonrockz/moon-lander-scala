@@ -24,18 +24,32 @@ final class ActorTestClock private (control: Clock.TimeControl, turn: Meter):
       case None => ()
     }
 
-  def now: Duration < Sync = Sync.defer(synchronized(calendar.now))
+  private[actors] def awaitSleeper: Unit < Async = control.awaitPendingSleepers(1)
+
+  private[actors] def instant: Duration = synchronized(calendar.now)
+  def now: Duration < Sync = Sync.defer(instant)
   def pending: ActorCount < Sync = Sync.defer(synchronized(calendar.pending))
 
-  private[actors] def register(delay: TimeLimit)(using AllowUnsafe): Alarm = synchronized {
+  private[actors] def register(delay: TimeLimit, work: Option[ScriptAlarms] = None)(using
+      AllowUnsafe
+  ): Alarm = synchronized {
+    val alarm = install(delay.toKyoDuration)
+    work.foreach(_.add(alarm, ScriptDeadline.after(this, delay)))
+    alarm
+  }
+  // A concurrent advance must see either no park or its entire alarm, never a stale start.
+  private[actors] def registerRead(left: WaitRemaining)(using AllowUnsafe): ReadWindow =
+    synchronized {
+      ReadWindow(calendar.now, left, Some(install(left.duration)))
+    }
+  private def install(delay: Duration)(using AllowUnsafe): Alarm =
     val alarm = new Alarm(this)
-    calendar = calendar.add(delay, alarm)
+    calendar = calendar.addAfter(delay, alarm)
     val count = calendar.pending.value
     observers.foreach { (gate, minimum) =>
       if count >= minimum.value then gate.unsafe.completeUnitDiscard()
     }
     alarm
-  }
   private[actors] def remove(alarm: Alarm): Unit = synchronized {
     calendar = calendar.remove(alarm)
   }
@@ -46,6 +60,9 @@ final class ActorTestClock private (control: Clock.TimeControl, turn: Meter):
     * without advancing this clock. Admission and repeat registration are automatic.
     */
   def advanceAndAwait(by: TimeLimit)(settle: => Unit < Async): Unit < Async =
+    advanceBy(by.toKyoDuration)(settle)
+
+  private[actors] def advanceBy(by: Duration)(settle: => Unit < Async): Unit < Async =
     def loop(target: Duration): Unit < Async =
       Sync
         .defer {
@@ -62,8 +79,8 @@ final class ActorTestClock private (control: Clock.TimeControl, turn: Meter):
               case Some(alarm) => alarm.fire.andThen(settle).andThen(loop(target))
           }
         }
-    Abort.run[Closed](turn.run(now.map(start => loop(start + by.toKyoDuration)))).map(_.getOrThrow)
-  end advanceAndAwait
+    Abort.run[Closed](turn.run(now.map(start => loop(start + by)))).map(_.getOrThrow)
+  end advanceBy
 end ActorTestClock
 
 object ActorTestClock:
@@ -88,7 +105,17 @@ final private[actors] class Alarm(clock: ActorTestClock)(using AllowUnsafe):
     clock.remove(this)
     settled.unsafe.completeUnitDiscard()
 
-final private[actors] class ActorClock(val underlying: Clock, val control: Option[ActorTestClock]):
+private[actors] class ActorClock(val underlying: Clock, val control: Option[ActorTestClock]):
+  def readTime(using AllowUnsafe): Duration =
+    control.fold(underlying.unsafe.nowMonotonic())(_.instant)
+  def beginRead(left: WaitRemaining)(using AllowUnsafe): ReadWindow = control match
+    case Some(test) => test.registerRead(left)
+    case None => ReadWindow(readTime, left, None)
+  def awaitReadExpiry(deadline: ReadDeadline)(expire: => Unit < Sync): Unit < Async =
+    Clock
+      .let(underlying)(Clock.nowMonotonic.map(now => Async.sleep(deadline.remaining(now))))
+      .andThen(expire)
+
   def within[E: ConcreteTag, A](limit: TimeLimit, error: E)(
       body: => A < (Async & Abort[E])
   ): A < (Async & Abort[E]) =
@@ -98,10 +125,15 @@ final private[actors] class ActorClock(val underlying: Clock, val control: Optio
           Async.timeoutWithError[E, A, Any](limit.toKyoDuration, Result.Failure(error))(body)
         )
       case Some(clock) =>
-        Sync.acquireReleaseWith(Sync.Unsafe.defer(clock.register(limit)))(alarm =>
-          Sync.defer(alarm.release())
-        ) { alarm =>
-          Async.raceFirst[E, A, Any](Async.defer(body), alarm.await.andThen(Abort.fail(error)))
+        ScriptAlarms.current.use { context =>
+          val work = context.filter(_.clock eq clock)
+          Sync.acquireReleaseWith(Sync.Unsafe.defer(clock.register(limit, work)))(alarm =>
+            Sync.defer {
+              work.fold(alarm.release())(_.release(alarm))
+            }
+          ) { alarm =>
+            Async.raceFirst[E, A, Any](Async.defer(body), alarm.await.andThen(Abort.fail(error)))
+          }
         }
 end ActorClock
 object ActorClock:

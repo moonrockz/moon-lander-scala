@@ -7,9 +7,9 @@ import moonrockz.lander.core.TimeLimit
 /** Short synchronized transitions protect the FIFO, wait registrations and shutdown together.
   * Promise notifications are internal scheduler signals. User handlers run outside the lock.
   */
-final private class Mailbox[M](
+final private class Mailbox[M, Value](
     policy: MailboxPolicy,
-    ended: Fiber.Promise[ActorEnd, Any],
+    ended: Fiber.Promise[ReceiveEnd[Value], Any],
     hub: Option[EventHub],
     payload: PayloadPolicy[M],
     clock: ActorClock
@@ -122,14 +122,97 @@ final private class Mailbox[M](
 
   private enum Phase:
     case Open, Sealed, Closed, Cancelling, Finishing
-    case Ended(outcome: ActorEnd)
+    case Ended(outcome: ReceiveEnd[Value])
 
   private type Wake = Fiber.Promise[Unit, Any]
   private var phase = Phase.Open
   private var queue = Queue.empty[Entry]
   private var size = 0
   private var requests = Set.empty[Request]
+  private enum Wakeup[+A]:
+    case Rescan(elapsed: Duration)
+    case Claimed(value: Reading[A], elapsed: Duration)
+    case Expired
+
+  /** Installed and removed only under this mailbox's lock. The port conveys the winning transition.
+    */
+  final private class Park[A](claim: Option[M => Reading[A]], left: WaitRemaining)(using
+      AllowUnsafe
+  ):
+    val port = Fiber.Promise.Unsafe.init[Wakeup[A], Any]().safe
+    private val window = clock.beginRead(left)
+    import window.deadline
+    def alarm = window.alarm
+
+    def notifyReader(): Unit =
+      val now = clock.readTime
+      val elapsed = now.minusOrZero(window.started)
+      val result =
+        if deadline.reached(now) then Wakeup.Expired
+        else
+          claim match
+            case Some(transfer) if queue.nonEmpty => Wakeup.Claimed(transfer(dequeue()), elapsed)
+            case _ => Wakeup.Rescan(elapsed)
+      port.unsafe.completeDiscard(Result.succeed(result))
+      alarm.foreach(_.release())
+
+    def await: Wakeup[A] < Async =
+      def result = port.uninterruptible.map(_.get)
+      def expire = atomic {
+        if consumer.contains(Consumer.Program(this)) then
+          consumer = None
+          port.unsafe.completeDiscard(Result.succeed(Wakeup.Expired))
+          alarm.foreach(_.release())
+      }
+      val delay = alarm match
+        case Some(signal) => signal.await.andThen(expire)
+        case None => clock.awaitReadExpiry(deadline)(expire)
+      Async.raceFirst[Nothing, Wakeup[A], Any](result, delay.andThen(result))
+  end Park
+
+  private def park[A](
+      input: ReceiveInput[M],
+      due: WaitBudget,
+      stillWaiting: => Boolean,
+      claim: Option[M => Reading[A]]
+  )(resume: => Reading[A] < Receive.Effects): Reading[A] < Receive.Effects =
+    WaitRemaining.until(due, input.spent) match
+      case None => Reading.Expired
+      case Some(left) =>
+        Sync
+          .acquireReleaseWith(atomic {
+            if phase != Phase.Open || !stillWaiting then None
+            else
+              require(consumer.isEmpty, "one reader per actor")
+              val waiting = new Park(claim, left)
+              consumer = Some(Consumer.Program(waiting))
+              Some(waiting)
+          })(slot =>
+            atomic {
+              slot.foreach { waiting =>
+                if consumer.contains(Consumer.Program(waiting)) then
+                  consumer = None
+                  waiting.alarm.foreach(_.release())
+              }
+            }
+          )[Wakeup[A], Nothing, Async] {
+            case None => Wakeup.Rescan(Duration.Zero)
+            case Some(waiting) => waiting.await
+          }
+          .map {
+            case Wakeup.Expired =>
+              input.charge(left.duration)
+              Reading.Expired
+            case Wakeup.Rescan(elapsed) =>
+              input.charge(elapsed)
+              resume
+            case Wakeup.Claimed(m, elapsed) =>
+              input.charge(elapsed)
+              m
+          }
+
   private enum Consumer:
+    case Program(park: Park[?])
     case Waiting(gate: Wake)
     case Timed(port: Fiber.Promise[Delivery[M], Any], alarm: Option[Alarm])
 
@@ -184,15 +267,16 @@ final private class Mailbox[M](
   def status: ActorStatus < Sync = atomic {
     phase match
       case Phase.Open => ActorStatus.Running
-      case Phase.Ended(end) => ActorStatus.Ended(end)
+      case Phase.Ended(end) => ActorStatus.Ended(end.lifecycle)
       case _ => ActorStatus.Closing
   }
-  def join: ActorEnd < Async = ended.uninterruptible.map(_.get)
+  def join: ReceiveEnd[Value] < Async = ended.uninterruptible.map(_.get)
 
   private def wakeConsumer()(using AllowUnsafe): Unit =
     val waiting = consumer
     consumer = None
     waiting.foreach {
+      case Consumer.Program(park) => park.notifyReader()
       case Consumer.Waiting(gate) => gate.unsafe.completeUnitDiscard()
       case Consumer.Timed(port, alarm) =>
         // Admission transfers the tick to this waiting reader in the same transition.
@@ -372,43 +456,91 @@ final private class Mailbox[M](
     def within(limit: TimeLimit) = timed(limit)
 
     def select(matches: M => Boolean < (Sync & Abort[Throwable])) =
-      def scan(skipped: Set[Entry]): Maybe[M] < (Async & Abort[Throwable]) =
-        atomic {
-          val candidates = queue.filterNot(skipped)
-          if candidates.nonEmpty then Right((candidates, skipped.intersect(queue.toSet)))
-          else if phase != Phase.Open then Left(None)
-          else Left(Some(queue.toSet))
-        }.map {
-          case Left(Some(seen)) => waitForChange(queue.forall(seen)).andThen(scan(seen))
-          case Left(None) => Absent
-          case Right((candidates, seen)) => visit(candidates, seen)
-        }
+      project(m => matches(m).map(ok => if ok then Present(m) else Absent), None).map {
+        case Reading.Value(m) => Present(m)
+        case _ => Absent
+      }
 
-      def visit(batch: Queue[Entry], seen: Set[Entry]): Maybe[M] < (Async & Abort[Throwable]) =
-        batch.dequeueOption match
-          case None => scan(seen)
-          case Some((entry, rest)) =>
-            atomic(
-              !entry.timer.exists(
-                _.state == TimerState.Inactive
-              ) && phase != Phase.Closed && phase != Phase.Cancelling
-            ).map {
-              case false => scan(seen)
-              case true =>
-                matches(entry.message).map {
-                  case false => visit(rest, seen + entry)
-                  case true =>
-                    atomic {
-                      if queue.contains(entry) then
-                        queue = queue.filterNot(_ eq entry)
-                        consumed(entry)
-                        true
-                      else false
-                    }.map(ok => if ok then Present(entry.message) else scan(seen))
-                }
-            }
-      scan(Set.empty)
-    end select
+  def input: ReceiveInput[M] = new ReceiveInput[M]:
+    def read[A](request: Read[M, A], due: Option[WaitBudget]): Reading[A] < Receive.Effects =
+      readOpen(request, due).map {
+        case terminal @ (Reading.Closed | Reading.Expired) =>
+          atomic(if phase == Phase.Cancelling then Reading.Cancelled else terminal)
+        case other => other
+      }
+
+    private def readOpen[A](
+        request: Read[M, A],
+        due: Option[WaitBudget]
+    ): Reading[A] < Receive.Effects =
+      request match
+        case Read.First() if due.nonEmpty =>
+          def first: Reading[M] < Receive.Effects = atomic {
+            if queue.nonEmpty then Some(Reading.Value(dequeue()))
+            else if phase != Phase.Open then Some(Reading.Closed)
+            else None
+          }.map {
+            case Some(result) => result
+            case None => park[M](this, due.get, queue.isEmpty, Some(Reading.Value(_)))(first)
+          }
+          first
+        case Read.First() =>
+          take.map {
+            case Present(m) => Reading.Value(m)
+            case Absent => Reading.Closed
+          }
+        case Read.Poll() =>
+          atomic {
+            if queue.nonEmpty then Reading.Value(Present(dequeue()))
+            else if phase == Phase.Open then Reading.Value(Absent)
+            else Reading.Closed
+          }
+        case Read.Select(choose) => project(choose, due.map((this, _)))
+
+  private def project[A](
+      choose: M => Maybe[A] < (Sync & Abort[Throwable]),
+      budget: Option[(ReceiveInput[M], WaitBudget)]
+  ): Reading[A] < Receive.Effects =
+    def scan(skipped: Set[Entry]): Reading[A] < Receive.Effects =
+      atomic {
+        val candidates = queue.filterNot(skipped)
+        if candidates.nonEmpty then Right((candidates, skipped.intersect(queue.toSet)))
+        else if phase != Phase.Open then Left(None)
+        else Left(Some(queue.toSet))
+      }.map {
+        case Left(Some(seen)) =>
+          budget match
+            case None => waitForChange(queue.forall(seen)).andThen(scan(seen))
+            case Some((input, due)) => park[A](input, due, queue.forall(seen), None)(scan(seen))
+        case Left(None) => Reading.Closed
+        case Right((candidates, seen)) => visit(candidates, seen)
+      }
+
+    def visit(batch: Queue[Entry], seen: Set[Entry]): Reading[A] < Receive.Effects =
+      batch.dequeueOption match
+        case None => scan(seen)
+        case Some((entry, rest)) =>
+          atomic(
+            !entry.timer.exists(
+              _.state == TimerState.Inactive
+            ) && phase != Phase.Closed && phase != Phase.Cancelling
+          ).map {
+            case false => scan(seen)
+            case true =>
+              choose(entry.message).map {
+                case Absent => visit(rest, seen + entry)
+                case Present(value) =>
+                  atomic {
+                    if queue.contains(entry) then
+                      queue = queue.filterNot(_ eq entry)
+                      consumed(entry)
+                      true
+                    else false
+                  }.map(ok => if ok then Reading.Value(value) else scan(seen))
+              }
+          }
+    scan(Set.empty)
+  end project
 
   def take: Maybe[M] < Async =
     atomic {
@@ -469,7 +601,7 @@ final private class Mailbox[M](
 
   // Mark cancellation before waking an idle consumer. It can exit normally between
   // the wakeup and the interrupt, but its observable outcome must still be Cancelled.
-  def cancel(task: ActorTask): Unit < Sync =
+  def cancel(task: ActorTask[Value]): Unit < Sync =
     observed {
       phase match
         case Phase.Finishing | Phase.Ended(_) | Phase.Cancelling => None
@@ -485,18 +617,16 @@ final private class Mailbox[M](
       if removed.isDefined then task.stop
     }.unit
 
-  def finish(outcome: ActorEnd, onStop: () => Unit < Sync): Unit < Sync =
+  def finish(outcome: ReceiveEnd[Value], onStop: () => Unit < Sync): Unit < Sync =
     observed {
       phase match
         case Phase.Finishing | Phase.Ended(_) => None
         case _ =>
-          val primary = outcome match
-            case ActorEnd.Completed if phase == Phase.Cancelling => ActorEnd.Cancelled
-            case _ => outcome
+          val primary = if phase == Phase.Cancelling then outcome.cancelled else outcome
           phase = Phase.Finishing
           val removed = discardQueue()
           val error = primary match
-            case ActorEnd.Failed(cause) => ActorError.Failed(cause)
+            case ReceiveEnd.Failed(cause) => ActorError.Failed(cause)
             case _ => ActorError.Closed
           requests.foreach(_.reject(error))
           requests = Set.empty
@@ -507,12 +637,13 @@ final private class Mailbox[M](
       case None => ()
       case Some((primary, _)) =>
         Abort.run[Throwable](Sync.defer(onStop())).map { cleanup =>
-          val end = primary match
-            case ActorEnd.Failed(_) => primary
-            case _ => cleanup.foldError(_ => primary, e => ActorEnd.Failed(e.failureOrPanic))
-          observed { phase = Phase.Ended(end) } { (events, _) =>
-            events.publish(ActorEvent.Ended(address, end))
-          }.andThen(ended.completeDiscard(Result.succeed(end)))
+          val end = primary.afterCleanup(cleanup)
+          observed {
+            phase = Phase.Ended(end)
+            ended.unsafe.completeDiscard(Result.succeed(end))
+          } { (events, _) =>
+            events.publish(ActorEvent.Ended(address, end.lifecycle))
+          }
         }
     }
 end Mailbox
