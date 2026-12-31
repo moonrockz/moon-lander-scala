@@ -77,8 +77,8 @@ example, `[logging.categories]` with `"db.query" = "Debug"` applies to
 
 Console output defaults to stderr at Information. Set `logging.console.enabled`
 to false to disable it. Use `include_context = true` for readable context.
-Prefer a file if another process consumes stdout. Text output escapes control
-characters. Color can be Auto, Always or Never.
+Prefer a file if another process consumes stdout. [Read the console](#read-the-console)
+shows the text and the colors.
 
 [Configure logging settings](log-settings.md) lists each key, the directory
 rules, the unknown key policy and the path of each failure.
@@ -94,6 +94,52 @@ opts into schema 2. Each name's last value wins in `properties`, and
 Context precedes template properties. Event metadata stays separate.
 [Read named log properties](named-properties.md) lists the rules of both
 schemas.
+
+## Read the console
+
+One event is one line, and each further line has an indent of four spaces:
+
+```text
+[14:23:07.024Z INF] workspace.loader: Loaded 3 files from src
+[14:23:07.041Z ERR] build.compiler: Compilation failed for app.mbt {RequestId=req-42}
+    CompilerError: Unknown identifier calculate_total
+      at app.mbt:42
+```
+
+The time is UTC. A text log file has the same text after
+`2026-10-27T14:23:07.024Z [INF] `. The part in braces is the context, which
+appears only with `include_context = true`. A control character in a value is
+visible text, for example `\x1b` for ESC, so a logged value cannot change your
+terminal.
+
+| `color` | Styles |
+| --- | --- |
+| `auto`, the default | On a terminal that shows colors, when `NO_COLOR` is empty and `TERM` is not `dumb` |
+| `always` | Each time, in a file or a pipe too |
+| `never` | None |
+
+On the JVM, `auto` works for `stream = "stdout"` only, because Java does not
+tell a program what its standard error is. Node.js and Scala Native can tell for
+both streams.
+
+A program on Node.js or Scala Native opens the same console and files from its
+settings:
+
+```scala
+import kyo.{Async, Scope, <}
+import moonrockz.lander.logging.*
+
+// NodeLogging.outputs on Scala.js and NativeLogging.outputs on Scala Native.
+def observed(settings: LoggingSettings[LogDirectory]): Delivery < (Async & Scope) =
+  for
+    session <- Session.open(NativeLogging.outputs(settings), settings.rules, settings.limits)
+    _ <- session.logger.info("started")
+    delivery <- session.close
+  yield delivery
+```
+
+When the reader of a pipe ends, the console stops and the report names it. The
+log files go on, and the program does too.
 
 ## Write library events
 

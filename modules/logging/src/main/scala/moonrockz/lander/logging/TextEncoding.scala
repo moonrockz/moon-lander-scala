@@ -202,6 +202,30 @@ private[logging] object JsonString:
   end formatDouble
 end JsonString
 
+/** One line of text for a terminal or a readable file. It has no line feed and no control character
+  * but TAB: each other one has the visible form `\xNN`, for example `\x1b` for ESC. Only the
+  * functions here make one, so no text comes to a terminal without them.
+  */
+private[logging] opaque type VisibleLine = String
+
+private[logging] object VisibleLine:
+  /** All of `text` on one line, with `\x0a` for each line feed. */
+  def of(text: String): VisibleLine = escape(text, c => c.isControl && c != '\t')
+
+  /** The lines of `text`, at least one. */
+  def split(text: String): Vector[VisibleLine] =
+    escape(text, c => c.isControl && c != '\t' && c != '\n').split("\n", -1).toVector
+
+  extension (line: VisibleLine) def text: String = line
+
+  private def escape(text: String, hidden: Char => Boolean): String =
+    if text.exists(hidden) then text.flatMap(c => if hidden(c) then visible(c) else c.toString)
+    else text
+
+  private def visible(c: Char): String =
+    "\\x" + Character.forDigit(c / 16, 16) + Character.forDigit(c % 16, 16)
+end VisibleLine
+
 /** The UTF-8 bytes of a text, the same on JVM, Scala.js and Scala Native. */
 private[logging] object Utf8:
   /** The UTF-8 bytes of `text`. Half of a surrogate pair is written as U+FFFD, which has three

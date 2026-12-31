@@ -315,10 +315,9 @@ The pinned test file
 [`runtime/files_wbtest.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/runtime/files_wbtest.mbt)
 has 17 tests. `FileWriterParityTest` has one test for each, with the name of
 the upstream test, its fixture values and its expected values, on an
-in-memory file system with failures on request. Two expected values differ.
-The context block of a text line has no braces, and a retention fault is one
-of the failures of the delivery, where upstream reports it apart from a
-failed delivery. The text formats and the session report are later work. The
+in-memory file system with failures on request. One expected value differs.
+A retention fault is one of the failures of the delivery, where upstream
+reports it apart from a failed delivery. The session report is later work. The
 suite is a portable source for
 the JVM, Scala.js and Scala Native. `FileWriterLaws` compares generated runs
 with rolls, restarts and a clock that moves back with a model directory.
@@ -332,7 +331,6 @@ not continued. The writer reads the end of a file only for that rule, so it
 reads no text file.
 
 `logging-sinks` stays `partial` in `openspec/port.yaml`. The session report
-has no typed failure yet, and the console sink and the text formats are
-open. The J1.19 record names each tested system. A second JVM checks the marker lock
+has no typed failure yet. The J1.19 record names each tested system. A second JVM checks the marker lock
 after a failed release. No test starts competing Node.js or Native writers
 in different processes.

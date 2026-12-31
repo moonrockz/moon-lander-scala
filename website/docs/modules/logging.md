@@ -29,5 +29,9 @@ separate lets a console and a file render the same event differently.
 Use `Logger.fanOut` to send events to multiple loggers. For file output, choose
 a rolling policy and close the session so queued records have a chance to drain.
 
+`ConsoleOutput.destination` writes readable lines to a console on each target.
+[Read the console](../journeys/observe.md#read-the-console) shows the text, the
+colors and how a program on Node.js or Scala Native opens it.
+
 Continue with [named properties](../journeys/named-properties.md),
 [file delivery](../journeys/file-writer.md) or the [logging contracts](logging-tck.md).
