@@ -67,35 +67,58 @@ end InvalidActorName
 object InvalidActorName:
   def unapply(error: InvalidActorName): Some[(String, NameRule)] = Some((error.input, error.rule))
 
-  private def isAsciiLetter(cp: Int): Boolean =
-    (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z')
+  /** Bounds-preserving traversal cursor over a non-empty source string. Every instance guarantees
+    * `0 <= offset < text.length`, so `current` and `next` cannot receive an invalid index.
+    */
+  final private[actors] class CodePointCursor private (
+      private val text: String,
+      private val offset: Int
+  ):
+    def current: CodePoint =
+      CodePoint.of(text.codePointAt(offset)).getOrElse(CodePoint.fromChar(text.charAt(offset)))
 
-  private def isNameChar(cp: Int): Boolean =
-    isAsciiLetter(cp) || (cp >= '0' && cp <= '9') || cp == '_' || cp == '-' || cp == '.'
+    def next: Option[CodePointCursor] =
+      val advanced = offset + Character.charCount(current.value)
+      if advanced < text.length then Some(new CodePointCursor(text, advanced))
+      else None
 
-  private def codePointAt(text: String, index: Int): CodePoint =
-    CodePoint.of(text.codePointAt(index)).getOrElse(CodePoint.fromChar(text.charAt(index)))
+  private[actors] object CodePointCursor:
+    def start(text: String): Option[CodePointCursor] =
+      if text.isEmpty then None
+      else Some(new CodePointCursor(text, 0))
+
+  private def isAsciiLetter(cp: CodePoint): Boolean =
+    val v = cp.value
+    (v >= 'a' && v <= 'z') || (v >= 'A' && v <= 'Z')
+
+  private def isNameChar(cp: CodePoint): Boolean =
+    val v = cp.value
+    isAsciiLetter(cp) || (v >= '0' && v <= '9') || v == '_' || v == '-' || v == '.'
 
   @tailrec
-  private def firstInvalid(text: String, index: Int): Option[CodePoint] =
-    if index >= text.length then None
+  private def firstInvalid(cursor: CodePointCursor): Option[CodePoint] =
+    val cp = cursor.current
+    if !isNameChar(cp) then Some(cp)
     else
-      val cp = codePointAt(text, index)
-      if isNameChar(cp.value) then firstInvalid(text, index + Character.charCount(cp.value))
-      else Some(cp)
+      cursor.next match
+        case None => None
+        case Some(more) => firstInvalid(more)
 
   private[actors] def validate(text: String): Option[InvalidActorName] =
-    if text.isEmpty then Some(new InvalidActorName(text, NameRule.Empty))
-    else if text.codePointCount(0, text.length) > ActorName.MaxLength then
-      Some(new InvalidActorName(text, NameRule.TooLong))
-    else
-      val first = codePointAt(text, 0)
-      if !isAsciiLetter(first.value) then
-        Some(new InvalidActorName(text, NameRule.FirstNotLetter(first)))
-      else
-        firstInvalid(text, Character.charCount(first.value)).map(bad =>
-          new InvalidActorName(text, NameRule.InvalidCharacter(bad))
-        )
+    CodePointCursor.start(text) match
+      case None =>
+        Some(new InvalidActorName(text, NameRule.Empty))
+      case Some(firstCursor) =>
+        if text.codePointCount(0, text.length) > ActorName.MaxLength then
+          Some(new InvalidActorName(text, NameRule.TooLong))
+        else
+          val first = firstCursor.current
+          if !isAsciiLetter(first) then
+            Some(new InvalidActorName(text, NameRule.FirstNotLetter(first)))
+          else
+            firstCursor.next
+              .flatMap(firstInvalid)
+              .map(bad => new InvalidActorName(text, NameRule.InvalidCharacter(bad)))
 end InvalidActorName
 
 /** Checked, case-sensitive actor name (1..128 ASCII chars: letter first, then letters, digits, `_`,

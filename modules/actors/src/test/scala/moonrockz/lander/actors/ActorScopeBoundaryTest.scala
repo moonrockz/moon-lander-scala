@@ -420,4 +420,109 @@ class ActorScopeBoundaryTest extends Test[Async]:
         assert(reused.address.name.contains(work))
     }
   }
+
+  "R594 Interrupting startWith cancels pending startup, runs cleanup, suppresses events, and frees name for reuse" in check {
+    val work = actorName("interrupted-start-with")
+    for
+      events <- Actors.events
+      sub <- events.subscribe()
+      hubRuntime = events.runtime.asInstanceOf[LocalRuntime]
+      initEntered <- gate
+      initUnblock <- gate
+      cleanupEntered <- gate
+      cleanupUnblock <- gate
+      releasedName <- gate
+      released <- AtomicRef.init(Vector.empty[String])
+      hooks = new LocalActorScope.Hooks(
+        afterRelease = () => releasedName.completeUnitDiscard
+      )
+      impl = new LocalActorScope.Impl(hubRuntime, hooks)
+      _ <- Scope.acquireRelease(Sync.defer(impl))(_.close).map { scope =>
+        for
+          starter <- Fiber.initUnscoped(
+            scope.startWith[Int, Int](
+              setup =>
+                for
+                  _ <- setup.acquireRelease(Sync.defer("res-1"))(r =>
+                    released.updateAndGet(_ :+ s"released-$r").unit
+                  )
+                  _ <- setup.onStop(
+                    cleanupEntered.completeUnitDiscard
+                      .andThen(cleanupUnblock.get)
+                      .andThen(released.updateAndGet(_ :+ "stop-hook").unit)
+                  )
+                  _ <- initEntered.completeUnitDiscard
+                  _ <- initUnblock.get
+                yield 0,
+              name = Some(work)
+            )((_, s, m) => Next.Continue(s + m))
+          )
+          _ <- initEntered.get
+          _ <- starter.interruptAwait
+          // Cancellation was triggered synchronously before interruptAwait returned, so cleanup runs
+          // and opening initUnblock cannot publish a ghost actor.
+          _ <- cleanupEntered.get
+          _ <- initUnblock.completeUnitDiscard
+          _ <- cleanupUnblock.completeUnitDiscard
+          _ <- releasedName.get
+          reused <- scope.start[Int, Int](0, name = Some(work))((s, m) => Next.Continue(s + m))
+          log <- released.get
+          _ <- reused.close
+          allEvents <- drainEvents(sub)
+        yield
+          assert(log == Vector("stop-hook", "released-res-1"))
+          val otherNamedEvents = allEvents.filter {
+            case ActorEvent.Started(a) => a != reused.address && a.name.contains(work)
+            case ActorEvent.Ended(a, _) => a != reused.address && a.name.contains(work)
+            case _ => false
+          }
+          assert(otherNamedEvents.isEmpty)
+      }
+    yield ()
+    end for
+  }
+
+  "R594 Timed-out startWith cancels startup, runs cleanup, and frees name for reuse" in
+    Clock.withTimeControl { control =>
+      check {
+        val work = actorName("timed-out-start-with")
+        for
+          initEntered <- gate
+          releasedName <- gate
+          released <- AtomicInt.init(0)
+          hooks = new LocalActorScope.Hooks(
+            afterRelease = () => releasedName.completeUnitDiscard
+          )
+          impl = new LocalActorScope.Impl(Actors, hooks)
+          _ <- Scope.acquireRelease(Sync.defer(impl))(_.close).map { scope =>
+            for
+              timed <- Fiber.init(
+                Abort.run[Timeout | StartError | Throwable](
+                  Async.timeout(50.millis)(
+                    scope.startWith[Int, Int](
+                      setup =>
+                        setup
+                          .acquireRelease(Sync.defer("conn"))(_ => released.incrementAndGet.unit)
+                          .andThen(initEntered.completeUnitDiscard)
+                          .andThen(Async.never),
+                      name = Some(work)
+                    )((_, s, m) => Next.Continue(s + m))
+                  )
+                )
+              )
+              _ <- initEntered.get
+              _ <- control.advance(50.millis)
+              outcome <- timed.get
+              _ <- releasedName.get
+              reused <- scope.start[Int, Int](0, name = Some(work))((s, m) => Next.Continue(s + m))
+              count <- released.get
+            yield
+              assert(outcome.failure.exists(_.isInstanceOf[Timeout]))
+              assert(count == 1)
+              assert(reused.address.name.contains(work))
+          }
+        yield ()
+        end for
+      }
+    }
 end ActorScopeBoundaryTest

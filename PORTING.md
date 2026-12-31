@@ -2566,7 +2566,7 @@ requirements (requirements 2–14) and all 30 pinned scenarios in the
 [pinned actors specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actors/spec.md),
 plus all rows in `pkgs/actors/policy_test.mbt`, `pkgs/actors/runtime/directory_test.mbt`,
 and `tests/actors-acceptance/directory.mbt`. Local `testFull` runs passed all
-79 actor unit/law/boundary tests and 181 actor TCK tests on each of JVM,
+81 actor unit/law/boundary tests and 181 actor TCK tests on each of JVM,
 Scala.js, and Scala Native, plus JVM Cucumber acceptance and `DirectoryGuideSyncTest`.
 These cases are separate from the 50-case shared MoonSpec score.
 

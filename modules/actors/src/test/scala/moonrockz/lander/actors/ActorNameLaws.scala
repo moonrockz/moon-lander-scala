@@ -102,6 +102,16 @@ class ActorNameLaws extends PropertyTest[Any]:
     assert(!typeChecks("""new InvalidCodePoint(65)"""))
     assert(!typeChecks("""InvalidCodePoint(65)"""))
     assert(!typeChecks("""CodePoint.trusted(-1)"""))
+    assert(!typeChecks("""new InvalidActorName.CodePointCursor("counter", -1)"""))
     assert(!typeChecks("""(x: ActorAddress) => new ActorAddress(x.id, None)"""))
+
+    assert(InvalidActorName.CodePointCursor.start("").isEmpty)
+    val start = InvalidActorName.CodePointCursor.start("a\ud83d\ude00b")
+    assert(start.exists(_.current == CodePoint.fromChar('a')))
+    val mid = start.flatMap(_.next)
+    assert(mid.exists(_.current == must(CodePoint.of(0x1f600))))
+    val last = mid.flatMap(_.next)
+    assert(last.exists(_.current == CodePoint.fromChar('b')))
+    assert(last.flatMap(_.next).isEmpty)
   }
 end ActorNameLaws

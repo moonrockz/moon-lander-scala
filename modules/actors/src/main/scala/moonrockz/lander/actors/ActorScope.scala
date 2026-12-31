@@ -65,7 +65,18 @@ trait ActorScope:
   )(
       handle: (ActorContext[M], S, M) => Next[S] < (Scope & Async & Abort[Throwable])
   ): Actor[M] < (Async & Abort[StartError | Throwable]) =
-    beginWith(init, name, mailbox, cleanupLimit, payload)(handle).map(_.await)
+    beginWith(init, name, mailbox, cleanupLimit, payload)(handle).map { pending =>
+      Sync.ensure[Actor[M], StartError | Throwable, Async] {
+        case Maybe.Present(_) =>
+          pending match
+            case local: LocalActorScope.LocalPendingStart[M] =>
+              local.triggerCancelSync
+            case other =>
+              Fiber.initUnscoped(other.cancel).unit
+        case Maybe.Absent =>
+          ()
+      }(pending.await)
+    }
 
   def startReceive[M, A](
       program: Receive[M, A],
@@ -102,11 +113,15 @@ private[actors] object LocalActorScope:
   private enum InstallState derives CanEqual:
     case Uninstalled, Installed
 
+  private[actors] trait LocalPendingStart[M] extends PendingStart[M]:
+    def triggerCancelSync: Unit < Sync
+
   final private[actors] class Hooks(
       val onReserved: ActorAddress => Unit < Sync = _ => (),
       val beforeLaunch: () => Unit < Sync = () => (),
       val beforeAnnounce: () => Unit < Async = () => (),
-      val beforeRelease: () => Unit < Sync = () => ()
+      val beforeRelease: () => Unit < Sync = () => (),
+      val afterRelease: () => Unit < Sync = () => ()
   )
 
   private[actors] object Hooks:
@@ -320,7 +335,11 @@ private[actors] object LocalActorScope:
               payload,
               clock,
               address,
-              onRelease = () => hooks.beforeRelease().andThen(Sync.defer(releaseMember(address))),
+              onRelease = () =>
+                hooks
+                  .beforeRelease()
+                  .andThen(Sync.defer(releaseMember(address)))
+                  .andThen(hooks.afterRelease()),
               onSettled =
                 end => Sync.Unsafe.defer(settled.unsafe.completeDiscard(Result.succeed(end))),
               initialAnnouncement = Announcement.Starting
@@ -429,7 +448,11 @@ private[actors] object LocalActorScope:
               payload,
               clock,
               address,
-              onRelease = () => hooks.beforeRelease().andThen(Sync.defer(releaseMember(address))),
+              onRelease = () =>
+                hooks
+                  .beforeRelease()
+                  .andThen(Sync.defer(releaseMember(address)))
+                  .andThen(hooks.afterRelease()),
               onSettled = end =>
                 Sync.Unsafe.defer {
                   settled.unsafe.completeDiscard(Result.succeed(end))
@@ -569,7 +592,7 @@ private[actors] object LocalActorScope:
                           def cancel = inbox.cancel(task).andThen(join)
                         .plain
 
-                        new PendingStart[M]:
+                        new LocalPendingStart[M]:
                           def await: Actor[M] < (Async & Abort[StartError | Throwable]) =
                             ready.uninterruptible.map(_.get).map {
                               case Result.Success(_) => plainActor
@@ -577,10 +600,14 @@ private[actors] object LocalActorScope:
                               case Result.Panic(err) => throw err
                             }
 
+                          def triggerCancelSync: Unit < Sync =
+                            Sync.Unsafe.defer(
+                              abortFrom(AbortOrigin.CallerCancelled, CancelPolicy.Always)
+                            )
+
                           def cancel: Unit < Async =
-                            Sync.Unsafe
-                              .defer(abortFrom(AbortOrigin.CallerCancelled, CancelPolicy.Always))
-                              .andThen(settled.uninterruptible.map(_.get).unit)
+                            triggerCancelSync.andThen(settled.uninterruptible.map(_.get).unit)
+                        end new
                       }
                     )
                 }
