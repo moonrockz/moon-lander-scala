@@ -8,6 +8,8 @@ The JVM worker opens a directory stream, selects the first `*.job` entry and
 checks its size in a supervised fiber. It never writes to the job. Use a fresh
 directory so the selected file is unambiguous. The example scans once at startup.
 
+![The Moonrockz bunny scans a single envelope at the lunar base while the inbox sits empty.](./img/worker.webp)
+
 ## Run one job
 
 From the repository root, with no `WORKER_` environment overrides, run

@@ -31,6 +31,11 @@ The report uses the final simulated results. It never installs a tool.
 ╰───┴───────┴─────────┴──────────┴────────────────────────────╯
 ```
 
+In the interactive dashboard, press **Down** twice. The selected row
+changes color, but the failure stays red and the index stays visible.
+
+[![The Moonrockz table theme shows numbered rows with rounded borders and a cyan header. The selected sbt row has a red checksum error.](./img/tui-table.png)](./img/tui-table.png "Open full-size screenshot")
+
 ## Build a report
 
 The Scala examples build on each other. The portable library works on

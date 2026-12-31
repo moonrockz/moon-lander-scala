@@ -4,6 +4,8 @@ sidebar_position: 2
 
 # Run a configured greeting
 
+![The Moonrockz bunny waves hello to Earth from a golden lunar lander.](./img/greeting.webp)
+
 From the repository root, prepare the JVM example once. The generated Java
 argument file contains absolute paths. Run it from the directory where your
 configuration lives. Rebuild the argument file after changing Scala sources.

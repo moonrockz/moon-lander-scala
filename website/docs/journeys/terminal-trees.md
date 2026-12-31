@@ -15,6 +15,10 @@ mise exec -- sbt "tuiDemo/prepareTui"
 mise exec -- java @target/tui.args --tree
 ```
 
+[![The server package branches into compilation, a nested web bundle and server sources. Cyan brackets identify the build targets.](./img/tui-tree.png)](./img/tui-tree.png "Open full-size screenshot")
+
+Use `--tree --plain` to keep the connectors and drop the colors.
+
 ```text
 server:package [linux, x64]
 └── server:compile [native, release]
@@ -25,8 +29,7 @@ server:package [linux, x64]
     └── server:sources
 ```
 
-`--tree --plain` keeps the connectors and drops styling. Add `--ascii`
-for ASCII connectors. Redirection and CI disable styling automatically.
+Add `--ascii` for ASCII connectors. Redirection and CI disable styling automatically.
 Where the charset of stderr has no box characters, the driver writes ASCII in
 their place. Java uses the code page of the machine for redirected output, so
 this is what you get on many Windows machines. Pass `-Dstderr.encoding=UTF-8`

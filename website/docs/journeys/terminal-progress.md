@@ -19,6 +19,12 @@ The fixture checks a simulated cache, resolves Scala and reports a
 deliberate checksum failure for sbt. It never probes or installs tools.
 The simulated failure is data and the demo exits successfully.
 
+Press **Down** twice to select sbt. The activity log shows why it failed.
+The progress bar counts all three tools, including the failed one.
+Select the screenshot to open it at full size.
+
+[![The dashboard shows Java and Scala done, sbt selected with a checksum mismatch, and 3/3 complete.](./img/tui-progress.png)](./img/tui-progress.png "Open full-size screenshot")
+
 | Key | Action |
 | --- | --- |
 | ↓ / ↑ or **j** / **k** | Move between tools or scroll the focused log. |

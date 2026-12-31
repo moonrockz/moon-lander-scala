@@ -1,3 +1,6 @@
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 # Add a keyboard menu
 
 The two-pane [skin example](terminal-skins.md) includes a **File** menu
@@ -9,9 +12,24 @@ mise exec -- java @target/tui.args --panes
 ```
 
 Press **Tab** to move to the artifacts pane, then **m** or **F9** to open
-**File**. Press **Down** twice and **Enter** to open **Selection**.
-Choose **Mark all**. Only the artifacts pane changes. Open the menu again
-to see the checked **Mark** item. Try **Pane** to move to the other side.
+**File**. Press **Down** twice to reach **Selection**. Press **Enter** to
+open the submenu. Switch tabs below to compare the two steps.
+
+<Tabs>
+<TabItem value="menu" label="File">
+
+[![The File menu highlights Selection. A right arrow indicates a submenu.](./img/tui-menu.png)](./img/tui-menu.png "Open full-size screenshot")
+
+</TabItem>
+<TabItem value="selection" label="Selection">
+
+[![The Selection submenu highlights Mark all. Clear marks is disabled because no files are marked.](./img/tui-selection.png)](./img/tui-selection.png "Open full-size screenshot")
+
+</TabItem>
+</Tabs>
+
+Press **Enter** to choose **Mark all**. Only the artifacts pane changes.
+Open the menu again to see the checked **Mark** item. Try **Pane** to move to the other side.
 Press **q** while browsing to quit. All the files are simulated.
 
 | Key while open | Action |

@@ -27,3 +27,12 @@
   --ifm-navbar-background-color: #0d1a33;
   --docusaurus-highlighted-code-line-bg: rgba(240, 180, 41, 0.16);
 }
+
+.markdown img[src*="/assets/images/"] {
+  border-radius: var(--ifm-global-radius);
+}
+
+.markdown a[href$=".png"] img {
+  cursor: zoom-in;
+  outline: 1px solid var(--ifm-color-emphasis-300);
+}

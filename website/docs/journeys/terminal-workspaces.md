@@ -14,7 +14,11 @@ mise exec -- java @target/tui.args --workspace
 Run the second command in a terminal. The example uses four invented files
 and in-memory patches. No repository is opened and no commands are run.
 Press `/`, type `readme`, then press Enter to apply the filter. Press Enter
-again to open the preview. Press Space, then Enter to mark the file staged.
+again to open the preview. Press Space to request staging.
+
+[![The simulated README.md patch is visible behind a confirmation dialog. The status line still shows 0 staged.](./img/tui-stage.png)](./img/tui-stage.png "Open full-size screenshot")
+
+Press Enter to confirm. The status line changes to `1 staged`.
 Press `1` and `]` to inspect the staged list. Quit and restart to reset it.
 
 | Keys | Result |

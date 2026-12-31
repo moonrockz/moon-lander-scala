@@ -1,37 +1,74 @@
 .heroBanner {
-  padding: 4rem 0 3.5rem;
-  text-align: center;
-  position: relative;
-  overflow: hidden;
+  padding: 3rem 0;
   background: radial-gradient(circle at top, #13284d 0%, #091224 72%);
   color: #f8fafc;
 }
 
+.heroContent,
+.buttons {
+  display: flex;
+  align-items: center;
+}
+
+.heroContent {
+  justify-content: center;
+  gap: 4vw;
+}
+
 .badgeImage {
-  width: 240px;
-  max-width: 70vw;
+  width: min(240px, 24vw);
   height: auto;
-  margin-bottom: 1.25rem;
   filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.45));
 }
 
 .heroSubtitle {
-  max-width: 680px;
-  margin: 0.75rem auto 1.75rem;
+  max-width: 600px;
+  margin: 0.75rem 0 1.75rem;
   font-size: 1.2rem;
   color: #cbd5e1;
 }
 
 .buttons {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   gap: 1rem;
   flex-wrap: wrap;
 }
 
+.examples,
 .features {
-  padding: 3.5rem 0;
+  padding-top: 2.5rem;
+}
+
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2rem;
+}
+
+.example {
+  align-content: start;
+  display: grid;
+  gap: 0.75rem;
+  color: var(--ifm-heading-color);
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.example img {
+  width: 100%;
+  aspect-ratio: 2;
+  object-fit: cover;
+  border-radius: 12px;
+  background: #0c1527;
+}
+
+.example > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.example [aria-hidden] {
+  color: var(--ifm-color-primary);
 }
 
 .featureCard {
@@ -39,4 +76,37 @@
   border-radius: 12px;
   border: 1px solid var(--ifm-color-emphasis-200);
   height: 100%;
+}
+
+@media (max-width: 820px) {
+  .heroBanner {
+    padding: 1.75rem 0;
+  }
+
+  .heroContent {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .heroContent h1 {
+    font-size: clamp(1.75rem, 8vw, 2.75rem);
+  }
+
+  .heroSubtitle {
+    font-size: 1.05rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .badgeImage {
+    width: 132px;
+  }
+
+  .buttons {
+    justify-content: center;
+  }
+
+  .gallery {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+  }
 }
