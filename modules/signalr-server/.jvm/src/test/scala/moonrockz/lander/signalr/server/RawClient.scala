@@ -141,6 +141,9 @@ final class RawClient private (socket: Socket):
       throw new IOException(s"Expected one text frame, got opcode ${frame.opcode}.")
     new String(frame.payload.toArray, StandardCharsets.UTF_8)
 
+  /** Number of bytes that arrived and that no one read yet. This does not wait. */
+  def arrived: Int = in.available()
+
   /** Close the socket of the client. */
   def close(): Unit = socket.close()
 end RawClient

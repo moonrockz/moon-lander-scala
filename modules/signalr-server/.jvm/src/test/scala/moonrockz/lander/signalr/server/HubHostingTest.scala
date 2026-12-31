@@ -10,7 +10,7 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
 import moonrockz.lander.signalr.testkit.{Limits, Names}
 import moonrockz.lander.signalr.wire.WebSocketWire
-import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.{OwnThread, must}
 
 /** The hub server as a hosted service (`R144`), on real loopback sockets. */
 class HubHostingTest extends Test[Async]:
@@ -84,7 +84,7 @@ class HubHostingTest extends Test[Async]:
         run <- Fiber.init(plan(service).run(app, ())(_ => ()) { ctx =>
           for
             server <- bound.get
-            clients <- Abort.run[Throwable](Sync.defer {
+            clients <- Abort.run[Throwable](OwnThread.run {
               val clients = Vector(attach(server.address.port), attach(server.address.port))
               clients.foreach(_.sendText(invocation))
               (clients, clients.map(_.readText()))
@@ -96,7 +96,7 @@ class HubHostingTest extends Test[Async]:
         (clients, answers) <- connected.get.map(
           must[Throwable, (Vector[RawClient], Vector[String])]
         )
-        closing <- Sync.defer(clients.map(textsToClose))
+        closing <- OwnThread.run(clients.map(textsToClose))
         outcome <- run.get
         _ <- Sync.defer(clients.foreach(_.close()))
         drained <- reports.get

@@ -12,7 +12,7 @@ import kyo.net.{NetPlatform, NetTlsConfig}
 import kyo.test.*
 import moonrockz.lander.signalr.{AccessToken, HubUrl, SignalRTimeDefaults, SizeLimit}
 import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
-import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.{OwnThread, must}
 
 /** `KyoNetTransport` against a server on plain Java sockets (`R136`, `R152`, `R154`). The server
   * writes and reads frame bytes by hand and takes SHA-1 and Base64 from the JDK, so it shares no
@@ -44,7 +44,7 @@ class KyoNetTransportTest extends Test[Async]:
       reader <- Fiber.initUnscoped(socket.receive)
       _ <- socket.close
       last <- reader.get
-      seen <- Sync.defer(served.get(10, TimeUnit.SECONDS))
+      seen <- OwnThread.run(served.get())
     yield (first, last, seen)
 
   "R152 a message that a real socket carries in two fragments is one text, and the close handshake completes" in {
@@ -125,14 +125,14 @@ class KyoNetTransportTest extends Test[Async]:
       1,
       InetAddress.getLoopbackAddress
     )
-    val served = serve(server)(fragmentedSession)
+    val served = serve(server, silence = 10.seconds)(fragmentedSession)
     Abort
       .run[TransportFailure](
         new KyoNetTransport().open(url("https", server.getLocalPort), Some(token))
       )
-      .map { result =>
+      .map(result => OwnThread.run(scala.util.Try(served.get())).map((result, _)))
+      .map { (result, seen) =>
         // The server never saw a request head: the handshake of TLS failed first.
-        val seen = scala.util.Try(served.get(10, TimeUnit.SECONDS))
         assert(result.isFailure)
         assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
         assert(!result.toString.contains("t-ana"))
@@ -147,14 +147,14 @@ class KyoNetTransportTest extends Test[Async]:
       1,
       InetAddress.getLoopbackAddress
     )
-    val served = serve(server)(fragmentedSession)
+    val served = serve(server, silence = 10.seconds)(fragmentedSession)
     val trust = NetTlsConfig.default.copy(caCertPath = Present(material.certificate.toString))
     Abort
       .run[TransportFailure](
         tlsTransport(trust).open(url("https", server.getLocalPort), Some(token))
       )
-      .map { result =>
-        val seen = scala.util.Try(served.get(10, TimeUnit.SECONDS))
+      .map(result => OwnThread.run(scala.util.Try(served.get())).map((result, _)))
+      .map { (result, seen) =>
         assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
         assert(seen.isFailure)
       }
@@ -187,9 +187,9 @@ class KyoNetTransportTest extends Test[Async]:
           new KyoNetTransport().open(url("http", server.getLocalPort), Some(token))
         )
       )
-      _ <- Sync.defer(gotHead.get(10, TimeUnit.SECONDS))
+      _ <- OwnThread.run(gotHead.get())
       _ <- opening.interruptAwait
-      seen <- Sync.defer(served.get(10, TimeUnit.SECONDS))
+      seen <- OwnThread.run(served.get())
     yield assert(seen.frames == Vector(EndOfInput -> Chunk[Byte](-1)))
   }
 
@@ -215,7 +215,7 @@ class KyoNetTransportTest extends Test[Async]:
       reader <- Fiber.initUnscoped(socket.receive)
       _ <- socket.close
       last <- reader.get
-      seen <- Sync.defer(served.get(10, TimeUnit.SECONDS))
+      seen <- OwnThread.run(served.get())
     yield
       assert(last == ClientSocketEvent.Closed(None))
       assert(
@@ -319,17 +319,19 @@ object KyoNetTransportTest:
     Vector(closing)
   end fragmentedSession
 
-  /** Serve one connection on a thread of its own, and give what the server saw. */
-  def serve(server: ServerSocket)(
+  /** Serve one connection on a thread of its own, and give what the server saw. It waits for the
+    * client without a limit, because a busy machine can start the client late. A client that then
+    * sends nothing for `silence` ends the session with an error.
+    */
+  def serve(server: ServerSocket, silence: Duration = 1.minute)(
       session: (String, InputStream, OutputStream) => Vector[(Int, Chunk[Byte])]
   ): CompletableFuture[Seen] =
     val seen = new CompletableFuture[Seen]
     val work: Runnable = () =>
       try
-        server.setSoTimeout(10000)
         val socket = server.accept()
         try
-          socket.setSoTimeout(10000)
+          socket.setSoTimeout(silence.toMillis.toInt)
           val head = readHead(socket.getInputStream)
           val frames = session(head, socket.getInputStream, socket.getOutputStream)
           val _ = seen.complete(Seen(head, frames))

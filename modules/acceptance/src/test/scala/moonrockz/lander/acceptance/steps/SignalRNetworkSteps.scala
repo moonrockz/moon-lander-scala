@@ -16,7 +16,7 @@ import moonrockz.lander.signalr.{HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
 import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens, Users}
-import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.{OwnThread, must}
 import moonrockz.lander.testkit.Waits.poll
 
 /** What a scenario saw of one behavior, with the values to show when it is not as expected. */
@@ -100,8 +100,8 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
   private val http: JHttpClient =
     JHttpClient.newBuilder().version(JHttpClient.Version.HTTP_1_1).build()
 
-  private def request(method: String, url: String, headers: (String, String)*): Reply < Sync =
-    Sync.defer {
+  private def request(method: String, url: String, headers: (String, String)*): Reply < Async =
+    OwnThread.run {
       val builder =
         JRequest.newBuilder(URI.create(url)).method(method, JRequest.BodyPublishers.noBody())
       headers.foreach { case (name, value) =>
@@ -112,7 +112,7 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
     }
 
   /** Negotiate version 1 and give the token for the WebSocket. */
-  private def negotiate(server: HubServer): String < Sync =
+  private def negotiate(server: HubServer): String < Async =
     request("POST", s"http://${server.address}$Negotiate").map { reply =>
       NegotiateResponse.parse(reply.body) match
         case Result.Success(NegotiateResponse.Connection(connection)) => connection.transportId
@@ -129,8 +129,8 @@ final class SignalRNetworkSteps extends ScalaDsl with EN:
       case _ => false
 
   /** Connect a plain socket, send nothing, and say whether the server ended the connection. */
-  private def silentSocketEnds(port: Int): Boolean < Sync =
-    Sync.defer {
+  private def silentSocketEnds(port: Int): Boolean < Async =
+    OwnThread.run {
       val socket = new java.net.Socket("127.0.0.1", port)
       try
         socket.setSoTimeout(20000)

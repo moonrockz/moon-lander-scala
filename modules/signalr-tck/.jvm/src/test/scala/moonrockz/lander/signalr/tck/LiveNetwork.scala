@@ -11,7 +11,7 @@ import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
 import moonrockz.lander.signalr.testkit.Names
 import moonrockz.lander.signalr.wire.WebSocketWire
-import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.{OwnThread, must}
 
 /** The network contracts on a loopback socket: a bound `HubServer`, a `KyoNetTransport` client, and
   * a plain socket for the requests a typed client never sends.
@@ -36,11 +36,11 @@ object LiveNetwork extends NetworkFixture:
 
     def exchange(request: HttpRequest, body: Chunk[Byte]): Answer < (Scope & Async) =
       Scope
-        .acquireRelease(Sync.defer(RawClient.connect(server.address.port)))(client =>
-          Sync.defer(client.close())
+        .acquireRelease(OwnThread.run(RawClient.connect(server.address.port)))(client =>
+          OwnThread.run(client.close())
         )
         .map { client =>
-          Sync.defer {
+          OwnThread.run {
             val sized =
               if body.isEmpty || request.header("content-length").isDefined then request.headers
               else request.headers :+ ("content-length" -> body.length.toString)
@@ -60,7 +60,7 @@ object LiveNetwork extends NetworkFixture:
   /** The client side of an upgraded plain socket. */
   final private class RawSocket(client: RawClient) extends TestSocket:
     def receive: ClientSocketEvent < Async =
-      Sync.defer {
+      OwnThread.run {
         try next()
         catch case _: IOException => ClientSocketEvent.Closed(None)
       }
@@ -81,7 +81,7 @@ object LiveNetwork extends NetworkFixture:
         case _ => next()
 
     def send(text: String): Boolean < Async =
-      Sync.defer {
+      OwnThread.run {
         try
           client.sendText(text)
           true
@@ -89,17 +89,17 @@ object LiveNetwork extends NetworkFixture:
       }
 
     def sendBinary: Boolean < Async =
-      Sync.defer {
+      OwnThread.run {
         try
           client.sendFrame(WebSocketWire.Binary, Array[Byte](1, 2, 3))
           true
         catch case _: IOException => false
       }
 
-    def break: Unit < Async = Sync.defer(client.close())
+    def break: Unit < Async = OwnThread.run(client.close())
 
     def close: Unit < Async =
-      Sync.defer {
+      OwnThread.run {
         try
           client.sendFrame(
             WebSocketWire.Close,
@@ -112,7 +112,7 @@ object LiveNetwork extends NetworkFixture:
 end LiveNetwork
 
 /** `SignalRNetworkContract` over a loopback socket, with `KyoNetTransport` as the client. The cases
-  * run one after another, because each one blocks a thread in a socket read.
+  * run one after another, so they do not take the processor from each other.
   */
 class LiveSignalRNetworkTckTest extends SignalRNetworkContract:
   override def config: RunConfig = super.config.sequential

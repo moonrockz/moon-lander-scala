@@ -12,7 +12,7 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
 import moonrockz.lander.signalr.testkit.{Limits, Names}
 import moonrockz.lander.signalr.wire.WebSocketWire
-import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.{OwnThread, Waits, must}
 
 /** The JVM listener on real loopback sockets (`R129`, `R130`): what reaches a client around a
   * close, and what a close frees. Each client is a plain `java.net.Socket`, so a test sees the
@@ -85,6 +85,30 @@ class HubServerTest extends Test[Async]:
       else Async.sleep(25.millis).andThen(awaitConnections(server, count, tries - 1))
     }
 
+  /** A server whose time limits follow `control`, so a limit ends nothing before the test says so.
+    * With the real clock a limit of one second would also end a request that a busy machine serves
+    * late.
+    */
+  private def serveControlled(
+      hubOptions: HubOptions,
+      listener: ListenerOptions = ListenerOptions(),
+      served: Hub = hub
+  )(using AssertScope): (HubServer, Clock.TimeControl) < (Scope & Async) =
+    Clock.withTimeControl(control =>
+      serve(hubOptions, listener, served = served).map(server => (server, control))
+    )
+
+  /** Move the clock of the server on by `limit`, again and again, until it serves no connection.
+    * More than one limit can pass, because each slice of a response has its own.
+    */
+  private def expire(server: HubServer, control: Clock.TimeControl, limit: TimeLimit) =
+    Waits
+      .poll(control.advance(limit.millis.millis, Duration.Zero).andThen(server.connections))(_ == 0)
+
+  /** Wait until bytes of the server are with `client`, which does not read them. */
+  private def awaitArrival(client: RawClient): Boolean < Async =
+    Waits.poll(Sync.defer(client.arrived))(_ > 0).map(_ > 0)
+
   /** Open descriptors of this process, where the operating system counts them. */
   private def descriptors: Option[Long] < Sync =
     Sync.defer {
@@ -108,8 +132,8 @@ class HubServerTest extends Test[Async]:
     s"GET $path HTTP/1.1\r\nHost: ${RawClient.Host}\r\nConnection: $connection\r\n\r\n"
 
   /** One request on a connection of its own, read to the end. */
-  private def fetch(server: HubServer, path: String): (RawResponse, ReadEnd) < Sync =
-    Sync.defer {
+  private def fetch(server: HubServer, path: String): (RawResponse, ReadEnd) < Async =
+    OwnThread.run {
       val client = RawClient.connect(server.address.port)
       try
         client.send(get(path, "close"))
@@ -154,15 +178,15 @@ class HubServerTest extends Test[Async]:
     (texts, code)
 
   /** Run `work` with a client and close the client afterwards. */
-  private def using[A](client: => RawClient)(work: RawClient => A): A < Sync =
-    Sync.defer {
+  private def using[A](client: => RawClient)(work: RawClient => A): A < Async =
+    OwnThread.run {
       val opened = client
       try work(opened)
       finally opened.close()
     }
 
   /** Send `request` on a connection of its own and read the answer to the end of the connection. */
-  private def answer(server: HubServer, request: String): (RawResponse, ReadEnd) < Sync =
+  private def answer(server: HubServer, request: String): (RawResponse, ReadEnd) < Async =
     using(RawClient.connect(server.address.port)) { client =>
       client.send(request)
       val response = client.readResponse()
@@ -174,8 +198,8 @@ class HubServerTest extends Test[Async]:
   /** Fetch `path` again until the listener serves the request, for about ten seconds. A listener
     * with no free place ends a connection with no response, which the client sees as an error.
     */
-  private def fetchWhenFree(server: HubServer, path: String): (RawResponse, ReadEnd) < Sync =
-    Sync.defer {
+  private def fetchWhenFree(server: HubServer, path: String): (RawResponse, ReadEnd) < Async =
+    OwnThread.run {
       var tries = 400
       var served: Option[(RawResponse, ReadEnd)] = None
       while served.isEmpty do
@@ -228,13 +252,13 @@ class HubServerTest extends Test[Async]:
     Scope.run {
       for
         server <- serve()
-        client <- Sync.defer(RawClient.connect(server.address.port))
-        _ <- Sync.defer(client.send(get(s"/bytes/${64 * Kib}", "close")))
+        client <- OwnThread.run(RawClient.connect(server.address.port))
+        _ <- OwnThread.run(client.send(get(s"/bytes/${64 * Kib}", "close")))
         // The server ended the connection before the client read one byte.
         closed <- awaitConnections(server, 0)
-        head <- Sync.defer(client.readHead())
-        rest <- Sync.defer(client.readToEnd())
-        _ <- Sync.defer(client.close())
+        head <- OwnThread.run(client.readHead())
+        rest <- OwnThread.run(client.readToEnd())
+        _ <- OwnThread.run(client.close())
       yield
         assert(closed)
         assert(head.status == 200)
@@ -247,12 +271,12 @@ class HubServerTest extends Test[Async]:
     Scope.run {
       for
         server <- serve()
-        client <- Sync.defer(RawClient.connect(server.address.port))
-        _ <- Sync.defer(client.send(get(s"/bytes/${8 * Mib}", "close")))
+        client <- OwnThread.run(RawClient.connect(server.address.port))
+        _ <- OwnThread.run(client.send(get(s"/bytes/${8 * Mib}", "close")))
         _ <- Async.sleep(300.millis)
-        head <- Sync.defer(client.readHead())
-        rest <- Sync.defer(client.readToEnd())
-        _ <- Sync.defer(client.close())
+        head <- OwnThread.run(client.readHead())
+        rest <- OwnThread.run(client.readToEnd())
+        _ <- OwnThread.run(client.close())
         closed <- awaitConnections(server, 0)
       yield
         assert(head.status == 200)
@@ -265,34 +289,35 @@ class HubServerTest extends Test[Async]:
     val one = Limits.count(1)
     Scope.run {
       for
-        server <- serve(
+        (server, control) <- serveControlled(
           HubOptions(handshakeTimeout = oneSecond),
           ListenerOptions(maxConnections = one)
         )
         warm <- fetch(server, "/bytes/10")
         idle <- awaitConnections(server, 0)
-        silent <- Sync.defer(RawClient.connect(server.address.port))
-        _ <- Sync.defer(silent.send(get(s"/bytes/$size", "close")))
-        held <- awaitConnections(server, 1)
+        silent <- OwnThread.run(RawClient.connect(server.address.port))
+        _ <- OwnThread.run(silent.send(get(s"/bytes/$size", "close")))
+        started <- awaitArrival(silent)
+        held <- server.connections
         whileOpen <- descriptors
         // The one place is taken, so the listener ends a second connection at once.
-        refused <- Sync.defer {
+        refused <- OwnThread.run {
           val second = RawClient.connect(server.address.port)
           try second.readToEnd()
           finally second.close()
         }
         // The silent client never reads. The server ends it after the time limit.
-        freed <- awaitConnections(server, 0)
+        left <- expire(server, control, oneSecond)
         afterClose <- descriptorsBelow(whileOpen)
         served <- fetch(server, "/bytes/10")
-        head <- Sync.defer(silent.readHead())
-        rest <- Sync.defer(silent.readToEnd())
-        _ <- Sync.defer(silent.close())
+        head <- OwnThread.run(silent.readHead())
+        rest <- OwnThread.run(silent.readToEnd())
+        _ <- OwnThread.run(silent.close())
       yield
         assert(warm._1.status == 200 && idle)
-        assert(held)
+        assert(started && held == 1)
         assert(refused.bytes == 0L)
-        assert(freed)
+        assert(left == 0)
         assert(served._1.status == 200)
         assert(served._2 == ReadEnd(10L, endOfStream = true, "end of stream"))
         assert(head.status == 200)
@@ -331,7 +356,7 @@ class HubServerTest extends Test[Async]:
     Scope.run {
       for
         server <- serve()
-        result <- Sync.defer {
+        result <- OwnThread.run {
           val client = RawClient.connect(server.address.port)
           try
             client.send(
@@ -416,12 +441,9 @@ class HubServerTest extends Test[Async]:
         server <- serve()
         result <- using(attach(server)) { client =>
           client.sendFrame(WebSocketWire.Text, utf8(invoke("1", "add", "1,2")), masked = false)
-          val closed = readToClose(client)
-          client.sendFrame(
-            WebSocketWire.Close,
-            WebSocketWire.closePayload(WebSocketWire.ProtocolError, "").toArray
-          )
-          (closed, client.readToEnd())
+          // The client sends nothing more. The server reads nothing after a frame that it refused, so
+          // bytes that arrive between its Close frame and its close turn the end into a reset.
+          (readToClose(client), client.readToEnd())
         }
         idle <- awaitConnections(server, 0)
       yield
@@ -573,19 +595,19 @@ class HubServerTest extends Test[Async]:
       held <- Scope.run {
         for
           server <- serve()
-          first <- Sync.defer(attach(server))
-          second <- Sync.defer(attach(server))
+          first <- OwnThread.run(attach(server))
+          second <- OwnThread.run(attach(server))
           both <- awaitConnections(server, 2)
         yield (server.address.port, first, second, both)
       }
       (port, first, second, both) = held
-      ends <- Sync.defer {
+      ends <- OwnThread.run {
         try (first.readToEnd(), second.readToEnd())
         finally
           first.close()
           second.close()
       }
-      refused <- Sync.defer(
+      refused <- OwnThread.run(
         scala.util.Try(RawClient.connect(port, readTimeoutMillis = 2000).close()).isFailure
       )
     yield
@@ -623,7 +645,7 @@ class HubServerTest extends Test[Async]:
     }
 
   "R130 a client that sends nothing, or a head with no body, is closed after the handshake timeout, also when admission denies it" in {
-    def timed(server: HubServer, request: String): (ReadEnd, Long) < Sync =
+    def timed(server: HubServer, request: String): (ReadEnd, Long) < Async =
       using(RawClient.connect(server.address.port)) { client =>
         val start = java.lang.System.nanoTime()
         if request.nonEmpty then client.send(request)
@@ -654,15 +676,15 @@ class HubServerTest extends Test[Async]:
     Scope.run {
       for
         server <- serve(listener = ListenerOptions(maxConnections = Limits.count(1)))
-        first <- Sync.defer(RawClient.connect(server.address.port))
+        first <- OwnThread.run(RawClient.connect(server.address.port))
         // A listener gives its place to the connection it accepts first, which need not be the
         // one that connected first. So the first client holds the place before it asks.
         held <- awaitConnections(server, 1)
-        _ <- Sync.defer(first.send(get(s"/bytes/${16 * Kib}", "close")))
+        _ <- OwnThread.run(first.send(get(s"/bytes/${16 * Kib}", "close")))
         // The one place is free again once the listener wrote the page and closed the first
         // connection. Until then it ends a second connection at accept, so the client tries again.
         second <- fetchWhenFree(server, "/bytes/10")
-        page <- Sync.defer {
+        page <- OwnThread.run {
           try (first.readHead(), first.readToEnd())
           finally first.close()
         }
@@ -683,19 +705,25 @@ class HubServerTest extends Test[Async]:
       }
     Scope.run {
       for
-        server <- serve(HubOptions(handshakeTimeout = oneSecond), served = hubOf(gone))
-        client <- Sync.defer(attach(server))
-        _ <- Sync.defer(client.sendText(invoke("1", "blob", size.toString)))
+        (server, control) <- serveControlled(
+          HubOptions(handshakeTimeout = oneSecond),
+          served = hubOf(gone)
+        )
+        client <- OwnThread.run(attach(server))
+        _ <- OwnThread.run(client.sendText(invoke("1", "blob", size.toString)))
         // The client reads nothing. The listener cannot write the answer and ends the connection.
+        started <- awaitArrival(client)
+        before <- Sync.defer(gone.get())
+        left <- expire(server, control, oneSecond)
         disconnects <- awaitGone()
-        freed <- awaitConnections(server, 0)
-        rest <- Sync.defer {
+        rest <- OwnThread.run {
           try client.readToEnd()
           finally client.close()
         }
       yield
+        assert(started && before == 0)
         assert(disconnects == 1)
-        assert(freed)
+        assert(left == 0)
         assert(rest.bytes < size.toLong)
     }
   }
