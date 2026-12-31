@@ -91,7 +91,53 @@ final class TuiSteps extends ScalaDsl with EN:
       result
     )
   }
+  When("I capture the review workspace in plain mode")(() =>
+    capture(Vector("--workspace", "--plain"))
+  )
+  When("I capture the review workspace in machine mode")(() =>
+    capture(Vector("--workspace", "--machine"))
+  )
+  Then("the workspace summarizes the files on stderr without commands") { () =>
+    assert(
+      result.exists { r =>
+        r.status == 0 && r.out.isEmpty && r.err.linesIterator.toVector ==
+          Vector(
+            "Simulated review",
+            "M src/Config.scala",
+            "M README.md",
+            "M test/ConfigTest.scala",
+            "M tasks.toml"
+          )
+      },
+      result
+    )
+  }
 end TuiSteps
+
+final class WorkspaceSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{Columns, Rows, Viewport}
+  import moonrockz.lander.tui.app.{Key, TestApp}
+  import moonrockz.lander.tui.demo.Review
+
+  private var screen = TestApp(Review.app, Viewport(Columns(86), Rows(20)))
+
+  When("I filter the workspace and confirm the selected file from its preview") { () =>
+    screen = "/readme"
+      .foldLeft(screen)((app, c) => app.press(Key.Text(c)))
+      .press(Key.Enter)
+      .press(Key.Enter)
+    assert(screen.focus.contains(Review.preview) && screen.text.contains("+Run the workspace"))
+    val modal = screen.press(Key.Text(' ')).press(Key.Text('q'))
+    assert(!modal.stopped && modal.text.contains("Stage README.md?"))
+    assert(modal.press(Key.Escape).state.staged.isEmpty)
+    screen = modal.resize(Viewport(Columns(26), Rows(8))).press(Key.Enter)
+  }
+  Then("the preview retains focus and only the matching file is staged") { () =>
+    assert(screen.focus.contains(Review.preview))
+    assert(screen.state.staged == Set(Review.File.Readme))
+    assert(screen.press(Key.Text('q')).stopped)
+  }
+end WorkspaceSteps
 
 final class TerminalAppSteps extends ScalaDsl with EN:
   import moonrockz.lander.tui.{Columns, Rows, Viewport, View as Block}

@@ -87,6 +87,9 @@ a panel override or a style computed from each row.
 [Render a tree](terminal-trees.md) to show dependencies with styled
 details, custom connectors and optional keyboard navigation.
 
+[Build a keyboard workspace](terminal-workspaces.md) for focusable panes, tabs,
+searchable lists, input prompts and a scrollable patch preview.
+
 ## Choose a control
 
 For a list of build steps, a table can send selection and activation messages

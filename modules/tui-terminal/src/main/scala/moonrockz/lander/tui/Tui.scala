@@ -2,7 +2,7 @@ package moonrockz.lander.tui
 
 import java.io.IOException
 import kyo.*
-import moonrockz.lander.tui.app.{Action, App, Damage, Key, Snapshot, TestApp}
+import moonrockz.lander.tui.app.{Action, App, Control, Damage, Key, Snapshot, TestApp}
 import org.jline.nativ.CLibrary
 import org.jline.terminal.{Attributes, Terminal, TerminalBuilder}
 import org.jline.terminal.spi.{SystemStream, TerminalProvider}
@@ -166,6 +166,7 @@ object Tui:
           case Some(message) =>
             app.update(state, message) match
               case Action.Continue(next) => batch(next)
+              case Action.Focus(next, _) => batch(next)
               case Action.Exit(end) => finish(end)
         }
     }
@@ -227,24 +228,54 @@ object Tui:
       case 10 | 13 => Some(Key.Enter)
       case 9 => Some(Key.Tab)
       case 8 | 127 => Some(Key.Backspace)
+      case value if value >= 1 && value <= 26 =>
+        Control.values.find(_.toString.head == 'A' + value - 1).map(Key.Ctrl.apply)
       case 27 => escape()
       case value if value >= 32 && value <= 126 => Some(Key.Text(value.toChar))
       case _ => None
 
+    private enum Sequence:
+      case Bare, Unsupported
+      case Tilde(key: Key)
+
     private def escape(): Option[Key] =
       val reader = terminal.reader()
+      // Consume the full CSI parameter sequence, including modifiers we don't map.
+      // No input-sized buffer, and no suffix such as "~" left for a prompt to insert.
+      @scala.annotation.tailrec
+      def decode(sequence: Sequence): Option[Key] = reader.read(30L) match
+        case NonBlockingReader.EOF | 4 => Some(Key.Eof)
+        case 3 => Some(Key.Interrupt)
+        case value if value >= 0x20 && value <= 0x3f =>
+          val next = sequence match
+            case Sequence.Bare =>
+              value match
+                case '1' | '7' => Sequence.Tilde(Key.Home)
+                case '4' | '8' => Sequence.Tilde(Key.End)
+                case '3' => Sequence.Tilde(Key.Delete)
+                case '5' => Sequence.Tilde(Key.PageUp)
+                case '6' => Sequence.Tilde(Key.PageDown)
+                case _ => Sequence.Unsupported
+            case _ => Sequence.Unsupported
+          decode(next)
+        case value =>
+          sequence match
+            case Sequence.Tilde(key) if value == '~' => Some(key)
+            case Sequence.Bare =>
+              value match
+                case 'A' => Some(Key.Up)
+                case 'B' => Some(Key.Down)
+                case 'C' => Some(Key.Right)
+                case 'D' => Some(Key.Left)
+                case 'Z' => Some(Key.BackTab)
+                case 'H' => Some(Key.Home)
+                case 'F' => Some(Key.End)
+                case _ => None
+            case _ => None
       reader.peek(30L) match
         case '[' | 'O' =>
           val _ = reader.read()
-          reader.read(30L) match
-            case NonBlockingReader.EOF | 4 => Some(Key.Eof)
-            case 3 => Some(Key.Interrupt)
-            case 'A' => Some(Key.Up)
-            case 'B' => Some(Key.Down)
-            case 'C' => Some(Key.Right)
-            case 'D' => Some(Key.Left)
-            case 'Z' => Some(Key.BackTab)
-            case _ => None
+          decode(Sequence.Bare)
         case _ => Some(Key.Escape)
     end escape
 

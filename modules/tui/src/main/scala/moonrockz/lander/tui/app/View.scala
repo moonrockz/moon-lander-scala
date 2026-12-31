@@ -3,14 +3,35 @@ package moonrockz.lander.tui.app
 import moonrockz.lander.tui.{View as Block, *}
 
 private[app] enum Routing:
-  case Normal, Modal
+  case Normal
+  case Modal(below: Routing)
 
-final private[app] case class Binding[+M](id: Id, handle: Key => Option[M])
+  def depth: Int = this match
+    case Normal => 0
+    case Modal(below) => 1 + below.depth
+
+  def over(base: Routing): Routing = this match
+    case Normal | Modal(Normal) => Modal(base)
+    case Modal(below) => Modal(below.over(base))
+
+final private[app] case class Binding[+M](
+    id: Id,
+    local: Key => Option[M],
+    keys: Vector[Shortcut[M]] = Vector.empty
+):
+  def handle(key: Key): Option[M] = local(key).orElse(keys.find(_.key == key).map(_.message))
+
+/** A covered layer remembers which panel to paint but cannot show an active control. */
+final private[app] case class Drawing(layers: Vector[Option[Id]], focus: Focus):
+  def pane: Option[Id] = layers.lastOption.flatten
+  def active: Option[Id] = if focus == Focus.Active then pane else None
+  def background(routing: Routing): Drawing =
+    Drawing(layers.take(routing.depth + 1), Focus.Inactive)
 
 /** Draw only after the runtime has resolved focus against visible controls. */
 final private[app] case class Layout[+M](
     bindings: Vector[Binding[M]],
-    draw: Option[Id] => Block,
+    draw: Drawing => Block,
     routing: Routing = Routing.Normal
 ):
   lazy val conflicts: Set[Id] = bindings
@@ -42,7 +63,10 @@ final class View[+M] private[app] (
   /** A modal owns all routing, including unhandled keys and empty viewports. */
   def modal: View[M] =
     new View(
-      (size, theme) => layout(size, theme).copy(routing = Routing.Modal),
+      (size, theme) =>
+        val child = layout(size, theme)
+        child.copy(routing = child.routing.over(Routing.Normal))
+      ,
       fixedWidth,
       fixedHeight
     )
@@ -54,11 +78,12 @@ final class View[+M] private[app] (
       val height = size.rows.count.min(limit.rows.count)
       val x = (size.columns.count - width) / 2
       val y = (size.rows.count - height) / 2
-      val below = layout(size, theme).draw(None).lines
+      val base = layout(size, theme)
       val above = top.layout(Viewport(Columns(width), Rows(height)), theme)
       above.copy(
-        routing = Routing.Modal,
+        routing = above.routing.over(base.routing),
         draw = focus =>
+          val below = base.draw(focus.background(base.routing)).lines
           val lines = above.draw(focus).lines
           Block(Vector.tabulate(below.size.max(y + height)) { index =>
             val line = below.lift(index).getOrElse(Line.plain(""))
@@ -73,8 +98,40 @@ final class View[+M] private[app] (
     fixedHeight
   )
 
+  /** Handle keys left unclaimed by the focused child, before app shortcuts. */
+  def shortcuts[N >: M](keys: Shortcut[N]*): View[N] = new View(
+    (size, theme) =>
+      val child = layout(size, theme)
+      if child.routing != Routing.Normal then child
+      else
+        child.copy(bindings = child.bindings.map { binding =>
+          binding.copy(keys = binding.keys ++ keys)
+        })
+    ,
+    fixedWidth,
+    fixedHeight
+  )
+
+  /** Reserve the last row for shortcuts on the focused control followed by application hints. */
+  def withHints(global: Shortcut[?]*): View[M] = new View((size, theme) =>
+    if size.rows.count < 2 then layout(size, theme)
+    else
+      val rows = size.rows.count - 1
+      val child = layout(size.copy(rows = Rows(rows)), theme)
+      child.copy(draw = focus =>
+        val local = child.targets.find(b => focus.active.contains(b.id)).toVector.flatMap(_.keys)
+        val keys = if child.routing == Routing.Normal then local ++ global else local
+        val line = Shortcut.row(keys).clip(size.columns)
+        Block(child.draw(focus).lines.padTo(rows, Line.plain("")) :+ line))
+  )
+
+  /** Mark the active panel even when color is disabled. */
+  def panel(title: String): View[M] = frame(title, View.Frame.Panel)
+
   /** Collapse the border when it would leave no content cells. */
-  def border(title: String): View[M] = new View(
+  def border(title: String): View[M] = frame(title, View.Frame.Border)
+
+  private def frame(title: String, kind: View.Frame): View[M] = new View(
     (size, theme) =>
       val width = size.columns.count
       val height = size.rows.count
@@ -84,21 +141,31 @@ final class View[+M] private[app] (
         val child = layout(inner, theme)
         child.copy(draw = focus =>
           val body = child.draw(focus).lines
-          val edge = Line.plain("|", Tone.Hint)
+          val hot =
+            kind == View.Frame.Panel && focus.active.exists(id => child.targets.exists(_.id == id))
+          val accent = if hot then Tone.Active else Tone.Hint
+          val mark = if hot then "*" else "-"
+          val edge = Line.plain("|", accent)
           val top =
-            Line.plain("+" + (s"- $title " + "-" * width).take(width - 2) + "+", Tone.Heading)
-          val bottom = Line.plain("+" + "-" * (width - 2) + "+", Tone.Hint)
+            Line.plain(
+              "+" + (s"$mark $title " + "-" * width).take(width - 2) + "+",
+              if hot then Tone.Active else Tone.Heading
+            )
+          val bottom = Line.plain("+" + "-" * (width - 2) + "+", accent)
           val lines = Vector.tabulate(inner.rows.count)(i =>
             edge ++ body.lift(i).getOrElse(Line.plain("")).pad(inner.columns) ++ edge
           )
           Block((top +: lines) :+ bottom))
+      end if
     ,
-    fixedWidth,
-    fixedHeight
+    if kind == View.Frame.Panel then None else fixedWidth,
+    if kind == View.Frame.Panel then None else fixedHeight
   )
 end View
 
 object View:
+  private enum Frame:
+    case Panel, Border
   def withTheme[M](theme: Theme)(child: View[M]): View[M] = child.withTheme(theme)
 
   def themed[M](choose: Theme => View[M]): View[M] =
@@ -123,7 +190,8 @@ object View:
       val visible = size.columns.count > 0 && size.rows.count > 0
       Layout(
         Option.when(visible)(Binding(id, handle)).toVector,
-        active => draw(size, if active.contains(id) then Focus.Active else Focus.Inactive).fit(size)
+        drawing =>
+          draw(size, if drawing.active.contains(id) then Focus.Active else Focus.Inactive).fit(size)
       )
     )
 
@@ -177,13 +245,14 @@ object View:
             case Axis.Vertical => size.copy(rows = Rows(cells))
           (left - cells, remainder - bonus, done :+ (area -> child.layout(area, theme)))
       }
-    val modal = parts.reverseIterator.map(_._2).find(_.routing == Routing.Modal)
+    val modal = parts.reverseIterator.map(_._2).find(_.routing != Routing.Normal)
     val controls = modal.fold(parts.flatMap(_._2.bindings))(_.bindings)
     Layout(
       controls,
       active =>
         val rendered = parts.map { (area, part) =>
-          val block = part.draw(if modal.forall(_ eq part) then active else None)
+          val block =
+            part.draw(if modal.forall(_ eq part) then active else active.background(part.routing))
           area -> block.lines
         }
         axis match

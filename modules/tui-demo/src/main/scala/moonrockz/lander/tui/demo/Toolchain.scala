@@ -307,6 +307,19 @@ object Toolchain:
     else if args.contains("--plain") then Output.Plain
     else Output.Auto
     val color = if args.contains("--no-color") then Color.Never else Color.Auto
+    if args.contains("--workspace") then
+      if !args.forall(Set("--workspace", "--machine", "--plain", "--no-color")) then
+        if output != Output.Machine then
+          System.err.println("Use --workspace with --no-color, --plain or --machine.")
+        sys.exit(2)
+      val _ = Sync.Unsafe
+        .evalOrThrow(
+          Fiber
+            .initUnscoped(Tui.runApp(Review.app, output, color)(None))
+            .map(_.block(Duration.Infinity))
+        )
+        .getOrElse(sys.error("review demo failed"))
+      return
     if args.contains("--tree") then
       val allowed = Set("--tree", "--ascii", "--plain", "--machine", "--no-color")
       if !args.forall(allowed) then

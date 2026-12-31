@@ -46,6 +46,10 @@ Add `--ascii` for ASCII connectors. The [tree guide](../../website/docs/journeys
 covers `Tree.branch`, `Tree.leaf`, styled details, explicit references and
 optional navigation with `Kit.styledTree`.
 
+Run `mise exec -- java @target/tui.args --workspace` to review simulated files.
+Press `?` for help. See the [workspace guide](../../website/docs/journeys/terminal-workspaces.md)
+for keyboard navigation, tabs, filtered lists, prompts, patch previews and scoped actions.
+
 ## Build a workflow
 
 - [Track progress](../../website/docs/journeys/terminal-progress.md) with
