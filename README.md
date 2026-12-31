@@ -18,6 +18,8 @@ end-to-end user journeys.
 Build an application once with algebraic data types, immutable domain models, and explicit Kyo
 effects, then land it cleanly on the JVM, Scala.js, or Scala Native.
 
+[Read the documentation](https://moonrockz.github.io/moon-lander-scala/)
+
 ## Principles
 
 - **Functional & contractual equivalence where it matters:** Preserves behavioral contracts, wire
@@ -194,12 +196,24 @@ is a separate command.
 
 ## Documentation
 
-The documentation site is built with Docusaurus under [`website/`](website/):
+The [documentation site](https://moonrockz.github.io/moon-lander-scala/) uses
+Docusaurus. To work on it locally, install dependencies in [`website/`](website/)
+as shown in [Quick start](#quick-start), then run these commands from the repository root.
 
 ```sh
 mise run dev:docs     # local live preview
 mise run check:docs   # typecheck and production build
 ```
+
+On a push to `main`, CI publishes the checked `website/build` to GitHub Pages
+after `ci-ok` passes. Pull requests only build and check the site. A run skips
+publication if its commit is no longer the tip of `main`.
+
+To republish, open [Actions → CI](https://github.com/moonrockz/moon-lander-scala/actions/workflows/ci.yml),
+choose **Run workflow** on `main`, and check **Publish the documentation after CI passes**.
+This starts a fresh build. Leave the checkbox clear to run CI alone.
+In **Settings → Pages**, keep the source set to **GitHub Actions** and restrict
+the `github-pages` environment to `main` under **Settings → Environments**.
 
 ## Software factory & porting
 

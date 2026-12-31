@@ -13,6 +13,10 @@ on:
           Linux plus comma-separated windows, macos, js, native, windows-native, tck, browser, signalr or full
         type: string
         default: linux
+      publish_pages:
+        description: Publish the documentation after CI passes (main only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -69,14 +73,33 @@ jobs:
     name: Build and check docs
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      pages_artifact: ${{ steps.site.outputs.name }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
         with:
           tools: node
       - run: npm ci
         working-directory: website
       - run: mise run check:docs
+      # Use the producing attempt's name even when only a downstream job is rerun.
+      - name: Identify the checked site
+        id: site
+        if: >-
+          github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages))
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "name=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: steps.site.outputs.name != ''
+        with:
+          name: ${{ steps.site.outputs.name }}
+          path: website/build
 
   linux:
     name: Linux JVM and acceptance
@@ -277,6 +300,59 @@ jobs:
       - run: npx --no-install playwright install --with-deps chromium
         working-directory: signalr-peers/js
       - run: mise run check:signalr
+
+  # Reject old runs before they can replace a pending deployment. Unselected CI slices skip by design.
+  pages-ready:
+    name: Check Pages revision
+    needs: [ci-ok, docs, native-programs]
+    if: >-
+      !cancelled() && !failure() && needs.ci-ok.result == 'success' &&
+      needs.docs.outputs.pages_artifact != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      head: ${{ steps.current.outputs.head }}
+    steps:
+      - id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+
+  pages:
+    name: Deploy GitHub Pages
+    needs: [pages-ready, docs]
+    if: >-
+      !cancelled() && needs.pages-ready.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages)) &&
+      needs.pages-ready.outputs.head == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Check main again after waiting for the deployment slot
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+      - id: deployment
+        if: steps.current.outputs.head == github.sha
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.docs.outputs.pages_artifact }}
 
   # This is the only check to require on main. Keep evidence from successful siblings before failing.
   ci-ok:

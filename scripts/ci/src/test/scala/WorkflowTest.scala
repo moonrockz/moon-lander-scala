@@ -4,6 +4,59 @@ import java.nio.file.{Files, Path}
 import kyo.test.*
 
 class WorkflowTest extends Test[Any]:
+  "only checked main builds can publish the site, using the artifact from the docs job" in {
+    val workflow = Files.readString(Path.of(".github/workflows/ci.yml")).replace("\r\n", "\n")
+    val jobs = workflow
+      .split("(?m)(?=^  [a-z][a-z-]+:$)")
+      .map(job => job.takeWhile(_ != ':').trim -> job)
+      .toMap
+    val docs = jobs("docs")
+    val ready = jobs("pages-ready")
+    val publish = jobs("pages")
+    assert(
+      workflow.contains("publish_pages:") && workflow.contains(
+        "type: boolean\n        default: false"
+      )
+    )
+    for job <- List(docs, publish) do
+      assert(job.contains("github.ref == 'refs/heads/main'"))
+      assert(
+        job.contains(
+          "github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_pages)"
+        )
+      )
+    assert(docs.indexOf("mise run check:docs") >= 0)
+    assert(docs.indexOf("mise run check:docs") < docs.indexOf("actions/upload-pages-artifact@"))
+    assert(
+      docs.contains("path: website/build") && docs.contains("if: steps.site.outputs.name != ''")
+    )
+    assert(docs.contains("pages_artifact: ${{ steps.site.outputs.name }}"))
+    assert(docs.contains("name: ${{ steps.site.outputs.name }}"))
+    assert(ready.contains("needs: [ci-ok, docs, native-programs]"))
+    assert(ready.contains("!cancelled()") && ready.contains("needs.ci-ok.result == 'success'"))
+    assert(ready.contains("needs.docs.outputs.pages_artifact != ''"))
+    assert(publish.contains("needs: [pages-ready, docs]"))
+    assert(publish.contains("needs.pages-ready.result == 'success'"))
+    assert(publish.contains("needs.pages-ready.outputs.head == github.sha"))
+    for job <- List(ready, publish) do
+      assert(job.contains("git/ref/heads/main") && job.contains("--jq .object.sha"))
+    assert(publish.contains("artifact_name: ${{ needs.docs.outputs.pages_artifact }}"))
+    assert(publish.contains("group: github-pages") && publish.contains("cancel-in-progress: false"))
+    assert(publish.contains("steps.current.outputs.head == github.sha"))
+    assert(
+      publish.contains("name: github-pages") && publish.contains(
+        "steps.deployment.outputs.page_url"
+      )
+    )
+    assert(publish.contains("actions/deploy-pages@") && !publish.contains("checkout@"))
+    for permission <- List("pages: write", "id-token: write") do
+      assert(
+        publish.contains(permission) && workflow.indexOf(permission) == workflow.lastIndexOf(
+          permission
+        )
+      )
+  }
+
   "scope lookups, job conditions and saves agree with the policy" in {
     val workflow = Files.readString(Path.of(".github/workflows/ci.yml")).replace("\r\n", "\n")
     val action = Files.readString(Path.of(".github/actions/scope/action.yml")).replace("\r\n", "\n")
