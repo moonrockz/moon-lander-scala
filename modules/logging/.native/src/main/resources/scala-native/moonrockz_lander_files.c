@@ -37,20 +37,4 @@ const char *moonrockz_lander_next_name(void *stream, int *error) {
     *error = found == NULL ? errno : 0;
     return found == NULL ? NULL : found->d_name;
 }
-#else
-// Windows has none of these. The adapter refuses each step there and calls none of them.
-#include <stddef.h>
-
-int moonrockz_lander_o_nofollow(void) { return 0; }
-
-int moonrockz_lander_lock(int descriptor) {
-    (void)descriptor;
-    return 1;
-}
-
-const char *moonrockz_lander_next_name(void *stream, int *error) {
-    (void)stream;
-    *error = 1;
-    return NULL;
-}
 #endif

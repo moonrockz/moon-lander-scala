@@ -920,7 +920,7 @@ The file writer and its test file system SHALL be one portable source for JVM, S
 
 ### Requirement: R351 A file system adapter for Scala Native
 
-On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on POSIX calls. Its ownership SHALL be the `flock(2)` lock on the marker file: the marker SHALL stay after the release, and a second open file SHALL fail with `another writer has the lock`. It SHALL follow no link for a log file or the marker, SHALL open and remove only a regular file, SHALL never truncate, and SHALL write half of a surrogate pair as U+FFFD. A closed file SHALL take no call.
+On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on the calls of POSIX or of Windows. Its ownership SHALL be a lock of the operating system on the marker: the marker SHALL stay after the release, and a second open file SHALL fail with `another writer has the lock`. It SHALL follow no link for a log file or the marker, SHALL open and remove only a regular file, SHALL never truncate, and SHALL write half of a surrogate pair as U+FFFD. A closed file SHALL take no call.
 
 #### Scenario: @j1.files-native @R351 a directory with the name of a log file is not opened and not removed
 
@@ -934,7 +934,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 
 #### Scenario: @j1.files-native @R351 the ownership is the lock of the operating system on the marker file
 
-- **WHEN** the test takes the `flock(2)` lock on `acme.log.lock` from its own descriptor, the adapter takes the ownership, the test closes its descriptor, the adapter takes the ownership again, the test tries the lock two times from new descriptors, the adapter releases, and the test tries the lock once more
+- **WHEN** the test takes the lock of the pinned adapter on `acme.log.lock` from its own open file, which is the lock of `flock(2)` on a POSIX platform and one byte near the end of the lock range on Windows, the adapter takes the ownership, the test closes its file, the adapter takes the ownership again, the test tries the lock two times from new open files, the adapter releases, and the test tries the lock once more
 - **THEN** the first ownership fails with `another writer has the lock`, the second succeeds, the two tries of the test get no lock, and the last try gets the lock
 
 #### Scenario: @j1.files-native @R351 a symbolic link with the name of the marker is not followed
@@ -944,8 +944,28 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 
 #### Scenario: @j1.files-native @R351 a FIFO with the name of the marker fails the ownership and does not stop the writer
 
-- **WHEN** `acme.log.lock` is a FIFO with no reader, and the adapter takes the ownership
+- **WHEN** `acme.log.lock` is a FIFO with no reader on a POSIX platform, and the adapter takes the ownership
 - **THEN** the step returns with a failure whose text starts with `open: `, and the directory holds only the FIFO
+
+#### Scenario: @j1.files-native @R351 a junction with the name of the marker or of the log directory is refused
+
+- **WHEN** on Windows `acme.log.lock` and `logs` are junctions to an empty directory, and the adapter takes the ownership, lists the directory and makes the directory `logs`
+- **THEN** the ownership fails with a text that starts with `open: `, the listing gives each junction as not regular, `logs` fails with `symbolic log directory`, and the directory behind the junctions stays empty
+
+#### Scenario: @j1.files-native @R351 the lock of the marker also stops a JVM writer
+
+- **WHEN** on Windows the test has the lock that `FileChannel.tryLock` of a JVM takes on `acme.log.lock`, and the adapter takes the ownership, and then the two change their roles
+- **THEN** the ownership fails with `another writer has the lock`, and the test gets no lock while the adapter has the ownership
+
+#### Scenario: @j1.files-native @R351 a log directory on a network share is used
+
+- **WHEN** on Windows a writer of `acme` writes `one` in `var/logs` below a path that starts with `//localhost/C$`, and a second writer writes there
+- **THEN** the first write creates the directories and has no fault, and the second one fails with `another writer has the lock`
+
+#### Scenario: @j1.files-native @R351 a log directory whose path has more than 260 characters is used
+
+- **WHEN** a writer of `acme` with a limit of 4 bytes writes `one` and `two` in a log directory with such a path, and an adapter lists the directory and removes `acme.log`
+- **THEN** each step succeeds, and the directory holds `acme.log.lock` and `acme_001.log` with `two`
 
 #### Scenario: @j1.files-native @R351 a step for a directory that the adapter did not make is refused
 
@@ -959,8 +979,8 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 
 #### Scenario: @j1.files-native @R351 a log directory that is not an absolute path of the platform is refused
 
-- **WHEN** an adapter makes the log directory `C:/lander-drive/logs`, and a writer writes one record there
-- **THEN** the step fails with `the log directory is not an absolute path of this platform`, the write fails with `CreateDirectory` and that text, and the working directory of the process gets no entry `C:`
+- **WHEN** an adapter makes the log directory `C:/lander-drive/logs` on a POSIX platform, or `/lander-no-drive/logs` on Windows, and a writer writes one record there
+- **THEN** the step fails with `the log directory is not an absolute path of this platform`, the write fails with `CreateDirectory` and that text, and no directory appears
 
 #### Scenario: @j1.files-native @R351 a symbolic log directory is refused, and no file follows it
 
@@ -975,7 +995,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 #### Scenario: @j1.files-native @R351 a write to a file below a log directory that was replaced is refused
 
 - **WHEN** an adapter has `acme.log` open in `logs` and wrote `one`, the directory `logs` moves to `moved`, a new directory takes the path `logs`, and the open file takes the write `two` and the question about whole lines
-- **THEN** the two steps fail with `logging directory changed`, `moved/acme.log` holds only `one`, and the new `logs` stays empty. After close, a write and a tail read both fail with `the log file is closed`
+- **THEN** the two steps fail with `logging directory changed`, `moved/acme.log` holds only `one`, and the new `logs` stays empty. After close, a write and a tail read both fail with `the log file is closed`. On Windows, which does not move a directory with an open file, the write succeeds and `logs/acme.log` holds the two lines
 
 #### Scenario: @j1.files-native @R351 a log directory that was replaced is refused at each step
 
@@ -1009,8 +1029,8 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 
 #### Scenario: @j1.files-native @R351 a partial write names the bytes that the file has, and the writer does not write them again
 
-- **WHEN** the disk takes 5 bytes in all and then fails each `write` with `ENOSPC`, and a writer writes `abc`, `defgh` and `ijk`, each with a line feed
-- **THEN** the second write fails with `Write` and `write: No space left on device (after 1 bytes)`, the third fails with `write: No space left on device` and no byte count, and the file holds `abc`, a line feed and `d`
+- **WHEN** the disk takes 5 bytes in all and is full after that, and a writer writes `abc`, `defgh` and `ijk`, each with a line feed
+- **THEN** the second write fails with `Write` and `write: No space left on device (after 1 bytes)`, the third fails with `write: No space left on device` and no byte count, and the file holds `abc`, a line feed and `d`. On Windows the reason is `write: There is not enough space on the disk.`
 
 #### Scenario: @j1.files-native @R351 a write that takes no byte is a short write
 
@@ -1029,13 +1049,13 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 
 #### Scenario: @j1.files-native @R351 a log file that becomes a FIFO after the check of its kind is not written
 
-- **WHEN** the entry `acme.log` becomes a FIFO just before the adapter opens `acme.log`
+- **WHEN** on a POSIX platform the entry `acme.log` becomes a FIFO just before the adapter opens `acme.log`
 - **THEN** the open fails with `not a regular log file`, and the FIFO stays
 
 #### Scenario: @j1.files-native @R351 no descriptor of the adapter stays open in a program that the process starts
 
-- **WHEN** an adapter takes the ownership and opens `acme.log`, and the test reads the flags of each descriptor that an open gave
-- **THEN** the adapter opened 2 descriptors, and each open requested `O_NONBLOCK`, and each descriptor has `FD_CLOEXEC`
+- **WHEN** an adapter takes the ownership and opens `acme.log`, and the test reads the flags of each file that an open gave
+- **THEN** the adapter opened 2 files. On a POSIX platform each one has `O_NONBLOCK` and `FD_CLOEXEC`, and on Windows no handle can be inherited
 
 #### Scenario: @j1.files-native @R351 a failed marker close cannot authorize a roll
 
@@ -1044,12 +1064,12 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on P
 
 #### Scenario: @j1.files-native @R351 a competing mkdir succeeds
 
-- **WHEN** another process creates the last directory name before mkdir returns EEXIST
+- **WHEN** another process creates the last directory name before mkdir, so that the call fails
 - **THEN** makeDirectory succeeds for a directory, and refuses a symbolic link
 
-#### Scenario: @j1.files-native @R351 EMLINK refuses a log link
+#### Scenario: @j1.files-native @R351 each error of an open that meets a link is a nonregular file refusal
 
-- **WHEN** open reports EMLINK after the kind check
+- **WHEN** the open reports ELOOP or EMLINK, or on Windows `ERROR_STOPPED_ON_SYMLINK`, after the kind check
 - **THEN** append fails with `not a regular log file`
 
 ### Requirement: R352 One contract for the two ownership rules

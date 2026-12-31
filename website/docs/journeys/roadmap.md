@@ -108,7 +108,8 @@ failure type of a session are open. J1.20 covers
 JVM, on Node.js and on Scala Native for Linux and macOS, with Quit as the
 third signal, and each pinned scenario has a test with its name. J1.21 adds
 the console events of Windows on Scala Native, and that capability is
-`ported`. The rest of `logging-sinks` and `host-lifecycle` follow.
+`ported`. J1.22 writes log files on Scala Native for Windows. The rest of
+`logging-sinks` and `host-lifecycle` follow.
 
 ## J2 — Compose in-process messaging
 
