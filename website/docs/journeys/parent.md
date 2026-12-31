@@ -31,16 +31,17 @@ outcome and selected code. Use `plan.enclosing().run` for a single wait.
 ## Who closed the host?
 
 Add `StopReason.Embedder` to exhaustive matches. A request from application
-code yields Requested. The first terminal reason survives cleanup even if
-a later signal changes the selected status. Only the first stop request can
+code yields Requested. The first terminal reason survives cleanup, and so
+does the selected status when a signal comes later. Only the first stop request can
 supply a code. Omission consumes that opportunity and preserves any previous
 application code. A request after completion or failure cannot supply one.
 
 In the enclosing entry, `ctx.exit(three)` followed by a request for four
 selects four. A cleanup write of five then wins, even if a second request
 supplies nine. The older `ServicePlan.run` keeps its first application write.
-A signal takes precedence over usage or configuration errors, then other
-failures, then the application code (zero by default).
+Usage or configuration errors take precedence, then other failures, then
+the application code (zero by default). A signal is a stop reason and never
+a code: a run that a signal stopped with no fault selects zero.
 
 Hand observers only `val token: StopToken = control.token`. In a Kyo
 computation use `token.stopRequested`. A foreign callback can use
@@ -76,11 +77,13 @@ plan
   .run(app, state, SignalSource.Installed(ProcessSignals.platform))(observe)(command)
 ```
 
-The first signal asks for a graceful stop. A second one ends the process at
-once with its own code, so an operator can leave a stop hook that hangs. The
-end of the run gives back the handlers or listeners from before.
+The first signal asks for a graceful stop. When that stop completes with no
+fault, the run selects zero, as a program of ASP.NET Core exits 0 after
+SIGTERM. A second signal ends the process at once with its own code, so an
+operator can leave a stop hook that hangs. The end of the run gives back the
+handlers or listeners from before.
 
-| Stop | Code | Linux and macOS | Windows |
+| Stop | Code of a second signal | Linux and macOS | Windows |
 | --- | --- | --- | --- |
 | Interrupt | 130 | SIGINT | Ctrl-C |
 | Terminate | 143 | SIGTERM | The close of the console |
@@ -107,8 +110,11 @@ Supply `Reporting(report, finalizeRun, complete)` to the runner. Report
 receives the outcome after Stopped. Finalization can choose a checked
 replacement code. Completion receives that outcome and a code snapshot
 exactly once. The parent can publish its own message or keep the values in
-memory. A failed stage changes zero to one. A signal during completion can
-still change `result.selected` without rewriting the callback's snapshot.
+memory. A failed stage changes zero to one. The run reads the signal reader
+of its parent only until its outcome is made. A signal during reporting,
+finalization or completion changes neither `result.selected` nor the
+outcome, and a reader that hands each signal out one time still has it for
+the parent.
 
 Cancelling a waiter requests normal shutdown. Keep the execution inside
 its owning scope. That scope waits for command and sibling releases,

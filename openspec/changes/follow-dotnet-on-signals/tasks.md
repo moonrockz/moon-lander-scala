@@ -22,9 +22,9 @@
 
 ## 3. Records and guides
 
-- [ ] 3.1 `PORTING.md`: the section of this change, the rows of J1 that name a signal code, the scenario names that differ from the source
-- [ ] 3.2 `openspec/port.yaml`: the notes of the four capabilities
-- [ ] 3.3 Guides: `worker.md`, `parent.md`, `signalr-compatibility.md`; `CONTEXT.md` (signal run)
+- [x] 3.1 `PORTING.md`: the section of this change, the rows of J1 that name a signal code, the scenario names that differ from the source
+- [x] 3.2 `openspec/port.yaml`: the notes of the four capabilities
+- [x] 3.3 Guides: `worker.md`, `parent.md`, `signalr-compatibility.md`; `CONTEXT.md` (signal run)
 
 ## 4. Verification
 

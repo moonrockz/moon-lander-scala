@@ -8,11 +8,11 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Application (`AppName`)** | Validated, immutable identifier for an application built on Moon-Lander. |
 | **Host** | Runtime lifecycle container that loads configuration, starts hosted services, handles shutdown signals, and drains resources cleanly within a `TimeLimit`. |
 | **Service plan** | Immutable registrations for a run. Each eligible service receives cleanup even after partial startup. |
-| **Stop reason** | First terminal cause accepted in a run. Later faults or a signal can change the exit status. |
+| **Stop reason** | First terminal cause accepted in a run. Later faults can change the exit status. A signal is a stop reason and never an exit status. |
 | **Run control** | Per-run authority to request an application or embedder stop. Its read-only token permits synchronous polling. |
 | **Signal probe** | Parent-owned reader of the current signal: interrupt, terminate or quit. Each child retains its first observed signal. |
-| **Process signals (`ProcessSignals`)** | The signals of the operating system for a program that owns its process. One run has them at a time: the first signal asks for a stop and the second ends the process. |
-| **Completion** | One handoff of an immutable outcome and selected code after reporting. A later signal can still change the return code. |
+| **Process signals (`ProcessSignals`)** | The signals of the operating system for a program that owns its process. One run has them at a time: the first signal asks for a stop, which ends with the status of the outcome, and the second ends the process with the status of that signal. |
+| **Completion** | One handoff of an immutable outcome and selected code after reporting. A later signal changes neither of them. |
 | **Log close** | Frozen per-sink delivery counts at acknowledgement or deadline, or an indication that no session opened. |
 | **TimeLimit** | Validated positive finite duration used for timeouts, shutdown budgets, and deadlines (bridged cleanly to Kyo `Duration`). |
 | **Diagnostic** | Structured, typed error/warning/info record with stable code, severity, source span/location, and pluggable rendering. |
@@ -60,8 +60,9 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Hub connection (`HubConnection`)** | Typed client side of one hub session: start, invoke, send, stream, client methods, and close information. |
 | **Client transport (`ClientTransport`)** | The two operations a hub connection needs from a network: a negotiate request and an open WebSocket. |
 | **Compatibility pair (`Pair`)** | One server and one client of the SignalR compatibility suite, where at least one side is Moon-Lander and the other is Moon-Lander or a peer. A pair of two peers does not exist. |
-| **Compatibility run (`Run`)** | Two processes of the compatibility suite and what the client is asked for: a compatibility pair with scenarios of the list, or a silent run. |
+| **Compatibility run (`Run`)** | Two processes of the compatibility suite and what the client is asked for: a compatibility pair with scenarios of the list, a silent run, or a signal run. |
 | **Silent run** | A compatibility run of a Moon-Lander client against the silent server, which accepts a WebSocket and then sends nothing or only the handshake response. It makes the silent checks (`SilentCheck`) and no scenario of the list. |
+| **Signal run** | A compatibility run that sends SIGINT or SIGTERM to a server while the official JavaScript client holds a connection to it. The server is a hub that a Moon-Lander host runs, or an ASP.NET Core hub as the reference. It makes the signal checks (`SignalCheck`), and the server has to end with the exit code 0. The suite sends signals on Linux only. |
 | **Peer** | Real SignalR software of Microsoft that a compatibility pair runs against: an ASP.NET Core hub, the .NET client, or `@microsoft/signalr` in Node.js or Bun. |
 | **Compatibility scenario (`Scenario`)** | One check of the compatibility suite, described one time as data with what it needs from a pair. Every client program runs it against the same hub contract (distinct from a Gherkin scenario). |
 | **Hub drain (`DrainReport`)** | Bounded stop of a hub: new requests get `503`, open invocations may finish, and the report counts the connections it closed and the invocations it cancelled at the time limit. |
