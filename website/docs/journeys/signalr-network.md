@@ -496,6 +496,19 @@ take a part of a response, and for the client to take a WebSocket frame. A
 client that passes the limit loses its connection, so a silent or stalled
 client holds no fiber and no place of the connection limit for longer.
 
+### Small machines
+
+On a machine with fewer than four processors, start the JVM with
+`-Dkyo.scheduler.minWorkers=2`. The scheduler of Kyo can otherwise go down to
+one worker thread, and the network poll of `kyo-net` can hold that thread. The
+server then answers late. In 24 runs on two processors with one worker as the
+minimum, five had a request that waited more than 900 ms, and the longest wait
+was 4.5 seconds. In 23 runs with two workers as the minimum, the longest wait
+was 306 ms.
+
+For the same reason, do not block the thread of a fiber, for example with a
+read from a `java.net.Socket`. Give blocking work a thread of its own.
+
 ### Backends of `kyo-net`
 
 The listener supports the NIO backend, which the plain `kyo-net` artifact
