@@ -99,6 +99,11 @@ After the close of its console, Windows ends a Scala Native program when its
 own time limit is over, which is 5 seconds by default. It sends no other
 signal in that time. Keep stop hooks shorter than that on Windows.
 
+The JVM gets no such time. Windows ends a JVM program as soon as the JVM has
+taken the close of the console: a measured host ended with `0xC000013A`
+before its stop completed, and so did a program of ASP.NET Core. Stop a JVM
+host on Windows with Ctrl-C.
+
 A listener of Node.js runs only between two turns. A command that loops with
 no turn sees no signal there, not even the second one. Put such work into a
 worker and use an external reader. On the JVM and Scala Native a loop can

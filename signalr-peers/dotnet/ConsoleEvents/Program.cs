@@ -94,23 +94,29 @@ static class ConsoleHost
         var size = (uint)Marshal.SizeOf<Native.JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
         if (job == 0 || !Native.SetInformationJobObject(job, Native.ExtendedLimits, ref limits, size))
             return Fail("the job");
-        var start = new Native.STARTUPINFOW
+        // The program starts as a member of the job. No step lies between its start and the
+        // job, so no fault of this process leaves a program that outlives it.
+        if (JobList.Of(job) is not { } members) return Fail("the job of the program");
+        var start = new Native.STARTUPINFOEXW
         {
-            cb = (uint)Marshal.SizeOf<Native.STARTUPINFOW>(),
-            dwFlags = Native.UseShowWindow | Native.UseStdHandles,
-            wShowWindow = Native.Hide,
-            hStdInput = Inheritable(Native.StdInput),
-            hStdOutput = Inheritable(Native.StdOutput),
-            hStdError = Inheritable(Native.StdError),
+            StartupInfo = new Native.STARTUPINFOW
+            {
+                cb = (uint)Marshal.SizeOf<Native.STARTUPINFOEXW>(),
+                dwFlags = Native.UseShowWindow | Native.UseStdHandles,
+                wShowWindow = Native.Hide,
+                hStdInput = Inheritable(Native.StdInput),
+                hStdOutput = Inheritable(Native.StdOutput),
+                hStdError = Inheritable(Native.StdError),
+            },
+            lpAttributeList = members.Attributes,
         };
         var line = new StringBuilder(string.Join(' ', command.Select(Quote)));
-        var flags = Native.NewConsole | Native.Suspended | Native.UnicodeEnvironment;
-        if (!Native.CreateProcessW(null, line, 0, 0, true, flags, 0, null, ref start, out var made))
-            return Fail($"the start of {command[0]}");
-        // The program starts suspended, so it runs no step outside the job. A step that fails
-        // from here on ends the program before it ends this process.
-        if (!Native.AssignProcessToJobObject(job, made.hProcess)) return Abandon(made, "the job");
-        if (Native.ResumeThread(made.hThread) == uint.MaxValue) return Abandon(made, "the resume");
+        var flags = Native.NewConsole | Native.ExtendedStartup | Native.UnicodeEnvironment;
+        var started =
+            Native.CreateProcessW(null, line, 0, 0, true, flags, 0, null, ref start, out var made);
+        var fault = LastError();
+        members.Free();
+        if (!started) return Fail($"the start of {command[0]}", fault);
         using var ended = new ManualResetEvent(false)
         {
             SafeWaitHandle = new SafeWaitHandle(made.hProcess, ownsHandle: false),
@@ -148,13 +154,6 @@ static class ConsoleHost
         return took;
     }
 
-    static int Abandon(Native.PROCESS_INFORMATION made, string step)
-    {
-        var code = Fail(step);
-        Native.TerminateProcess(made.hProcess, 1);
-        return code;
-    }
-
     static nint Inheritable(int which)
     {
         var handle = Native.GetStdHandle(which);
@@ -162,9 +161,9 @@ static class ConsoleHost
         return handle;
     }
 
-    static int Fail(string step)
+    static int Fail(string step, string? error = null)
     {
-        Console.Error.WriteLine($"ConsoleEvents host: {step} failed ({LastError()}).");
+        Console.Error.WriteLine($"ConsoleEvents host: {step} failed ({error ?? LastError()}).");
         return Exit.NotStarted;
     }
 
@@ -188,6 +187,34 @@ static class ConsoleHost
             slashes = 0;
         }
         return quoted.Append('\\', slashes * 2).Append('"').ToString();
+    }
+}
+
+/// The attributes of a new process that make it a member of one job from its first step.
+[SupportedOSPlatform("windows")]
+readonly record struct JobList(nint Attributes, nint Jobs)
+{
+    public static JobList? Of(nint job)
+    {
+        nuint size = 0;
+        // The first call fails and gives the size of the list.
+        Native.InitializeProcThreadAttributeList(0, 1, 0, ref size);
+        var list = new JobList(Marshal.AllocHGlobal((nint)size), Marshal.AllocHGlobal(nint.Size));
+        Marshal.WriteIntPtr(list.Jobs, job);
+        if (Native.InitializeProcThreadAttributeList(list.Attributes, 1, 0, ref size) &&
+            Native.UpdateProcThreadAttribute(
+                list.Attributes, 0, Native.JobListAttribute, list.Jobs, (nuint)nint.Size, 0, 0))
+            return list;
+        Marshal.FreeHGlobal(list.Attributes);
+        Marshal.FreeHGlobal(list.Jobs);
+        return null;
+    }
+
+    public void Free()
+    {
+        Native.DeleteProcThreadAttributeList(Attributes);
+        Marshal.FreeHGlobal(Attributes);
+        Marshal.FreeHGlobal(Jobs);
     }
 }
 
@@ -356,7 +383,9 @@ static class Native
     public const uint UseStdHandles = 0x100;
     public const ushort Hide = 0;
     public const uint NewConsole = 0x10;
-    public const uint Suspended = 0x4;
+    public const uint ExtendedStartup = 0x80000;
+    // PROC_THREAD_ATTRIBUTE_JOB_LIST
+    public const nuint JobListAttribute = 0x2000D;
     public const uint UnicodeEnvironment = 0x400;
     public const int StdInput = -10;
     public const int StdOutput = -11;
@@ -379,6 +408,13 @@ static class Native
         public uint dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
         public ushort wShowWindow, cbReserved2;
         public nint lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct STARTUPINFOEXW
+    {
+        public STARTUPINFOW StartupInfo;
+        public nint lpAttributeList;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -416,19 +452,21 @@ static class Native
         nint job, int kind, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits, uint size);
 
     [DllImport(Kernel, SetLastError = true)]
-    public static extern bool AssignProcessToJobObject(nint job, nint process);
+    public static extern bool InitializeProcThreadAttributeList(
+        nint list, uint count, uint flags, ref nuint size);
+
+    [DllImport(Kernel, SetLastError = true)]
+    public static extern bool UpdateProcThreadAttribute(
+        nint list, uint flags, nuint attribute, nint value, nuint size, nint previous, nint returned);
+
+    [DllImport(Kernel)]
+    public static extern void DeleteProcThreadAttributeList(nint list);
 
     [DllImport(Kernel, SetLastError = true, CharSet = CharSet.Unicode)]
     public static extern bool CreateProcessW(
         string? application, StringBuilder line, nint processAttributes, nint threadAttributes,
-        bool inherit, uint flags, nint environment, string? directory, ref STARTUPINFOW start,
+        bool inherit, uint flags, nint environment, string? directory, ref STARTUPINFOEXW start,
         out PROCESS_INFORMATION made);
-
-    [DllImport(Kernel, SetLastError = true)]
-    public static extern uint ResumeThread(nint thread);
-
-    [DllImport(Kernel, SetLastError = true)]
-    public static extern bool TerminateProcess(nint process, uint code);
 
     [DllImport(Kernel, SetLastError = true)]
     public static extern bool GetExitCodeProcess(nint process, out uint code);

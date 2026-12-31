@@ -426,8 +426,10 @@ capabilities:
       and the JVM client and the Scala.js client in Node.js and Bun with the ASP.NET Core hubs
       10 and 11. R158 runs the JVM client and the Scala.js client in Node.js and Bun against a
       silent server. R159 sends SIGINT and SIGTERM to a hub that a host of this port runs and
-      to the ASP.NET Core hubs 10 and 11, on Linux only: each server ends with 0, where the
-      source ends with 130 or 143 (PORTING.md J3.4). The source has 24 pairs: a second server
+      to the ASP.NET Core hubs 10 and 11: each server ends with 0, where the source ends with
+      130 or 143 (PORTING.md J3.4). R169 runs that leg on Linux and macOS, and with Ctrl+C on
+      Windows, where the three SIGTERM runs do not run (PORTING.md J3.5). The source has 24
+      pairs: a second server
       and a native client have no counterpart here, and Scala Native has no network side. The
       page of Chromium runs against our server only and leaves out the two scenarios of the
       hub on another port.

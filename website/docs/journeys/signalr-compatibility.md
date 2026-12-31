@@ -70,9 +70,10 @@ has no silent run: the silent server is no hub and serves no page.
 
 Last, the suite stops a server with a signal while a client holds a connection
 to it. The rule for the server comes from ASP.NET Core: a program that SIGINT
-or SIGTERM stopped ends with the exit code 0 when its stop met no fault. The
-two ASP.NET Core hubs run as the reference, so the suite fails when a new
-version of ASP.NET Core does something else.
+or SIGTERM stopped ends with the exit code 0 when its stop met no fault. On
+Windows the same holds for Ctrl+C. The two ASP.NET Core hubs run as the
+reference, so the suite fails when a new version of ASP.NET Core does something
+else.
 
 | Run | Server | Signal |
 | --- | --- | --- |
@@ -85,7 +86,8 @@ run takes these steps:
 
 1. The server says that it listens, and the client completes one invocation
    (`signal-connected`).
-2. The runner sends the signal to the process of the server with `kill`.
+2. The runner sends the signal to the server, in the way of its system (see the
+   table below).
 3. The client says how it learned of the stop, and ends.
 4. The server ends with the exit code 0.
 
@@ -97,11 +99,39 @@ run takes these steps:
 Both servers end with 0. They differ in what the client reads, and the suite
 states that difference in place of hiding it.
 
-The suite sends signals on Linux only. On Windows and macOS it reports each
-signal run as not run, counts none as passed, and still ends with 0 when the
-other runs passed. A request for signal runs alone ends with 1 there, because
-nothing ran. The task adds `--require-signal-runs` on Linux, where a signal run
-that did not run fails the task. CI runs the suite on Linux.
+Each system sends what it has:
+
+| System | Interrupt runs (`signal-int-…`) | Terminate runs (`signal-term-…`) |
+| --- | --- | --- |
+| Linux, macOS | SIGINT with `kill` | SIGTERM with `kill` |
+| Windows | Ctrl+C to the console of the server | Not run |
+| Another system | Not run | Not run |
+
+On Linux and macOS the runner starts each server through Perl, which puts
+SIGINT and SIGTERM back to their default action first. A program inherits an
+ignored signal from its parent, and a .NET program that inherited an ignored
+SIGINT does not stop for it.
+
+On Windows a console event goes to each process of a console, and a program
+inherits "ignore Ctrl+C" from its parent. So the runner starts each server
+through the fixture program `ConsoleEvents`, which gives it a hidden console of
+its own with Ctrl+C turned on, and asks that program to send Ctrl+C. The name
+of a run stays the same: `signal-int-ours` is the Ctrl+C run there.
+
+Windows runs no terminate run. .NET takes the shutdown of the system as
+SIGTERM, and Windows has no documented call that sends that event to one
+program. The close of the console is no substitute: ASP.NET Core does not stop
+for it, and it ends with `0xC000013A`. The report lists the three runs as not
+run, and they do not fail the task.
+
+A system that the suite has no signals for reports each signal run as not run,
+counts none as passed, and still ends with 0 when the other runs passed. A
+request that only names runs that do not run ends with 1, because nothing ran.
+
+The task tells the runner which system it read with `uname`:
+`--require-signal-runs linux`, `macos` or `windows`. A runner that reads
+another system fails each signal run, so a wrong reading cannot skip the leg.
+CI runs the suite on Linux, macOS and Windows.
 
 The hub program of the Moon-Lander runs is
 `modules/signalr-compat/.jvm/src/main/scala/signalrpeers/SignalHubProgram.scala`.
@@ -195,11 +225,16 @@ pass signal-term-ours: 2 signal checks
 16 of 16 pairs passed, 3 of 3 silent runs passed, 6 of 6 signal runs passed
 ```
 
-On Windows and macOS the last lines are these:
+On Windows the lines of the signal runs and the last line are these:
 
 ```text
-not run signal-term-ours: the suite sends signals on Linux only
-16 of 16 pairs passed, 3 of 3 silent runs passed, 6 signal runs not run
+pass signal-int-ours: 2 signal checks
+not run signal-term-ours: the suite has no way to send the event of SIGTERM on Windows
+pass signal-int-aspnet10: 2 signal checks
+not run signal-term-aspnet10: the suite has no way to send the event of SIGTERM on Windows
+pass signal-int-aspnet11: 2 signal checks
+not run signal-term-aspnet11: the suite has no way to send the event of SIGTERM on Windows
+16 of 16 pairs passed, 3 of 3 silent runs passed, 3 of 3 signal runs passed, 3 signal runs not run
 ```
 
 A failure names the pair, the scenario, and the reason that the client gave. The
@@ -233,7 +268,8 @@ The suite never passes in silence. Each of these fails its pair:
 | The client of a signal run reconnected for the other cause | `signal-reconnect-after-close: the client did not report this` and `signal-reconnect-after-loss: the server of this run gives another result` |
 | The connection of a signal run closed and no reconnect began | `signal-reconnect-after-close:` and the reason of the client |
 | `kill` did not send the signal | `the signal was not sent:` and why |
-| A signal run did not run, and the task requires each of them | `the signal run did not run: the suite sends signals on Linux only` |
+| The runner reads another system than the task told it | `the signal run did not run: the task read Linux, and the runner read macOS` |
+| The program that sends the signal failed, such as a sender on Windows that found no host | `the signal was not sent: the program that sends it ended with the exit code 4` |
 
 When a step fails or times out, the runner ends the whole process tree of the
 pair before it goes on. The other pairs still run.
@@ -286,8 +322,8 @@ joins fragments, which `kyo-http` 1.0.0-RC7 does not
 - A browser other than Chromium, the browser pair against an ASP.NET Core hub,
   and a page of another origin than its hub.
 - A silent run in a browser.
-- A signal run on Windows or macOS, a signal run with SIGQUIT, and a second
-  signal that cuts a stop short. The host tests cover the second signal
+- A terminate run on Windows, a signal run with SIGQUIT or Ctrl+Break, and a
+  second signal that cuts a stop short. The host tests cover the second signal
   (`WorkerProcessTest`, and `ProcessSignalsTest` of Scala.js and Scala Native).
 - TLS between the pairs. Every pair runs on plain HTTP on the loopback address.
 - MessagePack, Server-Sent Events, long polling, and automatic reconnect.
