@@ -4,6 +4,18 @@ import moonrockz.lander.tui.{View as Block, *}
 
 /** Controls emit application messages. Their selection and content belong to application state. */
 object Kit:
+  /** A passive, single-row menu strip. Opening it is an application command. */
+  def menuBar[A, M](bar: MenuBar[A])(body: View[M]): View[M] =
+    MenuView.closed(bar, body)
+
+  /** An open menu takes focus until the caller handles the invoked command or dismissal. */
+  def menuBar[A, M](id: Id, session: MenuBar.Open[A])(
+      move: MenuBar.Open[A] => M,
+      invoke: A => M,
+      dismiss: => M
+  )(body: View[M]): View[M] =
+    MenuView.open(id, session, move, invoke, dismiss, body)
+
   /** Single-line modal draft with explicit commit and cancellation. */
   def input[M](id: Id, draft: Input)(edit: Input => M, submit: String => M, dismiss: M): View[M] =
     View

@@ -1,5 +1,7 @@
 # Compose a terminal application
 
+Add [keyboard menus](terminal-menus.md) to give operators a list of available commands.
+
 The design draws on [RUIn in Blood](https://github.com/anomalyco/blood/tree/dev/pkg/tui).
 An `App[S, M]` describes how messages change state and how state becomes
 a screen. The same program runs in memory and in the JVM terminal.

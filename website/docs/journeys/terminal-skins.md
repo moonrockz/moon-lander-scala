@@ -24,6 +24,8 @@ the displayed files. Only an explicit theme path is read.
 4. Narrow the terminal. The info column disappears first. In compact mode,
    one pane fills the view and **Tab** still reaches the other one.
 
+Press **m** or **F9** to open the [keyboard menus](terminal-menus.md). **File** acts on the current pane. **Pane** moves focus.
+
 Try `--no-color` to check monochrome cues. `--plain` prints a summary on
 stderr. `--machine` suppresses the UI and diagnostics. Add `--theme midnight`
 to the [review workspace](terminal-workspaces.md) to use the same skin on
@@ -106,6 +108,7 @@ underline = false
 | `dialog`, `dialog_frame`, `dialog_title`, `dialog_action` | Confirmation surface and controls |
 | `input`, `caret` | Editable draft and insertion point |
 | `menu`, `menu_selected`, `status` | Tab strip, selected tab and application status surface |
+| `menu_popup`, `menu_disabled`, `menu_separator` | Dropdown background, disabled commands and separators |
 | `hotkey`, `caption` | Key and action text in the hint strip |
 
 `foreground` and `background` accept `#RRGGBB` or black, red, green,

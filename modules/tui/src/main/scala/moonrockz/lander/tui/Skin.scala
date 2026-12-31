@@ -6,6 +6,7 @@ enum Role:
   case Cursor, InactiveCursor, Marked, MarkedCursor, MarkedInactiveCursor
   case Dialog, DialogFrame, DialogTitle, DialogAction, Input, Caret
   case Hotkey, Caption, Menu, MenuSelected, Status
+  case MenuPopup, MenuDisabled, MenuSeparator
 
 enum Mark:
   case Clear, Marked

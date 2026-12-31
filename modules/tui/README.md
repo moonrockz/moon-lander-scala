@@ -52,6 +52,8 @@ for keyboard navigation, tabs, filtered lists, prompts, patch previews and scope
 
 Try `--panes` for a simulated file browser. The [application skin guide](../../website/docs/journeys/terminal-skins.md) covers filled surfaces, marked rows, scoped roles and the sample `harbor.toml` palette.
 
+Press **m** or **F9** in the pane example to open [keyboard menus](../../website/docs/journeys/terminal-menus.md), including checked commands and submenus.
+
 ## Build a workflow
 
 - [Track progress](../../website/docs/journeys/terminal-progress.md) with

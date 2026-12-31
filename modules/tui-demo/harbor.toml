@@ -77,3 +77,20 @@ background = "#FFCC66"
 [tui.skin.dialog_action]
 foreground = "#11243A"
 background = "#56E2D2"
+
+[tui.skin.menu_popup]
+foreground = "#DAE6F1"
+background = "#29425C"
+
+[tui.skin.menu_selected]
+foreground = "#11243A"
+background = "#FFCC66"
+
+[tui.skin.menu_disabled]
+foreground = "#B7D0EB"
+background = "#29425C"
+dim = true
+
+[tui.skin.menu_separator]
+foreground = "#56E2D2"
+background = "#29425C"

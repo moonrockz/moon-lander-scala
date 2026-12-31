@@ -235,7 +235,7 @@ object Tui:
       case _ => None
 
     private enum Sequence:
-      case Bare, Unsupported
+      case Bare, Csi, Two, Unsupported
       case Tilde(key: Key)
 
     private def escape(): Option[Key] =
@@ -248,7 +248,9 @@ object Tui:
         case 3 => Some(Key.Interrupt)
         case value if value >= 0x20 && value <= 0x3f =>
           val next = sequence match
-            case Sequence.Bare =>
+            case Sequence.Csi if value == '2' => Sequence.Two
+            case Sequence.Two if value == '0' => Sequence.Tilde(Key.F9)
+            case Sequence.Bare | Sequence.Csi =>
               value match
                 case '1' | '7' => Sequence.Tilde(Key.Home)
                 case '4' | '8' => Sequence.Tilde(Key.End)
@@ -261,7 +263,7 @@ object Tui:
         case value =>
           sequence match
             case Sequence.Tilde(key) if value == '~' => Some(key)
-            case Sequence.Bare =>
+            case Sequence.Bare | Sequence.Csi =>
               value match
                 case 'A' => Some(Key.Up)
                 case 'B' => Some(Key.Down)
@@ -273,9 +275,9 @@ object Tui:
                 case _ => None
             case _ => None
       reader.peek(30L) match
-        case '[' | 'O' =>
+        case prefix @ ('[' | 'O') =>
           val _ = reader.read()
-          decode(Sequence.Bare)
+          decode(if prefix == '[' then Sequence.Csi else Sequence.Bare)
         case _ => Some(Key.Escape)
     end escape
 

@@ -100,12 +100,20 @@ final class View[+M] private[app] (
     )
 
   /** Center a modal within the available space, retaining styled cells outside its rectangle. */
-  def overlay[N >: M](top: View[N], limit: Viewport): View[N] = new View(
+  def overlay[N >: M](top: View[N], limit: Viewport): View[N] =
+    overlayAt(top, limit, None)
+
+  private[app] def overlayAt[N >: M](
+      top: View[N],
+      limit: Viewport,
+      anchor: Option[(Columns, Rows)]
+  ): View[N] = new View(
     (size, theme) =>
       val width = size.columns.count.min(limit.columns.count)
       val height = size.rows.count.min(limit.rows.count)
-      val x = (size.columns.count - width) / 2
-      val y = (size.rows.count - height) / 2
+      val x =
+        anchor.fold((size.columns.count - width) / 2)(_._1.count.min(size.columns.count - width))
+      val y = anchor.fold((size.rows.count - height) / 2)(_._2.count.min(size.rows.count - height))
       val base = layout(size, theme)
       val above = top.layout(Viewport(Columns(width), Rows(height)), theme)
       above.copy(

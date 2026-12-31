@@ -334,4 +334,22 @@ final class PaneSteps extends ScalaDsl with EN:
     )
     assert(restored.resize(Viewport(Columns(24), Rows(6))).text.contains(">+"))
   }
+  When("I use a menu to mark and inspect a file in the second pane") { () =>
+    val start = screen.press(Key.Tab).press(Key.Down)
+    val opened = start.press(Key.Text('m'))
+    assert(opened.text.contains("[File]") && opened.text.contains("Inspect"))
+    assert(opened.press(Key.Text('q')).press(Key.Escape).snapshot == start.snapshot)
+    screen = opened.press(Key.Down).press(Key.Enter)
+    assert(screen.text.contains(">+test.log"))
+    val checked = screen.press(Key.F9)
+    assert(checked.text.contains("[x] Mark"))
+    val dialog = checked.press(Key.Enter)
+    assert(dialog.text.contains("Inspect") && dialog.text.contains("test.log"))
+    screen = dialog.press(Key.Escape)
+    assert(screen.focus == start.focus)
+  }
+  Then("the menu returns to that pane with exactly one marked file") { () =>
+    assert(screen.text.contains("/project: 0") && screen.text.contains("/artifacts: 1"))
+    assert(screen.text.contains(">+test.log") && screen.press(Key.Text('q')).stopped)
+  }
 end PaneSteps

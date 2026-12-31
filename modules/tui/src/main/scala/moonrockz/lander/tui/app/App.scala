@@ -8,6 +8,7 @@ enum Key:
   case Text(value: Char)
   case Home, End, PageUp, PageDown, Delete
   case Ctrl(letter: Control)
+  case F9
 
 /** Ctrl-C/D, Backspace, Tab and Enter have dedicated logical keys. */
 enum Control:

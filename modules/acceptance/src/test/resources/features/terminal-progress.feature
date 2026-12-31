@@ -74,3 +74,8 @@ Feature: Watch work without interfering with scripts
   Scenario: Load a user skin before entering the terminal
     When I supply valid and malformed pane skins
     Then the pane example accepts valid settings and rejects invalid settings safely
+
+  @JM.open @JM.navigate @JM.choose @R25 @R26 @R27
+  Scenario: Use the menu on the second pane
+    When I use a menu to mark and inspect a file in the second pane
+    Then the menu returns to that pane with exactly one marked file
