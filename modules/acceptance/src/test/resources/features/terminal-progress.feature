@@ -64,3 +64,28 @@ Feature: Watch work without interfering with scripts
   Scenario: Suppress the review
     When I capture the review workspace in machine mode
     Then the fixture emits no UI output
+
+  @JSkin.paint @JSkin.mark @JSkin.inspect @R22 @R23 @R24
+  Scenario: Inspect a marked item on the other side of a split screen
+    When I mark a file in the second pane and open its details
+    Then the dialog isolates the keyboard and returns to the marked file
+
+  @JSkin.paint @R24
+  Scenario: Load a user skin before entering the terminal
+    When I supply valid and malformed pane skins
+    Then the pane example accepts valid settings and rejects invalid settings safely
+
+  @JSkin.paint @R24
+  Scenario: Keep the report layout when a skin changes only the cursor
+    When I load a cursor skin alone and with a table preset
+    Then the cursor skin keeps the report defaults and an explicit table preset wins
+
+  @JSkin.paint @R24
+  Scenario: Bound the size of a theme file
+    When I supply a theme at the byte limit and one byte over it
+    Then the demo accepts the limit and rejects the extra byte before display
+
+  @JM.open @JM.navigate @JM.choose @R25 @R26 @R27
+  Scenario: Use the menu on the second pane
+    When I use a menu to mark and inspect a file in the second pane
+    Then the menu returns to that pane with exactly one marked file

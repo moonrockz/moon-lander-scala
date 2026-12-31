@@ -4,6 +4,8 @@ Use the same table for a one-shot report and a selectable list. A theme
 controls the borders, spacing and emphasis. Your data stays typed, so a
 column can highlight a failed task using its exit code.
 
+See [Skin a two-pane terminal app](terminal-skins.md) for application-wide colors, panel borders, selection, marks, dialogs and keyboard hints.
+
 ## Try a theme
 
 From the repository root, prepare the demo once. The first Java command

@@ -1,0 +1,9 @@
+# Design
+
+## Decisions
+
+- Call. Extend Theme with a typed Role to Style map and checked TableBorders. Theme.fromSettings decodes raw relative keys into Either[String, Theme] against an application base. Use the existing style vocabulary, named inks and RGB. Unknown roles, border sets and invalid attributes fail. Keep table presets and old defaults. File I/O remains in the JVM demo. No external skin format or new host contract.
+- Call. A surface fills its assigned rectangle, including missing rows. Resolve local tones and explicit styles before filling missing background colors. Inner surfaces and scoped themes retain precedence. Panels style title and rules independently by focus. Shortcuts separate key and caption. Dialog and input surfaces own their colors. Keep the default layout and monochrome markers.
+- Call. Each picker owns a single selection. Membership in an application-owned set is orthogonal. A row derives one cursor state (absent, active or inactive) from picker position and focus and combines it with a mark. Apply explicit file styles first, then the appropriate full-width state overlay. Draw visible rows only, bounded by viewport area.
+- Call. The demo owns immutable pane pickers and marks. TestApp owns focus. Browsing can open an inspection layer carrying the chosen item, then dismiss it to restore focus. Use the existing Tui.runApp Kyo host and its cancellation and output policy. Validate with portable snapshots, laws, Cucumber and a terminal exercise.
+- Call. The only layer states are Browse and Inspect(item). Covered panes cannot receive commands. Verify modal routing, marks and restored focus before wiring the host. For the list at widths one and two reserve one cell for a compact cue (blank, +, >, }, *, # for clear, marked, active, active marked, inactive and inactive marked respectively). Zero width paints nothing.

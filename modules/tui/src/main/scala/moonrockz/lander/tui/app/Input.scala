@@ -27,10 +27,10 @@ final case class Input private (private val cells: PrintableCells, caret: Column
       case _ => this
   end edit
 
-  private[app] def draw(width: Columns): Line =
+  private[app] def draw(width: Columns, theme: Theme): Line =
     val start = (caret.count - width.count + 1).max(0).min(caret.count)
     val before = text.slice(start, caret.count)
-    Line.plain(before) ++ Line.styled("|", Style.bold.reverse) ++
+    Line.plain(before) ++ Line.styled("|", theme.roles.getOrElse(Role.Caret, Style.bold.reverse)) ++
       Line.plain(text.drop(caret.count).take(width.count))
 end Input
 

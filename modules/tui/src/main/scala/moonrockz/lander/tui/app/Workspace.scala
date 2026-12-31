@@ -4,23 +4,36 @@ import moonrockz.lander.tui.{View as Block, *}
 
 /** A reusable action for a focused view and its help strip. First matching shortcut wins. */
 final case class Shortcut[+M](key: Key, label: String, message: M):
-  def hint: Line =
+  def hint: Line = hint(Theme.dark)
+  def hint(theme: Theme): Line =
     val name = key match
       case Key.Text(' ') => "Space"
       case Key.Text(c) => c.toString
       case Key.Escape => "Esc"
       case Key.Ctrl(letter) => s"Ctrl+$letter"
       case other => other.toString
-    Line.plain(name, Tone.Active) ++ Line.plain(" " + label, Tone.Hint)
+    val keyPart = Line.plain(name, Tone.Active)
+    val caption = Line.plain(" " + label, Tone.Hint)
+    def part(value: Line, role: Role) =
+      theme.roles.get(role).fold(value)(s => value.paint(theme.normal ++ s))
+    part(keyPart, Role.Hotkey) ++ part(caption, Role.Caption)
 
 object Shortcut:
-  private[app] def row(keys: Seq[Shortcut[?]]): Line =
-    keys
+  private[app] def row(keys: Seq[Shortcut[?]], theme: Theme, width: Columns): Line =
+    val line = keys
       .distinctBy(_.key)
       .iterator
-      .map(_.hint)
+      .map(_.hint(theme))
       .reduceOption(_ ++ Line.plain("   ") ++ _)
       .getOrElse(Line.plain(""))
+    theme.roles.get(Role.Caption) match
+      case None => line.clip(width)
+      case Some(style) =>
+        line.pad(width).mapStyle { span =>
+          if span.tone == Tone.Normal then theme.normal ++ style
+          else span.styled(theme).style
+        }
+end Shortcut
 
 object Workspace:
   enum Mode:

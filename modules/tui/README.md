@@ -50,6 +50,10 @@ Run `mise exec -- java @target/tui.args --workspace` to review simulated files.
 Press `?` for help. See the [workspace guide](../../website/docs/journeys/terminal-workspaces.md)
 for keyboard navigation, tabs, filtered lists, prompts, patch previews and scoped actions.
 
+Try `--panes` for a simulated file browser. The [application skin guide](../../website/docs/journeys/terminal-skins.md) covers filled surfaces, marked rows, scoped roles and the sample `harbor.toml` palette.
+
+Press **m** or **F9** in the pane example to open [keyboard menus](../../website/docs/journeys/terminal-menus.md), including checked commands and submenus.
+
 ## Build a workflow
 
 - [Track progress](../../website/docs/journeys/terminal-progress.md) with

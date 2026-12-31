@@ -153,7 +153,9 @@ class TuiTest extends Test[Async]:
   "JW.act R21 decode navigation and consume an unsupported sequence as one key" in {
     import moonrockz.lander.tui.app.{Action, App, Control, Key, View as Ui}
     val fixture =
-      new Fixture("\u001b[H\u001bOF\u001b[5~\u001b[6~\u001b[3~\u001b[1;5Cz\u001b[4~\u0015\u0003")
+      new Fixture(
+        "\u001b[H\u001bOF\u001b[5~\u001b[6~\u001b[3~\u001b[1;5C\u001b[20~\u001b[20;2~\u001bO20~z\u001b[4~\u0015\u0003"
+      )
     val program = App[Vector[Key], Key](
       Vector.empty,
       (keys, key) => Action.Continue(keys :+ key),
@@ -177,6 +179,7 @@ class TuiTest extends Test[Async]:
           Key.PageUp,
           Key.PageDown,
           Key.Delete,
+          Key.F9,
           Key.Text('z'),
           Key.End,
           Key.Ctrl(Control.U)

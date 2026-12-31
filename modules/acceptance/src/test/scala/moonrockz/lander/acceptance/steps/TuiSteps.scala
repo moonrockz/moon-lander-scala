@@ -273,4 +273,122 @@ bold = true
     assert(results.head.err.contains("?[2J?") && results(1).err.contains("preset"), results)
     assert(results.drop(2).forall(_.err.isEmpty), results)
   }
+  When("I supply valid and malformed pane skins") { () =>
+    val valid = """[tui.skin.cursor]
+background = "#0000aa"
+"""
+    val bad = "[tui.skin.cursor]\nbold = 1"
+    val hostile = "[tui.skin.\"\\u001b[2J\\n\"]\nbold = true"
+    results = Vector(
+      run(valid, "--panes", "--plain"),
+      run(valid, "--panes", "--machine"),
+      run(bad, "--panes"),
+      run(hostile, "--panes"),
+      run(bad, "--panes", "--machine")
+    )
+  }
+  Then("the pane example accepts valid settings and rejects invalid settings safely") { () =>
+    val summary = results.head
+    assert(
+      summary.status == 0 && summary.out.isEmpty && summary.err.contains("README.md") &&
+        !summary.err.contains(27.toChar),
+      results
+    )
+    assert(results(1) == Output(0, "", "") && results.last == Output(2, "", ""), results)
+    assert(
+      results
+        .slice(2, 4)
+        .forall(r =>
+          r.status == 2 && r.out.isEmpty &&
+            r.err.linesIterator.size == 1 && !r.err.contains(27.toChar)
+        ),
+      results
+    )
+  }
+  When("I load a cursor skin alone and with a table preset") { () =>
+    val cursor = "[tui.skin.cursor]\nforeground = \"red\"\n"
+    val baseline = HelloProcess.inDirectory(dir =>
+      HelloProcess(
+        dir,
+        Vector("--table", "--plain"),
+        main = "moonrockz.lander.tui.demo.Toolchain",
+        console = Some(StandardCharsets.UTF_8)
+      )
+    )
+    results = Vector(
+      baseline,
+      run(cursor, "--table", "--plain"),
+      run(cursor + "[tui.table]\npreset = \"basic\"", "--table", "--plain")
+    )
+  }
+  Then("the cursor skin keeps the report defaults and an explicit table preset wins") { () =>
+    assert(results.forall(r => r.status == 0 && r.out.isEmpty), results)
+    assert(results.head.err.startsWith("╭") && results.head.err.contains("│ # │"), results)
+    assert(results(1) == results.head, results)
+    assert(results.last.err.startsWith("+") && !results.last.err.contains("| # |"), results)
+  }
+  When("I supply a theme at the byte limit and one byte over it") { () =>
+    val exact = "[tui.skin]\nborders = \"basic\"\n#".padTo(1024 * 1024, 'a')
+    val over = exact + "b"
+    results = Vector(
+      run(exact, "--panes", "--plain"),
+      run(over, "--panes"),
+      run(over, "--panes", "--machine")
+    )
+  }
+  Then("the demo accepts the limit and rejects the extra byte before display") { () =>
+    assert(results.head.status == 0 && results.head.err.contains("README.md"), results)
+    assert(
+      results(1).status == 2 && results(1).out.isEmpty && results(1).err.contains("1 MiB"),
+      results
+    )
+    assert(results.last == Output(2, "", ""), results)
+  }
 end ThemeSteps
+
+final class PaneSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{Columns, Rows, Viewport, Ink}
+  import moonrockz.lander.tui.app.{Key, TestApp}
+  import moonrockz.lander.tui.demo.Panes
+
+  private var screen = TestApp(Panes.app, Viewport(Columns(82), Rows(15)))
+  When("I mark a file in the second pane and open its details") { () =>
+    screen = screen.press(Key.Tab).press(Key.Down).press(Key.Text(' '))
+    assert(screen.text.contains(">+"))
+  }
+  Then("the dialog isolates the keyboard and returns to the marked file") { () =>
+    val modal = screen.press(Key.Enter)
+    assert(modal.text.contains("Inspect"))
+    assert(
+      modal.snapshot.frame.lines.exists(_.spans.exists(_.style.background.contains(Ink.White)))
+    )
+    val restored = modal
+      .press(Key.Text(' '))
+      .press(Key.Tab)
+      .press(Key.Down)
+      .press(Key.Text('q'))
+      .press(Key.Escape)
+    assert(
+      !restored.stopped && restored.focus == screen.focus && restored.snapshot == screen.snapshot
+    )
+    assert(restored.resize(Viewport(Columns(24), Rows(6))).text.contains(">+"))
+  }
+  When("I use a menu to mark and inspect a file in the second pane") { () =>
+    val start = screen.press(Key.Tab).press(Key.Down)
+    val opened = start.press(Key.Text('m'))
+    assert(opened.text.contains("[File]") && opened.text.contains("Inspect"))
+    assert(opened.press(Key.Text('q')).press(Key.Escape).snapshot == start.snapshot)
+    screen = opened.press(Key.Down).press(Key.Enter)
+    assert(screen.text.contains(">+test.log"))
+    val checked = screen.press(Key.F9)
+    assert(checked.text.contains("[x] Mark"))
+    val dialog = checked.press(Key.Enter)
+    assert(dialog.text.contains("Inspect") && dialog.text.contains("test.log"))
+    screen = dialog.press(Key.Escape)
+    assert(screen.focus == start.focus)
+  }
+  Then("the menu returns to that pane with exactly one marked file") { () =>
+    assert(screen.text.contains("/project: 0") && screen.text.contains("/artifacts: 1"))
+    assert(screen.text.contains(">+test.log") && screen.press(Key.Text('q')).stopped)
+  }
+end PaneSteps

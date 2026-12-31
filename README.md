@@ -86,6 +86,8 @@ The example uses simulated changes. Press `?` for help.
 The [terminal module guide](modules/tui/README.md) covers dependencies,
 headless tests and output modes. See the website guides to
 [compose an application](website/docs/journeys/terminal-apps.md),
+[add keyboard menus](website/docs/journeys/terminal-menus.md),
+[skin a two-pane file browser](website/docs/journeys/terminal-skins.md),
 [style a report](website/docs/journeys/terminal-themes.md),
 [render a tree](website/docs/journeys/terminal-trees.md) or
 [build an editable grid](website/docs/journeys/terminal-grids.md).
