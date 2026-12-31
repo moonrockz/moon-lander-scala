@@ -1,6 +1,8 @@
 #!/usr/bin/env sh
 #MISE description="Run the SignalR compatibility suite against real ASP.NET Core and JavaScript peers"
 # Arguments go to the runner: --pair <name> and --scenario <name>, each any number of times.
+# --pair also names a silent run or a signal run. The signal runs send SIGINT and SIGTERM to a
+# server, which the suite does on Linux only: another system reports them as not run.
 set -eu
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
@@ -22,4 +24,10 @@ npm ci --prefix signalr-peers/js --no-audit --no-fund
   dotnet build Hub --configuration Release --verbosity quiet -p:RestoreLockedMode=true
   dotnet build Client --configuration Release --verbosity quiet -p:RestoreLockedMode=true
 )
-exec sbt "signalrCompatJVM/run $*"
+# On Linux each signal run has to run. The task reads the system by itself, so a runner that
+# wrongly takes its host for another system fails here and cannot skip the signal runs in CI.
+required=""
+if [ "$(uname -s)" = "Linux" ]; then
+  required=" --require-signal-runs"
+fi
+exec sbt "signalrCompatJVM/run $*$required"

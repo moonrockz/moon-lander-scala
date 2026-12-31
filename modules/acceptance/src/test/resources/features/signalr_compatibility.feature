@@ -47,3 +47,25 @@ Feature: Judge the SignalR compatibility run of each pair
     When global.json names another SDK than the mise pin
     Then the pin check fails and names both versions
     And global.json and the mise pin of this repository name the same SDK
+
+  @j34.signal @R159
+  Scenario: List the six signal runs and what each one asks of its client
+    When the suite lists its signal runs
+    Then it has SIGINT and SIGTERM for the hub program of this port and for each of the two ASP.NET Core hubs, six runs in all
+    And a run against our program asks for a reconnect after a close, and a run against ASP.NET Core for a reconnect after a lost connection
+
+  @j34.signal @R159
+  Scenario: Fail a signal run whose client reconnects for the other cause
+    When the client of the SIGTERM run against our program reports a reconnect after a lost connection
+    Then the signal run fails, and its report names the check that the client did not pass and the one that it reported
+
+  @j34.signal @R159
+  Scenario: Report each signal run as not run on a host that is not Linux
+    When the suite runs on Windows with every pair and every silent run passed
+    Then it lists each of the six signal runs as not run with the reason, and its summary counts no signal run as passed
+    And the task ends with the exit code 0, and with a nonzero exit code when only signal runs were asked for
+
+  @j34.signal @R159
+  Scenario: Fail the task when a required signal run is not run
+    When the suite runs with --require-signal-runs on a host that is not Linux
+    Then the task ends with a nonzero exit code, and its report names each signal run as a failure

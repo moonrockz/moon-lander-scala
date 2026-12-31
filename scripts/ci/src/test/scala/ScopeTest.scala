@@ -119,10 +119,15 @@ class ScopeTest extends Test[Any]:
         "modules/signalr-server/src/main/scala/Server.scala",
         "modules/signalr-compat/src/main/scala/Matrix.scala",
         "modules/hubs/src/main/scala/Hub.scala",
+        // The signal runs of the suite read the exit code of a host that a signal stopped.
+        "modules/hosting/src/main/scala/moonrockz/lander/hosting/ServicePlan.scala",
+        "modules/hosting/.jvm/src/main/scala/moonrockz/lander/hosting/ProcessSignals.scala",
+        "signalr-peers/js/hold.mjs",
         "mise-tasks/check/signalr"
       ).foreach(path => assert(Policy.signalrInput(path), path))
       List(
         "modules/core/src/main/scala/Core.scala",
+        "modules/hosting-tck/src/main/scala/Contract.scala",
         "modules/logging/src/Logger.scala",
         "build.sbt",
         "docs/signalr-peers/readme.md",

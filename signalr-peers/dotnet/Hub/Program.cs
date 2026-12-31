@@ -4,7 +4,7 @@
 // The hub is at /scenarios. /short is the same hub with a client timeout of 3 seconds and no Ping
 // in the first minute. The access token of a request is the user ID. The program serves a free
 // port of the loopback address, says which runtime runs it and where it listens, and ends when
-// its standard input ends.
+// its standard input ends or the host starts to stop, as it does for SIGINT and SIGTERM.
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -38,8 +38,17 @@ Console.Out.WriteLine($"runtime {Environment.Version}");
 Console.Out.WriteLine($"ready {port} {port}");
 Console.Out.Flush();
 
-// The runner holds the other end of the standard input. Its end ends this program.
-while (Console.In.Read() >= 0) { }
+// The runner holds the other end of the standard input. Its end ends this program. So does a
+// signal: the host of ASP.NET Core takes SIGINT and SIGTERM and announces ApplicationStopping,
+// as it does under `app.Run()`. The read runs on a thread of the pool, because a read on a
+// foreground thread would keep the process alive after the stop.
+var inputEnded = Task.Run(() =>
+{
+    while (Console.In.Read() >= 0) { }
+});
+var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+using var registration = app.Lifetime.ApplicationStopping.Register(() => stopping.TrySetResult());
+await Task.WhenAny(inputEnded, stopping.Task);
 await app.StopAsync();
 
 public sealed class TokenUserIdProvider : IUserIdProvider

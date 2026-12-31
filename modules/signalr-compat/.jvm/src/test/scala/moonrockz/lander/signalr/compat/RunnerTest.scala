@@ -42,6 +42,12 @@ class RunnerTest extends Test[Async]:
     * listens, waits for the end of its input, and ends with `code`. As `broken-hub` it ends before
     * it listens. As `client` it says each further argument as a line. As `client-exit <code>` it
     * does the same and ends with `code`. As `hang` it says nothing.
+    *
+    * The sides of a signal run "send" a signal with a file, so the cases run on each system. As
+    * `signal-hub <stop file> <code> [line]` it says `line`, listens, and ends with `code` when the
+    * file is there. As `deaf-hub` it listens and never ends. As `holder <stop file> <code> <line>…`
+    * it says its package and that it is connected, waits for the file, says each line, and ends
+    * with `code`. As `send <stop file>` it makes the file.
     */
   private val fixture: String =
     """public class Fixture {
@@ -75,6 +81,34 @@ class RunnerTest extends Test[Async]:
       |        System.err.flush();
       |        System.exit(Integer.parseInt(args[1]));
       |        break;
+      |      case "signal-hub": {
+      |        if (args.length > 3) System.out.println(args[3]);
+      |        System.out.println("ready 5000 5001");
+      |        System.out.flush();
+      |        java.io.File stop = new java.io.File(args[1]);
+      |        while (!stop.exists()) Thread.sleep(20);
+      |        System.exit(Integer.parseInt(args[2]));
+      |        break;
+      |      }
+      |      case "deaf-hub":
+      |        System.out.println("ready 5000 5001");
+      |        System.out.flush();
+      |        Thread.sleep(600000);
+      |        break;
+      |      case "holder": {
+      |        System.out.println("package 11.0.0");
+      |        System.out.println("pass signal-connected");
+      |        System.out.flush();
+      |        java.io.File stop = new java.io.File(args[1]);
+      |        while (!stop.exists()) Thread.sleep(20);
+      |        for (int i = 3; i < args.length; i++) System.out.println(args[i]);
+      |        System.out.flush();
+      |        System.exit(Integer.parseInt(args[2]));
+      |        break;
+      |      }
+      |      case "send":
+      |        new java.io.File(args[1]).createNewFile();
+      |        break;
       |      default:
       |        Thread.sleep(600000);
       |    }
@@ -101,7 +135,7 @@ class RunnerTest extends Test[Async]:
       limits: RunLimits = quick
   ): Vector[Failure] < Async =
     Runner
-      .run(Asked.OfPair(ourPair, asked), PairLaunch(server, _ => client), limits)
+      .run(new Asked.OfPair(ourPair, asked), PairLaunch(server, _ => client), limits)
       .map(_.failures)
 
   "R149 a pair whose server listens and whose client passes its scenario passes, and a client with no result fails it" in {
@@ -227,7 +261,13 @@ class RunnerTest extends Test[Async]:
         yield
           val belowPid =
             below.map(_.drop(6).toLong).getOrElse(sys.error("The parent named no child."))
-          (child.pid, belowPid, up.isDefined, quiet, alive(child.pid) && alive(belowPid))
+          (
+            child.pid.number,
+            belowPid,
+            up.isDefined,
+            quiet,
+            alive(child.pid.number) && alive(belowPid)
+          )
       }
       .map { case (pid, belowPid, up, quiet, during) =>
         assert(up)
@@ -386,6 +426,23 @@ class RunnerTest extends Test[Async]:
     )
     assert(Runner.parse(Vector("--pair", "silent-node", "--scenario", "invoke")).isLeft)
     assert(Runner.parse(Vector("--pair", "silent-chromium")).isLeft)
+    // A signal run is named as a pair is, and it takes no scenario of the list either.
+    val term = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    assert(
+      Runner.parse(Vector("--pair", "signal-term-ours")) ==
+        Right(Runner.Request.Runs(Vector(term), SignalRuns.WhereSupported))
+    )
+    assert(Runner.parse(Vector("--pair", "signal-term-ours", "--scenario", "invoke")).isLeft)
+    assert(Runner.parse(Vector("--pair", "signal-quit-ours")).isLeft)
+    assert(
+      Runner.parse(Vector("--require-signal-runs")) ==
+        Right(Runner.Request.Runs(Run.all.map(Asked.of(_)), SignalRuns.Required))
+    )
+    assert(
+      Runner.parse(Vector("--pair", "signal-term-ours", "--require-signal-runs")) ==
+        Right(Runner.Request.Runs(Vector(term), SignalRuns.Required))
+    )
+    assert(Runner.parse(Vector("--require-signal-runs", "--pins")).isLeft)
     assert(Runner.parse(Vector("--pins")) == Right(Runner.Request.Pins))
     assert(Runner.parse(Vector("--pins", "--pair", "ours-jvm")).isLeft)
     assert(Runner.parse(Vector("--scenario", "invoke", "--pins")).isLeft)
@@ -501,8 +558,8 @@ class RunnerTest extends Test[Async]:
       "silent-quiet-timeout"
     )
     val inBun =
-      Launches.of(Asked.Silent(OurClient.Js(JsHost.Bun), checks), layout, key, 60.seconds)
-    val onJvm = Launches.of(Asked.Silent(OurClient.Jvm, checks), layout, key, 60.seconds)
+      Launches.of(new Asked.Silent(OurClient.Js(JsHost.Bun), checks), layout, key, 60.seconds)
+    val onJvm = Launches.of(new Asked.Silent(OurClient.Jvm, checks), layout, key, 60.seconds)
     assert(inBun.server.command.last == "moonrockz.lander.signalr.compat.SilentProgram")
     assert(inBun.client(ready).command == Vector("bun", linked) ++ arguments)
     assert(
@@ -512,7 +569,7 @@ class RunnerTest extends Test[Async]:
   }
 
   "R158 a silent run whose client gives no result for a check fails, and the report names the client and the check" in {
-    val asked = Asked.of(Run.Silent(OurClient.Js(JsHost.Bun)))
+    val asked = new Asked.Silent(OurClient.Js(JsHost.Bun), SilentCheck.values.toVector)
     val client = playing("client", "pass silent-mute-start", "pass silent-quiet-timeout")
     Runner.run(asked, PairLaunch(playing("hub", "0"), _ => client), quick).map { verdict =>
       assert(verdict.failures == Vector(Failure.NoResult(SilentCheck.QuietCancel)))
@@ -521,5 +578,185 @@ class RunnerTest extends Test[Async]:
           Vector("FAIL silent-bun: silent-quiet-cancel: the silent check did not run")
       )
     }
+  }
+
+  private val ourTerm = new Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+  private val afterClose = "pass signal-reconnect-after-close"
+  private val signalQuick: SignalLimits =
+    SignalLimits(60.seconds, 60.seconds, 30.seconds, 30.seconds, 30.seconds)
+
+  /** The verdict of a signal run with fixture programs, and whether the signal was sent. The sender
+    * makes the file that `hub` and `client` get, and a side that gets `elsewhere` never sees it.
+    */
+  private def signalled(
+      asked: Asked.Signal,
+      limits: SignalLimits = signalQuick
+  )(
+      hub: (Path, Path) => Launch,
+      client: (Path, Path) => Launch,
+      send: Path => Launch = stop => playing("send", stop.toString)
+  ): (Vector[Failure], Boolean) < Async =
+    val directory = Files.createTempDirectory("signalr-compat-signal")
+    directory.toFile.deleteOnExit()
+    val stop = directory.resolve("stop")
+    val elsewhere = directory.resolve("never")
+    Runner
+      .run(
+        asked,
+        SignalLaunch(hub(stop, elsewhere), _ => client(stop, elsewhere), _ => send(stop)),
+        limits
+      )
+      .map(verdict => (verdict.failures, Files.exists(stop)))
+  end signalled
+
+  private def stoppingHub(code: Int, line: String*): (Path, Path) => Launch =
+    (stop, _) => playing((Vector("signal-hub", stop.toString, code.toString) ++ line)*)
+  private def holder(code: Int, lines: String*): (Path, Path) => Launch =
+    (stop, _) => playing((Vector("holder", stop.toString, code.toString) ++ lines)*)
+
+  "R159 a signal run passes when the client reconnects as its server makes it and the server ends with 0" in {
+    val aspnet = new Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt)
+    for
+      ours <- signalled(ourTerm)(stoppingHub(0), holder(0, afterClose))
+      reference <- signalled(aspnet)(
+        stoppingHub(0, "runtime 10.0.14"),
+        holder(0, "pass signal-reconnect-after-loss")
+      )
+      // The hub of another runtime than the run names fails it, as in a pair.
+      other <- signalled(aspnet)(
+        stoppingHub(0, "runtime 11.0.0"),
+        holder(0, "pass signal-reconnect-after-loss")
+      )
+    yield
+      assert(ours == (Vector.empty, true))
+      assert(reference == (Vector.empty, true))
+      assert(other._1.map(_.text) == Vector("a .NET 10 program ran on the runtime 11.0.0"))
+    end for
+  }
+
+  "R159 Server that ends with another code: the run fails and names the exit code" in
+    signalled(ourTerm)(stoppingHub(143), holder(0, afterClose)).map { (failures, sent) =>
+      assert(sent)
+      assert(
+        failures.map(_.text) ==
+          Vector("the server ended with the exit code 143 after it was stopped")
+      )
+    }
+
+  "R159 Server that ignores the signal: the run fails and says that the server still ran" in {
+    val brief = signalQuick.copy(afterSignal = 3.seconds)
+    for
+      // The client holds its connection, because the server does nothing.
+      ignored <- signalled(ourTerm, brief)(
+        (_, _) => playing("deaf-hub"),
+        (_, elsewhere) => playing("holder", elsewhere.toString, "0", afterClose)
+      )
+      // The server ended, and the client did not see it: the client did not do its part.
+      unseen <- signalled(ourTerm, brief)(
+        stoppingHub(0),
+        (_, elsewhere) => playing("holder", elsewhere.toString, "0", afterClose)
+      )
+    yield
+      assert(ignored == (Vector(Failure.SignalIgnored(StopSignal.Terminate)), true))
+      assert(unseen == (Vector(Failure.TimedOut(Step.ClientRun)), true))
+  }
+
+  "R159 Client that does not reconnect: the run fails with its reason, and the server still has to end with 0" in {
+    val reason = "the connection closed and no reconnect began: no error"
+    signalled(ourTerm)(
+      stoppingHub(0),
+      holder(
+        1,
+        s"fail signal-reconnect-after-close: $reason",
+        s"fail signal-reconnect-after-loss: $reason"
+      )
+    ).map { (failures, sent) =>
+      assert(sent)
+      assert(
+        failures == Vector(
+          Failure.ScenarioFailed(SignalCheck.ReconnectAfterClose, reason),
+          Failure.NotExpected(SignalCheck.ReconnectAfterLoss)
+        )
+      )
+    }
+  }
+
+  "R159 a client that never holds a connection fails the run, and no signal is sent" in {
+    val brief = signalQuick.copy(connect = 3.seconds)
+    for
+      refused <- signalled(ourTerm)(
+        stoppingHub(0),
+        (_, _) => playing("client-exit", "1", "package 11.0.0", "fail signal-connected: refused")
+      )
+      silent <- signalled(ourTerm, brief)(stoppingHub(0), (_, _) => playing("hang"))
+    yield
+      assert(
+        refused == (
+          Vector(
+            Failure.ScenarioFailed(SignalCheck.Connected, "refused"),
+            Failure.NoResult(SignalCheck.ReconnectAfterClose)
+          ),
+          false
+        )
+      )
+      assert(silent == (Vector(Failure.TimedOut(Step.ClientRun)), false))
+    end for
+  }
+
+  "R159 a signal that is not sent fails the run and says why" in {
+    val missing = Program("no-such-program-of-the-suite")
+    for
+      absent <- signalled(ourTerm)(
+        stoppingHub(0),
+        holder(0, afterClose),
+        _ => Launch(missing, Vector.empty, Path.of("."), noEnv)
+      )
+      refused <- signalled(ourTerm)(
+        stoppingHub(0),
+        holder(0, afterClose),
+        _ => playing("client-exit", "1")
+      )
+    yield
+      assert(!absent._2 && !refused._2)
+      absent._1 match
+        case Vector(Failure.SignalNotSent(SendFault.NotStarted(program, _))) =>
+          assert(program == missing)
+        case other => fail(s"Unexpected failures: $other")
+      assert(
+        refused._1.map(_.text) ==
+          Vector("the signal was not sent: the program that sends it ended with the exit code 1")
+      )
+    end for
+  }
+
+  "R159 a signal run starts its server with default signals, the holding client in Node.js, and kill for the process of the server" in {
+    val hubDll =
+      Path.of("repo", "signalr-peers", "dotnet", "Hub", "bin", "Release", "net10.0", "Hub.dll")
+    val reference = Launches.ofSignal(
+      new Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt),
+      layout
+    )
+    val ours = Launches.ofSignal(ourTerm, layout)
+    val unset = "--default-signal=INT,TERM"
+    assert(reference.server.command == Vector("env", unset, "dotnet", hubDll.toString))
+    assert(reference.server.environment.get("DOTNET_ROLL_FORWARD") == Some("LatestPatch"))
+    assert(
+      ours.server.command ==
+        Vector("env", unset, layout.java.toString, "signalrpeers.SignalHubProgram")
+    )
+    assert(ours.server.environment == Map("CLASSPATH" -> "a.jar"))
+    // The name is the name of a program that exists.
+    val loader = getClass.getClassLoader
+    assert(Class.forName(Launches.signalHubProgram, false, loader).getName.nonEmpty)
+    assert(
+      ours.client(ready).command ==
+        Vector("node", "hold.mjs", "signalr-11", "http://127.0.0.1:5000/scenarios")
+    )
+    assert(ours.client(ready).directory == layout.js)
+    val pid = ProcessId.of(4711L)
+    assert(ours.send(pid).command == Vector("kill", "-TERM", "4711"))
+    assert(reference.send(pid).command == Vector("kill", "-INT", "4711"))
+    assert(Runner.signalLimits.afterSignal == 15.seconds)
+    assert(Runner.signalLimits.serverStop == Runner.ServerStopLimit)
   }
 end RunnerTest

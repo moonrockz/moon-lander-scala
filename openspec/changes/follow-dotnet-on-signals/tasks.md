@@ -12,13 +12,13 @@
 
 ## 2. Signal runs of the SignalR suite
 
-- [ ] 2.1 Run model: `StopSignal`, `SignalServer`, `SignalCheck`, `Run.Signal`, `Asked.Signal`; laws in `CompatLaws`
-- [ ] 2.2 Report: `SuiteResult`, `NotRunReason`, `SignalRuns`, the failures `SignalNotSent` and `SignalIgnored`, the summary and the exit code; `ReportTest`
-- [ ] 2.3 Runner: the steps of a signal run, `env --default-signal`, `--require-signal-runs`, the runtime check for an ASP.NET Core hub; `RunnerTest` with fixture programs
-- [ ] 2.4 `SignalHubProgram` in a package outside `moonrockz.lander`
-- [ ] 2.5 `signalr-peers/js/hold.mjs` and the fixture hub of ASP.NET Core
-- [ ] 2.6 `mise-tasks/check/signalr` and `Policy.signalrInput`, with `ScopeTest`
-- [ ] 2.7 `signalr_compatibility.feature` and its steps for R159
+- [x] 2.1 Run model: `StopSignal`, `SignalServer`, `SignalCheck`, `Run.Signal`, `Asked.Signal`; laws in `CompatLaws`
+- [x] 2.2 Report: `SuiteResult`, `NotRunReason`, `SignalRuns`, the failures `SignalNotSent` and `SignalIgnored`, the summary and the exit code; `ReportTest`
+- [x] 2.3 Runner: the steps of a signal run, `env --default-signal`, `--require-signal-runs`, the runtime check for an ASP.NET Core hub; `RunnerTest` with fixture programs
+- [x] 2.4 `SignalHubProgram` in a package outside `moonrockz.lander`
+- [x] 2.5 `signalr-peers/js/hold.mjs` and the fixture hub of ASP.NET Core
+- [x] 2.6 `mise-tasks/check/signalr` and `Policy.signalrInput`, with `ScopeTest`
+- [x] 2.7 `signalr_compatibility.feature` and its steps for R159
 
 ## 3. Records and guides
 

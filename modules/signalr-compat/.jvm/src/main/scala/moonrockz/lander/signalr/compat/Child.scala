@@ -13,6 +13,15 @@ import java.util.concurrent.{
 import kyo.*
 import scala.jdk.CollectionConverters.*
 
+/** The number that the system gave a process. Only a `Child` makes one, so a signal goes to a
+  * process that the runner started.
+  */
+opaque type ProcessId = Long
+
+object ProcessId:
+  private[compat] def of(number: Long): ProcessId = number
+  extension (id: ProcessId) def number: Long = id
+
 /** What a child process gave on its standard output. */
 enum Output derives CanEqual:
   case Line(text: String)
@@ -50,7 +59,10 @@ final class Child private (
   private val atExit: Thread = new Thread(() => end(), s"end-${process.pid()}")
 
   /** The process ID. */
-  def pid: Long = process.pid()
+  def pid: ProcessId = ProcessId.of(process.pid())
+
+  /** True while the process has not ended. */
+  def running: Boolean < Sync = Sync.defer(process.isAlive)
 
   /** The next line of the standard output, or `Absent` when none came within `limit`. */
   def next(limit: Duration): Maybe[Output] < Sync =
