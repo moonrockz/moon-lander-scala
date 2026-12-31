@@ -31,6 +31,7 @@ trait ReceiveRuntime:
 
 trait ReceiveActor[M, A]:
   def ref: ActorRef[M]
+  final def address: ActorAddress = ref.address
   def status: ActorStatus < Sync
   def join: ReceiveEnd[A] < Async
   def close: Maybe[Vector[M]] < Sync

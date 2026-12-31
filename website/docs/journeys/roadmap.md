@@ -146,7 +146,10 @@ virtual deadlines, admission, bounded cleanup and keyed timers. Scheduling is po
 explicit completion signals when subsequent deadlines depend on handler work.
 [J2.12 — Run a receive program in a test and an actor](receive-programs.md)
 covers typed results, selective reads, wait budgets and deterministic scripts.
-Base actors, workers and eventing bridges remain partial.
+[J2.13 — Name actors and compose typed directories](named-actors.md) covers
+checked actor names, monotonic lifetime addresses, explicit owner scopes with
+atomic reservation and cleanup, and immutable typed directories with explicit
+name conflicts. Base actors, workers and eventing bridges remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

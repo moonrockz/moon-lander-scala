@@ -2557,7 +2557,64 @@ The pinned `select_test.mbt` row for an unrecovered step error also fails
 the owner scope. Scala keeps the failure local and leaves siblings running.
 R589 checks this existing difference. No rule 4 exception has been granted.
 The base `actors` capability stays partial, including broader supervision,
-directories, services and topics.
+services and topics.
+
+## J2.13 — Named actors, immutable directories, and lifetime addressing
+
+[The named-actors journey](website/docs/journeys/named-actors.md) covers 13
+requirements (requirements 2–14) and all 30 pinned scenarios in the
+[pinned actors specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actors/spec.md),
+plus all rows in `pkgs/actors/policy_test.mbt`, `pkgs/actors/runtime/directory_test.mbt`,
+and `tests/actors-acceptance/directory.mbt`. Local `testFull` runs passed all
+79 actor unit/law/boundary tests and 181 actor TCK tests on each of JVM,
+Scala.js, and Scala Native, plus JVM Cucumber acceptance and `DirectoryGuideSyncTest`.
+These cases are separate from the 50-case shared MoonSpec score.
+
+| Pinned requirement / upstream fixtures | Named Scala evidence |
+| --- | --- |
+| Optional named discovery (`directory_test.mbt`, `directory.mbt`) | `DirectoryContract` R590 (`Discover a named actor`, `Wrong discovery protocol`, `Observed named actor lifecycle`), `ActorDirectoryConsumerBoundaryTest`, `named_actors_directories.feature`. |
+| Actor name rules (`name.mbt`, `policy_test.mbt`, `directory.mbt`) | `ActorNameLaws` and `DirectoryContract` R591 (`Valid names and boundaries`, `Invalid names`, `Case-sensitive lookup`), including 128/129 ASCII and supplementary Unicode code-point boundaries and compile-negative diagnostic fabrication checks (`InvalidActorName`, `InvalidCodePoint`). |
+| Directory isolation (`directory_test.mbt`, `directory.mbt`) | `DirectoryContract` R592 (`Same name in separate directories`), `named_actors_directories.feature`. |
+| Actor lifetime addressing (`address.mbt`, `directory_test.mbt`) | `ActorNameLaws`, `DirectoryContract` R593 (`Anonymous actor identity`, `Distinct scopes`), `ActorDirectoryConsumerBoundaryTest` verifying genuinely private `ActorAddress` constructor. |
+| Atomic name reservation (`scope.mbt`, `actor.mbt`, `directory_test.mbt`) | `ActorScopeStateLaws`, `ActorScopeBoundaryTest`, `DirectoryContract` R594 (`Concurrent duplicate starts`, `Initialization still running`, `Failed initialization`, `PendingStart.cancel`, `Escaped actor scope`), `named_actors_directories.feature`. |
+| Name reuse and stale references (`directory_test.mbt`, `directory.mbt`) | `ActorScopeStateLaws`, `ActorScopeBoundaryTest`, `DirectoryContract` R595 (`Replacement with the same name`, `Closing actor still owns resources`), `named_actors_directories.feature`. |
+| Exact address resolution (`directory_test.mbt`, `directory.mbt`) | `DirectoryContract` R596 (`Resolve an old address after reuse`, `Close after lookup`, `Escaped directory`). |
+| Immutable directory values (`directory.mbt`, `directory_test.mbt`) | `DirectoryLaws`, `DirectoryContract` R597 (`Preserve an earlier directory`, `Anonymous member`). |
+| Directory union laws (`directory_test.mbt` 16-subset matrix) | `DirectoryLaws`, `DirectoryContract` R598 (`Composition laws` + 16-subset matrix, `Same reference through both inputs`, `Different protocol union`), `ActorDirectoryConsumerBoundaryTest`. |
+| Directory reference removal (`directory_test.mbt`, `directory.mbt`) | `DirectoryLaws`, `DirectoryContract` R599 (`Remove an old lifetime`, `Repeated and absent removal`, `Directory difference`). |
+| Explicit directory name conflicts (`directory.mbt`, `directory_test.mbt`) | `DirectoryLaws`, `DirectoryContract` R600 (`Same name from separate scopes`, `Remove a conflict member`), `ActorDirectoryConsumerBoundaryTest` verifying genuinely private `NameConflict` constructor. |
+| Directory operations preserve actor lifetimes (`directory_test.mbt`, `directory.mbt`) | `DirectoryContract` R601 (`Remove a live actor`, `Removal preserves the name reservation`, `Compose across owner scopes`). |
+| MoonBit directory operator forms (`directory_test.mbt`) | `DirectoryContract` R602 (`Supported composition example`), `DirectoryGuideExamples` (cross-compiled on JVM, Scala.js, and Scala Native), `DirectoryGuideSyncTest` (verifying `website/docs/journeys/named-actors.md` matches the compiled fixture verbatim), `ActorDirectoryConsumerBoundaryTest` rejecting heterogeneous `dir + ref`. |
+
+### Scala API mapping and behavioral notes
+
+- **Explicit owner scopes (`ScopeRuntime` / `ActorScope`):** Because `Actors`
+  is a stateless singleton over Kyo's ambient `Scope`, per-scope name ownership
+  is provided by `ScopeRuntime.openScope` / `ScopeRuntime.scope` (mixed into
+  `LocalRuntime`, `Actors`, and `RuntimeEvents.runtime`). Anonymous actors
+  continue to start directly on `ActorRuntime` and `ReceiveRuntime` without
+  scope or directory setup. Custom `RuntimeEvents` providers must expose
+  `ActorRuntime & ReceiveRuntime & ScopeRuntime`.
+- **Startup cancellation under Kyo RC7 (`PendingStart.cancel`):** In Kyo
+  `1.0.0-RC7`, `Scope.run` executes async finalizers on a detached fiber when
+  an enclosing fiber is interrupted, so `Fiber.interruptAwait` on `startWith`
+  returns before detached async cleanup completes. `ActorScope.beginWith`
+  returns `PendingStart[M]` with an explicit `cancel: Unit < Async` that
+  cancels initialization, runs all registered `ActorSetup` LIFO cleanup,
+  commits terminal state, releases the name reservation, and awaits completion
+  before returning so immediate name reuse is deterministic on JVM, Scala.js,
+  and Scala Native.
+- **Idiomatic Scala 3 types:** `ActorName` and `CodePoint` are zero-allocation
+  opaque types; `InvalidActorName`, `InvalidCodePoint`, `ActorAddress`, and
+  `NameConflict[M]` have genuinely `private` constructors; `Lookup[M]` uses
+  `case Missing[M]() extends Lookup[M]` to stay invariant in `M`; `Directory.size`
+  returns `ActorCount`; `Directory.addresses` returns `Set[ActorAddress]`;
+  `ActorSetup` adds cancellation-safe `acquireRelease` alongside `onStop`
+  returning `RegistrationOutcome`.
+- **Remaining `actors` gaps:** Automatic request responders, serialized service
+  actors, typed message destinations, scoped pub/sub topics, and the existing
+  actor-local sibling failure isolation difference keep `actors` marked
+  `partial` in `openspec/port.yaml`.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

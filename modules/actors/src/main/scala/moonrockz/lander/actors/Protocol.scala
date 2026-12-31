@@ -51,9 +51,6 @@ enum Next[+S]:
 enum ReplyOutcome:
   case Delivered, Expired
 
-/** Local identity only. Holding an address gives no send or lifecycle authority. */
-final class ActorAddress
-
 /** One-shot destination, suitable for a case of a message enum. */
 trait Reply[-A]:
   def send(value: A): ReplyOutcome < Sync

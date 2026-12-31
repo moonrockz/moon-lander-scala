@@ -2,8 +2,9 @@ package moonrockz.lander.actors
 
 import kyo.*
 
-private[actors] trait LocalRuntime extends ActorRuntime with ReceiveRuntime:
+private[actors] trait LocalRuntime extends ActorRuntime with ReceiveRuntime with ScopeRuntime:
   private[actors] def observation: Option[EventHub]
+  def openScope: ActorScope < (Scope & Sync) = LocalActorScope.open(this)
   def startTimed[S, M, K](initial: S, mailbox: MailboxPolicy)(
       handle: (ActorTimers[K, M], S, M) => Next[S] < (Async & Abort[Throwable])
   ): Actor[M] < (Sync & Scope) =
@@ -84,6 +85,11 @@ final private[actors] class ActorTask[A] private (
 private[actors] object ActorTask:
   type Loop[E, A] = ReceiveEnd[A] < (Async & Abort[Throwable] & E)
 
+  def fromWorker[A](
+      worker: Fiber[ReceiveEnd[A], Abort[Throwable]],
+      stop: AllowUnsafe ?=> Unit
+  ): ActorTask[A] = new ActorTask(worker, stop)
+
   def single(loop: Loop[Any, Unit]): ActorTask[Unit] < Sync =
     Fiber.initUnscoped(loop).ensureMap { worker =>
       new ActorTask(worker, { val _ = worker.unsafe.interrupt() })
@@ -92,31 +98,36 @@ private[actors] object ActorTask:
   def family(loop: Loop[Scope, Unit]): ActorTask[Unit] < Sync = supervised(loop, ActorCleanup.None)
 
   def supervised[A](loop: Loop[Scope, A], cleanup: ActorCleanup): ActorTask[A] < Sync =
-    Fiber.Promise.init[Unit, Any].map { cancel =>
-      Fiber
-        .initUnscoped {
-          def body = Scope.run {
-            Fiber.init(loop).map { handler =>
-              Async.raceFirst(handler.get, cancel.get.andThen(ReceiveEnd.Cancelled))
-            }
+    Fiber.Promise.init[Unit, Any].map(cancel => supervisedWithCancel(cancel, loop, cleanup))
+
+  def supervisedWithCancel[A](
+      cancel: Fiber.Promise[Unit, Any],
+      loop: Loop[Scope, A],
+      cleanup: ActorCleanup
+  ): ActorTask[A] < Sync =
+    Fiber
+      .initUnscoped {
+        def body = Scope.run {
+          Fiber.init(loop).map { handler =>
+            Async.raceFirst(handler.get, cancel.get.andThen(ReceiveEnd.Cancelled))
           }
-          cleanup match
-            case ActorCleanup.None => body
-            case ActorCleanup.Within(limit, run) =>
-              Abort.run[Throwable](body).map { result =>
-                ActorClock.current.map { clock =>
-                  Abort
-                    .run[Throwable](
-                      clock.within[Throwable, Unit](limit, CleanupTimedOut(limit))(run())
-                    )
-                    .map { cleaned =>
-                      Abort.get(result).map(_.afterCleanup(cleaned))
-                    }
-                }
+        }
+        cleanup match
+          case ActorCleanup.None => body
+          case ActorCleanup.Within(limit, run) =>
+            Abort.run[Throwable](body).map { result =>
+              ActorClock.current.map { clock =>
+                Abort
+                  .run[Throwable](
+                    clock.within[Throwable, Unit](limit, CleanupTimedOut(limit))(run())
+                  )
+                  .map { cleaned =>
+                    Abort.get(result).map(_.afterCleanup(cleaned))
+                  }
               }
-        }
-        .ensureMap { supervisor =>
-          new ActorTask(supervisor, cancel.unsafe.completeUnitDiscard())
-        }
-    }
+            }
+      }
+      .ensureMap { supervisor =>
+        new ActorTask(supervisor, cancel.unsafe.completeUnitDiscard())
+      }
 end ActorTask
