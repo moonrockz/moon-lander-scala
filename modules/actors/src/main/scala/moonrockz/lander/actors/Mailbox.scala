@@ -12,9 +12,13 @@ final private class Mailbox[M, Value](
     ended: Fiber.Promise[ReceiveEnd[Value], Any],
     hub: Option[EventHub],
     payload: PayloadPolicy[M],
-    clock: ActorClock
+    clock: ActorClock,
+    val address: ActorAddress = ActorAddress.next(),
+    onRelease: () => Unit < Sync = () => (),
+    onSettled: ReceiveEnd[Value] => Unit < Sync = (_: ReceiveEnd[Value]) => (),
+    initialAnnouncement: Announcement = Announcement.Announced
 ) extends ActorRef[M]:
-  val address = new ActorAddress
+  private var announcement: Announcement = initialAnnouncement
 
   private trait Request:
     def abandoned(using AllowUnsafe): Boolean
@@ -240,7 +244,96 @@ final private class Mailbox[M, Value](
     }
 
   def started()(using AllowUnsafe): Unit =
-    hub.foreach(_.publish(ActorEvent.Started(address)))
+    val _ = commitStartInternal(None)
+
+  /** Atomically commit handoff, publish `Started`, and complete `ready` under `EventHub -> Mailbox`
+    * if and only if startup is still `Starting` and the mailbox is `Open`.
+    */
+  def commitHandoff(
+      ready: Fiber.Promise[Result[StartError | Throwable, Unit], Any]
+  )(using AllowUnsafe): Boolean =
+    commitStartInternal(Some(ready))
+
+  private def commitStartInternal(
+      ready: Option[Fiber.Promise[Result[StartError | Throwable, Unit], Any]]
+  )(using AllowUnsafe): Boolean =
+    def transition(): Boolean =
+      if phase == Phase.Open then
+        val (next, action) = announcement.commitStart
+        announcement = next
+        if action == EventAction.EmitStarted then
+          ready.foreach(_.unsafe.completeDiscard(Result.succeed(Result.succeed(()))))
+          true
+        else false
+      else
+        val (next, _) = announcement.abort(AbortOrigin.CallerCancelled)
+        announcement = next
+        false
+
+    hub match
+      case None => synchronized(transition())
+      case Some(events) =>
+        events.synchronized {
+          val emit = synchronized(transition())
+          if emit then events.publish(ActorEvent.Started(address))
+          emit
+        }
+  end commitStartInternal
+
+  /** Atomically abort startup or cancel a live actor under `EventHub -> Mailbox`. */
+  def abortStartup(origin: AbortOrigin, policy: CancelPolicy)(using AllowUnsafe): AbortResult =
+    def cancelLocked(): Option[Queue[Entry]] =
+      phase match
+        case Phase.Finishing | Phase.Ended(_) | Phase.Cancelling => None
+        case _ =>
+          phase = Phase.Cancelling
+          val removed = discardQueue()
+          requests.foreach(_.reject(ActorError.Closed))
+          wakeProducers()
+          wakeConsumer()
+          Some(removed)
+
+    def shouldCancel(res: AbortResult): Boolean =
+      res == AbortResult.AbortedBeforeStart ||
+        (res == AbortResult.AlreadyAnnounced && policy == CancelPolicy.Always)
+
+    hub match
+      case None =>
+        synchronized {
+          val (next, result) = announcement.abort(origin)
+          announcement = next
+          if shouldCancel(result) then
+            val _ = cancelLocked()
+          result
+        }
+      case Some(events) =>
+        events.synchronized {
+          val (result, removed) = synchronized {
+            val (next, res) = announcement.abort(origin)
+            announcement = next
+            val rem = if shouldCancel(res) then cancelLocked() else None
+            (res, rem)
+          }
+          removed.foreach(discarded(events, _))
+          result
+        }
+    end match
+  end abortStartup
+
+  def currentAnnouncement(using AllowUnsafe): Announcement = synchronized(announcement)
+
+  /** Rollback an entry whose worker never installed. Never publishes events. */
+  def abortUnlaunched(end: ReceiveEnd[Value], origin: AbortOrigin = AbortOrigin.CallerCancelled)(
+      using AllowUnsafe
+  ): Unit < Sync =
+    observed {
+      val (next, _) = announcement.abort(origin)
+      announcement = next
+      phase = Phase.Ended(end)
+      ended.unsafe.completeDiscard(Result.succeed(end))
+    }((_, _) => ())
+      .andThen(onRelease())
+      .andThen(onSettled(end))
 
   def eventTarget(wrap: ActorEvent => M): EventTarget = new EventTarget:
     private[actors] def offer(event: ActorEvent)(using AllowUnsafe): Admission =
@@ -640,10 +733,16 @@ final private class Mailbox[M, Value](
           val end = primary.afterCleanup(cleanup)
           observed {
             phase = Phase.Ended(end)
+            val (nextAnn, action) = announcement.complete
+            announcement = nextAnn
             ended.unsafe.completeDiscard(Result.succeed(end))
-          } { (events, _) =>
-            events.publish(ActorEvent.Ended(address, end.lifecycle))
-          }
+            action
+          } { (events, action) =>
+            if action == EventAction.EmitEnded then
+              events.publish(ActorEvent.Ended(address, end.lifecycle))
+          }.andThen(onRelease())
+            .andThen(onSettled(end))
+            .unit
         }
     }
 end Mailbox

@@ -24,3 +24,7 @@ final case class CleanupTimedOut(limit: TimeLimit)
 enum ActorCleanup:
   case None
   case Within(limit: TimeLimit, run: () => Unit < (Async & Abort[Throwable]))
+
+object ActorCleanup:
+  val defaultLimit: TimeLimit =
+    TimeLimit.ofSeconds(5).getOrElse(sys.error("invalid default cleanup limit"))

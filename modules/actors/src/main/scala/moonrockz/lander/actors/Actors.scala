@@ -60,7 +60,14 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
   )(program: Mailbox[M, A] => ActorTask.Loop[E, A]): ReceiveActor[M, A] < (Scope & Sync) =
     ActorClock.current.map { clock =>
       Fiber.Promise.init[ReceiveEnd[A], Any].map { ended =>
-        val inbox = new Mailbox[M, A](mailbox, ended, hub, payload, clock)
+        val inbox = new Mailbox[M, A](
+          mailbox,
+          ended,
+          hub,
+          payload,
+          clock,
+          initialAnnouncement = Announcement.Starting
+        )
         def finish(result: Result[Throwable, ReceiveEnd[A] < Any]): Unit < Sync =
           val outcome: ReceiveEnd[A] < Any = result.foldError(
             identity,
@@ -71,37 +78,41 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
           )
           outcome.map(inbox.finish(_, onStop))
 
-        // Register ownership before publishing the handle. A scope can close even between
-        // acquisition and installation of the completion hook, so release also calls finish.
-        Scope
-          .acquireRelease(Sync.Unsafe.defer {
-            launch(
-              Sync.ensure[ReceiveEnd[A], Throwable, Async & E](_ => inbox.finishReading)(
-                Async.defer(program(inbox))
-              )
-            ).ensureMap { task =>
-              inbox.started()
-              task
+        // Gate program execution behind `announced` so Started is committed strictly after launch
+        // succeeds (no lone Started on interrupted acquire) and strictly before the program can
+        // finish or seal the mailbox (no lost Started/Ended on immediate completion).
+        Fiber.Promise.init[Unit, Any].map { announced =>
+          Scope
+            .acquireRelease(Sync.Unsafe.defer {
+              launch(
+                Sync.ensure[ReceiveEnd[A], Throwable, Async & E](_ => inbox.finishReading)(
+                  announced.get.andThen(Async.defer(program(inbox)))
+                )
+              ).ensureMap { task =>
+                inbox.started()
+                announced.unsafe.completeUnitDiscard()
+                task
+              }
+            }) { task =>
+              inbox
+                .cancel(task)
+                .andThen(task.worker.getResult)
+                .map(result => finish(result.map(a => a: ReceiveEnd[A] < Any)))
+                .andThen(inbox.join)
+                .unit
             }
-          }) { task =>
-            inbox
-              .cancel(task)
-              .andThen(task.worker.getResult)
-              .map(result => finish(result.map(a => a: ReceiveEnd[A] < Any)))
-              .andThen(inbox.join)
-              .unit
-          }
-          .map { task =>
-            task.worker.onComplete(finish).andThen {
-              new ReceiveActor[M, A]:
-                def ref: ActorRef[M] = inbox
-                def status = inbox.status
-                def join = inbox.join
-                def close = inbox.close
-                def drain = inbox.seal.andThen(join)
-                def cancel = inbox.cancel(task).andThen(join)
+            .map { task =>
+              task.worker.onComplete(finish).andThen {
+                new ReceiveActor[M, A]:
+                  def ref: ActorRef[M] = inbox
+                  def status = inbox.status
+                  def join = inbox.join
+                  def close = inbox.close
+                  def drain = inbox.seal.andThen(join)
+                  def cancel = inbox.cancel(task).andThen(join)
+              }
             }
-          }
+        }
       }
     }
 end Actors

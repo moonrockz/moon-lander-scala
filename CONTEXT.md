@@ -40,6 +40,11 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Receive program** | A reusable description of what a single consumer reads, how it continues and which value it produces. |
 | **Receive projection** | The value a synchronous selector extracts from a matching message. Skipped messages retain their order and capacity cost. |
 | **Receive completion** | The outcome visible to every joiner after cleanup, carrying the final value, mailbox closure, cancellation or a failure cause. |
+| **Actor name (`ActorName`)** | Checked, case-sensitive identifier of 1–128 ASCII characters (letter first, then letters, digits, `_`, `-`, or `.`) that an actor scope can reserve for one actor at a time. |
+| **Actor address (`ActorAddress`)** | Opaque, immutable, process-unique lifetime identity carrying an optional `ActorName` and diagnostic text, granting no send or lifecycle authority. |
+| **Actor scope (`ActorScope`)** | Explicit scope-owned lifetime container that atomically reserves actor names, tracks live and initializing actors, and cancels/joins their cleanup on scope exit. |
+| **Actor directory (`Directory[M]`)** | Immutable finite set of typed `ActorRef[M]` send references keyed by exact `ActorAddress` whose operations never affect actor ownership or lifetimes. |
+| **Name conflict (`NameConflict[M]`)** | Immutable ambiguity result returned by `Directory.lookup` when two or more distinct actor addresses in a directory share the same `ActorName`. |
 | **Actor test clock** | A virtual clock that orders actor deadlines by due time and registration. Tests can await application work between deadlines. |
 | **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
 | **Decider actor** | A mailbox that serializes commands for one event stream and owns its hydrated state and version. |
