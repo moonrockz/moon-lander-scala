@@ -86,7 +86,7 @@ run = "yamllint --strict ."
 [tasks."lint:ci"]
 description = "Validate workflow syntax and exercise CI scope and aggregation with local Git fixtures"
 run = [
-  "actionlint .github/workflows/*.yml",
+  "actionlint",
   "bash scripts/release/test.sh",
   "scala-cli fmt scripts/ci --scalafmt-conf .scalafmt.conf --check",
   "scala-cli test scripts/ci --server=false --require-tests",
