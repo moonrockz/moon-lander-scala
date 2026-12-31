@@ -133,8 +133,8 @@ are unchanged. None of these additional observations extends the shared kit.
 The Scala tests use Kyo promises for asynchronous releases and virtual time
 for the 99 ms and 100 ms observations. The upstream suite exercises its own
 runtime. There is no paired virtual-clock boundary or Kyo supervision case in
-the pinned report. Linux JVM process tests qualify only the worker on the
-pinned JDK. See J1.7 below for enclosing controls.
+the pinned report. The process tests of J1.6 qualified only the worker on a
+Linux JVM. See J1.7 below for enclosing controls and J1.20 for the other targets.
 
 The [Scala CLI generator](scripts/unicode/Generate.scala) checks the hashes
 of the Unicode 18 inputs. A one-off comparison against the pin's
@@ -164,8 +164,8 @@ Kyo virtual time qualifies the 49/50 ms watcher boundary, service expiry
 and bounded log close independently. There is no paired upstream
 virtual-clock, per-sink uncertainty or Kyo scope-drain trace in the shared
 kit. The Node worker evidence does not qualify browsers. The external
-reader leaves signal handling with the parent. Native process signal
-installation and non-Linux worker escalation remain unverified.
+reader leaves signal handling with the parent. J1.20 adds the process
+signals of each target.
 
 ## J1.9 — Manual configuration and logging evidence
 
@@ -1692,11 +1692,120 @@ Differences in API shape that remain:
 | The acceptance tests of `tests/logging-sinks-acceptance` on native and JS | `FileDeliveryContract[P]` with `RealFiles[P]` | A reusable suite for an adapter, with a second way to its directories. |
 | None | `NodeFiles.unavailable` and `NativeFiles.unsupported` | The error text of a runtime or a platform with no file system for the adapter. |
 
+## J1.20 — Enclosing host parity evidence
+
+The [parent guide](website/docs/journeys/parent.md#take-the-signals-of-your-process) covers the
+pinned [`enclosing-host-controls` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/enclosing-host-controls/spec.md):
+12 requirements and 27 scenarios. Local requirements R360 to R371 hold the 27 scenarios with
+their source names, and 9 more: 6 from the pinned tests and 3 for Scala rules. R43 to R48 are
+unchanged.
+
+| Pinned requirement | Scenarios | Local | Where each scenario is asserted |
+| --- | --- | --- | --- |
+| Public embedder stop | 3 | R360 | `EnclosingParityContract` |
+| Embedder shutdown cleanup | 1 | R361 | `EnclosingParityContract` |
+| Public typed signal read | 1 | R362 | `EnclosingParityContract` |
+| External console reader | 3 | R363 | `ForeignCallbackTest` in a real Node.js worker. `EnclosingParityContract` has the first two on each target with a command that only polls |
+| Explicit signal ownership | 2 | R364 | "Repeated external reads": `EnclosingParityContract`. "Existing default signal policy": `ProcessSignalsTest` of Scala.js and of Scala Native, `WorkerProcessTest` on the JVM |
+| Per-run signal retention | 1 | R365 | `EnclosingParityContract` |
+| Console finalization with external signals | 1 | R366 | `EnclosingParityContract`, and `ForeignCallbackTest` in a real Node.js worker |
+| Portable public controls and runtime acceptance | 1 | R367 | `PublicControlsTest`, in the package `consumer` |
+| Foreign callbacks poll the shared stop request | 6 | R368 | `EnclosingParityContract`, with a timer on Scala.js and a plain thread on the JVM and Scala Native |
+| Optional application completion reporting | 3 | R369 | `CompletionTest`, with a real log session |
+| Completion preserves finalization and exit precedence | 4 | R370 | `CompletionTest` |
+| Completion preserves pre-run and embedded contracts | 1 | R371 | `CompletionTest`. `ConfiguredHostTest` R47 has the same rule for the JVM launcher |
+
+The pinned tests and programs, and where their rows are asserted:
+
+| Pinned source | Tests | Scala evidence |
+| --- | --- | --- |
+| `pkgs/hosting/enclosing_test.mbt` | 3 | R360, R361, with the same log |
+| `pkgs/hosting/signal_probe_test.mbt` | 1 | R362 |
+| `pkgs/hosting/foreign_probe.js_wbtest.mbt` | 3 | R368 |
+| `pkgs/hosting/lifetime_wbtest.mbt`, the embedder test | 1 | R360 |
+| `pkgs/hosting/signals_wbtest.mbt`, the two `stop_requested` tests | 2 | R363 "A parent that publishes Quit", R368 "Task cancellation remains distinct" |
+| `pkgs/hosting/console/console_wbtest.mbt` | 13 | R365 (the latch), R366 (the finalizer), R370 (the callback), R48 (a signal during the finalizer, and the protection from cancellation), Scala Native `ProcessSignalsTest` (the numbers of the kinds) |
+| `pkgs/hosting/console/console.native_wbtest.mbt` | 3 | Scala Native `ProcessSignalsTest`: each signal has its kind and its code. The row for Windows console events has no Scala Native equivalent, see below |
+| `pkgs/hosting/console/console.js_wbtest.mbt` | 1 | Scala.js `ProcessSignalsTest`: the listeners come and go |
+| `tests/console-signal-acceptance/signal_wbtest.mbt` | 6 of 11 | R363 and R366 (the worker), R364 (a first signal, a second signal, a different second signal), "a command that only polls sees the signal" on Scala Native and the JVM. The native loop with no check is the forked child of Scala Native: it never waits, and the second signal ends it |
+| `tests/logging-sinks-scenarios/completion.mbt` | 14 cases | `CompletionTest`: the process code, the reason, the numbers of hooks and commands, and the code of the callback for each case |
+| `tests/registry-consumers/hosting/completion/main.mbt` | 1 | R369 "Pending enclosing signal" |
+
+Rows of these programs that belong to another capability stay with it. A clean run, help and
+version, the complete output of a pipe and a timer that stays open belong to `host-lifecycle`.
+The marker files of the completion cases belong to `logging-sinks`.
+
+Where each target ran (rule 3), with no failure:
+
+| Suite | Windows ARM64 development machine | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `hostingJVM` | 13 | 13 |
+| `hostingJS` on Node.js | 22 | 22 |
+| `hostingNative` | Does not link there | 17 |
+| `hostingTckJVM` | 62 | In CI |
+| `hostingTckJS` on Node.js | 62 | In CI |
+| `hostingTckNative` | Does not link there | 62 |
+| `WorkerProcessTest` | 5 | 12, with signals from another process |
+
+Scala Native on macOS did not run in this slice. The C file uses POSIX names only.
+
+The signal child of the Scala.js tests also ran by hand under Bun 1.4.5 on both machines, with
+the same codes and lines. On Linux it got SIGINT, SIGTERM, SIGQUIT, and SIGTERM then SIGQUIT.
+No automated test runs it under Bun.
+
+Seeded faults: 15 faults were put one at a time into the four adapter sources, the state and
+the runner. Each fails at least one test. One of them, a Node.js adapter with no check of the
+owner, passed at first. The leaf "the signals have one owner" now asks with a process that
+accepts listeners.
+
+Code changes:
+
+- **`SignalKind.Quit`**, with 131. An exhaustive match on `SignalKind` needs the new case.
+- **`ProcessSignals.platform`** in `moon-lander-hosting`. The JVM source was `WorkerSignals`,
+  private to `moon-lander`. It now installs on macOS and Windows too. Before, a worker there
+  kept the default action of each signal.
+- **One state for a hold.** `SignalHold` has the states Listening, Stopping and Released on the
+  JVM and Scala.js. The C file has the same states in one atomic number.
+
+Differences (rule 4). None changes the result of a pinned scenario on a target that both
+have, with one exception that this table names:
+
+| Pinned source | Scala | Reason |
+| --- | --- | --- |
+| The console driver installs the signals when a program gives no probe | `SignalSource.Installed(ProcessSignals.platform)`. The default `SignalSource.Quiet` takes no signal | A library must not take the signals of its host without a word in the code. |
+| The JVM does not exist upstream | No Quit on the JVM | The JVM keeps SIGQUIT and Ctrl-Break for its thread dump and refuses a handler. |
+| **The native driver handles three console events on Windows** | Scala Native on Windows refuses the signals, and the run ends with `StartFailed(SignalOwnership)` | Open work, and the reason for the status `partial`. No Scala Native program of this repository has been linked on Windows yet, so no test of a handler has run there. `NativeFiles` has the same limit since J1.19. The row "each Windows console event maps to its kind and exit code" is asserted for Node.js only. |
+| Upstream leaves its handlers in place on native | The release puts the actions from before back | A Scala run ends inside its program, which can go on. |
+| `Signal(Unidentified)` | None | Only the Moonrun driver gives it, on Wasm. |
+| The embedded driver on Wasm and Wasm-GC | A command that never suspends, on each target | Scala has no driver of its own for it. R368 "An embedded caller uses the same check" has the same reads. |
+| `cancelled()` of a task | A finalizer gets the cause that ended its task | `ctx.cancelled` of Scala reads the stop of the run. Kyo gives the cancellation of a task to the task. |
+| "The console signal handlers cannot be installed" | `Fault.SignalOwnership`, which the worker reports as `host.signals` | A typed fault in place of an exception with a text. |
+| The case `completion-config` has the reason StartFailed, from a wrong argument | The portable row fails in the command with a usage fault, code 2 and the reason Failed. `ConfiguredHostTest` R47 has the StartFailed row on the JVM | Only the JVM has a launcher that reads arguments. The launcher of the other targets belongs to `host-lifecycle`. |
+
+Scala additions:
+
+| Addition | Reason | Evidence |
+| --- | --- | --- |
+| A second run in one process gets a refusal while the first has the signals | Two owners would each take the signals of the other | R364 "One owner" on each target |
+| A signal in the middle of an installation, or a handler that goes on in the next run, leaves nothing behind | The adapters give the signals back, which the pinned driver does not | R364 "A signal at the edge of a hold": the `ProcessSignalsTest` of Scala.js and of Scala Native, and `SignalHoldTest` |
+| Scala.js in a runtime with no `process` gets a refusal | A browser has no signals | R364 "No process" |
+| The JVM refuses a signal that the process inherited as ignored | HotSpot does not install a handler for it | `WorkerProcessTest`, on Linux and macOS. Node.js and Scala Native install over it, as upstream does |
+
+The rules of "What `ported` means":
+
+| Rule | State |
+| --- | --- |
+| 1. Coverage | R360 to R371, one for each of the 12 pinned requirements, with the 27 source names. |
+| 2. Proof | The two tables above. |
+| 3. Every target has run | JVM, Scala.js on Node.js and Scala Native on Linux, see above. |
+| 4. No silent difference | The table of differences. Not met for Scala Native on Windows, which refuses the signals. The status is `partial` until it takes the console events. |
+| 5. Shared kit apart | No shared case counts for this status. |
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
-the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth
-and J1.19 is the seventh. The
+the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
+J1.19 is the seventh and J1.20 is the eighth. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -1709,7 +1818,7 @@ one in its own slice.
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. | The console sinks of Scala.js and Scala Native, the text formats, and a fuller failure type. |
-| `enclosing-host-controls` | 27 | 22 | A `Quit` signal and signal installers beyond the Linux JVM. |
+| `enclosing-host-controls` | 27 | 27 after J1.20 | The console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
 Decisions the owner must make before the slice that needs them:
@@ -1738,6 +1847,10 @@ Decisions the owner must make before the slice that needs them:
   runs on Node.js and Scala Native too, and `object-json-properties` is `ported`.
   The configured-file leaf now loads the pinned TOML and binds it on every target.
   `ObjectJsonFilesTest` keeps the JVM host path; the reusable contract proves the other targets.
+- **Scala Native on Windows (decided).** `ProcessSignals.platform` refuses the signals there, as
+  `NativeFiles` refuses each file step. The pinned native driver handles the console events of
+  Windows. On 2026-12-31 the owner chose to close the gap and not to accept it.
+  `enclosing-host-controls` stays `partial` until the tests of the console events pass on Windows.
 - **Where the file system adapters live.** J1.19 puts the Node.js and the Scala Native
   adapter in the platform source directories of `moon-lander-logging`, with a C source for
   Scala Native. The JVM adapter stays in `moon-lander`. The owner confirms the place, or asks

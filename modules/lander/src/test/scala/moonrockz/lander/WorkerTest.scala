@@ -2,13 +2,12 @@ package moonrockz.lander
 
 import java.nio.file.Files
 import com.google.common.jimfs.{Configuration, Jimfs}
-import kyo.{Async, Scope, Sync}
+import kyo.Async
 import kyo.test.*
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.Shutdown
 import moonrockz.lander.testkit.must
 import scala.util.Using
-import sun.misc.SignalHandler
 
 class WorkerTest extends Test[Async]:
   "R40 the launcher binds once and preserves a missing override" in
@@ -28,29 +27,4 @@ class WorkerTest extends Test[Async]:
       Files.writeString(file, "server.shutdown_timeout='0s'")
       assert(load(five).isFailure)
     }
-
-  "R41 exclusive ownership, partial rollback, full restoration and reacquisition" in {
-    var current = Map("INT" -> SignalHandler.SIG_DFL, "TERM" -> SignalHandler.SIG_DFL)
-    val initial = current
-    var denyTerm = true
-    val adapter = new WorkerSignals.Adapter((signal, handler) =>
-      if signal.getName == "TERM" && denyTerm then throw new IllegalArgumentException("reserved")
-      val previous = current(signal.getName)
-      current = current.updated(signal.getName, handler)
-      previous
-    )
-    def install = adapter.install(_ => ())
-    for
-      denied <- Scope.run(install)
-      restored <- Sync.defer { denyTerm = false; current == initial }
-      pair <- Scope.run {
-        for
-          first <- install
-          second <- Scope.run(install)
-          both <- Sync.defer(current.forall((k, v) => v != initial(k)))
-        yield (first, second, both)
-      }
-      again <- Scope.run(install)
-    yield assert(!denied && restored && pair == (true, false, true) && again && current == initial)
-  }
 end WorkerTest

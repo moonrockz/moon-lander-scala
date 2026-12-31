@@ -9,12 +9,13 @@ class StopDecisionLaws extends PropertyTest[Sync]:
   "R43 the first terminal event and signal are stable while ordinary writes stay chronological" - forAll(
     Gen.int
   ) { seed =>
-    val actions = Vector.tabulate(10)(index => (seed >>> (3 * index)) & 7)
+    val actions = Vector.tabulate(8)(index => ((seed >>> (4 * index)) & 15) % 9)
     def cause(n: Int): StopReason = n match
       case 0 | 1 => StopReason.Requested
       case 2 | 3 => StopReason.Embedder
       case 4 => StopReason.Signal(SignalKind.Interrupt)
       case 5 => StopReason.Signal(SignalKind.Terminate)
+      case 8 => StopReason.Signal(SignalKind.Quit)
       case _ => StopReason.Failed(Fault.Command)
     val first = actions.indexWhere(_ != 7)
     val writes = actions.zipWithIndex.collect {
@@ -28,7 +29,9 @@ class StopDecisionLaws extends PropertyTest[Sync]:
     assert(actual.first == actions.lift(first).map(cause))
     assert(actual.application.map(_.value) == writes.lastOption)
     assert(actual.signal == actions.collectFirst {
-      case 4 => SignalKind.Interrupt; case 5 => SignalKind.Terminate
+      case 4 => SignalKind.Interrupt
+      case 5 => SignalKind.Terminate
+      case 8 => SignalKind.Quit
     })
     assert(actual.faults == Vector.fill(actions.count(_ == 6))(Fault.Command))
   }

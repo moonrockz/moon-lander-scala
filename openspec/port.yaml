@@ -155,8 +155,9 @@ capabilities:
     target: host-lifecycle
     status: partial
     note: >-
-      Ordered service lifetimes on JVM, JS and Native. Linux JVM worker signals verified.
-      See enclosing-host-controls for parent ownership. Other process adapters remain open.
+      Ordered service lifetimes on JVM, JS and Native. See enclosing-host-controls for parent
+      ownership and process signals. The command line model, host environment inputs and an
+      entry point for each target remain open.
     wave: J1
     modules:
       - moon-lander-hosting
@@ -165,9 +166,10 @@ capabilities:
     target: enclosing-host-controls
     status: partial
     note: >-
-      Per-run controls, external signals and protected completion on JVM, JS and Native.
-      Configured launcher on JVM. Node worker and Linux process evidence only.
-      Shared automated cases for these controls remain open.
+      R360-R371 hold the 27 pinned scenarios on JVM, Scala.js and Scala Native, with real
+      process signals on each target. The console events of Windows on Scala Native remain
+      open: the adapter refuses the signals there. The JVM has no Quit signal. See PORTING.md
+      J1.20 for the differences.
     wave: J1
     modules:
       - moon-lander-hosting

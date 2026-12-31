@@ -5,15 +5,26 @@ import java.nio.file.{Files, Path}
 import java.util.concurrent.{CompletableFuture, TimeUnit}
 import kyo.{Abort, Fiber, Sync}
 import kyo.test.*
-import moonrockz.lander.{Worker, WorkerSignals}
+import moonrockz.lander.Worker
 import moonrockz.lander.config.ConfigError
 import moonrockz.lander.hosting.*
 import moonrockz.lander.testkit.must
 
 /** Only child processes install real handlers or exercise immediate termination. */
 object ProbeWorker:
+  /** A mode `raise=TERM,INT` sends these signals to its own process: the first from the command and
+    * the second from a stop hook that never ends. This works on Windows too, where one process
+    * cannot send a signal to another.
+    */
+  private def raised(mode: String): List[String] =
+    mode match
+      case s"raise=$names" => names.split(",").toList
+      case _ => Nil
+  private def raise(name: String) = Sync.defer(sun.misc.Signal.raise(new sun.misc.Signal(name)))
+
   def main(args: Array[String]): Unit =
     val mode = args.head
+    val signalled = raised(mode)
     def mark(text: String) = Sync.defer(println(text))
     val service = Service[Worker.State](
       must(ServiceName.parse("probe")),
@@ -25,6 +36,10 @@ object ProbeWorker:
                 Abort.fail(HostedCommandError.Failed)
               case "late" | "escalate" | "timeout" =>
                 mark(reason.toString).map(_ => Fiber.never.map(_.get))
+              case _ if signalled.sizeIs > 1 =>
+                mark(reason.toString)
+                  .map(_ => raise(signalled(1)))
+                  .map(_ => Fiber.never.map(_.get))
               case _ => ctx.state.logger.info(reason.toString)
           }
         ),
@@ -41,8 +56,12 @@ object ProbeWorker:
         case "late" => Abort.fail(HostedCommandError.Failed)
         case "status" => ctx.exit(must(ExitCode.from(3)))
         case "success" => ()
+        // The command only polls, so no other work of its fiber can see the signal.
+        case "poll" => mark("Ready").map(_ => while !ctx.stopRequestedNow() do ())
+        case _ if signalled.nonEmpty =>
+          mark("Ready").map(_ => raise(signalled.head)).map(_ => Fiber.never.map(_.get))
         case _ => mark("Ready").map(_ => Fiber.never.map(_.get))
-    val signals = if mode == "report" then gateReports() else WorkerSignals.platform
+    val signals = if mode == "report" then gateReports() else ProcessSignals.platform
     sys.exit(Worker.launch(Vector.empty, signals, plan, command))
   end main
   // Hold the first machine diagnostic until a real TERM has reached the stop token.
@@ -54,7 +73,7 @@ object ProbeWorker:
           System.out.println("Reporting")
           require(received.await(10, TimeUnit.SECONDS))
         super.write(bytes, offset, length))
-    receive => WorkerSignals.platform.install(kind => receive(kind).map(_ => received.countDown()))
+    receive => ProcessSignals.platform.install(kind => receive(kind).map(_ => received.countDown()))
 
 end ProbeWorker
 
@@ -133,8 +152,61 @@ format="jsonl"
       if sender.isAlive then
         val _ = sender.destroyForcibly()
 
-  if sys.props.get("os.name").contains("Linux") then
-    "R41 Linux process signals" - {
+  "R364 Explicit signal ownership" - {
+    // Each leaf runs on Linux, macOS and Windows.
+    "a signal of the process stops the worker with its code" in {
+      for (kind, name, status) <- Vector(("TERM", "Terminate", 143), ("INT", "Interrupt", 130)) do
+        HelloProcess.inDirectory { dir =>
+          Files.writeString(dir.resolve("worker.toml"), toml)
+          val out = HelloProcess(dir, Vector(s"raise=$kind"), machine, probe)
+          assert(out.status == status && out.err.isEmpty, out.toString)
+          assert(
+            messages(dir) == Vector(
+              "Started",
+              "Stopping",
+              s"Some(Signal($name))",
+              "Final hook",
+              "Stopped"
+            )
+          )
+        }
+    }
+
+    "Existing default signal policy" in {
+      for (first, second, name, status) <- Vector(
+          ("TERM", "INT", "Terminate", 130),
+          ("INT", "TERM", "Interrupt", 143),
+          ("INT", "INT", "Interrupt", 130)
+        )
+      do
+        HelloProcess.inDirectory { dir =>
+          Files.writeString(dir.resolve("worker.toml"), toml)
+          val out = HelloProcess(dir, Vector(s"raise=$first,$second"), machine, probe)
+          assert(out.status == status && out.err.isEmpty, out.toString)
+          assert(
+            out.out.linesIterator.toVector == Vector("Ready", s"Some(Signal($name))"),
+            out.toString
+          )
+        }
+    }
+  }
+
+  if !sys.props.get("os.name").exists(_.startsWith("Windows")) then
+    "R41 Linux and macOS process signals" - {
+      "a command that only polls sees the signal" in HelloProcess.inDirectory { dir =>
+        Files.writeString(dir.resolve("worker.toml"), toml)
+        val out = HelloProcess(
+          dir,
+          Vector("poll"),
+          machine,
+          probe,
+          Some { (p, r) =>
+            expect(r, "Ready")
+            signal(p, "TERM")
+          }
+        )
+        assert(out.status == 143 && out.err.isEmpty, out.toString)
+      }
       "rejects inherited ignored signals before announcing readiness" in {
         for sig <- Vector("INT", "TERM") do
           HelloProcess.inDirectory { dir =>
@@ -144,7 +216,7 @@ format="jsonl"
               Vector("success"),
               machine,
               probe,
-              prefix = Vector("env", "--ignore-signal=" + sig)
+              prefix = Vector("sh", "-c", s"trap '' $sig; exec \"$$@\"", "sh")
             )
             assert(out.status == 1 && codes(out) == Vector("host.signals"), out.toString)
             assert(messages(dir).forall(_.startsWith("host.signals")))

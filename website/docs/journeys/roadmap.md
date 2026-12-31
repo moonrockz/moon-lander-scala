@@ -67,6 +67,7 @@ released binaries while that work proceeds.
 | J1.17 | [Plan the next log file](rolling-plan.md) |
 | J1.18 | [Write rolled log files](file-writer.md) |
 | J1.19 | [Write rolled files on Node.js and Scala Native](file-writer.md#write-to-a-file-set-on-nodejs-or-scala-native) |
+| J1.20 | [Take the signals of your process](parent.md#take-the-signals-of-your-process) |
 
 J1.9 provides a manual adoption guide, per-target contract evidence and
 browser measurements. Its tools run only on explicit request. J1.10 hardened
@@ -102,8 +103,12 @@ slice: Node.js and Scala Native each have an adapter for a real directory,
 and one suite writes rolled files through a session on the JVM, on Node.js
 and on Scala Native. With it `object-json-properties` is `ported`.
 `logging-sinks` stays `partial`: the console sink, the text formats and the
-failure type of a session are open. The rest of `logging-sinks`,
-`enclosing-host-controls` and `host-lifecycle` follow.
+failure type of a session are open. J1.20 covers
+`enclosing-host-controls`: a run can take the signals of its process on the
+JVM, on Node.js and on Scala Native for Linux and macOS, with Quit as the
+third signal, and each pinned scenario has a test with its name. That
+capability stays `partial` until Scala Native takes the console events of
+Windows. The rest of `logging-sinks` and `host-lifecycle` follow.
 
 ## J2 — Compose in-process messaging
 

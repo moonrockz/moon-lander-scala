@@ -126,5 +126,5 @@ object Worker:
 
   def main(args: Array[String]): Unit =
     val (plan, command) = example()
-    sys.exit(launch(args.toVector, WorkerSignals.platform, plan, command))
+    sys.exit(launch(args.toVector, ProcessSignals.platform, plan, command))
 end Worker

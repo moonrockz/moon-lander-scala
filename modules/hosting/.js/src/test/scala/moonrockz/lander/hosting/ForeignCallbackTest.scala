@@ -9,34 +9,54 @@ import scala.scalajs.js as sjs
 import scala.scalajs.js.annotation.JSExportTopLevel
 import scala.scalajs.js.timers.setTimeout
 
+/** The host of the pinned `console-worker-program`: it runs in a worker whose parent owns the
+  * signals, and its command only polls.
+  */
 object OwnedChild:
   @JSExportTopLevel("runChild", moduleID = "child")
-  def runChild(readFlag: sjs.Function0[Int], send: sjs.Function1[String, Unit]): Unit =
+  def runChild(takeSignal: sjs.Function0[Int], send: sjs.Function1[String, Unit]): Unit =
     import kyo.AllowUnsafe.embrace.danger
     val probe = new SignalProbe:
       def read: Option[SignalKind] < Sync = Sync.defer {
-        readFlag() match
+        takeSignal() match
           case 1 => Some(SignalKind.Interrupt)
           case 2 => Some(SignalKind.Terminate)
           case _ => None
       }
+    def say(line: String): Unit < Sync = Sync.defer(send(line))
     val app = must(AppName.parse("child"))
-    val name = must(ServiceName.parse("one"))
-    val hook: Hook[Unit] = ctx => ctx.reason.map(reason => send(reason.get.toString))
+    def service(id: String) = Service[Unit](
+      must(ServiceName.parse(id)),
+      Map(
+        Phase.Stopping -> (ctx =>
+          ctx.reason.map(reason => say(s"$id.stopping ${reason.fold("none")(_.toString)}"))
+        ),
+        Phase.Stop -> (_ => say(s"$id.stop")),
+        Phase.Stopped -> (_ => say(s"$id.stopped"))
+      )
+    )
     val runner = ServicePlan
       .empty[Unit]
-      .add(Service(name, Map(Phase.Stop -> hook)))
-      .getOrElse(sys.error("service"))
+      .add(service("a"))
+      .flatMap(_.add(service("b")))
+      .getOrElse(sys.error("services"))
       .enclosing()
+    val reporting = Reporting(finalizeRun =
+      selected =>
+        say(s"finalizer=begin ${selected.value}")
+          .andThen(Async.sleep(50.millis))
+          .andThen(say("drained=true"))
+          .map(_ => must(ExitCode.from(7)): ExitCode)
+    )
     val run = runner
-      .run(app, (), SignalSource.External(probe))(_ => ()) { ctx =>
+      .run(app, (), SignalSource.External(probe), reporting)(_ => ()) { ctx =>
         Sync.defer {
           val token = ctx.control.token
           send("ready")
           while !token.stopRequestedNow() do ()
         }
       }
-      .map(result => send(result.selected.value.toString))
+      .map(result => send(s"selected=${result.selected.value}"))
     val _ = Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run))
   end runChild
 end OwnedChild
@@ -68,64 +88,112 @@ class ForeignCallbackTest extends Test[Async]:
       }
   }
 
-  "R45 R46 a parent signals a busy Scala.js worker without changing its listeners" in Sync.defer {
-    val script = """
-      const {Worker} = require("node:worker_threads");
-      const child = `
-        const {parentPort,workerData} = require("node:worker_threads");
-        const flag = new Int32Array(workerData.buffer);
-        const kinds = ["SIGINT","SIGTERM"];
-        const listener = () => {};
-        kinds.forEach(k => process.on(k, listener));
-        const initial = kinds.map(k => process.listeners(k));
-        function check() {
-          kinds.forEach((k,i) => require("node:assert").deepStrictEqual(process.listeners(k),initial[i]));
-        }
-        const api = require(workerData.path);
-        check();
-        api.runChild(() => Atomics.load(flag,0), s => {
-          check();
-          parentPort.postMessage(s);
-        });
-      `;
-      async function exercise(value) {
-        const buffer = new SharedArrayBuffer(4);
-        const worker = new Worker(child, {eval:true,workerData:{buffer,path:process.argv[1]}});
-        const messages = [];
-        let timer;
-        try {
-          await new Promise((resolve,reject) => {
-            timer = setTimeout(() => reject(Error("worker timeout " + messages)),10000);
-            worker.once("error", reject);
-            worker.once("exit", code => reject(Error("premature exit " + code)));
-            worker.on("message", s => {
-              messages.push(s);
-              if (s === "ready") Atomics.store(new Int32Array(buffer),0,value);
-              if (messages.length === 3) resolve();
-            });
-          });
-          console.log(messages.join("/"));
-        } finally {
-          clearTimeout(timer);
-          await worker.terminate();
-        }
-      }
-      exercise(1).then(() => exercise(2)).catch(e => {console.error(e);process.exitCode = 1;});
-    """
-    val node = sjs.Dynamic.global.process.execPath
+  /** The pinned `launcher.ts`: the process owns SIGINT and SIGTERM, and publishes each one to the
+    * worker through shared memory. The worker gives an error for a listener on a signal.
+    */
+  private val launcher = """
+    const {Worker} = require("node:worker_threads");
+    const assert = require("node:assert");
+    const [path, name] = process.argv.slice(1);
+    const child = `
+      const {parentPort, workerData} = require("node:worker_threads");
+      const flag = new Int32Array(workerData.buffer);
+      const originalOn = process.on;
+      process.on = function (event, ...rest) {
+        if (/^SIG/.test(event)) throw new Error("a competing listener for " + event);
+        return originalOn.call(this, event, ...rest);
+      };
+      require(workerData.path).runChild(
+        () => Atomics.exchange(flag, 0, 0),
+        line => { parentPort.postMessage(line); });
+    `;
+    const buffer = new SharedArrayBuffer(4);
+    const flag = new Int32Array(buffer);
+    const owners = {
+      SIGINT: () => Atomics.store(flag, 0, 1),
+      SIGTERM: () => Atomics.store(flag, 0, 2)
+    };
+    for (const [event, listener] of Object.entries(owners)) process.on(event, listener);
+    const worker = new Worker(child, {eval: true, workerData: {buffer, path}});
+    const timer = setTimeout(() => { throw new Error("worker timeout"); }, 15000);
+    worker.on("error", error => { throw error; });
+    worker.on("message", line => {
+      console.log(line);
+      // Windows cannot send a signal to one process, so the listeners get the event itself.
+      if (line === "ready")
+        process.platform === "win32" ? process.emit(name) : process.kill(process.pid, name);
+      if (!line.startsWith("selected=")) return;
+      clearTimeout(timer);
+      for (const [event, listener] of Object.entries(owners))
+        assert.deepStrictEqual(process.listeners(event), [listener]);
+      console.log("owner-listeners=intact");
+      worker.terminate().then(() => {
+        for (const [event, listener] of Object.entries(owners)) process.off(event, listener);
+      });
+    });
+  """
+
+  /** The two signals that the parent of the worker owns. */
+  private enum Owned(val event: String, val kind: SignalKind):
+    case Interrupt extends Owned("SIGINT", SignalKind.Interrupt)
+    case Terminate extends Owned("SIGTERM", SignalKind.Terminate)
+
+  /** The lines of the worker after its parent got `signal`. */
+  private def owned(signal: Owned)(using AssertScope): List[String] =
     val path = sjs.Dynamic.global.__dirname.asInstanceOf[String] + "/child.js"
     val result = sjs.Dynamic.global
       .require("node:child_process")
       .spawnSync(
-        node,
-        sjs.Array("-e", script, path),
-        sjs.Dynamic.literal(encoding = "utf8", timeout = 25000)
+        sjs.Dynamic.global.process.execPath,
+        sjs.Array("-e", launcher, path, signal.event),
+        sjs.Dynamic.literal(encoding = "utf8", timeout = 25000, windowsHide = true)
       )
     assert(result.status.asInstanceOf[Int] == 0, result.stderr.asInstanceOf[String])
-    assert(
-      result.stdout
-        .asInstanceOf[String]
-        .trim == "ready/Signal(Interrupt)/130\nready/Signal(Terminate)/143"
+    result.stdout.asInstanceOf[String].linesIterator.toList
+
+  private def stopped(kind: SignalKind): List[String] =
+    List(
+      "ready",
+      s"b.stopping Signal($kind)",
+      s"a.stopping Signal($kind)",
+      "b.stop",
+      "a.stop",
+      "b.stopped",
+      "a.stopped"
     )
+
+  private def drained(kind: SignalKind): List[String] =
+    List(s"finalizer=begin ${kind.status}", "drained=true", s"selected=${kind.status}")
+
+  "R363 External console reader" - {
+    "Synchronous worker cancellation" in Sync.defer {
+      val lines = owned(Owned.Interrupt)
+      assert(lines.take(7) == stopped(SignalKind.Interrupt), lines.toString)
+      assert(lines.contains("selected=130"), lines.toString)
+    }
+
+    "Parent termination signal" in Sync.defer {
+      val lines = owned(Owned.Terminate)
+      assert(lines.take(7) == stopped(SignalKind.Terminate), lines.toString)
+      assert(lines.contains("selected=143"), lines.toString)
+    }
+
+    "External ownership is retained" in Sync.defer {
+      // The worker raises an error for each listener that the host would add.
+      val lines = owned(Owned.Interrupt)
+      assert(lines.last == "owner-listeners=intact", lines.toString)
+    }
+  }
+
+  "R366 Console finalization with external signals" - {
+    "Finalizer after worker stop" in Sync.defer {
+      for signal <- Owned.values do
+        val kind = signal.kind
+        val lines = owned(signal)
+        assert(
+          lines == stopped(kind) ++ drained(kind) :+ "owner-listeners=intact",
+          lines.toString
+        )
+    }
   }
 end ForeignCallbackTest
