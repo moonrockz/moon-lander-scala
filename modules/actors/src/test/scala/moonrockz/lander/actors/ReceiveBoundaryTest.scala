@@ -10,10 +10,15 @@ class ReceiveBoundaryTest extends Test[Async]:
   private val first = Receive.next[Int]
   private val select = Receive.select[Int, Int](n => if n > 0 then Present(n) else Absent)
   private def gate = Fiber.Promise.init[Unit, Any]
-  private def mailbox(clock: ActorClock) = Fiber.Promise
-    .init[ReceiveEnd[Int], Any]
-    .map(ended =>
-      new Mailbox[Int, Int](MailboxPolicy.default, ended, None, PayloadPolicy.omit, clock)
+  private def mailbox(clock: ActorClock) =
+    Sync.defer(
+      new Mailbox[Int, Int](
+        MailboxPolicy.default,
+        new SharedSignal[ReceiveEnd[Int]],
+        None,
+        PayloadPolicy.omit,
+        clock
+      )
     )
 
   // Run the real mailbox transitions but hold back delivery of the expiry notification.
@@ -160,7 +165,7 @@ class ReceiveBoundaryTest extends Test[Async]:
         for
           clock <- ActorClock.current
           hub = new EventHub
-          ended <- Fiber.Promise.init[ReceiveEnd[Int], Any]
+          ended = new SharedSignal[ReceiveEnd[Int]]
           seen <- Fiber.Promise.init[Boolean, Any]
           box = new Mailbox[Int, Int](
             MailboxPolicy.default,
@@ -171,7 +176,7 @@ class ReceiveBoundaryTest extends Test[Async]:
           )
           target = new EventTarget:
             def offer(event: ActorEvent)(using AllowUnsafe): moonrockz.lander.actors.Admission =
-              seen.unsafe.completeDiscard(Result.succeed(ended.unsafe.poll().isDefined))
+              seen.unsafe.completeDiscard(Result.succeed(ended.isDone))
               moonrockz.lander.actors.Admission.Accepted
           _ <- hub.subscribe(target)
           _ <- box.finish(ReceiveEnd.Finished(42), () => ())

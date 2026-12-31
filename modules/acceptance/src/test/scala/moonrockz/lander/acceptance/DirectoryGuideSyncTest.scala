@@ -103,6 +103,35 @@ class DirectoryGuideSyncTest extends Test[Any]:
       )
   }
 
+  "R603 R606 R607 R608 published Scala examples in actor-services-topics.md match cross-compiled ServiceAndTopicGuideExamples verbatim" in {
+    val root = findRepoRoot(Path.of("."))
+    val guidePath = root.resolve("website/docs/journeys/actor-services-topics.md")
+    val fixturePath = root.resolve(
+      "modules/actors-tck/src/main/scala/moonrockz/lander/actors/tck/ServiceAndTopicGuideExamples.scala"
+    )
+    assert(Files.exists(guidePath), s"Missing guide: $guidePath")
+    assert(Files.exists(fixturePath), s"Missing fixture: $fixturePath")
+
+    val guideExamples = extractMarkdownExamples(Files.readString(guidePath)) match
+      case Right(map) => map
+      case Left(err) => fail(s"Invalid guide Scala blocks: $err")
+    val fixtureExamples = extractFixtureExamples(Files.readString(fixturePath)) match
+      case Right(map) => map
+      case Left(err) => fail(s"Invalid fixture blocks: $err")
+
+    assert(guideExamples.nonEmpty, "No Scala examples found in actor-services-topics.md")
+    assert(
+      guideExamples.keySet == fixtureExamples.keySet,
+      s"Example IDs differ: guide=${guideExamples.keySet} fixture=${fixtureExamples.keySet}"
+    )
+    for (id, guideCode) <- guideExamples do
+      val fixtureCode = fixtureExamples(id)
+      assert(
+        guideCode == fixtureCode,
+        s"Example '$id' in actor-services-topics.md drifted from ServiceAndTopicGuideExamples.scala:\n--- GUIDE ---\n$guideCode\n--- FIXTURE ---\n$fixtureCode"
+      )
+  }
+
   "R602 J213-C11 extractor rejects unmarked Scala fences and duplicate example IDs" in {
     val unmarked =
       """# Demo

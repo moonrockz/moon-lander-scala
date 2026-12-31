@@ -68,6 +68,7 @@ const sidebars: SidebarsConfig = {
         'journeys/actor-scheduling',
         'journeys/receive-programs',
         'journeys/named-actors',
+        'journeys/actor-services-topics',
         'journeys/signalr',
         'journeys/signalr-network',
         'journeys/signalr-compatibility',

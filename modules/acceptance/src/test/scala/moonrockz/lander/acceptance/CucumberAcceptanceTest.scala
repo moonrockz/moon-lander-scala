@@ -269,6 +269,15 @@ class CucumberAcceptanceTest extends Test[Any]:
         )
       )
 
+      val servicesTopics = results.filter(_.tags.exists(_.startsWith("@j214.")))
+      val servicesTopicsTags = servicesTopics.flatMap(_.tags).toSet
+      assert(servicesTopics.size >= 5 && (603 to 612).forall(n => servicesTopicsTags(s"@R$n")))
+      assert(
+        List("respond", "service", "destination", "topic", "ownership", "cleanup", "parity").forall(
+          step => servicesTopicsTags(s"@j214.$step")
+        )
+      )
+
       val scheduling = results.filter(_.tags.exists(_.startsWith("@j211.")))
       val schedulingTags = scheduling.flatMap(_.tags).toSet
       assert(scheduling.size >= 2 && (573 to 579).forall(n => schedulingTags(s"@R$n")))

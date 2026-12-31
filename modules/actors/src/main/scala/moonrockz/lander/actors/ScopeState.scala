@@ -1,5 +1,8 @@
 package moonrockz.lander.actors
 
+import kyo.*
+import moonrockz.lander.core.TimeLimit
+
 /** Typed startup failure for an `ActorScope`. */
 enum StartError derives CanEqual:
   case ScopeClosed
@@ -45,29 +48,172 @@ end LiveRegistry
 private[actors] object LiveRegistry:
   def empty[Entry]: LiveRegistry[Entry] = new LiveRegistry(Map.empty, Map.empty)
 
-/** Pure lifecycle state machine of one `ActorScope`. */
-private[actors] enum ScopeState[+Entry]:
-  case Open(registry: LiveRegistry[Entry])
-  case Closed
+/** Terminal failure recorded by a structured `ActorScope`. */
+private[actors] enum ScopeFailure derives CanEqual:
+  case None
+  case Failed(cause: Throwable)
+
+/** Whether a failure transition recorded the first failure of a scope. */
+private[actors] enum FailureTransition derives CanEqual:
+  case FirstFailure, AlreadyRecorded
+
+/** Action returned by `ScopeState.beginClose` so concurrent closers share one settlement. */
+private[actors] enum ScopeCloseAction[+Entry, +Hook, +Settlement]:
+  case StartClosing(entries: Vector[Entry], exits: Vector[Hook], settlement: Settlement)
+  case JoinClosing(settlement: Settlement)
+  case AlreadyClosed(failure: ScopeFailure)
+
+/** Pure four-state lifecycle machine of one `ActorScope` (`Open`, `Failing`, `Closing`, `Closed`).
+  * `Closing` owns the single shared `Settlement` handle so overlapping `close` callers wait until
+  * all owned actors and exit hooks settle.
+  */
+private[actors] enum ScopeState[+Entry, +Hook, +Settlement]:
+  case Open(registry: LiveRegistry[Entry], exits: Map[SubscriptionId, Hook])
+  case Failing(cause: Throwable, registry: LiveRegistry[Entry], exits: Map[SubscriptionId, Hook])
+  case Closing(failure: ScopeFailure, settlement: Settlement)
+  case Closed(failure: ScopeFailure)
 
   def reserve[E >: Entry](
       address: ActorAddress,
       entry: E
-  ): Either[StartError, ScopeState[E]] = this match
-    case Closed => Left(StartError.ScopeClosed)
-    case Open(registry) => registry.reserve(address, entry).map(Open(_))
+  ): Either[StartError, ScopeState[E, Hook, Settlement]] = this match
+    case Open(registry, exits) => registry.reserve(address, entry).map(Open(_, exits))
+    case Failing(_, _, _) | Closing(_, _) | Closed(_) => Left(StartError.ScopeClosed)
 
-  def release(address: ActorAddress): ScopeState[Entry] = this match
-    case Closed => Closed
-    case Open(registry) => Open(registry.release(address))
+  def release(address: ActorAddress): ScopeState[Entry, Hook, Settlement] = this match
+    case Open(registry, exits) => Open(registry.release(address), exits)
+    case Failing(cause, registry, exits) => Failing(cause, registry.release(address), exits)
+    case other @ (Closing(_, _) | Closed(_)) => other
 
-  def close: (ScopeState[Entry], Vector[Entry]) = this match
-    case Closed => (Closed, Vector.empty)
-    case Open(registry) => (Closed, registry.entries)
+  def addExit[H >: Hook](
+      id: SubscriptionId,
+      hook: H
+  ): Either[TopicError, ScopeState[Entry, H, Settlement]] = this match
+    case Open(registry, exits) => Right(Open(registry, exits.updated(id, hook)))
+    case Failing(_, _, _) | Closing(_, _) | Closed(_) => Left(TopicError.ScopeClosed)
+
+  def removeExit(id: SubscriptionId): ScopeState[Entry, Hook, Settlement] = this match
+    case Open(registry, exits) => Open(registry, exits - id)
+    case Failing(cause, registry, exits) => Failing(cause, registry, exits - id)
+    case other @ (Closing(_, _) | Closed(_)) => other
+
+  def exitCount: ActorCount = this match
+    case Open(_, exits) => ActorCount.sizeOf(exits)
+    case Failing(_, _, exits) => ActorCount.sizeOf(exits)
+    case Closing(_, _) | Closed(_) => ActorCount.zero
+
+  /** Record an uncaught actor or cleanup failure. On `Open -> Failing`, returns all live entries
+    * and exit hooks to stop/detach immediately while preserving the first failure cause.
+    */
+  def fail(
+      cause: Throwable
+  ): (ScopeState[Entry, Hook, Settlement], Vector[Entry], Vector[Hook], FailureTransition) =
+    this match
+      case Open(registry, exits) =>
+        (
+          Failing(cause, registry, Map.empty),
+          registry.entries,
+          exits.valuesIterator.toVector,
+          FailureTransition.FirstFailure
+        )
+      case Failing(_, _, _) =>
+        (this, Vector.empty, Vector.empty, FailureTransition.AlreadyRecorded)
+      case Closing(ScopeFailure.None, settlement) =>
+        (
+          Closing(ScopeFailure.Failed(cause), settlement),
+          Vector.empty,
+          Vector.empty,
+          FailureTransition.FirstFailure
+        )
+      case Closing(ScopeFailure.Failed(_), _) =>
+        (this, Vector.empty, Vector.empty, FailureTransition.AlreadyRecorded)
+      case Closed(_) =>
+        (this, Vector.empty, Vector.empty, FailureTransition.AlreadyRecorded)
+
+  /** Upgrade an already-recorded primary failure `P` in `Failing(P)` or `Closing(Failed(P))` when
+    * cleanup of that same failing actor subsequently fails (`CleanupFailed(_, Some(P))`) or times
+    * out (`CleanupTimedOut(_, Some(P))`). Terminal `Closed` states are immutable.
+    */
+  def upgradeCleanupFailure(
+      wrapped: Throwable
+  ): ScopeState[Entry, Hook, Settlement] =
+    val primaryOpt: Option[Throwable] = wrapped match
+      case CleanupFailed(_, p) => p
+      case cto: CleanupTimedOut => cto.primary
+      case _ => None
+    primaryOpt match
+      case None => this
+      case Some(primary) =>
+        this match
+          case Failing(existing, registry, exits) if existing == primary =>
+            Failing(wrapped, registry, exits)
+          case Closing(ScopeFailure.Failed(existing), settlement) if existing == primary =>
+            Closing(ScopeFailure.Failed(wrapped), settlement)
+          case _ => this
+  end upgradeCleanupFailure
+
+  /** Transition `Open | Failing -> Closing(failure, settlement)` once, returning the entries and
+    * exit hooks to settle. Later closers join the same `settlement` until `finishClose`.
+    */
+  def beginClose[S >: Settlement](
+      newSettlement: => S
+  ): (ScopeState[Entry, Hook, S], ScopeCloseAction[Entry, Hook, S]) = this match
+    case Open(registry, exits) =>
+      val settlement = newSettlement
+      (
+        Closing(ScopeFailure.None, settlement),
+        ScopeCloseAction.StartClosing(registry.entries, exits.valuesIterator.toVector, settlement)
+      )
+    case Failing(cause, registry, exits) =>
+      val settlement = newSettlement
+      (
+        Closing(ScopeFailure.Failed(cause), settlement),
+        ScopeCloseAction.StartClosing(registry.entries, exits.valuesIterator.toVector, settlement)
+      )
+    case Closing(_, settlement) =>
+      (this, ScopeCloseAction.JoinClosing(settlement))
+    case Closed(failure) =>
+      (this, ScopeCloseAction.AlreadyClosed(failure))
+
+  /** Complete `Closing -> Closed(failure)` after all owned actors and exit hooks have settled.
+    * Rejects invalid calls from `Open`, `Failing`, or `Closed` without modifying state (J214-C9).
+    */
+  def finishClose: Option[(ScopeState[Entry, Hook, Settlement], ScopeFailure)] = this match
+    case Closing(failure, _) => Some((Closed(failure), failure))
+    case Open(_, _) | Failing(_, _, _) | Closed(_) => None
+
+  def recordedFailure: ScopeFailure = this match
+    case Open(_, _) => ScopeFailure.None
+    case Failing(cause, _, _) => ScopeFailure.Failed(cause)
+    case Closing(failure, _) => failure
+    case Closed(failure) => failure
 end ScopeState
 
 private[actors] object ScopeState:
-  def open[Entry]: ScopeState[Entry] = Open(LiveRegistry.empty)
+  def open[Entry, Hook, Settlement]: ScopeState[Entry, Hook, Settlement] =
+    Open(LiveRegistry.empty, Map.empty)
+
+/** Outcome of running a structured actor's cleanup steps against its cumulative time budget. */
+private[actors] enum CleanupResult derives CanEqual:
+  case Succeeded
+  case Failed(cause: Throwable)
+  case TimedOut(limit: TimeLimit)
+
+/** Pure precedence rules combining a processing/init outcome with a structured cleanup result. */
+private[actors] object CleanupOutcome:
+  def resolve[A](processing: ReceiveEnd[A], cleanup: CleanupResult): ReceiveEnd[A] =
+    val primary = processing match
+      case ReceiveEnd.Failed(cause) => Some(cause)
+      case _ => None
+    cleanup match
+      case CleanupResult.Succeeded => processing
+      case CleanupResult.Failed(cause) => ReceiveEnd.Failed(CleanupFailed(cause, primary))
+      case CleanupResult.TimedOut(limit) => ReceiveEnd.Failed(CleanupTimedOut(limit, primary))
+
+  def resolveInit(initError: Throwable, cleanup: CleanupResult): Throwable = cleanup match
+    case CleanupResult.Succeeded => initError
+    case CleanupResult.Failed(cause) => CleanupFailed(cause, Some(initError))
+    case CleanupResult.TimedOut(limit) => CleanupTimedOut(limit, Some(initError))
 
 /** Pure lifecycle state machine of `ActorSetup` cleanup registration and in-flight acquisitions. */
 private[actors] enum SetupState[+Step, +Handle]:
@@ -150,3 +296,73 @@ private[actors] enum Announcement derives CanEqual:
     case Starting => (Aborted(AbortOrigin.CallerCancelled), EventAction.NoEvent)
     case already @ Aborted(_) => (already, EventAction.NoEvent)
 end Announcement
+
+/** One-shot shared completion signal with deregistrable per-waiter promises. Interrupting or
+  * cancelling a waiter removes it from the registry immediately so it never poisons the signal or
+  * accumulates callbacks on long-lived actors (J214-C15).
+  */
+final private[actors] class SharedSignal[A]:
+  private enum State:
+    case Pending(waiters: Set[Fiber.Promise[A, Any]])
+    case Done(value: A)
+
+  private var state: State = State.Pending(Set.empty)
+
+  def complete(value: A)(using AllowUnsafe): Boolean =
+    val toWake = synchronized {
+      state match
+        case State.Done(_) => None
+        case State.Pending(waiters) =>
+          state = State.Done(value)
+          Some(waiters)
+    }
+    toWake match
+      case None => false
+      case Some(waiters) =>
+        val res = Result.succeed[Nothing, A < Any](value)
+        waiters.foreach(_.unsafe.completeDiscard(res))
+        true
+
+  def completeDiscard(value: A)(using AllowUnsafe): Unit =
+    val _ = complete(value)
+
+  def await: A < Async =
+    Sync
+      .acquireReleaseWith(Sync.Unsafe.defer {
+        synchronized {
+          state match
+            case State.Done(value) => Right(value)
+            case State.Pending(waiters) =>
+              val waiter = Fiber.Promise.Unsafe.init[A, Any]().safe
+              state = State.Pending(waiters + waiter)
+              Left(waiter)
+        }
+      }) {
+        case Right(_) => ()
+        case Left(waiter) =>
+          Sync.defer(synchronized {
+            state match
+              case State.Pending(waiters) => state = State.Pending(waiters - waiter)
+              case State.Done(_) => ()
+          })
+      } {
+        case Right(value) => value
+        case Left(waiter) => waiter.get
+      }
+
+  private[actors] def isDone: Boolean = synchronized {
+    state match
+      case State.Done(_) => true
+      case State.Pending(_) => false
+  }
+
+  private[actors] def waiterCount: ActorCount = synchronized {
+    state match
+      case State.Pending(waiters) => ActorCount.sizeOf(waiters)
+      case State.Done(_) => ActorCount.zero
+  }
+end SharedSignal
+
+/** Package-private test inspection hook verifying cancelled `join` waiters do not accumulate. */
+private[actors] trait HasJoinWaiters:
+  private[actors] def joinWaiterCount: ActorCount

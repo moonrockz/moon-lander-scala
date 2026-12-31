@@ -45,6 +45,10 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Actor scope (`ActorScope`)** | Explicit scope-owned lifetime container that atomically reserves actor names, tracks live and initializing actors, and cancels/joins their cleanup on scope exit. |
 | **Actor directory (`Directory[M]`)** | Immutable finite set of typed `ActorRef[M]` send references keyed by exact `ActorAddress` whose operations never affect actor ownership or lifetimes. |
 | **Name conflict (`NameConflict[M]`)** | Immutable ambiguity result returned by `Directory.lookup` when two or more distinct actor addresses in a directory share the same `ActorName`. |
+| **Request responder (`RequestActor[Req, Res]`)** | Scope-owned request/response actor that answers each caller automatically from one async handler without protocol enums or explicit reply plumbing. |
+| **Serialized service (`ServiceRef[S]`)** | Scope-owned actor that executes typed closures sequentially against one private state value with heterogeneous per-call return types and zero state or closure leakage on close. |
+| **Message destination (`Destination[-M]`)** | Send-only contravariant abstraction over actors, replies, Kyo channels, and custom callbacks whose `contramap` adapts messages synchronously before admission without extra queues. |
+| **Scoped topic (`Topic[M]`)** | Typed publish/subscribe fan-out channel delivering events to a snapshot of subscriber `Destination[M]` values whose subscriptions detach automatically when their owning `ActorScope` exits. |
 | **Actor test clock** | A virtual clock that orders actor deadlines by due time and registration. Tests can await application work between deadlines. |
 | **Keyed timer** | Actor-owned scheduled send whose key permits replacement and removal of stale queued ticks. |
 | **Decider actor** | A mailbox that serializes commands for one event stream and owns its hydrated state and version. |
