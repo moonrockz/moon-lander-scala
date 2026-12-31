@@ -2303,7 +2303,7 @@ requirements and 14 scenarios in the [pinned actors specification](https://githu
 The public `ReceiveContract` runs the following cases against the Scala binding.
 These cases are separate from the shared MoonSpec score.
 
-Local `testFull` runs passed all 56 actor unit and law tests and 164 actor
+Local `testFull` runs passed all 57 actor unit and law tests and 164 actor
 TCK tests on each of JVM, Scala.js and Scala Native. The TCK count includes
 37 receive cases. All 29 JVM acceptance tests passed, including the Cucumber
 runner with four new scenarios in `receive_programs.feature`.
@@ -2334,8 +2334,10 @@ and leftovers. To drive asynchronous work on a shared clock, Scala uses
 an explicit registration barrier under the J2.11 owner decision. R588
 adds split advances and cleanup on exhaustion so the test can stop before
 an ask expires. Scripted work runs in a scoped fiber so a virtual sleep
-can resume at an advance boundary. A one-second ask under a three-second
-barrier finishes before a separate two-second timer fires. R587 resolves equal nested deadlines in favor of the outer
+can resume at an advance boundary. R588 rejects relative durations at
+script alarm registration. Starting at five seconds, a one-second ask under
+a three-second barrier finishes at six seconds and leaves a timer due at
+seven seconds pending. R587 resolves equal nested deadlines in favor of the outer
 limit and checks the monotonic instant at admission so a delayed callback
 cannot consume late mail. R589 publishes one outcome after cleanup.
 

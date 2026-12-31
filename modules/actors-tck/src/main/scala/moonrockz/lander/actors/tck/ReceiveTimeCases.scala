@@ -373,6 +373,7 @@ private[tck] trait ReceiveTimeCases:
   "R588 A shorter ask settles before an unrelated timer" in ActorTestClock.run { time =>
     check {
       for
+        _ <- time.advance(ms(5000))
         silent <- runtime.start[Unit, Reply[Int]](())((_, _) => Next.Continue(()))
         later <- runtime.startReceive(Receive.next[Int])
         _ <- runtime.sendAfter(later.ref, ms(2000), 7)
@@ -389,7 +390,7 @@ private[tck] trait ReceiveTimeCases:
         _ <- time.advance(ms(1000))
         end <- later.join
       yield
-        assert(run.result == Present(42) && now == 1.second && pending.value == 1)
+        assert(run.result == Present(42) && now == 6.seconds && pending.value == 1)
         assert(end == ReceiveEnd.Finished(7))
     }
   }

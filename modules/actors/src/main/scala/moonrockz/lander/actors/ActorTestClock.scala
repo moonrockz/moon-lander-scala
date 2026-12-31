@@ -34,7 +34,7 @@ final class ActorTestClock private (control: Clock.TimeControl, turn: Meter):
       AllowUnsafe
   ): Alarm = synchronized {
     val alarm = install(delay.toKyoDuration)
-    work.foreach(_.add(alarm, calendar.now + delay.toKyoDuration))
+    work.foreach(_.add(alarm, ScriptDeadline.after(this, delay)))
     alarm
   }
   // A concurrent advance must see either no park or its entire alarm, never a stale start.

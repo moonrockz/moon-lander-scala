@@ -117,6 +117,18 @@ class ReceiveBoundaryTest extends Test[Async]:
     assert(!typeChecks("(due: WaitBudget, spent: ParkedTime) => WaitRemaining.until(spent, due)"))
   }
 
+  "R588 A script alarm requires an absolute deadline" in {
+    import scala.compiletime.testing.typeChecks
+    assert(
+      !typeChecks("""(alarms: ScriptAlarms, alarm: Alarm, limit: TimeLimit, permit: AllowUnsafe) =>
+      alarms.add(alarm, limit.toKyoDuration)(using permit)""")
+    )
+    assert(
+      typeChecks("""(alarms: ScriptAlarms, alarm: Alarm, limit: TimeLimit, permit: AllowUnsafe) =>
+      alarms.add(alarm, ScriptDeadline.after(alarms.clock, limit))(using permit)""")
+    )
+  }
+
   "R589 Cancellation wakes a parked selector without running any fallback" in ActorTestClock.run {
     time =>
       Scope.run {

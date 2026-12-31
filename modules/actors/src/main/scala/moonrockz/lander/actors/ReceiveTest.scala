@@ -238,12 +238,12 @@ private[actors] object ScriptAlarms:
 
 final private[actors] class ScriptAlarms(val clock: ActorTestClock):
   private enum State:
-    case Open(active: Map[Alarm, Duration])
+    case Open(active: Map[Alarm, ScriptDeadline])
     case Waiting(gate: Fiber.Promise[Unit, Any])
     case Closed
   private var state = State.Open(Map.empty)
 
-  def add(alarm: Alarm, due: Duration)(using AllowUnsafe): Unit = clock.synchronized {
+  def add(alarm: Alarm, due: ScriptDeadline)(using AllowUnsafe): Unit = clock.synchronized {
     state match
       case State.Closed => alarm.release()
       case State.Open(active) => state = State.Open(active.updated(alarm, due))
@@ -263,7 +263,7 @@ final private[actors] class ScriptAlarms(val clock: ActorTestClock):
   def remaining: Option[Duration] = clock.synchronized {
     state match
       case State.Open(active) =>
-        active.valuesIterator.minByOption(_.toNanos).map(_.minusOrZero(clock.instant))
+        active.valuesIterator.minOption.map(_.remaining(clock))
       case _ => None
   }
 

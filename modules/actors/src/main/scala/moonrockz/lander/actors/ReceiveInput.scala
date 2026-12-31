@@ -1,6 +1,7 @@
 package moonrockz.lander.actors
 
 import kyo.*
+import moonrockz.lander.core.TimeLimit
 
 private[actors] enum Read[M, A]:
   case First[M]() extends Read[M, M]
@@ -28,6 +29,15 @@ private[actors] object ReadDeadline:
     def remaining(now: Duration): Duration = at.minusOrZero(now)
     def reached(now: Duration): Boolean = now >= at
 
+/** An absolute position on the script clock. Only the remaining interval can advance time. */
+private[actors] opaque type ScriptDeadline = Duration
+private[actors] object ScriptDeadline:
+  def after(clock: ActorTestClock, limit: TimeLimit): ScriptDeadline =
+    clock.instant + limit.toKyoDuration
+  given Ordering[ScriptDeadline] = Ordering.by[ScriptDeadline, Long](_.toNanos)
+  extension (due: ScriptDeadline)
+    def remaining(clock: ActorTestClock): Duration = due.minusOrZero(clock.instant)
+
 private[actors] opaque type ParkedTime = Duration
 private[actors] object ParkedTime:
   val zero: ParkedTime = Duration.Zero
@@ -35,7 +45,7 @@ private[actors] object ParkedTime:
 
 private[actors] opaque type WaitBudget = Duration
 private[actors] object WaitBudget:
-  def after(spent: ParkedTime, limit: moonrockz.lander.core.TimeLimit): WaitBudget =
+  def after(spent: ParkedTime, limit: TimeLimit): WaitBudget =
     spent + limit.toKyoDuration
   extension (due: WaitBudget)
     def noLaterThan(other: WaitBudget): Boolean = due <= other
