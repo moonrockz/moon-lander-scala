@@ -45,9 +45,9 @@ class RunnerTest extends Test[Async]:
     *
     * The sides of a signal run "send" a signal with a file, so the cases run on each system. As
     * `signal-hub <stop file> <code> [line]` it says `line`, listens, and ends with `code` when the
-    * file is there. As `deaf-hub` it listens and never ends. As `holder <stop file> <code> <line>…`
-    * it says its package and that it is connected, waits for the file, says each line, and ends
-    * with `code`. As `send <stop file>` it makes the file.
+    * file is there. As `holder <stop file> <code> <line>…` it says its package and that it is
+    * connected, waits for the file, says each line, and ends with `code`. As `send <stop file>` it
+    * makes the file.
     */
   private val fixture: String =
     """public class Fixture {
@@ -90,11 +90,6 @@ class RunnerTest extends Test[Async]:
       |        System.exit(Integer.parseInt(args[2]));
       |        break;
       |      }
-      |      case "deaf-hub":
-      |        System.out.println("ready 5000 5001");
-      |        System.out.flush();
-      |        Thread.sleep(600000);
-      |        break;
       |      case "holder": {
       |        System.out.println("package 11.0.0");
       |        System.out.println("pass signal-connected");
@@ -646,9 +641,11 @@ class RunnerTest extends Test[Async]:
   "R159 Server that ignores the signal: the run fails and says that the server still ran" in {
     val brief = signalQuick.copy(afterSignal = 3.seconds)
     for
-      // The client holds its connection, because the server does nothing.
+      // The client holds its connection, because the server does nothing. This server ends when
+      // its input ends, as a hub program does: the runner has to keep that input open, or the
+      // server would end and hide that it ignored the signal.
       ignored <- signalled(ourTerm, brief)(
-        (_, _) => playing("deaf-hub"),
+        (_, _) => playing("hub", "0"),
         (_, elsewhere) => playing("holder", elsewhere.toString, "0", afterClose)
       )
       // The server ended, and the client did not see it: the client did not do its part.
@@ -659,6 +656,7 @@ class RunnerTest extends Test[Async]:
     yield
       assert(ignored == (Vector(Failure.SignalIgnored(StopSignal.Terminate)), true))
       assert(unseen == (Vector(Failure.TimedOut(Step.ClientRun)), true))
+    end for
   }
 
   "R159 Client that does not reconnect: the run fails with its reason, and the server still has to end with 0" in {

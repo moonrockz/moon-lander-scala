@@ -211,13 +211,24 @@ abstract class EnclosingContract extends Test[Async]:
           // A consuming reader: a read after the outcome would take the signal from its owner.
           probe = new SignalProbe:
             def read = signal.getAndSet(None)
-          send = (i: Int) => if i == stage then signal.set(Some(SignalKind.Terminate)) else Kyo.unit
+          held <- AtomicRef.init(Option.empty[RunControl])
+          // The parent publishes the signal, and then asks the control that it kept. The control
+          // answers from its decision: a read of the reader would take the signal away.
+          send = (i: Int) =>
+            if i != stage then Kyo.unit
+            else
+              signal.set(Some(SignalKind.Terminate)).andThen(held.get).map {
+                case Some(control) => control.stopRequested.map(asked => require(asked))
+                case None => sys.error("The command did not run.")
+              }
           reporting = Reporting(
             report = _ => note(t, "report").andThen(send(1)),
             finalizeRun = c => note(t, s"finalize ${c.value}").andThen(send(2)).map(_ => code(7)),
             complete = (o, c) => note(t, s"complete ${o.status} ${c.value}").andThen(send(3))
           )
-          r <- plan().run(app, (), SignalSource.External(probe), reporting)(events(t))(_ => ())
+          r <- plan().run(app, (), SignalSource.External(probe), reporting)(events(t))(ctx =>
+            held.set(Some(ctx.control))
+          )
           trace <- t.get
           owner <- signal.get
         yield

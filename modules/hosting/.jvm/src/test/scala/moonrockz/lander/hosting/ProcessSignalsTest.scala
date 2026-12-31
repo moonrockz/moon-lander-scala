@@ -52,9 +52,11 @@ class ProcessSignalsTest extends Test[Async]:
       installed <- Scope.run(adapter.install(_ => ()))
       restored <- Sync.defer(current.values.forall(_ eq proxy))
       // A signal that the process inherited as ignored still refuses the installation.
-      ignored <- Sync.defer {
-        current = Map("INT" -> SignalHandler.SIG_IGN, "TERM" -> SignalHandler.SIG_DFL)
-      }.andThen(Scope.run(adapter.install(_ => ())))
+      ignored <- Sync
+        .defer {
+          current = Map("INT" -> SignalHandler.SIG_IGN, "TERM" -> SignalHandler.SIG_DFL)
+        }
+        .andThen(Scope.run(adapter.install(_ => ())))
     yield assert(installed && restored && calls.isEmpty && !ignored)
   }
 end ProcessSignalsTest
