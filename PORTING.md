@@ -1880,6 +1880,10 @@ One fault passes: the close without `UnlockFileEx`. Windows then ends the lock a
 and in these runs that was before the next lock. The documentation of `LockFileEx` promises no such
 time, so the call stays, without a test that proves its need.
 
+The port `NativeCalls` has types of its own for a path, an entry name, the position of a byte, the
+bytes of a write and a locked marker. They came after those 21 faults. Four more faults in the types
+each fail at least one test on Windows.
+
 The runner of the Windows tests now limits the heap of each test program. The garbage collector of
 Scala Native commits 1/16 of its largest heap at the start, and the default of that heap is the
 memory of the machine. With 64 GB and 12 programs at a time, a run next to a second build lost whole
