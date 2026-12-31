@@ -1815,7 +1815,7 @@ shared MoonSpec score.
 Parity is partial. Scala uses typed message constructors and exhaustive handlers,
 with a send-only reference and a separate owner handle. Join returns an explicit
 outcome. A failed actor leaves siblings running. J2.11 adds bounded cleanup for receive programs and timer destinations.
-Full base-actor qualification including the pure receive runner, supervision,
+J2.12 adds a standalone receive runner. Full base-actor qualification including supervision,
 names, directories, general destinations and topics remains open. Coordination, runtime events, scheduling,
 workers and eventing bridges have separate entries. J2.5 pairs a counter example. Wasm, GraalVM Native Image and performance remain unqualified.
 
@@ -2295,6 +2295,55 @@ admission. The 40-hop test waits for the final actor, and nested receive tests
 await registration before moving on. Use `advanceAndAwait` when subsequent
 deadlines depend on those effects. This decision does not relax deadline
 order, tie order, backpressure, cleanup or cancellation.
+
+## J2.12 — Composable receive programs and deterministic testing
+
+[The receive journey](website/docs/journeys/receive-programs.md) covers six
+requirements and 14 scenarios in the [pinned actors specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actors/spec.md).
+The public `ReceiveContract` runs the following cases against the Scala binding.
+These cases are separate from the shared MoonSpec score.
+
+Local `testFull` runs passed all 56 actor unit and law tests and 164 actor
+TCK tests on each of JVM, Scala.js and Scala Native. The TCK count includes
+37 receive cases. All 29 JVM acceptance tests passed, including the Cucumber
+runner with four new scenarios in `receive_programs.feature`.
+
+| Pinned scenario or runtime rows | Named Scala evidence |
+| --- | --- |
+| Receive actors and results | R581 Finite actor and observed completion, No receive outside a receive value, Async work between receives. The finite example uses 1, 2, 3, join 6 and rejected 4 from `counter.mbt`. |
+| Receive combinators | R582 Two independent steps, State loop, Recover from a step error, Count and closure and Recovery has a boundary. `ReceiveLaws` checks identity, reuse and associativity. |
+| Receive test runner | R583 Unit test of a protocol and Reuse a description concurrently in `ReceiveTimeCases`. The login gives ann:7 with x then y remaining. |
+| Stack-safe receives | R584 Long loops and Deep composition in `ReceiveDepthCases` exercise all seven `stack_test.mbt` rows with 100,000 inputs, including live forward and backward accumulation and nested recovery. |
+| FIFO receive and polling | R585 Receive order, Timeout preserves the mailbox and Poll after close check `mailbox.mbt` and `receive_test.mbt`, including both 10 ms timeout fixtures. |
+| Selective receive | R586 Skip an earlier message, Match after waiting, Select timeout and Failed projection. The 20 ms acceptance fixture returns expired, skip, match. Count skipped mail before dequeue checks the 30 ms `select_test.mbt` fixture with one queued before A then B. |
+| Nested limits and work | R587 Nested budget and equal budgets, Work between waits, `ReceiveBudgetLaws` and `ReceiveBoundaryTest` cover 10/12/5 ms, 60 ms work under a 30 ms limit, a fractional remainder and a delayed callback. |
+| Script runner | R588 Login deadline, Batch before poll, Shared clock and Stop the script cover the seven `script_test.mbt` rows including a silent actor and an untouched 60-second timer. |
+| Recovery and lifetime | R582 and R589 Interrupted work, Join waits for cleanup and Unhandled step error check recovery, cancellation, cleanup and cause identity. `ReceiveStateLaws` checks outcome precedence. |
+
+### Scala binding and remaining differences
+
+The [pinned receive API](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/actors/runtime/receive.mbt)
+maps to `next`, `flatMap` with deferred `eval`, `andThen` and typed
+`ReceiveEnd` results. The existing `ActorInbox` callback remains available
+to the owning program. No actor context, handle or reference provides a
+mailbox reader. Observed runtimes also implement `ReceiveRuntime`. Custom
+`RuntimeEvents` providers must expose both factory interfaces.
+
+A fixed run uses no clock or actor of its own. Scripts return outcomes
+and leftovers. To drive asynchronous work on a shared clock, Scala uses
+an explicit registration barrier under the J2.11 owner decision. R588
+adds split advances and cleanup on exhaustion so the test can stop before
+an ask expires. Scripted work runs in a scoped fiber so a virtual sleep
+can resume at an advance boundary. A one-second ask under a three-second
+barrier finishes before a separate two-second timer fires. R587 resolves equal nested deadlines in favor of the outer
+limit and checks the monotonic instant at admission so a delayed callback
+cannot consume late mail. R589 publishes one outcome after cleanup.
+
+The pinned `select_test.mbt` row for an unrecovered step error also fails
+the owner scope. Scala keeps the failure local and leaves siblings running.
+R589 checks this existing difference. No rule 4 exception has been granted.
+The base `actors` capability stays partial, including broader supervision,
+directories, services and topics.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

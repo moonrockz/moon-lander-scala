@@ -30,11 +30,11 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
       onStop: () => Unit < Sync,
       hub: Option[EventHub],
       payload: PayloadPolicy[M],
-      launch: ActorTask.Loop[E] => ActorTask < Sync
+      launch: ActorTask.Loop[E, Unit] => ActorTask[Unit] < Sync
   )(
-      make: Mailbox[M] => ((S, M) => Next[S] < (Async & Abort[Throwable] & E))
+      make: Mailbox[M, Unit] => ((S, M) => Next[S] < (Async & Abort[Throwable] & E))
   ): Actor[M] < (Scope & Sync) =
-    launchProgram[M, E](mailbox, onStop, hub, payload, launch) { inbox =>
+    launchProgram[M, E, Unit](mailbox, onStop, hub, payload, launch) { inbox =>
       val handle = make(inbox)
       def loop(state: S, remaining: Int): Unit < (Async & Abort[Throwable] & E) =
         inbox.take.map {
@@ -48,35 +48,35 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
             }
         }
 
-      loop(initial, 64)
-    }
+      loop(initial, 64).andThen(ReceiveEnd.Finished(()))
+    }.map(_.plain)
 
-  private[actors] def launchProgram[M, E](
+  private[actors] def launchProgram[M, E, A](
       mailbox: MailboxPolicy,
       onStop: () => Unit < Sync,
       hub: Option[EventHub],
       payload: PayloadPolicy[M],
-      launch: ActorTask.Loop[E] => ActorTask < Sync
-  )(program: Mailbox[M] => ActorTask.Loop[E]): Actor[M] < (Scope & Sync) =
+      launch: ActorTask.Loop[E, A] => ActorTask[A] < Sync
+  )(program: Mailbox[M, A] => ActorTask.Loop[E, A]): ReceiveActor[M, A] < (Scope & Sync) =
     ActorClock.current.map { clock =>
-      Fiber.Promise.init[ActorEnd, Any].map { ended =>
-        val inbox = new Mailbox[M](mailbox, ended, hub, payload, clock)
-        def finish(result: Result[Throwable, Unit]): Unit < Sync =
-          val outcome = result.foldError(
-            _ => ActorEnd.Completed,
+      Fiber.Promise.init[ReceiveEnd[A], Any].map { ended =>
+        val inbox = new Mailbox[M, A](mailbox, ended, hub, payload, clock)
+        def finish(result: Result[Throwable, ReceiveEnd[A] < Any]): Unit < Sync =
+          val outcome: ReceiveEnd[A] < Any = result.foldError(
+            identity,
             error =>
               error.failureOrPanic match
-                case _: Interrupted => ActorEnd.Cancelled
-                case cause => ActorEnd.Failed(cause)
+                case _: Interrupted => ReceiveEnd.Cancelled
+                case cause => ReceiveEnd.Failed(cause)
           )
-          inbox.finish(outcome, onStop)
+          outcome.map(inbox.finish(_, onStop))
 
         // Register ownership before publishing the handle. A scope can close even between
         // acquisition and installation of the completion hook, so release also calls finish.
         Scope
           .acquireRelease(Sync.Unsafe.defer {
             launch(
-              Sync.ensure[Unit, Throwable, Async & E](_ => inbox.finishReading)(
+              Sync.ensure[ReceiveEnd[A], Throwable, Async & E](_ => inbox.finishReading)(
                 Async.defer(program(inbox))
               )
             ).ensureMap { task =>
@@ -84,11 +84,16 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
               task
             }
           }) { task =>
-            inbox.cancel(task).andThen(task.worker.getResult).map(finish).andThen(inbox.join)
+            inbox
+              .cancel(task)
+              .andThen(task.worker.getResult)
+              .map(result => finish(result.map(a => a: ReceiveEnd[A] < Any)))
+              .andThen(inbox.join)
+              .unit
           }
           .map { task =>
-            task.worker.onComplete(result => finish(result.unit)).andThen {
-              new Actor[M]:
+            task.worker.onComplete(finish).andThen {
+              new ReceiveActor[M, A]:
                 def ref: ActorRef[M] = inbox
                 def status = inbox.status
                 def join = inbox.join

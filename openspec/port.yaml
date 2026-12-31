@@ -209,7 +209,9 @@ capabilities:
     status: partial
     note: >-
       Scoped anonymous state actors, admission, replies and shutdown tested on JVM, JS and Native.
-      Failure stays local. No directories, receive programs, services or topics.
+      J2.12 covers typed receive programs, fixed input and virtual-time scripts
+      with 37 receive TCK cases on each target. See PORTING.md for R581–R589.
+      Failure stays local. No directories, services or topics.
       MoonBit JS and Scala JVM share @case.j2.counter.
     wave: J2
     modules:

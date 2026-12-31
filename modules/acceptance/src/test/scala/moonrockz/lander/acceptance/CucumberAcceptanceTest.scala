@@ -251,6 +251,15 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(writer.forall(_.tags.contains("@logging-sinks")))
 
+      val receives = results.filter(_.tags.exists(_.startsWith("@j212.")))
+      val receiveTags = receives.flatMap(_.tags).toSet
+      assert(receives.size >= 4 && (581 to 589).forall(n => receiveTags(s"@R$n")))
+      assert(
+        List("compose", "select", "replay", "time", "join", "end", "loop").forall(step =>
+          receiveTags(s"@j212.$step")
+        )
+      )
+
       val scheduling = results.filter(_.tags.exists(_.startsWith("@j211.")))
       val schedulingTags = scheduling.flatMap(_.tags).toSet
       assert(scheduling.size >= 2 && (573 to 579).forall(n => schedulingTags(s"@R$n")))
