@@ -15,6 +15,11 @@ The demo simulates toolchain resolution and includes an editable task plan.
 You can also [compose a terminal app](journeys/terminal-apps.md) and
 [build a grid](journeys/terminal-grids.md) without opening a terminal.
 
+[![A two-pane terminal file browser with test.log marked in the artifacts pane.](./journeys/img/tui-harbor.png)](./journeys/terminal-skins.md)
+
+Try the [two-pane file browser](./journeys/terminal-skins.md) to compare
+skins and [navigate a menu](./journeys/terminal-menus.md) with the keyboard.
+
 ## Use the library
 
 For a Scala 3.9.0 JVM project, choose the modules you need in `build.sbt`.

@@ -18,6 +18,8 @@ Compile moves to the end of the sorted list with its mark intact. Enter
 outside the editor opens the related tool. The task plan stays in memory
 until the demo exits. It never runs a task.
 
+[![Compile is still marked with a star at the bottom of the sorted grid. Brackets surround the new priority of 9.](./img/tui-grid.png)](./img/tui-grid.png "Open full-size screenshot")
+
 | Key | In the grid |
 | --- | --- |
 | Arrows or **h/j/k/l** | Move between cells. The window follows on both axes. |

@@ -1,3 +1,6 @@
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
 # Skin a two-pane terminal app
 
 A skin controls which cells show focus, which rows carry marks and how the
@@ -23,6 +26,22 @@ the displayed files. Only an explicit theme path is read.
 3. Press **Enter** to inspect the file. **Esc** closes the dialog and restores the cursor.
 4. Narrow the terminal. The info column disappears first. In compact mode,
    one pane fills the view and **Tab** still reaches the other one.
+
+Compare the same selection after step 2. Both skins use `>` for the
+cursor and `+` for the mark. Look at the active frame and the row for `test.log`.
+
+<Tabs>
+<TabItem value="midnight" label="Midnight">
+
+[![Midnight uses blue panes, a cyan frame around the artifacts pane and a yellow highlight on test.log.](./img/tui-midnight.png)](./img/tui-midnight.png "Open full-size screenshot")
+
+</TabItem>
+<TabItem value="harbor" label="Harbor">
+
+[![Harbor uses navy panes with rounded borders, a teal frame around the artifacts pane and a gold highlight on test.log.](./img/tui-harbor.png)](./img/tui-harbor.png "Open full-size screenshot")
+
+</TabItem>
+</Tabs>
 
 Press **m** or **F9** to open the [keyboard menus](terminal-menus.md). **File** acts on the current pane. **Pane** moves focus.
 

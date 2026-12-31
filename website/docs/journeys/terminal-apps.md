@@ -83,6 +83,11 @@ messages, and returns the final state on exit.
   `Kit.palette` isolate input, including unhandled keys. Interrupt and EOF
   always stop the application.
 
+Press **/** in the [toolchain demo](terminal-progress.md#try-the-toolchain-fixture)
+to see how a palette takes focus. Press **Esc** to return to the same tool.
+
+[![The Commands palette floats above the tool list with Toggle inspection selected, followed by Task grid and Quit demo.](./img/tui-commands.png)](./img/tui-commands.png "Open full-size screenshot")
+
 [Style a table](terminal-themes.md) with a shared application theme,
 a panel override or a style computed from each row.
 

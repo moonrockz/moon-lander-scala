@@ -4,7 +4,16 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
+import greeting from '@site/docs/journeys/img/greeting.webp';
+import worker from '@site/docs/journeys/img/worker.webp';
+import terminal from '@site/docs/journeys/img/terminal.webp';
 import styles from './index.module.css';
+
+const examples = [
+  { title: 'Configure a greeting', image: greeting, guide: 'hello' },
+  { title: 'Run a hosted worker', image: worker, guide: 'worker' },
+  { title: 'Watch terminal tasks', image: terminal, guide: 'terminal-progress' },
+];
 
 type FeatureItem = {
   title: string;
@@ -36,32 +45,46 @@ export default function Home(): React.JSX.Element {
   return (
     <Layout title={siteConfig.title} description={siteConfig.tagline}>
       <header className={styles.heroBanner}>
-        <div className="container">
+        <div className={`container ${styles.heroContent}`}>
           <img
             src={badgeSrc}
-            alt="Moon-Lander Scala badge"
+            alt="The Moonrockz bunny piloting a gold lunar lander"
             className={styles.badgeImage}
           />
-          <Heading as="h1" className="hero__title">
-            {siteConfig.title}
-          </Heading>
-          <p className={styles.heroSubtitle}>{siteConfig.tagline}</p>
-          <div className={styles.buttons}>
-            <Link className="button button--primary button--lg" to="/docs/intro">
-              Get Started
-            </Link>
-            <Link
-              className="button button--secondary button--lg"
-              to="/docs/journeys/roadmap"
-            >
-              Explore User Journeys
-            </Link>
+          <div>
+            <Heading as="h1" className="hero__title">
+              {siteConfig.title}
+            </Heading>
+            <p className={styles.heroSubtitle}>{siteConfig.tagline}</p>
+            <div className={styles.buttons}>
+              <Link className="button button--primary button--lg" to="/docs/intro">
+                Get Started
+              </Link>
+              <Link
+                className="button button--secondary button--lg"
+                to="/docs/journeys/roadmap"
+              >
+                Explore User Journeys
+              </Link>
+            </div>
           </div>
         </div>
       </header>
       <main>
+        <section className={`container ${styles.examples}`}>
+          <Heading as="h2">Try an example</Heading>
+          <div className={styles.gallery}>
+            {examples.map(({ title, image, guide }) => (
+              <Link key={guide} className={styles.example} to={`/docs/journeys/${guide}`}>
+                <img src={image} alt="" />
+                <span>{title} <span aria-hidden="true">→</span></span>
+              </Link>
+            ))}
+          </div>
+        </section>
         <section className={styles.features}>
           <div className="container">
+            <Heading as="h2">Framework features</Heading>
             <div className="row">
               {features.map((item) => (
                 <div key={item.title} className="col col--4 margin-bottom--lg">

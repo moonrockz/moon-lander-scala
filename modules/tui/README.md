@@ -31,6 +31,8 @@ Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
 edit a task plan. Press `q` on the dashboard to quit. The demo never
 installs tools or executes tasks. The sbt checksum failure is simulated.
 
+[![Java and Scala have finished successfully. The selected sbt row and the log both show a checksum mismatch.](../../website/docs/journeys/img/tui-progress.png)](../../website/docs/journeys/img/tui-progress.png "Open full-size screenshot")
+
 Use `--plain` for one report on stderr or `--machine` to suppress all UI
 output. Redirection and CI select plain output automatically. When a
 caller owns both streams, select `Output.Machine` explicitly. Use
