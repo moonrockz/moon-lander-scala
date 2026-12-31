@@ -188,6 +188,15 @@ run = 'sbt "tuiNative/testFull; coreNative/testFull; configNative/testFull; conf
 description = "Test actors, SignalR, authorization, OpenRPC and notebooks on Scala Native"
 run = 'sbt "actorsNative/testFull; actorsTckNative/testFull; testkitNative/testFull; signalrNative/testFull; signalrTestkitNative/testFull; hubsNative/testFull; signalrServerNative/testFull; signalrClientNative/testFull; signalrTckNative/testFull; authNative/testFull; authTckNative/testFull; openrpcNative/testFull; openrpcTckNative/testFull; notebooksNative/testFull; notebooksTckNative/testFull"'
 
+# Windows has no signal or file adapter yet. The CI contract checks these lists against Linux.
+[tasks."test:windows-native:hosting"]
+description = "Test the supported hosting projects on Windows x64"
+run = 'pwsh -NoProfile -File scripts/ci/windows-native.ps1 "tuiNative/testFull; coreNative/testFull; configNative/testFull; configTckNative/testFull; hostingTckNative/testFull; diagnosticsNative/testFull; mediatorNative/testFull; mediatorTckNative/testFull; eventingNative/testFull; eventingTckNative/testFull"'
+
+[tasks."test:windows-native:protocols"]
+description = "Test the supported protocol projects on Windows x64"
+run = 'pwsh -NoProfile -File scripts/ci/windows-native.ps1 "actorsNative/testFull; actorsTckNative/testFull; testkitNative/testFull; signalrNative/testFull; signalrTestkitNative/testFull; hubsNative/testFull; signalrServerNative/testFull; signalrClientNative/testFull; signalrTckNative/testFull; authNative/testFull; authTckNative/testFull; openrpcNative/testFull; openrpcTckNative/testFull; notebooksNative/testFull; notebooksTckNative/testFull"'
+
 [tasks."test:browser"]
 description = "Test the linked browser consumer in Chromium and Firefox"
 run = [

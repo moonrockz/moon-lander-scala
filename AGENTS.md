@@ -34,6 +34,7 @@ over boolean flags or separate atomic references. Read
 
 - `mise` pins every tool in [.config/mise/config.toml](.config/mise/config.toml). Run `mise trust`
   and `mise install` once.
+- For LLVM, MSVC and the Windows SDK, see [Scala Native on Windows](README.md#scala-native-on-windows).
 - sbt 2 reads all arguments as one command: join commands with `;` inside one argument
   (`sbt "coreJVM/testFull; acceptance/testFull"`).
 - Use `testFull` for verification evidence. Enable `TestCountPlugin` on each test-bearing project

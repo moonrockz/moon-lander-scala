@@ -142,6 +142,13 @@ lazy val kyoTestJsSettings = Seq(
   Test / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.CommonJSModule).withBatchMode(true))
 ) ++ kyoJsDependencyCheckSettings
 
+ThisBuild / nativeConfig := Def.uncached {
+  val config = (Global / nativeConfig).value
+  if scala.util.Properties.isWin then
+    WindowsNative.configure(config, (ThisBuild / baseDirectory).value)
+  else config
+}
+
 lazy val kyoTestNativeSettings = Seq(
   libraryDependencies ++= Seq(
     kyo("kyo-test-runner") % Test,
