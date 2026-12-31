@@ -3,8 +3,15 @@ package moonrockz.lander.signalr.compat
 import java.io.{BufferedReader, InputStreamReader}
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
-import java.util.concurrent.{ConcurrentLinkedDeque, LinkedBlockingQueue, TimeUnit}
+import java.util.concurrent.{
+  CompletableFuture,
+  ConcurrentLinkedDeque,
+  LinkedBlockingQueue,
+  TimeUnit,
+  TimeoutException
+}
 import kyo.*
+import scala.jdk.CollectionConverters.*
 
 /** What a child process gave on its standard output. */
 enum Output derives CanEqual:
@@ -73,13 +80,20 @@ final class Child private (
       if lines.isEmpty then "it wrote nothing" else lines.mkString(" | ")
     }
 
-  /** End the process and each process below it, and wait for the end. */
+  /** End the process and each process below it, and wait for the end of all of them. The system
+    * ends a process some time after the request, so the end of the first process says nothing about
+    * the others.
+    */
   private def end(): Unit =
-    process.descendants().forEach { below =>
-      val _ = below.destroyForcibly()
+    val below = process.descendants().toList.asScala.toVector
+    below.foreach { handle =>
+      val _ = handle.destroyForcibly()
     }
     val _ = process.destroyForcibly()
-    val _ = process.waitFor(Child.EndWaitSeconds, TimeUnit.SECONDS)
+    val ends = process.onExit() +: below.map(_.onExit())
+    try
+      val _ = CompletableFuture.allOf(ends*).get(Child.EndWaitSeconds, TimeUnit.SECONDS)
+    catch case _: TimeoutException => ()
 
   private def watched(): Child =
     // The JVM takes no hook while it ends, and nothing would end the process then. So it ends
