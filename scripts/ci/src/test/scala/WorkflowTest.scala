@@ -68,7 +68,7 @@ class WorkflowTest extends Test[Any]:
     assert(windows.contains("half: [" + halves.mkString(", ") + "]"))
     assert(windows.contains("fail-fast: false"))
     assert(windows.contains("run: mise run test:windows-native:${{ matrix.half }}"))
-    val posixOnly = Set("hosting", "logging", "loggingTck")
+    val posixOnly = Set("logging", "loggingTck")
     val runner = read("scripts/ci/windows-native.ps1")
     assert(runner.contains("sbt --server $Commands"))
     assert(runner.contains("[test-counts") && runner.contains("[error"))

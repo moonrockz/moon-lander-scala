@@ -128,9 +128,8 @@ To run a single project use `sbt --server "coreNative/testFull"`. Keep sbt in
 the foreground because Native test programs inherit its output handles. In
 the background a long suite can block when the output pipe fills. Check the
 `[test-counts]` and `[error]` lines even if the client exits successfully.
-The Windows tasks leave out `hostingNative` (the signal tests need POSIX
-handlers) and `loggingNative` and `loggingTckNative` (the real file tests
-need POSIX file operations). Linux still runs all three projects.
+The Windows tasks leave out `loggingNative` and `loggingTckNative`, because
+the real file tests need POSIX file operations. Linux runs both projects.
 
 ## CI slices
 
