@@ -94,9 +94,10 @@ loads. Each write then fails with this text:
 logging: create directory failed for files /logs/audit.log.lock (/logs): the Node.js file system is not available: this runtime has no process.getBuiltinModule and no require
 ```
 
-`NativeFiles` calls POSIX. Adapter tests ran on Linux AArch64, Linux x64
-and macOS ARM64. No BSD test has run. On Windows
-each step fails with one error text; that branch has not been linked or run.
+`NativeFiles` works on Linux, macOS and Windows. No BSD test has run. On
+Windows the log directory can be on a drive, such as `C:/logs/acme`, or on a
+network share, such as `//server/logs/acme`, and its path can have more than
+260 characters.
 
 ## One writer for a file set
 
@@ -113,6 +114,10 @@ stays in the directory after a close. A marker that a crash left does not
 stop the next writer. Never delete a lock-rule marker while a writer
 runs: its lock stays on the unlinked inode, and a second writer can lock a
 new marker at the same path. The Native adapter does not detect that.
+
+On Windows a JVM writer and a Scala Native writer refuse each other, because
+they lock the same bytes of the marker. On Linux and macOS they take locks of
+two kinds, so do not give them the same file set there.
 
 On Node.js the marker file is the ownership. The adapter creates it only
 when no entry has its name. Close deletes only a marker with the same
@@ -255,7 +260,7 @@ writer on an adapter.
 | --- | --- | --- | --- |
 | JVM | `JvmLogging.fileIo()` in `moon-lander` | `Path` | A lock on the marker file |
 | Scala.js on Node.js | `NodeFiles.fileIo()` in `moon-lander-logging` | `LogDirectory` | The marker file |
-| Scala Native on a POSIX platform | `NativeFiles.fileIo()` in `moon-lander-logging` | `LogDirectory` | A lock on the marker file |
+| Scala Native | `NativeFiles.fileIo()` in `moon-lander-logging` | `LogDirectory` | A lock on the marker file |
 
 `moon-lander-logging-tck` has two test suites for an adapter. Extend one,
 give the adapter, its ownership rule and a second way to read and fill a

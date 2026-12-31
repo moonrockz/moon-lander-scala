@@ -68,19 +68,16 @@ class WorkflowTest extends Test[Any]:
     assert(windows.contains("half: [" + halves.mkString(", ") + "]"))
     assert(windows.contains("fail-fast: false"))
     assert(windows.contains("run: mise run test:windows-native:${{ matrix.half }}"))
-    val posixOnly = Set("logging", "loggingTck")
     val runner = read("scripts/ci/windows-native.ps1")
     assert(runner.contains("sbt --server $Commands"))
+    // Without a limit the test programs of one project can take all memory that Windows has.
+    assert(runner.contains("$env:GC_MAXIMUM_HEAP_SIZE = '4G'"))
     assert(runner.contains("[test-counts") && runner.contains("[error"))
     halves.foreach { name =>
       val linuxTask = task("test:native:" + name).mkString
       val windowsTask = task("test:windows-native:" + name).mkString
       val test = """(\w+)Native/testFull""".r
-      val expected = test
-        .findAllMatchIn(linuxTask)
-        .map(_.group(1))
-        .filterNot(posixOnly)
-        .toList
+      val expected = test.findAllMatchIn(linuxTask).map(_.group(1)).toList
       assert(windowsTask.contains("scripts/ci/windows-native.ps1"))
       assert(test.findAllMatchIn(windowsTask).map(_.group(1)).toList == expected)
     }

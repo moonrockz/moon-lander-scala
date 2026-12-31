@@ -210,7 +210,7 @@ J1.17.
 `FileSet.retention` after each open, and it is the same source on each
 target. On the JVM, `JvmLogging.file` is that writer over a JVM file system
 adapter. On Node.js, `NodeFiles.fileIo()` gives the file system adapter;
-on Scala Native, `NativeFiles.fileIo()` gives the POSIX adapter. A caller
+on Scala Native, `NativeFiles.fileIo()` gives it. A caller
 combines either port with `FileOutput.destination`.
 
 The writer adds one rule that the plan has no input for: a JSON Lines file

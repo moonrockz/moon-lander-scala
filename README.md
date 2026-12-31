@@ -132,8 +132,13 @@ To run a single project use `sbt --server "coreNative/testFull"`. Keep sbt in
 the foreground because Native test programs inherit its output handles. In
 the background a long suite can block when the output pipe fills. Check the
 `[test-counts]` and `[error]` lines even if the client exits successfully.
-The Windows tasks leave out `loggingNative` and `loggingTckNative`, because
-the real file tests need POSIX file operations. Linux runs both projects.
+A Scala Native program on Windows commits 1/16 of its largest heap when it
+starts, and the default of that heap is the memory of the machine. sbt starts
+one test program for each processor, so the tasks set `GC_MAXIMUM_HEAP_SIZE` to
+`4G` unless you set it. Set it too when you call sbt yourself on a busy machine.
+The Windows tasks run the same projects as the Linux tasks. A developer
+without the right to create a symbolic link needs the Developer Mode of
+Windows for the tests of `loggingTckNative` and `loggingNative`.
 
 ## CI slices
 

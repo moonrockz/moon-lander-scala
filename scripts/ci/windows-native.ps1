@@ -7,6 +7,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# On Windows the garbage collector commits 1/16 of its largest heap at the start of each program,
+# and the default of that heap is the memory of the machine. sbt runs one program for each processor,
+# so without this limit a busy machine has no memory left, and programs end before their first test.
+if (!$env:GC_MAXIMUM_HEAP_SIZE) { $env:GC_MAXIMUM_HEAP_SIZE = '4G' }
 $log = New-TemporaryFile
 try {
     sbt --server $Commands *> $log.FullName

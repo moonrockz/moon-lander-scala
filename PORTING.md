@@ -1293,8 +1293,8 @@ is a `flock(2)` lock on the marker file. The marker stays after the release, and
 with no lock does not stop the next writer. A `flock` lock belongs to the open file and not
 to the process, so the operating system also refuses a second writer of the same process, and
 the adapter keeps no list of markers. `NativeFileIoTest` "the ownership is the lock of the
-operating system on the marker file" takes the lock from a descriptor of the test, with the
-test's own declaration of `flock`, and asserts each side.
+operating system on the marker file" takes the lock from an open file of the test, with the
+C source of the test, and asserts each side.
 
 The three tests of
 [`runtime/ownership_wbtest.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/runtime/ownership_wbtest.mbt)
@@ -1527,14 +1527,14 @@ Differences from the pinned adapters that remain (rule 4):
 - **The error text of the operating system.** On Scala Native it is the call and the text of
   `strerror`, for example `open: No such device or address`. The pinned tests assert only the
   text `another writer has the lock`, which is the same.
-- **Windows on Scala Native.** `NativeFiles.fileIo()` refuses each step there with one text.
+- **Windows on Scala Native.** `NativeFiles.fileIo()` refused each step there until J1.22.
 
 Not covered by a test:
 
 - **Two processes.** No test runs competing Node.js or Native writers in different
   processes. No test kills a writer. The Scala Native leaf takes the lock from a second open file of the test process.
 - **Other Native systems.** Tests ran on Linux AArch64, Linux x64 and macOS ARM64. No BSD test has
-  run. The Windows branch was never linked or run.
+  run. J1.22 adds Windows.
 - **A network file system.** On NFS, Linux turns a `flock` lock into an `fcntl` lock, which
   belongs to the process. No test ran on NFS.
 - **A changed directory between the check and the call.** The two new adapters check the
@@ -1690,7 +1690,7 @@ Differences in API shape that remain:
 | The file API of the MoonBit async library | POSIX calls through the bindings of Scala Native, and one C source | Scala Native has no binding for `O_NOFOLLOW` and `flock(2)`. |
 | `ownership_wbtest.mbt` on native and wasm | `FileIoContract[P]` with `OwnershipRule.Lock` or `OwnershipRule.Marker`, on each target | One contract for the two pinned ownership rules. |
 | The acceptance tests of `tests/logging-sinks-acceptance` on native and JS | `FileDeliveryContract[P]` with `RealFiles[P]` | A reusable suite for an adapter, with a second way to its directories. |
-| None | `NodeFiles.unavailable` and `NativeFiles.unsupported` | The error text of a runtime or a platform with no file system for the adapter. |
+| None | `NodeFiles.unavailable` | The error text of a runtime with no file system for the adapter. `NativeFiles.unsupported` went away in J1.22. |
 
 ## J1.20 — Enclosing host parity evidence
 
@@ -1823,8 +1823,8 @@ Where each suite ran, with no failure:
 | `hostingTckNative` | 62 | 62 |
 
 26 of the 28 Scala Native projects link and pass on Windows. `loggingNative` and
-`loggingTckNative` do not link there, because `NativeFiles` and its tests need POSIX file calls.
-The label `ci:windows-native` runs the 26 projects in CI on an x64 machine.
+`loggingTckNative` did not link there until J1.22, because `NativeFiles` and its tests needed POSIX
+file calls. The label `ci:windows-native` runs the projects in CI on an x64 machine.
 
 Seeded faults: 9 faults were put one at a time into the Windows part of the C file. Each fails a
 test. One of them, a handler of the close that returns at once, passed at first. The child of the
@@ -1843,11 +1843,57 @@ Limits of Windows, which the pinned driver has too:
 | --- | --- | --- |
 | The driver links as a program for the machine | An x64 program, also on Windows on ARM64 | The pinned Scala Native 0.5.12 has no support for Windows on ARM64. |
 
+## J1.22 — Log files on Scala Native for Windows evidence
+
+J1.19 left one platform out of the Scala Native file adapter: `NativeFiles` refused each step on
+Windows. The pinned `files.native.mbt` works there through its async library. `NativeFiles` now does
+too, so each of the 28 Scala Native projects links and passes on Windows.
+
+`NativeFileIo` keeps the rules of the adapter. `NativeCalls` is its port for the operating system,
+with `PosixCalls` for the calls from before and `WindowsCalls` for the new ones.
+
+| Pinned step on Windows | Step of `WindowsCalls` |
+| --- | --- |
+| `try_lock(Exclusive)`: `LockFileEx` on the byte `0xFFFFFFFFFFFFFFFE` | `LockFileEx` on each byte from 0 to that one, so a JVM writer is excluded too |
+| The release: `CloseHandle` | `UnlockFileEx`, and then `CloseHandle` |
+| `open` for an append | `CreateFileW` with `FILE_APPEND_DATA`, which opens a link itself, and then a check of the kind on the handle |
+| `kind` and `file_size` | One read of the kind, the size and the 128-bit file number from a handle |
+
+Where each suite ran, with no failure and no skipped test:
+
+| Suite | Windows 11 ARM64, as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `loggingNative` | 307 | 308 |
+| `loggingTckNative` | 69 | 67 |
+
+The counts differ in the leaves of one platform. Windows has no FIFO in a directory, which two
+leaves on Linux use. Three leaves run only on Windows: a junction, the lock of a JVM and a network
+share. The leaf of the network share needs an administrator and is cancelled without one.
+
+@@FAULTS@@
+
+The runner of the Windows tests now limits the heap of each test program. The garbage collector of
+Scala Native commits 1/16 of its largest heap at the start, and the default of that heap is the
+memory of the machine. With 64 GB and 12 programs at a time, a run next to a second build lost whole
+programs before their first test. With the limit `4G` the same load gave 20 good runs of 20.
+
+Differences that remain:
+
+- **The error text.** It is the call and the text of Windows, such as `open: Access is denied.`
+- **A log directory with an open file does not move.** Windows refuses the move, so the rule
+  "logging directory changed" has no test there with an open file. The leaf that closes the file
+  first runs on both.
+- **An entry with a reparse point that is no link**, such as a deduplicated file, is not a regular
+  log file. A writer does not continue it, and retention does not remove it. No test has one.
+
+Not covered by a test: two processes with the adapter on Windows, a volume that is not NTFS, and
+Scala Native on macOS since the calls moved to `PosixCalls`.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
-J1.19 is the seventh, J1.20 is the eighth and J1.21 is the ninth. The
+J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth and J1.22 is the tenth. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -1859,7 +1905,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. | The console sinks of Scala.js and Scala Native, the text formats, and a fuller failure type. |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. | The console sinks of Scala.js and Scala Native, the text formats, and a fuller failure type. |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -1890,8 +1936,8 @@ Decisions the owner must make before the slice that needs them:
   The configured-file leaf now loads the pinned TOML and binds it on every target.
   `ObjectJsonFilesTest` keeps the JVM host path; the reusable contract proves the other targets.
 - **Scala Native on Windows (decided).** On 2026-12-31 the owner chose to close the gap of Scala
-  Native on Windows and not to accept it. J1.21 does this for the signals. `NativeFiles` still
-  refuses each file step there.
+  Native on Windows and not to accept it. J1.21 does this for the signals and J1.22
+  for the log files. No known gap of Scala Native on Windows is left.
 - **Where the file system adapters live.** J1.19 puts the Node.js and the Scala Native
   adapter in the platform source directories of `moon-lander-logging`, with a C source for
   Scala Native. The JVM adapter stays in `moon-lander`. The owner confirms the place, or asks

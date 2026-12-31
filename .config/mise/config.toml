@@ -190,11 +190,11 @@ run = 'sbt "actorsNative/testFull; actorsTckNative/testFull; testkitNative/testF
 
 # Windows has no file adapter for logging yet. The CI contract checks these lists against Linux.
 [tasks."test:windows-native:hosting"]
-description = "Test the supported hosting projects on Windows x64"
-run = 'pwsh -NoProfile -File scripts/ci/windows-native.ps1 "tuiNative/testFull; coreNative/testFull; configNative/testFull; configTckNative/testFull; hostingNative/testFull; hostingTckNative/testFull; diagnosticsNative/testFull; mediatorNative/testFull; mediatorTckNative/testFull; eventingNative/testFull; eventingTckNative/testFull"'
+description = "Test the hosting projects on Windows x64"
+run = 'pwsh -NoProfile -File scripts/ci/windows-native.ps1 "tuiNative/testFull; coreNative/testFull; configNative/testFull; configTckNative/testFull; hostingNative/testFull; hostingTckNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingTckNative/testFull; mediatorNative/testFull; mediatorTckNative/testFull; eventingNative/testFull; eventingTckNative/testFull"'
 
 [tasks."test:windows-native:protocols"]
-description = "Test the supported protocol projects on Windows x64"
+description = "Test the protocol projects on Windows x64"
 run = 'pwsh -NoProfile -File scripts/ci/windows-native.ps1 "actorsNative/testFull; actorsTckNative/testFull; testkitNative/testFull; signalrNative/testFull; signalrTestkitNative/testFull; hubsNative/testFull; signalrServerNative/testFull; signalrClientNative/testFull; signalrTckNative/testFull; authNative/testFull; authTckNative/testFull; openrpcNative/testFull; openrpcTckNative/testFull; notebooksNative/testFull; notebooksTckNative/testFull"'
 
 [tasks."test:browser"]
