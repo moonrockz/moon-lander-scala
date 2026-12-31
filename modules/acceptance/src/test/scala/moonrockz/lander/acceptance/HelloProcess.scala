@@ -1,5 +1,7 @@
 package moonrockz.lander.acceptance
 
+import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
@@ -15,14 +17,26 @@ private[acceptance] object HelloProcess:
       Using.resource(Files.list(dir))(_.iterator.asScala.foreach(Files.delete))
       Files.delete(dir)
 
+  /** Run `main` in its own process and keep what it wrote.
+    *
+    * @param console
+    *   The charset of stdout and stderr of the process. With `None` the JVM takes the one of the
+    *   machine, such as Windows-1252 on Windows, and the output is read as UTF-8. A caller that
+    *   expects characters outside ASCII names the charset, unless `main` picks its own.
+    */
   def apply(
       dir: Path,
       args: Vector[String] = Vector.empty,
       env: Map[String, String] = Map.empty,
       main: String = "moonrockz.lander.Hello",
       interact: Option[(Process, java.io.BufferedReader) => Unit] = None,
-      prefix: Vector[String] = Vector.empty
+      prefix: Vector[String] = Vector.empty,
+      console: Option[Charset] = None
   ): Output =
+    val written = console.getOrElse(UTF_8)
+    val streams = console.toVector.flatMap(charset =>
+      Vector("stdout", "stderr").map(stream => s"-D$stream.encoding=${charset.name}")
+    )
     val javaBin = Path.of(sys.props("java.home"), "bin", "java").toString
     val runtime =
       if main.endsWith(".Toolchain") || main.endsWith(".Parent") || main.endsWith(
@@ -33,7 +47,7 @@ private[acceptance] object HelloProcess:
       then Vector(sys.props("lander.check.runtime"))
       else Vector.empty
     val command =
-      prefix ++ Vector(javaBin) ++ runtime ++ Vector(
+      prefix ++ Vector(javaBin) ++ runtime ++ streams ++ Vector(
         "-cp",
         sys.props("lander.test.classpath"),
         main
@@ -58,9 +72,9 @@ private[acceptance] object HelloProcess:
     try
       interact.foreach(f => f(child, child.inputReader()))
       if !child.waitFor(30, TimeUnit.SECONDS) then sys.error(s"$main did not terminate")
-      val stdout = if interact.isEmpty then Files.readString(out)
+      val stdout = if interact.isEmpty then Files.readString(out, written)
       else child.inputReader().lines().iterator().asScala.mkString("\n")
-      Output(child.exitValue(), stdout, Files.readString(err))
+      Output(child.exitValue(), stdout, Files.readString(err, written))
     finally
       if child.isAlive then
         val _ = child.destroyForcibly().waitFor(5, TimeUnit.SECONDS)
