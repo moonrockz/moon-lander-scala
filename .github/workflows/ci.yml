@@ -72,7 +72,7 @@ jobs:
   docs:
     name: Build and check docs
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       pages_artifact: ${{ steps.site.outputs.name }}
     steps:
@@ -85,6 +85,9 @@ jobs:
       - run: npm ci
         working-directory: website
       - run: mise run check:docs
+        # Leave room for compilation and Scaladoc together on a runner with no compiled modules.
+        env:
+          SBT_OPTS: -Xmx10G
       # Use the producing attempt's name even when only a downstream job is rerun.
       - name: Identify the checked site
         id: site

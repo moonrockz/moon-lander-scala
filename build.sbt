@@ -1,4 +1,4 @@
-import sbtcrossproject.CrossPlugin.autoImport.{CrossType, crossProject}
+import sbtcrossproject.CrossPlugin.autoImport.{CrossType, crossProject, crossProjectPlatform}
 import scala.concurrent.duration.*
 
 ThisBuild / organization := "io.github.moonrockz"
@@ -179,11 +179,23 @@ lazy val fetchDependenciesSettings = Seq(
 lazy val checkTestCounts =
   taskKey[Unit]("Check zero-test enforcement on the configured testFull loggers")
 
-// Only run Scaladoc on published projects, leaving demos and test fixtures out of the site.
-lazy val publishedApi = Def.taskDyn {
-  if (publish / skip).value then Def.task(Option.empty[(String, File)])
-  else Def.task(Option(thisProject.value.id -> (Compile / doc).value))
-}
+lazy val apiDestination = file("website/target/reference/api")
+
+// A cold build can exhaust the heap compiling the same large TCK for all platforms at once.
+// Keep parallelism within each platform. Standalone projects have no crossProjectPlatform.
+def stageApi(platform: Option[sbtcrossproject.Platform]) =
+  val published = Def.taskDyn {
+    if (publish / skip).value || crossProjectPlatform.?.value != platform then
+      Def.task(Option.empty[(String, File)])
+    else Def.task(Option(thisProject.value.id -> (Compile / doc).value))
+  }
+  Def.task {
+    Def.uncached {
+      val docs = published.all(ScopeFilter(inAnyProject)).value.flatten
+      docs.foreach { case (id, source) => IO.copyDirectory(source, apiDestination / id) }
+    }
+  }
+
 lazy val apiDocs =
   taskKey[Unit]("Stage searchable Scaladoc for each published target on the website")
 
@@ -284,12 +296,15 @@ lazy val root = (project in file("."))
   )
   .settings(
     name := "moon-lander-scala",
-    apiDocs := Def.uncached {
-      val docs = publishedApi.all(ScopeFilter(inAnyProject)).value.flatten
-      val destination = file("website/target/reference/api")
-      IO.delete(destination)
-      docs.foreach { case (id, source) => IO.copyDirectory(source, destination / id) }
-    },
+    apiDocs := Def
+      .sequential(
+        Def.task(Def.uncached(IO.delete(apiDestination))),
+        stageApi(Some(JVMPlatform)),
+        stageApi(Some(JSPlatform)),
+        stageApi(Some(NativePlatform)),
+        stageApi(None)
+      )
+      .value,
     publish / skip := true,
     kyoDependencyCheckSettings,
     fetchDependenciesSettings,
