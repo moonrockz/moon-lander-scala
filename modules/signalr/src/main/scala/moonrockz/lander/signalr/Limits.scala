@@ -128,6 +128,10 @@ object SignalRTimeDefaults:
 
   /** Default time that an `onDisconnected` handler has (5 seconds). */
   val OnDisconnectedTimeout: TimeLimit = mustSeconds(5)
+
+  /** Default time that the listener reads and drops what a refused client still sends (1 second).
+    */
+  val Linger: TimeLimit = mustSeconds(1)
 end SignalRTimeDefaults
 
 /** Surrogate-pair-aware UTF-8 byte length calculation without allocating byte arrays.

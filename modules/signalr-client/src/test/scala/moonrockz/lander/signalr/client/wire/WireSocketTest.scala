@@ -6,7 +6,7 @@ import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.{AccessToken, Base64, HubUrl, SizeLimit, Utf8}
 import moonrockz.lander.signalr.client.{ClientSocket, ClientSocketEvent, TransportFailure}
 import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
-import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.{CloseCode, WebSocketWire}
 import moonrockz.lander.signalr.wire.WebSocketWire.Decoded
 import moonrockz.lander.testkit.must
 import moonrockz.lander.testkit.Waits.eventually
@@ -36,7 +36,7 @@ class WireSocketTest extends Test[Async]:
   private def text(value: String, fin: Boolean = true): Chunk[Byte] =
     frame(WebSocketWire.Text, Utf8.encode(value), fin)
 
-  private def closeFrame(code: Int): Chunk[Byte] =
+  private def closeFrame(code: CloseCode): Chunk[Byte] =
     frame(WebSocketWire.Close, WebSocketWire.closePayload(code, ""))
 
   /** The frames the client wrote after its upgrade request, unmasked: opcode and payload. */
@@ -136,7 +136,7 @@ class WireSocketTest extends Test[Async]:
   "R141 a Close frame of the server gets the same code back, ends the socket and frees the link" in {
     for
       (link, socket) <- opened()
-      _ <- link.serverSends(closeFrame(1001))
+      _ <- link.serverSends(closeFrame(CloseCode.GoingAway))
       event <- socket.receive
       again <- socket.receive
       sent <- socket.send("late")
@@ -146,7 +146,9 @@ class WireSocketTest extends Test[Async]:
       assert(event == ClientSocketEvent.Closed(Some(1001)))
       assert(again == ClientSocketEvent.Closed(Some(1001)))
       assert(!sent)
-      assert(frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(1001, "")))
+      assert(
+        frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(CloseCode.GoingAway, ""))
+      )
       assert(closed)
   }
 
@@ -159,12 +161,14 @@ class WireSocketTest extends Test[Async]:
         frames <- eventually(clientFrames(link))(_.nonEmpty)
         _ <- control.awaitPendingSleepers(1)
         early <- closer.done
-        _ <- link.serverSends(closeFrame(1000))
+        _ <- link.serverSends(closeFrame(CloseCode.Normal))
         _ <- closer.get
         event <- reader.get
         closed <- link.isClosed
       yield
-        assert(frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(1000, "")))
+        assert(
+          frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(CloseCode.Normal, ""))
+        )
         assert(!early)
         assert(event == ClientSocketEvent.Closed(Some(1000)))
         assert(closed)
@@ -229,7 +233,11 @@ class WireSocketTest extends Test[Async]:
       closed <- link.isClosed
     yield
       assert(event == ClientSocketEvent.Closed(Some(1003)))
-      assert(frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(1003, "")))
+      assert(
+        frames == Vector(
+          WebSocketWire.Close -> WebSocketWire.closePayload(CloseCode.UnsupportedData, "")
+        )
+      )
       assert(closed)
   }
 
@@ -242,7 +250,11 @@ class WireSocketTest extends Test[Async]:
       frames <- clientFrames(link)
     yield
       assert(event == ClientSocketEvent.Closed(Some(1009)))
-      assert(frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(1009, "")))
+      assert(
+        frames == Vector(
+          WebSocketWire.Close -> WebSocketWire.closePayload(CloseCode.MessageTooBig, "")
+        )
+      )
   }
 
   "R141 a masked frame from the server ends the socket with the close code 1002" in {
@@ -403,7 +415,9 @@ class WireSocketTest extends Test[Async]:
         frames <- clientFrames(link)
         closed <- link.isClosed
       yield
-        assert(frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(1000, "")))
+        assert(
+          frames == Vector(WebSocketWire.Close -> WebSocketWire.closePayload(CloseCode.Normal, ""))
+        )
         assert(closed)
     }
 
@@ -438,7 +452,7 @@ class WireSocketTest extends Test[Async]:
     Clock.withTimeControl { _ =>
       for
         (link, socket) <- opened()
-        _ <- link.serverSends(closeFrame(1000))
+        _ <- link.serverSends(closeFrame(CloseCode.Normal))
         _ <- socket.receive
         _ <- socket.close
         closed <- link.isClosed
@@ -451,10 +465,9 @@ class WireSocketTest extends Test[Async]:
     assert(CloseCode.of(1006).isEmpty)
     assert(CloseCode.of(1000) == Present(CloseCode.Normal))
     assert(CloseCode.of(4000).map(_.value) == Present(4000))
-    assert(CloseStatus.ofFrame(WebSocketWire.NoStatus) == CloseStatus.NoCode)
+    assert(CloseStatus.ofFrame(Absent) == CloseStatus.NoCode)
     assert(
-      CloseStatus.ofFrame(1009) == CloseStatus.Code(CloseCode.of(1009).getOrElse(CloseCode.Normal))
+      CloseStatus.ofFrame(CloseCode.of(1009)) == CloseStatus.Code(CloseCode.MessageTooBig)
     )
-    assert(CloseStatus.ofFrame(WebSocketWire.Close) == CloseStatus.Code(CloseCode.ProtocolError))
   }
 end WireSocketTest

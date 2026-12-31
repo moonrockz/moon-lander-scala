@@ -37,7 +37,7 @@ object WebSocketWire:
     case Frame(fin: Boolean, opcode: Int, payload: Chunk[Byte], length: Int)
 
     /** The bytes break the protocol; the connection closes with `code`. */
-    case Invalid(code: Int, detail: String)
+    case Invalid(code: CloseCode, detail: String)
 
   private def isControl(opcode: Int): Boolean = opcode >= 8
 
@@ -65,15 +65,19 @@ object WebSocketWire:
       val masked = (second & 0x80) != 0
       val short = second & 0x7f
       val known = opcode <= Binary || (opcode >= Close && opcode <= Pong)
-      if (first & 0x70) != 0 then Decoded.Invalid(ProtocolError, "A reserved bit is set.")
-      else if !known then Decoded.Invalid(ProtocolError, s"The opcode $opcode is not known.")
+      if (first & 0x70) != 0 then Decoded.Invalid(CloseCode.ProtocolError, "A reserved bit is set.")
+      else if !known then
+        Decoded.Invalid(CloseCode.ProtocolError, s"The opcode $opcode is not known.")
       else if masked != expectMasked then
         Decoded.Invalid(
-          ProtocolError,
+          CloseCode.ProtocolError,
           if expectMasked then "A client frame is not masked." else "A server frame is masked."
         )
       else if isControl(opcode) && (!fin || short > MaxControlPayload) then
-        Decoded.Invalid(ProtocolError, "A control frame is fragmented or longer than 125 bytes.")
+        Decoded.Invalid(
+          CloseCode.ProtocolError,
+          "A control frame is fragmented or longer than 125 bytes."
+        )
       else
         val lengthBytes = if short == 126 then 2 else if short == 127 then 8 else 0
         if head.length < 2 + lengthBytes then Decoded.Incomplete
@@ -90,9 +94,12 @@ object WebSocketWire:
             else if lengthBytes == 8 then declared >= 65536
             else true
           if declared < 0 || !minimal then
-            Decoded.Invalid(ProtocolError, "The payload length is not in its shortest form.")
+            Decoded.Invalid(
+              CloseCode.ProtocolError,
+              "The payload length is not in its shortest form."
+            )
           else if !isControl(opcode) && declared > maxData.toLong then
-            Decoded.Invalid(MessageTooBig, s"The message passes $maxData bytes.")
+            Decoded.Invalid(CloseCode.MessageTooBig, s"The message passes $maxData bytes.")
           else
             val keyBytes = if masked then 4 else 0
             val headerLength = 2 + lengthBytes + keyBytes
@@ -102,6 +109,7 @@ object WebSocketWire:
               val payload = input.slice(headerLength, total.toInt).toArray
               if masked then mask(payload, head.slice(2 + lengthBytes, headerLength))
               Decoded.Frame(fin, opcode, Chunk.from(payload), total.toInt)
+          end if
         end if
       end if
     end if
@@ -140,14 +148,10 @@ object WebSocketWire:
   end encode
 
   /** Payload of a Close frame: the code and a reason of at most 123 UTF-8 bytes. */
-  def closePayload(code: Int, reason: String): Chunk[Byte] =
+  def closePayload(code: CloseCode, reason: String): Chunk[Byte] =
     val text = Utf8.encode(reason)
     val kept = if text.length <= MaxControlPayload - 2 then text else Chunk.empty[Byte]
-    Chunk.from(Array[Byte]((code >>> 8).toByte, code.toByte)).concat(kept)
-
-  /** True for a close code that a peer may send in a Close frame. */
-  def isSendableCode(code: Int): Boolean =
-    (code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999)
+    Chunk.from(Array[Byte]((code.value >>> 8).toByte, code.value.toByte)).concat(kept)
 
   /** What one frame means for the reader of a connection. */
   enum Inbound derives CanEqual:
@@ -156,8 +160,10 @@ object WebSocketWire:
     case TextMessage(text: String)
     case BinaryMessage
     case PingFrame(payload: Chunk[Byte])
-    case CloseFrame(code: Int, reason: String)
-    case Invalid(code: Int, detail: String)
+
+    /** A Close frame. It has no code when its payload is empty. */
+    case CloseFrame(code: Maybe[CloseCode], reason: String)
+    case Invalid(code: CloseCode, detail: String)
 
   /** Joins the fragments of a message up to `maxMessage` bytes. */
   final case class Assembler private (
@@ -175,14 +181,23 @@ object WebSocketWire:
         case Pong => (this, Inbound.Idle)
         case Close => (this, closeOf(frame.payload))
         case Continuation if opcode == Continuation =>
-          (this, Inbound.Invalid(ProtocolError, "A continuation frame starts no message."))
+          (
+            this,
+            Inbound.Invalid(CloseCode.ProtocolError, "A continuation frame starts no message.")
+          )
         case Text | Binary if opcode != Continuation =>
-          (this, Inbound.Invalid(ProtocolError, "A message starts inside another message."))
+          (
+            this,
+            Inbound.Invalid(CloseCode.ProtocolError, "A message starts inside another message.")
+          )
         case code =>
           val kind = if code == Continuation then opcode else code
           val joined = parts.concat(frame.payload)
           if joined.length > maxMessage then
-            (this, Inbound.Invalid(MessageTooBig, s"The message passes $maxMessage bytes."))
+            (
+              this,
+              Inbound.Invalid(CloseCode.MessageTooBig, s"The message passes $maxMessage bytes.")
+            )
           else if !frame.fin then (copy(opcode = kind, parts = joined), Inbound.Idle)
           else
             val empty = copy(opcode = Continuation, parts = Chunk.empty)
@@ -191,20 +206,29 @@ object WebSocketWire:
               Utf8.decode(joined) match
                 case Some(text) => (empty, Inbound.TextMessage(text))
                 case None =>
-                  (empty, Inbound.Invalid(InvalidPayload, "A text message is not valid UTF-8."))
+                  (
+                    empty,
+                    Inbound.Invalid(CloseCode.InvalidPayload, "A text message is not valid UTF-8.")
+                  )
+          end if
 
     private def closeOf(payload: Chunk[Byte]): Inbound =
-      if payload.isEmpty then Inbound.CloseFrame(NoStatus, "")
+      if payload.isEmpty then Inbound.CloseFrame(Absent, "")
       else if payload.length == 1 then
-        Inbound.Invalid(ProtocolError, "A Close frame holds half a close code.")
+        Inbound.Invalid(CloseCode.ProtocolError, "A Close frame holds half a close code.")
       else
-        val code = ((payload(0) & 0xff) << 8) | (payload(1) & 0xff)
-        if !isSendableCode(code) then
-          Inbound.Invalid(ProtocolError, s"The close code $code is not valid in a Close frame.")
-        else
-          Utf8.decode(payload.drop(2)) match
-            case Some(reason) => Inbound.CloseFrame(code, reason)
-            case None => Inbound.Invalid(InvalidPayload, "A close reason is not valid UTF-8.")
+        val number = ((payload(0) & 0xff) << 8) | (payload(1) & 0xff)
+        CloseCode.of(number) match
+          case Absent =>
+            Inbound.Invalid(
+              CloseCode.ProtocolError,
+              s"The close code $number is not valid in a Close frame."
+            )
+          case code =>
+            Utf8.decode(payload.drop(2)) match
+              case Some(reason) => Inbound.CloseFrame(code, reason)
+              case None =>
+                Inbound.Invalid(CloseCode.InvalidPayload, "A close reason is not valid UTF-8.")
   end Assembler
 
   object Assembler:

@@ -10,7 +10,7 @@ import moonrockz.lander.signalr.HttpRequest
 import moonrockz.lander.signalr.client.*
 import moonrockz.lander.signalr.server.*
 import moonrockz.lander.signalr.testkit.Names
-import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.{CloseCode, WebSocketWire}
 import moonrockz.lander.testkit.{OwnThread, must}
 
 /** The network contracts on a loopback socket: a bound `HubServer`, a `KyoNetTransport` client, and
@@ -103,7 +103,7 @@ object LiveNetwork extends NetworkFixture:
         try
           client.sendFrame(
             WebSocketWire.Close,
-            WebSocketWire.closePayload(WebSocketWire.NormalClosure, "").toArray
+            WebSocketWire.closePayload(CloseCode.Normal, "").toArray
           )
         catch case _: IOException => ()
         client.close()

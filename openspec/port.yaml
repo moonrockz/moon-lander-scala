@@ -367,7 +367,7 @@ capabilities:
     target: signalr-server
     status: partial
     note: >-
-      R120-R130 cover routing, negotiate versions, attach once by token, expiry, session
+      R120-R130 and R603 cover routing, negotiate versions, attach once by token, expiry, session
       limits, drain, request admission, the fallback, response values, the listener and
       slow clients. HubEndpoint and the HTTP/1.1 and RFC 6455 codec run on JVM, JS and
       Native in memory. The HubServer listener is JVM-only on the kyo-net NIO backend
