@@ -401,67 +401,123 @@ class ReportTest extends Test[Any]:
     )
   }
 
-  "R159 Host that is not Linux: each signal run is not run, and no report counts it as passed" in {
-    assert(SignalHost.named("Linux") == SignalHost.Linux)
-    Vector("Windows 11", "Mac OS X", "linux", "").foreach { name =>
+  private val linux: SignalHost = SignalHost.Known(SignalSystem.Linux)
+  private val macOs: SignalHost = SignalHost.Known(SignalSystem.MacOs)
+  private val windows: SignalHost = SignalHost.Known(SignalSystem.Windows)
+  private val signalRuns: Vector[Asked.Signal] =
+    Run.signals.map(Asked.of(_)).collect { case signal: Asked.Signal => signal }
+
+  /** The signal runs that start no process on `host` under `rule`. */
+  private def notRun(host: SignalHost, rule: SignalRuns): Vector[SuiteResult] =
+    signalRuns.flatMap(SignalPlan.of(host, rule, _).left.toOption).map(SuiteResult.SignalNotRun(_))
+
+  "R159 Host that is not Linux: on a system with no signals of the suite each signal run is not run, and no report counts it as passed" in {
+    assert(SignalHost.named("Linux") == linux)
+    assert(SignalHost.named("Mac OS X") == macOs)
+    Vector("Windows 11", "Windows Server 2022").foreach { name =>
+      assert(SignalHost.named(name) == windows, name)
+    }
+    Vector("linux", "Darwin", "macOS", "FreeBSD", "windows", "").foreach { name =>
       assert(SignalHost.named(name) == SignalHost.Other, name)
     }
-    val pair = Asked.of(Run.OfPair(ours))
-    val silent = Asked.of(Run.Silent(OurClient.Jvm))
-    val signals = Run.signals.map(Asked.of(_))
-    // Only a signal run can be not run, and only where the host cannot send a signal.
-    assert((pair +: silent +: signals).forall(SuiteResult.notRunOn(SignalHost.Linux, _).isEmpty))
-    assert(SuiteResult.notRunOn(SignalHost.Other, pair).isEmpty)
-    assert(SuiteResult.notRunOn(SignalHost.Other, silent).isEmpty)
-    val notRun = signals.flatMap(SuiteResult.notRunOn(SignalHost.Other, _))
-    assert(notRun.length == 6)
+    // Linux and macOS run each signal run.
+    assert(notRun(linux, SignalRuns.WhereSupported).isEmpty)
+    assert(notRun(macOs, SignalRuns.WhereSupported).isEmpty)
+    val missing = notRun(SignalHost.Other, SignalRuns.WhereSupported)
+    assert(missing.length == 6)
     assert(
-      notRun.flatMap(Judge.reportOf(_, SignalRuns.WhereSupported)) ==
-        Run.signals.map(run => s"not run ${run.name}: the suite sends signals on Linux only")
+      missing.flatMap(Judge.reportOf(_)) ==
+        Run.signals.map(run =>
+          s"not run ${run.name}: the suite sends signals on Linux, macOS and Windows only"
+        )
     )
     val passed = Verdict.Passed(Vector.empty)
+    val pair = Asked.of(Run.OfPair(ours))
+    val silent = Asked.of(Run.Silent(OurClient.Jvm))
     val rest = Vector(SuiteResult.Ran(pair, passed), SuiteResult.Ran(silent, passed))
     assert(
-      Judge.summaryOf(rest ++ notRun) ==
+      Judge.summaryOf(rest ++ missing) ==
         "1 of 1 pairs passed, 1 of 1 silent runs passed, 6 signal runs not run"
     )
-    assert(Judge.exitOf(rest ++ notRun, SignalRuns.WhereSupported) == 0)
-    assert(Judge.summaryOf(notRun.take(1)) == "1 signal run not run")
+    assert(Judge.exitOf(rest ++ missing) == 0)
+    assert(Judge.summaryOf(missing.take(1)) == "1 signal run not run")
   }
 
   "R159 Only signal runs on a host that is not Linux: the task fails, because no run ran" in {
-    val notRun =
-      Run.signals.map(Asked.of(_)).flatMap(SuiteResult.notRunOn(SignalHost.Other, _))
-    assert(Judge.summaryOf(notRun) == "6 signal runs not run")
-    assert(Judge.exitOf(notRun, SignalRuns.WhereSupported) == 1)
-    assert(Judge.exitOf(notRun.take(1), SignalRuns.WhereSupported) == 1)
-    assert(Judge.exitOf(Vector.empty, SignalRuns.WhereSupported) == 1)
+    val missing = notRun(SignalHost.Other, SignalRuns.WhereSupported)
+    assert(Judge.summaryOf(missing) == "6 signal runs not run")
+    assert(Judge.exitOf(missing) == 1)
+    assert(Judge.exitOf(missing.take(1)) == 1)
+    assert(Judge.exitOf(Vector.empty) == 1)
   }
 
-  "R159 Signal runs that are required: a run that is not run fails the task and is named" in {
+  "R159 Signal runs that are required: a runner that reads another system than the task fails each signal run and names both systems" in {
     val passed = Verdict.Passed(Vector.empty)
     val pair = SuiteResult.Ran(Asked.of(Run.OfPair(ours)), passed)
-    val signal = Asked.of(Run.Signal(SignalServer.Ours, StopSignal.Interrupt))
-    val notRun = SuiteResult.notRunOn(SignalHost.Other, signal).toVector
+    val refused = notRun(macOs, SignalRuns.Required(SignalSystem.Linux))
+    assert(refused.length == 6)
     assert(
-      notRun.flatMap(Judge.reportOf(_, SignalRuns.Required)) == Vector(
-        "FAIL signal-int-ours: the signal run did not run: the suite sends signals on Linux only"
+      refused.flatMap(Judge.reportOf(_)) ==
+        Run.signals.map(run =>
+          s"FAIL ${run.name}: the signal run did not run: " +
+            "the task read Linux, and the runner read macOS"
+        )
+    )
+    assert(Judge.exitOf(pair +: refused) == 1)
+    assert(Judge.exitOf(pair +: refused.take(1)) == 1)
+    // A runner that knows no way at all is refused the same way, and not listed as not run.
+    val unknown = notRun(SignalHost.Other, SignalRuns.Required(SignalSystem.Windows))
+    assert(
+      unknown.flatMap(Judge.reportOf(_)).take(1) == Vector(
+        "FAIL signal-int-ours: the signal run did not run: the task read Windows, " +
+          "and the runner read a system with no signals of the suite"
       )
     )
-    assert(Judge.exitOf(pair +: notRun, SignalRuns.Required) == 1)
-    assert(Judge.exitOf(pair +: notRun, SignalRuns.WhereSupported) == 0)
-    // Where each signal run ran, the two rules agree.
+    assert(Judge.exitOf(pair +: unknown) == 1)
+    // A runner that reads the system of the task runs what that system runs.
+    assert(notRun(linux, SignalRuns.Required(SignalSystem.Linux)).isEmpty)
+    assert(notRun(macOs, SignalRuns.Required(SignalSystem.MacOs)).isEmpty)
+    val signal = signalRuns.head
     val ran = SuiteResult.Ran(signal, passed)
     val failed = SuiteResult.Ran(signal, Verdict.of(signal.run, Vector(Failure.NoScenario)))
-    SignalRuns.values.foreach { rule =>
-      assert(Judge.exitOf(Vector(pair, ran), rule) == 0)
-      assert(Judge.exitOf(Vector(pair, failed), rule) == 1)
-    }
+    assert(Judge.exitOf(Vector(pair, ran)) == 0)
+    assert(Judge.exitOf(Vector(pair, failed)) == 1)
     assert(
       Judge.summaryOf(Vector(pair, ran, failed)) == "1 of 1 pairs passed, 1 of 2 signal runs passed"
     )
-    assert(
-      Judge.reportOf(ran, SignalRuns.Required) == Vector("pass signal-int-ours: 2 signal checks")
-    )
+    assert(Judge.reportOf(ran) == Vector("pass signal-int-ours: 2 signal checks"))
+  }
+
+  "R169 Terminate runs on Windows: the three are not run with the reason, the three interrupt runs run, and the task passes" in {
+    val passed = Verdict.Passed(Vector.empty)
+    Vector(SignalRuns.WhereSupported, SignalRuns.Required(SignalSystem.Windows)).foreach { rule =>
+      val plans = signalRuns.flatMap(SignalPlan.of(windows, rule, _).toOption)
+      assert(
+        plans.map(_.asked.run.name) ==
+          Vector("signal-int-ours", "signal-int-aspnet10", "signal-int-aspnet11")
+      )
+      val missing = notRun(windows, rule)
+      assert(
+        missing.flatMap(Judge.reportOf(_)) ==
+          Vector("signal-term-ours", "signal-term-aspnet10", "signal-term-aspnet11").map(name =>
+            s"not run $name: the suite has no way to send the event of SIGTERM on Windows"
+          )
+      )
+      val results =
+        SuiteResult.Ran(Asked.of(Run.OfPair(ours)), passed) +:
+          (plans.map(plan => SuiteResult.Ran(plan.asked, passed)) ++ missing)
+      assert(
+        Judge.summaryOf(results) ==
+          "1 of 1 pairs passed, 3 of 3 signal runs passed, 3 signal runs not run"
+      )
+      assert(Judge.exitOf(results) == 0)
+    }
+  }
+
+  "R169 Only a terminate run on Windows: the task fails, because no run ran" in {
+    val missing = notRun(windows, SignalRuns.Required(SignalSystem.Windows))
+    assert(missing.length == 3)
+    assert(Judge.exitOf(missing.take(1)) == 1)
+    assert(Judge.exitOf(missing) == 1)
   }
 end ReportTest

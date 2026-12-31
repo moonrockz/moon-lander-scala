@@ -60,12 +60,23 @@ Feature: Judge the SignalR compatibility run of each pair
     Then the signal run fails, and its report names the check that the client did not pass and the one that it reported
 
   @j34.signal @R159
-  Scenario: Report each signal run as not run on a host that is not Linux
-    When the suite runs on Windows with every pair and every silent run passed
+  Scenario: Report each signal run as not run on a system with no signals of the suite
+    When the suite runs on FreeBSD with every pair and every silent run passed
     Then it lists each of the six signal runs as not run with the reason, and its summary counts no signal run as passed
     And the task ends with the exit code 0, and with a nonzero exit code when only signal runs were asked for
 
   @j34.signal @R159
-  Scenario: Fail the task when a required signal run is not run
-    When the suite runs with --require-signal-runs on a host that is not Linux
-    Then the task ends with a nonzero exit code, and its report names each signal run as a failure
+  Scenario: Fail the task when the runner reads another system than the task
+    When the suite runs with --require-signal-runs linux on a runner that reads macOS
+    Then the task ends with a nonzero exit code, and its report names each signal run as a failure with both systems
+
+  @j35.signal @R169
+  Scenario: Run each signal run on macOS with the signals of Linux
+    When the suite plans its signal runs on macOS
+    Then each of the six runs sends its signal with kill to a server that Perl started with default signals
+
+  @j35.signal @R169
+  Scenario: Send Ctrl+C on Windows and report the terminate runs as not run
+    When the suite runs on Windows with --require-signal-runs windows and every run that ran passed
+    Then the three interrupt runs send Ctrl+C through the console program that hosts their server
+    And it lists the three terminate runs as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0
