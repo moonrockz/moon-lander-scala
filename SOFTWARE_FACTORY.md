@@ -32,3 +32,29 @@ Every capability or vertical slice progresses through the closed loop:
 6. **Code Review (`code-review`) & Delivery Gate (`delivery-manager`):** Review the diff, verify
    convergence (`mise run factory:converge`), land via PR with green `ci-ok`, and archive the
    OpenSpec change.
+
+## Publish a 0.x.y release
+
+1. Open a Mission Control ledger stream with
+   `mission-control-tools factory open release-0-1-0 --require-check strict --require-check stage`
+   (substitute the release number). Prepare a PR with the release version in `version.sbt`,
+   a dated changelog entry, and updated installation examples. Keep the published module list
+   in `scripts/release/verify.sh` aligned with the projects in `build.sbt`.
+2. Run `mise run check` and `mise run release:prepare`. The latter builds local JARs and POMs,
+   qualifies all three browser engines and drafts notes in `target/release-notes.md`. Review them
+   against the changelog. Run `mise run release:stage -- 0.1.0` with GnuPG installed. This replaces
+   the local sbt staging and bundle directories, uses a temporary signing key and checks all
+   87 coordinates, including source and documentation JARs. Record the strict and stage results
+   for the PR revision with `mission-control-tools factory record-evidence`. Check
+   `mission-control-tools factory brief` before merging.
+3. After the squash merge, close the ledger stream with the merge SHA and PR URL. Wait for the
+   **CI** push run on that main SHA to pass. Dispatch **Release** on main with that full SHA
+   and the version without a leading `v`. The default dry run only rehearses signing.
+4. For publication, dispatch with `dry_run=false`. After another rehearsal a fresh runner uses
+   the Actions secrets `PGP_SECRET` (armored or base64), `PGP_PASSPHRASE`, `SONATYPE_USERNAME`
+   and `SONATYPE_PASSWORD`. It signs, verifies and runs `sonaRelease`. A separate job tags the
+   same commit and creates the GitHub release using the changelog section.
+5. Verify the tag and the published POMs on Maven Central. If upload status is unclear, check
+   the Central Portal deployment before retrying. Published versions are immutable. If only
+   GitHub finalization failed, rerun that failed job on the original run. It accepts an existing
+   tag only at the same SHA. Never repeat the upload to repair release notes.

@@ -183,6 +183,11 @@ enum TransportFailure derives CanEqual:
   /** A response that is not usable. */
   case Malformed(detail: String)
 
+  /** The WebSocket did not open, and the host does not say whether the server refused it or was not
+    * there. A browser, Node.js and Bun say no more of a `WebSocket`.
+    */
+  case NotOpened
+
 /** Response to a negotiate request. The connection core parses the body under its depth limit.
   * `toString` shows the status and the body length only, because a body can hold a token.
   */

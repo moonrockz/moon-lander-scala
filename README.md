@@ -4,6 +4,13 @@
   <img src="docs/assets/moon-lander-scala-badge.png" alt="The pink Moonrockz bunny piloting a gold lunar lander bearing the crimson Scala emblem above the moon-lander SCALA wordmark" width="360" />
 </p>
 
+<p align="center">
+  <a href="https://central.sonatype.com/artifact/io.github.moonrockz/moon-lander-core_3"><img src="https://img.shields.io/maven-central/v/io.github.moonrockz/moon-lander-core_3?label=Maven%20Central" alt="Moon-Lander Core on Maven Central" /></a>
+  <a href="https://index.scala-lang.org/moonrockz/moon-lander-scala"><img src="https://img.shields.io/badge/Scaladex-Scala%203-dc322f?logo=scala&amp;logoColor=white" alt="Moon-Lander for Scala 3 on Scaladex" /></a>
+  <a href="https://github.com/moonrockz/moon-lander-scala/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/moonrockz/moon-lander-scala/ci.yml?branch=main&amp;label=GitHub%20Actions" alt="GitHub Actions CI status on main" /></a>
+  <a href="https://github.com/moonrockz/moon-lander-scala/releases/latest"><img src="https://img.shields.io/github/v/release/moonrockz/moon-lander-scala?label=GitHub%20Release" alt="Latest GitHub release" /></a>
+</p>
+
 An application framework for **Scala 3** powered by [Kyo](https://github.com/getkyo/kyo), ported
 incrementally from [moonrockz/moon-lander](https://github.com/moonrockz/moon-lander) through
 end-to-end user journeys.
@@ -23,6 +30,21 @@ effects, then land it cleanly on the JVM, Scala.js, or Scala Native.
 - **Testing & Conformance:** `kyo-test` and `kyo-test-prop` for effectful tests and algebraic laws
   across JVM/JS/Native, `cucumber-scala` for JVM user-journey BDD specifications, and reusable
   black-box Technology Compatibility Kits (TCKs).
+
+## Use the library
+
+For a Scala 3.9.0 JVM project, choose the modules you need in `build.sbt`.
+
+```scala
+libraryDependencies ++= Seq(
+  "io.github.moonrockz" %% "moon-lander-core" % "0.1.0",
+  "io.github.moonrockz" %% "moon-lander-tui-terminal" % "0.1.0"
+)
+```
+
+The optional JVM terminal driver brings in `moon-lander-tui`. For pure views and reports
+on Scala.js or Scala Native, use `"io.github.moonrockz" %%% "moon-lander-tui" % "0.1.0"`
+with the corresponding sbt platform plugin.
 
 ## Quick start
 
@@ -98,7 +120,8 @@ browser job without reuse. A manual browser run always starts fresh and
 cannot consume a two-engine PR pass.
 
 PRs automatically select the SignalR peers for a change of a SignalR module, of
-`modules/hubs`, of `signalr-peers/` or of the task that runs them.
+`modules/hubs`, of `signalr-peers/`, of the task that runs them, or of
+`browser-tests/package.json`, whose Playwright pin the suite compares with its own.
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
 all three Scala targets. Manual runs start fresh. Main pushes run Linux,

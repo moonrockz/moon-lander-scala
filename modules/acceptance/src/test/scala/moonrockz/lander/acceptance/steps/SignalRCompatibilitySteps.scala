@@ -20,6 +20,8 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     def report: Vector[String] = Judge.report(pair, asked, verdict)
 
   private var judged = Vector.empty[Judged]
+  private var silentReport = Vector.empty[String]
+  private var silentVerdict = Option.empty[Verdict]
   private var pinCheck = Option.empty[Either[PinFault, SdkVersion]]
   private var sampleText = Option.empty[String]
 
@@ -58,14 +60,14 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   // ---- j33.scenarios ----------------------------------------------------------------------------
 
   When("the suite lists its pairs and its scenarios") { () =>
-    judged = Pair.runnable.map(pair => runOf(pair))
+    judged = Pair.all.map(pair => runOf(pair))
   }
 
-  Then("nine pairs can run, and each of them runs at least one scenario of the one list") { () =>
-    assert(Pair.runnable.length == 9, s"${Pair.runnable.length} pairs can run")
-    assert(Pair.runnable.map(_.name).distinct.length == 9)
-    assert(Pair.runnable.forall(pair => Support.expected(pair).nonEmpty))
-    assert(Pair.runnable.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
+  Then("sixteen pairs can run, and each of them runs at least one scenario of the one list") { () =>
+    assert(Pair.all.length == 16, s"${Pair.all.length} pairs can run")
+    assert(Pair.all.map(_.name).distinct.length == 16)
+    assert(Pair.all.forall(pair => Support.expected(pair).nonEmpty))
+    assert(Pair.all.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
     assert(Scenario.values.map(_.id.text).distinct.length == Scenario.values.length)
   }
 
@@ -85,6 +87,48 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
       report.exists(line => line.contains("regular-cancel") && line.contains(".NET 10")),
       report.toString
     )
+  }
+
+  // ---- j33.browser and j33.silent ----------------------------------------------------------------
+
+  Then(
+    "the page of Chromium runs seventeen scenarios, and its report says that the hub with the short client timeout has another origin than the page"
+  ) { () =>
+    val page = Pair.OursInChromium
+    assert(Support.expected(page).length == 17, Support.expected(page).toString)
+    val report =
+      judged.find(_.pair == page).map(_.report).getOrElse(sys.error("no run of the pair"))
+    assert(report.headOption.contains("pass ours-chromium: 17 scenarios"), report.toString)
+    assert(
+      List("keep-alive-timeout", "close-reconnect").forall(name =>
+        report.exists(line => line.contains(name) && line.contains("another origin than the page"))
+      ),
+      report.toString
+    )
+  }
+
+  When(
+    "the Scala.js client in Bun ends with no result for the cancel check of a silent run"
+  ) { () =>
+    val asked = Asked.of(Run.Silent(OurClient.Js(JsHost.Bun)))
+    val lines = asked.checks.filterNot(_ == SilentCheck.QuietCancel).map(ReportLine.Passed(_))
+    val verdict = Judge.verdict(asked, Vector.empty, lines)
+    silentVerdict = Some(verdict)
+    silentReport = Judge.report(asked, verdict)
+  }
+
+  Then("the silent run fails, and its report names the client and the check") { () =>
+    assert(silentVerdict.exists(_.failures.nonEmpty), silentVerdict.toString)
+    assert(
+      silentReport == Vector("FAIL silent-bun: silent-quiet-cancel: the silent check did not run"),
+      silentReport.toString
+    )
+    assert(Judge.exitCode(silentVerdict.toVector) != 0)
+  }
+
+  Then("the suite has three silent runs, each with the three silent checks") { () =>
+    assert(Run.silent.map(_.name) == Vector("silent-jvm", "silent-node", "silent-bun"))
+    assert(Run.silent.forall(_.expected == SilentCheck.values.toVector))
   }
 
   When(
@@ -119,14 +163,14 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   Then("the task ends with a nonzero exit code") { () =>
     assert(judged.forall(run => Judge.exitCode(Vector(run.verdict)) != 0))
     // One failed pair fails the task, whatever the others did, and so does a run of no pair.
-    assert(Judge.exitCode(Pair.runnable.map(pair => runOf(pair).verdict) :+ judged(2).verdict) != 0)
+    assert(Judge.exitCode(Pair.all.map(pair => runOf(pair).verdict) :+ judged(2).verdict) != 0)
     assert(Judge.exitCode(Vector.empty) != 0)
   }
 
   // ---- j33.task ---------------------------------------------------------------------------------
 
   When("every expected scenario of every pair passes") { () =>
-    judged = Pair.runnable.map(pair => runOf(pair))
+    judged = Pair.all.map(pair => runOf(pair))
   }
 
   Then(

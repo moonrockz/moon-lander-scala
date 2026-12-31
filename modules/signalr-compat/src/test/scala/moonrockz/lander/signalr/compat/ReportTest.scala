@@ -196,25 +196,89 @@ class ReportTest extends Test[Any]:
       Failure.NotStarted(Side.Server, Program("dotnet"), "no").text ==
         "the server program 'dotnet' did not start: no"
     )
-    assert(Failure.NoClient("not yet").text == "the client cannot run: not yet")
   }
 
   "R149 the exit code of a client is a failure only when it is not 0 and no line names a scenario that failed" in {
     val passed = Vector(ReportLine.Passed(Scenario.Invoke))
     val failed = passed :+ ReportLine.Failed(Scenario.Send, "no answer")
-    assert(Judge.clientExit(passed, 0).isEmpty)
-    assert(Judge.clientExit(failed, 1).isEmpty)
+    val said = ClientTail.of("The page threw TypeError.")
+    // What a client wrote is one line in a report, whatever it holds.
+    assert(ClientTail.of("first\nFAIL x\r\npass y").text == "first FAIL x  pass y")
+    assert(Judge.clientExit(passed, 0, said).isEmpty)
+    assert(Judge.clientExit(failed, 1, said).isEmpty)
+    // The failure holds what the client wrote last, which is where a client says its reason.
     assert(
-      Judge.clientExit(passed, 3).map(_.text) ==
-        Some("the client ended with the exit code 3 and reported no scenario that failed")
+      Judge.clientExit(passed, 3, said).map(_.text) ==
+        Some(
+          "the client ended with the exit code 3 and reported no scenario that failed; " +
+            "its last lines: The page threw TypeError."
+        )
     )
-    assert(Judge.clientExit(Vector.empty, 2) == FaultCode.of(2).map(Failure.ClientExit(_)))
+    assert(
+      Judge.clientExit(Vector.empty, 2, said) == FaultCode.of(2).map(Failure.ClientExit(_, said))
+    )
     // No value says that a process failed with the exit code 0.
     assert(FaultCode.of(0).isEmpty && FaultCode.of(-1).map(_.value) == Some(-1))
     assert(Judge.serverExit(0).isEmpty)
     assert(
       Judge.serverExit(7).map(_.text) ==
         Some("the server ended with the exit code 7 after it was stopped")
+    )
+  }
+
+  "R158 the report of a silent run names its checks, and the last line counts pairs and silent runs each by itself" in {
+    val silent = Run.Silent(OurClient.Js(JsHost.Node))
+    val asked = Asked.of(silent)
+    val lines = asked.checks.map(ReportLine.Passed(_))
+    val passedRun = Judge.verdict(asked, Vector.empty, lines)
+    val late = Judge.verdict(
+      asked,
+      Vector.empty,
+      lines.init :+ ReportLine.Failed(SilentCheck.QuietCancel, "the cancel took 4000 milliseconds")
+    )
+    assert(Judge.report(asked, passedRun) == Vector("pass silent-node: 3 silent checks"))
+    assert(
+      Judge.report(asked, late) ==
+        Vector("FAIL silent-node: silent-quiet-cancel: the cancel took 4000 milliseconds")
+    )
+    val none = Asked.Silent(OurClient.Js(JsHost.Node), Vector.empty)
+    assert(Judge.verdict(none, Vector.empty, Vector.empty).failures == Vector(Failure.NoScenario))
+    // A scenario of the list is nothing that a silent run was asked for, and a silent check
+    // nothing that a pair was asked for.
+    assert(
+      Judge.verdict(asked, Vector.empty, lines :+ ReportLine.Passed(Scenario.Invoke)).failures ==
+        Vector(Failure.NotExpected(Scenario.Invoke))
+    )
+    val stray =
+      Judge.verdict(ours, invoke, Vector.empty, passed :+ ReportLine.Passed(SilentCheck.MuteStart))
+    assert(
+      stray.failures.map(_.text) ==
+        Vector("silent-mute-start: the run was not asked for this silent check")
+    )
+    // A part of a silent run says so, as a part of a pair does.
+    val part = Asked.Silent(OurClient.Js(JsHost.Node), Vector(SilentCheck.MuteStart))
+    assert(
+      Judge.report(part, Verdict.Passed(Vector.empty)) ==
+        Vector("pass silent-node: 1 of 3 silent checks")
+    )
+    // What a run asks for goes with its kind.
+    assert(Asked.of(Run.OfPair(ours), Some(invoke)) == Asked.OfPair(ours, invoke))
+    assert(Asked.of(silent, Some(invoke)) == asked)
+    val whole = Asked.of(Run.OfPair(ours))
+    val pair = whole -> Verdict.Passed(Vector.empty)
+    assert(Judge.summaryOf(Vector(pair)) == "1 of 1 pairs passed")
+    assert(
+      Judge.summaryOf(Vector(pair, asked -> passedRun, asked -> late)) ==
+        "1 of 1 pairs passed, 1 of 2 silent runs passed"
+    )
+    assert(Judge.summaryOf(Vector(asked -> passedRun)) == "1 of 1 silent runs passed")
+    // The last line names the scenarios of a run that was limited, from what was asked.
+    val limited = Asked.OfPair(ours, invoke) -> Verdict.Passed(Vector.empty)
+    assert(Judge.limitOf(Vector(whole, asked)).isEmpty)
+    assert(Judge.limitOf(Vector(limited._1, asked)) == Some(invoke))
+    assert(
+      Judge.summaryOf(Vector(limited, asked -> passedRun)) ==
+        "1 of 1 pairs passed, with only the scenarios invoke, 1 of 1 silent runs passed"
     )
   }
 end ReportTest

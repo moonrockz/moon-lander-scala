@@ -2,8 +2,19 @@ Feature: Judge the SignalR compatibility run of each pair
   @j33.scenarios @R145 @R146
   Scenario: List the pairs of the matrix and what each one runs
     When the suite lists its pairs and its scenarios
-    Then nine pairs can run, and each of them runs at least one scenario of the one list
+    Then sixteen pairs can run, and each of them runs at least one scenario of the one list
     And our client does not run regular cancel with the ASP.NET Core .NET 10 hub, and the report says that .NET 10 does not support it
+
+  @j33.browser @R145
+  Scenario: Leave out the hub with the short timeout for the page of Chromium
+    When the suite lists its pairs and its scenarios
+    Then the page of Chromium runs seventeen scenarios, and its report says that the hub with the short client timeout has another origin than the page
+
+  @j33.silent @R158
+  Scenario: Fail a silent run that gave no result for a check
+    When the Scala.js client in Bun ends with no result for the cancel check of a silent run
+    Then the silent run fails, and its report names the client and the check
+    And the suite has three silent runs, each with the three silent checks
 
   @j33.scenarios @R146 @R149
   Scenario: Fail a pair that ran nothing, gave no result, or had a failed scenario

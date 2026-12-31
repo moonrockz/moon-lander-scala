@@ -46,4 +46,22 @@ class MailboxTest extends Test[Async]:
           (1 to 20).forall(writer => items.filter(_._1 == writer).map(_._2) == (1 to 50).toVector)
         )
     }
+
+  "an item that stays is given to each read, behind the items that came before it" in {
+    for
+      mailbox <- Mailbox.init[String]
+      _ <- mailbox.offer("a")
+      _ <- mailbox.offer("end")
+      _ <- mailbox.offer("late")
+      stays = (item: String) => item == "end"
+      first <- mailbox.takeKeeping(stays)
+      second <- mailbox.takeKeeping(stays)
+      third <- mailbox.takeKeeping(stays)
+      // A read that keeps nothing takes it, and the item behind it follows.
+      taken <- mailbox.take
+      last <- mailbox.take
+    yield assert(
+      Vector(first, second, third, taken, last) == Vector("a", "end", "end", "end", "late")
+    )
+  }
 end MailboxTest

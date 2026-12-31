@@ -699,6 +699,11 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
   .jvmSettings(
     Compile / run / fork := true,
     Compile / run / mainClass := Some("moonrockz.lander.signalr.compat.Runner"),
+    // The runner starts the linked client of Scala.js, so a run links it first and never starts
+    // an old file.
+    Compile / run := (Compile / run)
+      .dependsOn(LocalProject("signalrCompatJS") / Compile / fastLinkJS)
+      .evaluated,
     Compile / run / baseDirectory := (LocalRootProject / baseDirectory).value,
     Compile / run / javaOptions += "-Dsignalr.compat.root=" +
       (LocalRootProject / baseDirectory).value.getAbsolutePath,
@@ -712,6 +717,15 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
     }
   )
   .jsSettings(kyoTestJsSettings)
+  // The client of Scala.js is one script with no module, so Node.js, Bun and a page load the same
+  // file. The runner and the page find it in a fixed directory.
+  .jsSettings(
+    Compile / scalaJSUseMainModuleInitializer := true,
+    Compile / mainClass := Some("moonrockz.lander.signalr.compat.JsClientProgram"),
+    Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.NoModule)),
+    Compile / fastLinkJS / scalaJSLinkerOutputDirectory :=
+      (LocalRootProject / baseDirectory).value / "signalr-peers" / "scala-js" / "linked"
+  )
 
 lazy val auth = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
