@@ -10,7 +10,8 @@
 //     console when a sender asks for it.
 //   ConsoleEvents send ctrl-c <process ID of a host>
 //     Asks that host to send Ctrl+C. Ends with 0 when the host sent it, with 4 when the process
-//     ID is no host, and with 7 when the host did not answer in 3 seconds.
+//     ID is no host, and with 7 when the host did not answer in 3 seconds. One host takes one
+//     sender at a time: two senders at once give the program two events.
 //   ConsoleEvents check
 //     Tests the two verbs above with a child of its own kind, writes `pass <check>` or
 //     `FAIL <check>: <reason>` for each check, and ends with 1 when one failed.

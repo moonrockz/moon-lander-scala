@@ -531,7 +531,8 @@ object Judge:
 
   /** The last line of a report with the pairs, the silent runs and the signal runs of `results`,
     * each kind counted by itself. A signal run that did not run is counted as that, and never as
-    * one that passed.
+    * one that passed. One that the runner refused, because it read another system than the task, is
+    * counted as failed, so the line agrees with the exit code.
     */
   def summaryOf(results: Vector[SuiteResult]): String =
     val ran = results.collect { case SuiteResult.Ran(asked, verdict) => asked -> verdict }
@@ -539,10 +540,19 @@ object Judge:
     val ofPairs = ran.collect { case (Asked.OfPair(_, _), verdict) => verdict }
     val ofSilent = ran.collect { case (Asked.Silent(_, _), verdict) => verdict }
     val ofSignal = ran.collect { case (Asked.Signal(_, _), verdict) => verdict }
-    val notRun = results.count {
-      case SuiteResult.SignalNotRun(_) => true
+    val refused = results.count {
+      case SuiteResult.SignalNotRun(NotRun.OtherSystem(_, _, _)) => true
+      case SuiteResult.SignalNotRun(NotRun.UnknownSystem(_) | NotRun.NoTerminateOnWindows(_)) =>
+        false
       case SuiteResult.Ran(_, _) => false
     }
+    val notRun = results.count {
+      case SuiteResult.SignalNotRun(NotRun.UnknownSystem(_) | NotRun.NoTerminateOnWindows(_)) =>
+        true
+      case SuiteResult.SignalNotRun(NotRun.OtherSystem(_, _, _)) => false
+      case SuiteResult.Ran(_, _) => false
+    }
+    def runs(count: Int): String = if count == 1 then "run" else "runs"
     def passed(verdicts: Vector[Verdict], noun: String): Option[String] =
       Option.when(verdicts.nonEmpty)(
         s"${verdicts.count(_.failures.isEmpty)} of ${verdicts.length} $noun passed"
@@ -551,7 +561,8 @@ object Judge:
       Option.when(ofPairs.nonEmpty)(summary(ofPairs, only)),
       passed(ofSilent, "silent runs"),
       passed(ofSignal, "signal runs"),
-      Option.when(notRun > 0)(s"$notRun signal ${if notRun == 1 then "run" else "runs"} not run")
+      Option.when(refused > 0)(s"$refused signal ${runs(refused)} failed"),
+      Option.when(notRun > 0)(s"$notRun signal ${runs(notRun)} not run")
     ).flatten
     if parts.isEmpty then summary(ofPairs, only) else parts.mkString(", ")
   end summaryOf

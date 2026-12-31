@@ -260,7 +260,7 @@ object Launches:
     Launch(host.program, host.arguments, launch.directory, host.environment ++ launch.environment)
 
   /** The server of a signal run, started for the way that its signal comes. */
-  def signalServer(server: SignalServer, way: SignalWay, layout: Layout): Launch =
+  private[compat] def signalServer(server: SignalServer, way: SignalWay, layout: Layout): Launch =
     val plain = server match
       case SignalServer.Ours => ours(layout, signalHubProgram, Vector.empty)
       case SignalServer.AspNet(version) => dotnet(layout, "Hub", version, Vector.empty)
@@ -284,7 +284,7 @@ object Launches:
   /** The program that sends a signal by `way` to the process `pid`, which is the server for `kill`
     * and the console program that hosts the server on Windows.
     */
-  def signalSender(way: SignalWay, pid: ProcessId, layout: Layout): Launch =
+  private[compat] def signalSender(way: SignalWay, pid: ProcessId, layout: Layout): Launch =
     way match
       case SignalWay.Kill(signal) =>
         Launch(
@@ -584,8 +584,9 @@ object Runner extends KyoApp:
     ): Either[String, Request] =
       rest match
         case "--pins" :: tail =>
-          // The task adds the system of the signal runs to each call. The pins start no run, so
-          // the system changes nothing for them, but it has to be one that the suite knows.
+          // The task adds the system of the signal runs to the arguments of its caller, and
+          // `--pins` can be one of them. The pins start no run, so the system changes nothing
+          // for them, but it has to be one that the suite knows.
           val alone = pairs.isEmpty && scenarios.isEmpty
           val system = tail match
             case Nil => true

@@ -38,6 +38,14 @@ case "$(uname -s)" in
     # The console program tests itself before a signal run needs it.
     DOTNET_ROLL_FORWARD=LatestPatch dotnet signalr-peers/dotnet/ConsoleEvents/bin/Release/net11.0/ConsoleEvents.dll check
     ;;
-  *) required="" ;;
+  *)
+    # A system with no signals of the suite. In CI that is a wrong reading, and no reason to
+    # leave the signal runs out.
+    if [ -n "${CI:-}" ]; then
+      echo "check:signalr: the system '$(uname -s)' has no signal runs, and CI needs them" >&2
+      exit 1
+    fi
+    required=""
+    ;;
 esac
 exec sbt "signalrCompatJVM/run $*$required"

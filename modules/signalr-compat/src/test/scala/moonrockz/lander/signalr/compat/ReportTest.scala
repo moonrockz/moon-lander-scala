@@ -465,6 +465,9 @@ class ReportTest extends Test[Any]:
     )
     assert(Judge.exitOf(pair +: refused) == 1)
     assert(Judge.exitOf(pair +: refused.take(1)) == 1)
+    // The last line says that they failed, as the exit code does.
+    assert(Judge.summaryOf(pair +: refused) == "1 of 1 pairs passed, 6 signal runs failed")
+    assert(Judge.summaryOf(pair +: refused.take(1)) == "1 of 1 pairs passed, 1 signal run failed")
     // A runner that knows no way at all is refused the same way, and not listed as not run.
     val unknown = notRun(SignalHost.Other, SignalRuns.Required(SignalSystem.Windows))
     assert(

@@ -439,7 +439,7 @@ class RunnerTest extends Test[Async]:
         Runner.parse(Vector("--pair", "signal-term-ours", "--require-signal-runs", system.word)) ==
           Right(Runner.Request.Runs(Vector(term), required))
       )
-      // The task adds the system to each call, and the pins start no run.
+      // The task adds the system to the arguments of its caller, and the pins start no run.
       assert(
         Runner.parse(Vector("--require-signal-runs", system.word, "--pins")) ==
           Right(Runner.Request.Pins)
@@ -882,9 +882,10 @@ class RunnerTest extends Test[Async]:
   private val posix: Boolean = !sys.props.get("os.name").exists(_.startsWith("Windows"))
 
   if posix then
-    "R169 Server whose parent ignores the interrupt: a program that starts through the launch of Linux and macOS ends for SIGINT" in {
+    "R169 Server whose parent ignores the interrupt: a program that starts through the launch of Linux and macOS ends for SIGINT and for SIGTERM" in {
       // The shell ignores both signals and becomes the command, so the command inherits them as
-      // ignored. `sleep` then outlives SIGINT, and the same `sleep` behind the launch does not.
+      // ignored. The program then outlives each signal, and the same program behind the launch
+      // does not. It says `ready` when it runs, so no signal comes before the launch is over.
       def underIgnoringParent(launch: Launch): Launch =
         Launch(
           Program("sh"),
@@ -893,18 +894,18 @@ class RunnerTest extends Test[Async]:
           launch.environment
         )
       val root = Path.of(".").toAbsolutePath
-      val sleeping = Launch(Program("sleep"), Vector("30"), root, noEnv)
-      val interrupt = SignalWay.Kill(StopSignal.Interrupt)
+      val sleeping =
+        Launch(Program("sh"), Vector("-c", "echo ready; exec sleep 30"), root, noEnv)
       val testLayout = Layout(root, "", Path.of(java))
-      def afterInterrupt(launch: Launch): Maybe[Int] < Async =
+      def after(signal: StopSignal, launch: Launch): Maybe[Int] < Async =
         Scope.run {
           Child.start(underIgnoringParent(launch)).map {
             case Left(fault) => fail(s"${fault.program} did not start: ${fault.reason}")
             case Right(child) =>
-              // The shell and Perl take a moment to become `sleep`: a signal that comes before
-              // would find the ignored action of the shell.
-              Async.sleep(1.second).andThen {
-                Child.start(Launches.signalSender(interrupt, child.pid, testLayout)).map {
+              child.next(10.seconds).map { said =>
+                assert(said == Present(Output.Line("ready")), "the program did not start")
+                val sender = Launches.signalSender(SignalWay.Kill(signal), child.pid, testLayout)
+                Child.start(sender).map {
                   case Left(fault) => fail(s"${fault.program} did not start: ${fault.reason}")
                   case Right(sender) =>
                     sender.exitCode(10.seconds).andThen(child.exitCode(3.seconds))
@@ -913,12 +914,19 @@ class RunnerTest extends Test[Async]:
           }
         }
       for
-        ignored <- afterInterrupt(sleeping)
-        taken <- afterInterrupt(Launches.withDefaultSignals(sleeping))
+        ignoredInt <- after(StopSignal.Interrupt, sleeping)
+        ignoredTerm <- after(StopSignal.Terminate, sleeping)
+        takenInt <- after(StopSignal.Interrupt, Launches.withDefaultSignals(sleeping))
+        takenTerm <- after(StopSignal.Terminate, Launches.withDefaultSignals(sleeping))
       yield
-        assert(ignored == Absent, "sleep ended for a signal that it inherited as ignored")
-        // 130 is how the JVM reports a process that SIGINT ended.
-        assert(taken == Present(130))
+        assert(ignoredInt == Absent, "the program ended for a SIGINT that it inherited as ignored")
+        assert(
+          ignoredTerm == Absent,
+          "the program ended for a SIGTERM that it inherited as ignored"
+        )
+        // 130 and 143 are how the JVM reports a process that SIGINT or SIGTERM ended.
+        assert(takenInt == Present(130))
+        assert(takenTerm == Present(143))
     }
   end if
 end RunnerTest
