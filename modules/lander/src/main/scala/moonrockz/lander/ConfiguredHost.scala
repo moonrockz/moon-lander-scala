@@ -65,7 +65,7 @@ object ConfiguredHost:
         (o, c) => complete(o, c, LogClose.NoSession)
       )
       Enclosing.launch(source, Some(cause)) { (control, _) =>
-        control.outcome.map(o => reporting.finish(control, o))
+        control.outcome.map(o => reporting.finish(o))
       }
     end preflight
 
@@ -105,7 +105,7 @@ object ConfiguredHost:
             case Result.Failure(fault) =>
               control.finish(StopReason.StartFailed(fault)).andThen(control.outcome)
             case Result.Panic(error) => throw error
-          outcome.map(o => reporting.finish(control, o))
+          outcome.map(o => reporting.finish(o))
         }
       }
 

@@ -166,10 +166,12 @@ a JVM listener (`HubServer`), bearer-token authentication and policies, and the
 typed `HubConnection` client.
 
 [J3.3 — Prove SignalR compatibility with real peers](signalr-compatibility.md)
-runs one scenario list between the JVM server and client of this port and
-ASP.NET Core hubs, .NET clients and `@microsoft/signalr`, for .NET 10 and
-.NET 11, with `mise run check:signalr`. The Scala.js client transport and its
-pairs remain planned.
+runs one scenario list between the JVM server, the JVM client and the Scala.js
+client of this port and ASP.NET Core hubs, .NET clients and
+`@microsoft/signalr`, for .NET 10 and .NET 11, with `mise run check:signalr`.
+Its signal leg (J3.4) stops a hosted hub and the ASP.NET Core hubs with SIGINT
+and SIGTERM on Linux: each ends with the exit code 0. A Scala Native client
+transport remains planned.
 
 ## J4-auth — Enforce authorization across boundaries
 

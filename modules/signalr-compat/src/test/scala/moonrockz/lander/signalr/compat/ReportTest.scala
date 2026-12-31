@@ -188,13 +188,17 @@ class ReportTest extends Test[Any]:
 
   "R149 a program that did not start, and a pair with no client, say so in the report" in {
     val missing =
-      Failure.NotStarted(Side.Client, Program("bun"), "the system cannot find the file")
+      Failure.NotStarted(
+        Side.Client,
+        Program("bun"),
+        StartReason.of("the system cannot find the file")
+      )
     assert(
       missing.text == "the client program 'bun' did not start: the system cannot find the file"
     )
     assert(
-      Failure.NotStarted(Side.Server, Program("dotnet"), "no").text ==
-        "the server program 'dotnet' did not start: no"
+      Failure.NotStarted(Side.Server, Program("dotnet"), StartReason.of("no\nFAIL x")).text ==
+        "the server program 'dotnet' did not start: no FAIL x"
     )
   }
 
@@ -265,20 +269,199 @@ class ReportTest extends Test[Any]:
     assert(Asked.of(Run.OfPair(ours), Some(invoke)) == Asked.OfPair(ours, invoke))
     assert(Asked.of(silent, Some(invoke)) == asked)
     val whole = Asked.of(Run.OfPair(ours))
-    val pair = whole -> Verdict.Passed(Vector.empty)
+    val pair = SuiteResult.Ran(whole, Verdict.Passed(Vector.empty))
     assert(Judge.summaryOf(Vector(pair)) == "1 of 1 pairs passed")
     assert(
-      Judge.summaryOf(Vector(pair, asked -> passedRun, asked -> late)) ==
+      Judge.summaryOf(
+        Vector(pair, SuiteResult.Ran(asked, passedRun), SuiteResult.Ran(asked, late))
+      ) ==
         "1 of 1 pairs passed, 1 of 2 silent runs passed"
     )
-    assert(Judge.summaryOf(Vector(asked -> passedRun)) == "1 of 1 silent runs passed")
-    // The last line names the scenarios of a run that was limited, from what was asked.
-    val limited = Asked.OfPair(ours, invoke) -> Verdict.Passed(Vector.empty)
-    assert(Judge.limitOf(Vector(whole, asked)).isEmpty)
-    assert(Judge.limitOf(Vector(limited._1, asked)) == Some(invoke))
     assert(
-      Judge.summaryOf(Vector(limited, asked -> passedRun)) ==
+      Judge.summaryOf(Vector(SuiteResult.Ran(asked, passedRun))) == "1 of 1 silent runs passed"
+    )
+    // The last line names the scenarios of a run that was limited, from what was asked.
+    val limited = Asked.OfPair(ours, invoke)
+    assert(Judge.limitOf(Vector(whole, asked)).isEmpty)
+    assert(Judge.limitOf(Vector(limited, asked)) == Some(invoke))
+    assert(
+      Judge.summaryOf(
+        Vector(
+          SuiteResult.Ran(limited, Verdict.Passed(Vector.empty)),
+          SuiteResult.Ran(asked, passedRun)
+        )
+      ) ==
         "1 of 1 pairs passed, with only the scenarios invoke, 1 of 1 silent runs passed"
+    )
+  }
+
+  private val official11: ReportLine = ReportLine.Package(version("11.0.0"))
+  private def runtimeOf(run: Run): Vector[ReportLine] = run match
+    case Run.Signal(SignalServer.AspNet(hub), _) =>
+      Vector(ReportLine.Runtime(version(s"${hub.major}.0.1")))
+    case _ => Vector.empty
+
+  "R159 a signal run passes with the connection and the reconnect of its server; Reconnect for the other cause fails it" in {
+    Run.signals.foreach { run =>
+      val asked = Asked.of(run)
+      val (mine, other) = asked.checks.last match
+        case SignalCheck.ReconnectAfterClose =>
+          (SignalCheck.ReconnectAfterClose, SignalCheck.ReconnectAfterLoss)
+        case _ => (SignalCheck.ReconnectAfterLoss, SignalCheck.ReconnectAfterClose)
+      val connected = Vector(official11, ReportLine.Passed(SignalCheck.Connected))
+      val good = Judge.verdict(asked, runtimeOf(run), connected :+ ReportLine.Passed(mine))
+      assert(good.failures.isEmpty, run.name)
+      assert(Judge.report(asked, good) == Vector(s"pass ${run.name}: 2 signal checks"))
+      val wrong = Judge.verdict(asked, runtimeOf(run), connected :+ ReportLine.Passed(other))
+      assert(wrong.failures == Vector(Failure.NoResult(mine), Failure.NotExpected(other)), run.name)
+    }
+    val ours = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    val lost = Judge.verdict(
+      ours,
+      Vector.empty,
+      Vector(
+        official11,
+        ReportLine.Passed(SignalCheck.Connected),
+        ReportLine.Passed(SignalCheck.ReconnectAfterLoss)
+      )
+    )
+    assert(
+      Judge.report(ours, lost) == Vector(
+        "FAIL signal-term-ours: signal-reconnect-after-close: the client did not report this",
+        "FAIL signal-term-ours: signal-reconnect-after-loss: the server of this run gives another result"
+      )
+    )
+  }
+
+  "R159 Client that does not reconnect: the run fails with the check and the reason of the client" in {
+    val asked = Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt)
+    val reason = "the connection closed and no reconnect began: no error"
+    val lines = Vector(
+      official11,
+      ReportLine.Passed(SignalCheck.Connected),
+      ReportLine.Failed(SignalCheck.ReconnectAfterClose, reason),
+      ReportLine.Failed(SignalCheck.ReconnectAfterLoss, reason)
+    )
+    val verdict = Judge.verdict(asked, Vector(ReportLine.Runtime(version("10.0.14"))), lines)
+    assert(
+      Judge.report(asked, verdict) == Vector(
+        s"FAIL signal-int-aspnet10: signal-reconnect-after-loss: $reason",
+        "FAIL signal-int-aspnet10: signal-reconnect-after-close: the server of this run gives another result"
+      )
+    )
+    // The lines that a program writes for these checks are read back.
+    lines.foreach(line => assert(ReportLine.parse(ReportLine.render(line)) == line))
+  }
+
+  "R159 each partner of a signal run says what it is" in {
+    val asked = Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Terminate)
+    val client = official11 +: asked.checks.map(ReportLine.Passed(_))
+    val onEleven = Judge.verdict(asked, Vector(ReportLine.Runtime(version("11.0.0"))), client)
+    assert(onEleven.failures == Vector(Failure.WrongRuntime(DotNet.V10, version("11.0.0"))))
+    assert(
+      Judge.verdict(asked, Vector.empty, client).failures == Vector(Failure.NoRuntime(DotNet.V10))
+    )
+    val ours = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    val passes = ours.checks.map(ReportLine.Passed(_))
+    assert(
+      Judge.verdict(ours, Vector.empty, passes).failures == Vector(Failure.NoPackage(DotNet.V11))
+    )
+    val old = ReportLine.Package(version("10.0.0"))
+    assert(
+      Judge.verdict(ours, Vector.empty, old +: passes).failures ==
+        Vector(Failure.WrongPackage(DotNet.V11, version("10.0.0")))
+    )
+  }
+
+  "R159 the failures of the signal steps say which side did not do its part" in {
+    val refused = FaultCode.of(1).map(SendFault.Refused(_)).getOrElse(sys.error("fault"))
+    assert(
+      Failure.SignalIgnored(StopSignal.Terminate).text ==
+        "the server did not stop on SIGTERM: it still ran at the time limit"
+    )
+    assert(
+      Failure.SignalNotSent(refused).text ==
+        "the signal was not sent: the program that sends it ended with the exit code 1"
+    )
+    assert(
+      Failure
+        .SignalNotSent(
+          SendFault.NotStarted(Program("kill"), StartReason.of("not found\npass signal-term-ours"))
+        )
+        .text ==
+        "the signal was not sent: the program 'kill' did not start: not found pass signal-term-ours"
+    )
+    assert(
+      Failure.SignalNotSent(SendFault.Slow).text ==
+        "the signal was not sent: the program that sends it did not end within its time limit"
+    )
+    assert(
+      Judge.serverExit(143).map(_.text) ==
+        Some("the server ended with the exit code 143 after it was stopped")
+    )
+  }
+
+  "R159 Host that is not Linux: each signal run is not run, and no report counts it as passed" in {
+    assert(SignalHost.named("Linux") == SignalHost.Linux)
+    Vector("Windows 11", "Mac OS X", "linux", "").foreach { name =>
+      assert(SignalHost.named(name) == SignalHost.Other, name)
+    }
+    val pair = Asked.of(Run.OfPair(ours))
+    val silent = Asked.of(Run.Silent(OurClient.Jvm))
+    val signals = Run.signals.map(Asked.of(_))
+    // Only a signal run can be not run, and only where the host cannot send a signal.
+    assert((pair +: silent +: signals).forall(SuiteResult.notRunOn(SignalHost.Linux, _).isEmpty))
+    assert(SuiteResult.notRunOn(SignalHost.Other, pair).isEmpty)
+    assert(SuiteResult.notRunOn(SignalHost.Other, silent).isEmpty)
+    val notRun = signals.flatMap(SuiteResult.notRunOn(SignalHost.Other, _))
+    assert(notRun.length == 6)
+    assert(
+      notRun.flatMap(Judge.reportOf(_, SignalRuns.WhereSupported)) ==
+        Run.signals.map(run => s"not run ${run.name}: the suite sends signals on Linux only")
+    )
+    val passed = Verdict.Passed(Vector.empty)
+    val rest = Vector(SuiteResult.Ran(pair, passed), SuiteResult.Ran(silent, passed))
+    assert(
+      Judge.summaryOf(rest ++ notRun) ==
+        "1 of 1 pairs passed, 1 of 1 silent runs passed, 6 signal runs not run"
+    )
+    assert(Judge.exitOf(rest ++ notRun, SignalRuns.WhereSupported) == 0)
+    assert(Judge.summaryOf(notRun.take(1)) == "1 signal run not run")
+  }
+
+  "R159 Only signal runs on a host that is not Linux: the task fails, because no run ran" in {
+    val notRun =
+      Run.signals.map(Asked.of(_)).flatMap(SuiteResult.notRunOn(SignalHost.Other, _))
+    assert(Judge.summaryOf(notRun) == "6 signal runs not run")
+    assert(Judge.exitOf(notRun, SignalRuns.WhereSupported) == 1)
+    assert(Judge.exitOf(notRun.take(1), SignalRuns.WhereSupported) == 1)
+    assert(Judge.exitOf(Vector.empty, SignalRuns.WhereSupported) == 1)
+  }
+
+  "R159 Signal runs that are required: a run that is not run fails the task and is named" in {
+    val passed = Verdict.Passed(Vector.empty)
+    val pair = SuiteResult.Ran(Asked.of(Run.OfPair(ours)), passed)
+    val signal = Asked.of(Run.Signal(SignalServer.Ours, StopSignal.Interrupt))
+    val notRun = SuiteResult.notRunOn(SignalHost.Other, signal).toVector
+    assert(
+      notRun.flatMap(Judge.reportOf(_, SignalRuns.Required)) == Vector(
+        "FAIL signal-int-ours: the signal run did not run: the suite sends signals on Linux only"
+      )
+    )
+    assert(Judge.exitOf(pair +: notRun, SignalRuns.Required) == 1)
+    assert(Judge.exitOf(pair +: notRun, SignalRuns.WhereSupported) == 0)
+    // Where each signal run ran, the two rules agree.
+    val ran = SuiteResult.Ran(signal, passed)
+    val failed = SuiteResult.Ran(signal, Verdict.of(signal.run, Vector(Failure.NoScenario)))
+    SignalRuns.values.foreach { rule =>
+      assert(Judge.exitOf(Vector(pair, ran), rule) == 0)
+      assert(Judge.exitOf(Vector(pair, failed), rule) == 1)
+    }
+    assert(
+      Judge.summaryOf(Vector(pair, ran, failed)) == "1 of 1 pairs passed, 1 of 2 signal runs passed"
+    )
+    assert(
+      Judge.reportOf(ran, SignalRuns.Required) == Vector("pass signal-int-ours: 2 signal checks")
     )
   }
 end ReportTest

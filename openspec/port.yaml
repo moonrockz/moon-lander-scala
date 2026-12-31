@@ -159,8 +159,10 @@ capabilities:
     status: partial
     note: >-
       Ordered service lifetimes on JVM, JS and Native. See enclosing-host-controls for parent
-      ownership and process signals. The command line model, host environment inputs and an
-      entry point for each target remain open.
+      ownership and process signals. A signal is a stop reason and never a status: a stop with
+      no fault ends with 0, as ASP.NET Core does, where the source ends with 130 or 143 (owner
+      decision, PORTING.md J3.4). The command line model, host environment inputs and an entry
+      point for each target remain open.
     wave: J1
     modules:
       - moon-lander-hosting
@@ -170,8 +172,10 @@ capabilities:
     status: ported
     note: >-
       R360-R371 hold the 27 pinned scenarios on JVM, Scala.js and Scala Native, with real
-      process signals on each target, and the console events of Windows on Scala Native. The
-      JVM has no Quit signal. See PORTING.md J1.20 and J1.21 for the differences.
+      process signals on each target, and the console events of Windows on Scala Native. A run
+      that a signal stopped selects 0 where the pinned scenarios select 130, 131 or 143, and a
+      signal after the outcome changes nothing (owner decision, PORTING.md J3.4). The JVM has
+      no Quit signal. See PORTING.md J1.20 and J1.21 for the differences.
     wave: J1
     modules:
       - moon-lander-hosting
@@ -392,8 +396,8 @@ capabilities:
       with loopback evidence. R153 adds an upload stream to an invocation, and ends it with
       an error when the invocation ends first. FetchTransport is the Scala.js transport
       on fetch and WebSocket (R151, R157), proven in Node.js, Bun and Chromium by the
-      compatibility suite. The timers of R141 have memory evidence only. No Native
-      transport, and no automatic reconnect.
+      compatibility suite, whose silent runs prove the server timeout of R141 over sockets.
+      The other timers of R141 have memory evidence only. No Native transport.
     wave: J3
     modules:
       - moon-lander-signalr
@@ -421,9 +425,12 @@ capabilities:
       the .NET clients 10 and 11, and `@microsoft/signalr` 10.x and 11.x in Node.js and Bun;
       and the JVM client and the Scala.js client in Node.js and Bun with the ASP.NET Core hubs
       10 and 11. R158 runs the JVM client and the Scala.js client in Node.js and Bun against a
-      silent server. The source has 24 pairs: a second server and a native client have no
-      counterpart here, and Scala Native has no network side. The page of Chromium runs
-      against our server only and leaves out the two scenarios of the hub on another port.
+      silent server. R159 sends SIGINT and SIGTERM to a hub that a host of this port runs and
+      to the ASP.NET Core hubs 10 and 11, on Linux only: each server ends with 0, where the
+      source ends with 130 or 143 (PORTING.md J3.4). The source has 24 pairs: a second server
+      and a native client have no counterpart here, and Scala Native has no network side. The
+      page of Chromium runs against our server only and leaves out the two scenarios of the
+      hub on another port.
     wave: J3
     modules:
       - moon-lander-signalr-compat

@@ -13,6 +13,16 @@ import java.util.concurrent.{
 import kyo.*
 import scala.jdk.CollectionConverters.*
 
+/** The number that the system gave a process. Only this package makes one: a `Child` for the
+  * process that it started, and a test that reads a launch. So no caller outside of the suite can
+  * send a signal to a process that the runner did not start.
+  */
+opaque type ProcessId = Long
+
+object ProcessId:
+  private[compat] def of(number: Long): ProcessId = number
+  extension (id: ProcessId) def number: Long = id
+
 /** What a child process gave on its standard output. */
 enum Output derives CanEqual:
   case Line(text: String)
@@ -32,7 +42,7 @@ final case class Launch(
 /** A program that the system did not start, such as a runtime that is not installed. `reason` is
   * the text of the system.
   */
-final case class NotStarted(program: Program, reason: String) derives CanEqual
+final case class NotStarted(program: Program, reason: StartReason) derives CanEqual
 
 /** A fixture process that the runner started. Its release ends the process and every process it
   * started, whatever the run met, so a failed pair leaves nothing behind.
@@ -50,7 +60,10 @@ final class Child private (
   private val atExit: Thread = new Thread(() => end(), s"end-${process.pid()}")
 
   /** The process ID. */
-  def pid: Long = process.pid()
+  def pid: ProcessId = ProcessId.of(process.pid())
+
+  /** True while the process has not ended. */
+  def running: Boolean < Sync = Sync.defer(process.isAlive)
 
   /** The next line of the standard output, or `Absent` when none came within `limit`. */
   def next(limit: Duration): Maybe[Output] < Sync =
@@ -171,7 +184,7 @@ object Child:
         catch
           case error: java.io.IOException =>
             val reason = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
-            Left(NotStarted(launch.program, reason))
+            Left(NotStarted(launch.program, StartReason.of(reason)))
         end try
       }
     }(started => Sync.defer(started.foreach(_.release())))

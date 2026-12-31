@@ -131,7 +131,7 @@ If startup fails or a request is pending before or during startup, the host SHAL
 #### Scenario: @j1.stop @R37 Pending stop before the first service
 
 - **WHEN** Terminate is pending before the first step and A has only cleanup hooks
-- **THEN** no service becomes eligible, no hook or command runs and the status is 143
+- **THEN** no service becomes eligible, no hook or command runs, the outcome records Terminate and the status is 0
 
 #### Scenario: @j1.rollback @R37 Failure before and after eligibility
 
@@ -197,12 +197,12 @@ When shutdown starts, the host SHALL publish Stopping, run stopping, stop and st
 
 ### Requirement: R41 Handle process signals in the worker
 
-When the opt-in JVM worker receives SIGINT or SIGTERM on Linux, macOS or Windows, it SHALL request graceful shutdown with the corresponding Interrupt or Terminate reason and return 130 or 143 respectively for a signal stop. A second handled signal during signal shutdown SHALL terminate immediately with its own status. Other commands SHALL keep their existing signal behavior.
+When the opt-in JVM worker receives SIGINT or SIGTERM on Linux, macOS or Windows, it SHALL request graceful shutdown with the corresponding Interrupt or Terminate reason and return the status that R42 selects, which is 0 for a stop with no fault. A second handled signal during signal shutdown SHALL terminate immediately with 130 for SIGINT or 143 for SIGTERM. Other commands SHALL keep their existing signal behavior.
 
 #### Scenario: @j1.stop @R41 Graceful termination
 
 - **WHEN** the operator sends SIGTERM after the worker announces readiness
-- **THEN** cleanup sees Terminate, the final log contains Stopped and the process exits 143
+- **THEN** cleanup sees Terminate, the final log contains Stopped and the process exits 0
 
 #### Scenario: @j1.stop @R41 Escalation
 
@@ -211,7 +211,7 @@ When the opt-in JVM worker receives SIGINT or SIGTERM on Linux, macOS or Windows
 
 ### Requirement: R42 Report the outcome after cleanup
 
-When a hosted run finishes normally or with a recoverable failure, the launcher SHALL finalize its logging session once after the final event and fault reports. It SHALL choose the first applicable status in this order: signal, usage or configuration (2), host or cleanup failure including timeout (1), application status in 0–255, success (0). Delivery failure SHALL change only success to 1. Machine diagnostics SHALL remain value-free JSONL on stderr.
+When a hosted run finishes normally or with a recoverable failure, the launcher SHALL finalize its logging session once after the final event and fault reports. It SHALL choose the first applicable status in this order: usage or configuration (2), host or cleanup failure including timeout (1), application status in 0–255, success (0). Delivery failure SHALL change only success to 1. A signal SHALL NOT change the status. Machine diagnostics SHALL remain value-free JSONL on stderr.
 
 #### Scenario: @j1.outcome @R42 Classify faults after startup
 
@@ -221,12 +221,12 @@ When a hosted run finishes normally or with a recoverable failure, the launcher 
 #### Scenario: @j1.outcome @R42 Late signal
 
 - **WHEN** a service receives SIGTERM during cleanup after a command failure
-- **THEN** the stop reason remains Failed and the recorded signal sets the process status to 143
+- **THEN** the stop reason remains Failed, the outcome records Terminate and the process status stays 1
 
 #### Scenario: @j1.outcome @R42 Preserve signal status
 
 - **WHEN** a termination stop also encounters a timeout and delivery failure
-- **THEN** the process reports both faults, retains status 143 and emits no human traces on machine stderr
+- **THEN** the process reports both faults, the outcome keeps Terminate, the process exits 1 and it emits no human traces on machine stderr
 
 #### Scenario: @j1.outcome @R42 Complete all stop passes
 

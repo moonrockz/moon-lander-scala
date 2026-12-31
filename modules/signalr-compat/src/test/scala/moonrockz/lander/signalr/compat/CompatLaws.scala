@@ -150,10 +150,51 @@ class CompatLaws extends PropertyTest[Any]:
     val ids = (Scenario.values.toVector ++ SilentCheck.values.toVector).map(_.id.text)
     assert(ids.distinct.length == ids.length)
     assert(Run.silent.map(_.name) == Vector("silent-jvm", "silent-node", "silent-bun"))
-    assert(Run.all.length == 19 && Run.all.map(_.name).distinct.length == 19)
+    assert(Run.all.length == 25 && Run.all.map(_.name).distinct.length == 25)
     assert(Run.pairs.map(_.name) == Pair.all.map(_.name))
     assert(Run.all.forall(run => Run.named(run.name) == Some(run)))
     assert(Run.named("silent-chromium").isEmpty)
+  }
+
+  "R159 Runs of the signal leg: two signals for each of three servers, and no check or run shares a name with another" in {
+    assert(
+      SignalCheck.values.toVector.map(_.id.text) ==
+        Vector("signal-connected", "signal-reconnect-after-close", "signal-reconnect-after-loss")
+    )
+    val checks: Vector[RunCheck] =
+      Scenario.values.toVector ++ SilentCheck.values.toVector ++ SignalCheck.values.toVector
+    assert(checks.map(_.id.text).distinct.length == checks.length)
+    assert(checks.forall(check => RunCheck.named(check.id.text) == Some(check)))
+    assert(
+      Run.signals.map(_.name) == Vector(
+        "signal-int-ours",
+        "signal-term-ours",
+        "signal-int-aspnet10",
+        "signal-term-aspnet10",
+        "signal-int-aspnet11",
+        "signal-term-aspnet11"
+      )
+    )
+    assert(Run.all == Run.pairs ++ Run.silent ++ Run.signals)
+  }
+
+  "R159 a signal run asks for the connection and for the reconnect of its server, and no other run asks for a signal check" in {
+    val servers = SignalServer.Ours +: DotNet.values.toVector.map(SignalServer.AspNet(_))
+    for
+      server <- servers
+      signal <- StopSignal.values.toVector
+    do
+      val run = Run.Signal(server, signal)
+      val reconnect = server match
+        case SignalServer.Ours => SignalCheck.ReconnectAfterClose
+        case SignalServer.AspNet(_) => SignalCheck.ReconnectAfterLoss
+      assert(run.expected == Vector(SignalCheck.Connected, reconnect))
+      assert(run.skipped.isEmpty && Run.signals.contains(run))
+      // A scenario of the list limits no signal run.
+      assert(Asked.of(run, Some(Vector(Scenario.Invoke))) == Asked.Signal(server, signal))
+      assert(Asked.of(run).run == run && Asked.of(run).checks == run.expected)
+    val ofSignal: Set[RunCheck] = SignalCheck.values.toSet
+    assert((Run.pairs ++ Run.silent).forall(_.expected.forall(check => !ofSignal.contains(check))))
   }
 
   "R158 a silent run asks for the three checks and skips nothing, and a pair asks for no silent check" in {

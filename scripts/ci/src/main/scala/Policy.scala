@@ -63,12 +63,18 @@ object Policy:
       Set("build.sbt", "version.sbt", ".jvmopts", ".sbtopts")(path)
 
   /** A path whose change can break the wire compatibility of the SignalR modules: the modules, the
-    * peer fixtures, and the task that runs them.
+    * peer fixtures, and the task that runs them. The host module is one too: the signal runs of the
+    * suite send a signal to a hub that a host runs, and read the exit code of that host.
     */
   def signalrInput(path: String): Boolean =
     // The pin check of the suite compares the Playwright of the browser tests with its own.
-    List("signalr-peers/", "modules/signalr", "modules/hubs/", "mise-tasks/check/signalr")
-      .exists(path.startsWith) || path == "browser-tests/package.json"
+    List(
+      "signalr-peers/",
+      "modules/signalr",
+      "modules/hubs/",
+      "modules/hosting/",
+      "mise-tasks/check/signalr"
+    ).exists(path.startsWith) || path == "browser-tests/package.json"
 
   def plan(selection: Selection, hits: Set[Slice]): Map[Slice, Decision] =
     slices.map { slice =>

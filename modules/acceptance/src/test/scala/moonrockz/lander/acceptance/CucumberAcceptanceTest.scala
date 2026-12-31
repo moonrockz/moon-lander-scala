@@ -164,6 +164,13 @@ class CucumberAcceptanceTest extends Test[Any]:
       )
       assert(compatibility.forall(s => !s.tags.contains("@tck")))
 
+      val signalLeg = results.filter(_.tags.contains("@j34.signal"))
+      assert(
+        signalLeg.size >= 4 && signalLeg.forall(_.tags.contains("@R159")),
+        s"Missing signalr J3.4 coverage, ran ${signalLeg.size} scenarios"
+      )
+      assert(signalLeg.forall(s => !s.tags.contains("@tck")))
+
       val auth = results.filter(_.tags.exists(_.startsWith("@J4.1.")))
       val authTags = auth.flatMap(_.tags).toSet
       assert(

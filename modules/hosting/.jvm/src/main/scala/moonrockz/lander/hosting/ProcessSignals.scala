@@ -43,7 +43,7 @@ object ProcessSignals:
       hold = next
       action match
         case SignalAction.RequestStop => Sync.Unsafe.evalOrThrow(receive(kind))
-        case SignalAction.EndProcess => Runtime.getRuntime.halt(kind.status)
+        case SignalAction.EndProcess => Runtime.getRuntime.halt(kind.haltStatus)
         case SignalAction.Ignore => ()
     }
 
@@ -51,8 +51,11 @@ object ProcessSignals:
       val signal = handled.toSignal
       val old = swap(signal, _ => handle(handled.kind))
       hold = SignalHold.add(hold, (signal, old))
-      // HotSpot can preserve an inherited SIG_IGN even though handle returned normally.
-      old != SignalHandler.SIG_IGN
+      // HotSpot can preserve an inherited SIG_IGN even though handle returned normally. The JVM
+      // gives the one `SIG_IGN` object for it, so the test is one of identity. `equals` would run
+      // code of the handler from before: the handler of a `KyoApp` is a proxy that takes each
+      // call with an argument for its signal, and ends the program with 130.
+      !(old eq SignalHandler.SIG_IGN)
 
     /** Take the signals, or give `false` when another lease has them or a handler is refused. */
     def acquire(): Boolean = ProcessSignals.synchronized {

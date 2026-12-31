@@ -85,7 +85,8 @@ abstract class ServiceContract extends Test[Async]:
       second <- p.run(app, t)(events(t))(_ => note(t, "command"))
       trace <- t.get
     yield
-      assert(first.reason == StopReason.Signal(SignalKind.Terminate) && first.status == 143)
+      assert(first.reason == StopReason.Signal(SignalKind.Terminate) && first.status == 0)
+      assert(first.signal.contains(SignalKind.Terminate))
       assert(second.reason == StopReason.Requested && second.status == 0)
       assert(trace == Vector("Stopping", "Stopped", "Started", "Stopping", "close", "Stopped"))
   }
@@ -219,8 +220,9 @@ abstract class ServiceContract extends Test[Async]:
       trace <- t.get
     yield
       assert(out.reason == StopReason.Failed(Fault.Command) && out.faults == Vector(Fault.Command))
+      assert(out.signal.contains(SignalKind.Terminate))
       assert(
-        out.status == 143 && trace == Vector(
+        out.status == 1 && trace == Vector(
           "Started",
           "Stopping",
           Some(out.reason).toString,

@@ -107,7 +107,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md), [J2.9 coordination](website/docs/journeys/coordination.md) and [J2.10 runtime events](website/docs/journeys/runtime-events.md) available. |
-| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs nine pairs with the JVM on our side; the Scala.js pairs remain planned. |
+| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs sixteen pairs and three silent runs with the JVM server, the JVM client and the Scala.js client. J3.4 adds six signal runs on Linux: a host that a signal stopped ends with 0, as ASP.NET Core does. A Scala Native transport remains planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks (+ TCK), Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc` (+ TCK), `notebooks` (+ TCK), `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md), [J4.2 OpenRPC](website/docs/journeys/openrpc.md), and [J4.3 notebooks](website/docs/journeys/notebooks.md) available; Plugins and Sigstore planned |
 
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
@@ -127,8 +127,8 @@ are unchanged. None of these additional observations extends the shared kit.
 | Device names and case-equivalent registrations fail, while the first service remains registered | `names_test.mbt`, `host_test.mbt` lines 51 and 77 | `ServiceNameLaws` |
 | Six separate passes, one readiness event, late handlers and reverse cleanup | `run_test.mbt` lines 180 and 269 | `ServiceContract` R36 and R40 |
 | Pending stop excludes all services, failure cleans up only eligible services, request in Started skips the command | `signals_wbtest.mbt` line 114, `engine_wbtest.mbt` lines 95, 130 and 664 | `LifecycleLaws`, `ServiceContract` R36–R37, `worker.feature` |
-| First reason survives another request or fault, late signal changes status | `engine_wbtest.mbt` lines 569, 726 and 779 | `OutcomeLaws`, `ServiceContract` R39, `WorkerProcessTest` |
-| Timeout ends hook dispatch and retains signal status, usage or binding faults exit 2 | `shutdown_timeout_wbtest.mbt` lines 2 and 220, `run_wbtest.mbt` line 312 | `ServiceContract` R40 and `WorkerProcessTest` R42 |
+| First reason survives another request or fault. A late signal changes neither the reason nor the status, where the source lets it change the status (J3.4) | `engine_wbtest.mbt` lines 569, 726 and 779 | `OutcomeLaws`, `ServiceContract` R39, `WorkerProcessTest` |
+| Timeout ends hook dispatch and gives 1 also after a signal, where the source keeps the signal status (J3.4). Usage or binding faults exit 2 | `shutdown_timeout_wbtest.mbt` lines 2 and 220, `run_wbtest.mbt` line 312 | `ServiceContract` R40 and `WorkerProcessTest` R42 |
 
 The Scala tests use Kyo promises for asynchronous releases and virtual time
 for the 99 ms and 100 ms observations. The upstream suite exercises its own
@@ -156,8 +156,8 @@ increase the 33 J1 automated shared cases.
 | --- | --- | --- |
 | The owner closes an active command with no code or with 7. Both services clean up in reverse. Earlier requests and failures survive. | `enclosing_test.mbt` lines 8, 59 and 71 | `enclosing.feature`, `EnclosingContract` R43–R44 |
 | Write 3, request 4 and optionally write 5. Request 9 cannot change the result. | `run_wbtest.mbt` line 407 | `EnclosingContract` R43 and `StopDecisionLaws`. The earlier J1.6 entry keeps its first-write rule. |
-| Idle timer polling, a parent flag and a late signal are observable without a current task. | `foreign_probe.js_wbtest.mbt` lines 9, 25 and 49 | `ForeignCallbackTest` uses a real Node timer and two Scala.js workers. The observed hook reasons and statuses are Signal(Interrupt) with 130 and Signal(Terminate) with 143. `ForeignThreadTest` separately covers JVM polling. |
-| Finalization precedes one completion. A late signal can change only the final code. | `console/console_wbtest.mbt` | `EnclosingContract` R47–R48, including TERM during drain (143, 143) and during completion (0, 143) |
+| Idle timer polling, a parent flag and a late signal are observable without a current task. | `foreign_probe.js_wbtest.mbt` lines 9, 25 and 49 | `ForeignCallbackTest` uses a real Node timer and two Scala.js workers. The observed hook reasons are Signal(Interrupt) and Signal(Terminate). The selected code is the 7 of the finalizer, where the source selects 130 and 143 (J3.4). `ForeignThreadTest` separately covers JVM polling. |
+| Finalization precedes one completion. A late signal changes nothing, where the source lets it change the final code (J3.4). | `console/console_wbtest.mbt` | `EnclosingContract` R47–R48, with TERM during report, finalization and completion: the finalizer gets 0, and the callback and the result get its 7. A reader that hands the signal out one time still has it |
 | Help, usage and configuration failure bypass services. | `configuration.mbt` lines 204–228 and `run.mbt` lines 140–165 | `ConfiguredHostTest` exercises returning JVM launch with and without pending Interrupt. |
 
 Kyo virtual time qualifies the 49/50 ms watcher boundary, service expiry
@@ -3061,6 +3061,183 @@ test can make a step throw), `chromium.mjs` beyond the one pair that runs it, a 
 a browser, and a Scala Native transport.
 Parity of `signalr-compatibility` and of `signalr-client` stays `partial`: the pairs and
 the targets of the source that have no counterpart here are listed above.
+
+## J3.4 — a signal stops a host as ASP.NET Core does
+
+A signal is the reason of a stop and never its exit code. A host that SIGINT or SIGTERM
+stopped with no fault ends with 0. The compatibility suite proves it with six signal runs,
+against a hub that a host of this port runs and against the ASP.NET Core hubs of .NET 10
+and .NET 11. The [worker guide](website/docs/journeys/worker.md#stop-a-running-worker), the
+[parent guide](website/docs/journeys/parent.md#take-the-signals-of-your-process) and the
+[compatibility guide](website/docs/journeys/signalr-compatibility.md#the-signal-leg) tell
+how to use and read it.
+
+### Owner decision under rule 4 — exit code 0 for a signal stop (2026-12-31)
+
+The pinned source ends a signalled program with 130 or 143 on native and with -2 or -15 on
+wasm, where Moonrun ends the process by the signal itself. The owner said that these codes
+came from limits of the signal handling of MoonBit, and that ASP.NET Core SignalR is the
+guide where the source compromised. A probe of 2026-12-31 measured ASP.NET Core 10.0.14
+and 11.0.0 on Linux arm64 with the stock program shape (`builder.Build()`, `MapHub`,
+`app.Run()`) and one connected client:
+
+| Case | ASP.NET Core |
+| --- | --- |
+| SIGINT, SIGTERM or SIGQUIT with an idle connection | `ApplicationStopping`, `OnDisconnectedAsync(null)`, `ApplicationStopped`, `Run` returns, exit code 0, in 15 to 60 ms |
+| What the client reads | The socket ends with no hub Close message and no WebSocket Close frame |
+| A hub method that waits with `Context.ConnectionAborted` | Cancelled, then the same stop, exit code 0 |
+| A hub method that ignores the token | Abandoned: the process ends in under 60 ms with the exit code 0 |
+| A process that was started with SIGINT ignored | It ignores SIGINT and keeps its client, and still stops on SIGTERM |
+
+The owner chose one rule for each run, of a worker and of an embedded host alike:
+
+- `Outcome.status` is 2 for a usage or configuration fault, 1 for any other fault, the code
+  of the application, or 0. The outcome still records the signal in `signal`, and as the
+  reason when it came first.
+- A second signal still ends the process at once with 130, 131 or 143. `SignalKind.status`
+  is now `SignalKind.haltStatus`, and only that path reads it.
+- A run reads the signal reader of its parent until its outcome is made, and not after.
+  A signal during reporting, finalization or completion changes neither the selected code
+  nor the outcome. A reader that hands each signal out one time keeps it for the parent.
+
+The result of these scenarios differs from the source. Each keeps its source name.
+
+| Requirement | Scenarios | Source | Here |
+| --- | --- | --- | --- |
+| R37 | Pending stop before the first service | Status of the signal | 0, and the outcome records Terminate |
+| R41 | Graceful termination | 130 or 143 | 0 |
+| R42 | Late signal, Preserve signal status | The signal replaces the status | The status of the fault stays (1) |
+| R45, R46 | Synchronous parent signal, Pending signal, No competing listeners, A late signal changes only status | 130 or 143 | 0. The late signal of R46 changes nothing: the name of the scenario stays |
+| R47 | Returned preflight outcomes | A pending signal selects its code | The code of the preflight outcome |
+| R48 | Custom finalizer, Reporter failure, Signal during finalization, Signal during completion | A signal replaces the code, also a late one | The code of the finalizer or of the failure. A late signal is not read |
+| R363 | Synchronous worker cancellation, Parent termination signal, A parent that publishes Quit | 130, 143, 131 | 0 |
+| R364 | A first signal of the process, Repeated external reads | The code of the signal | 0 |
+| R365, R366 | Consumed signal stays authoritative, Each run keeps its own first signal, Finalizer after worker stop | The code of the signal for the finalizer and for the result | 0 for the finalizer, and its own code for the result |
+| R367 | Public consumer evidence | 130 | 0 |
+| R368 | A callback polls a parent signal without yielding, A later signal preserves the first reason | 143, and 130 over the requested 7 | 0, and 7 |
+| R369, R370 | Pending enclosing signal, Completed or failed run, Reporter raises, Late signal and cancellation, Default and embedded consumers | The code of the signal for the callback and for the result | 0 for the callback. A callback that fails gives 1 |
+
+Unchanged: R364 "Existing default signal policy" (a second signal ends the process with
+its own code), R370 "A callback that fails keeps each nonzero code" (130 and 143 are codes
+of the finalizer there), and each scenario with no signal.
+
+### The signal runs (R159)
+
+The source sends SIGINT and SIGTERM to its two servers and expects 130 and 143. This port
+sends them to one server of its own and to two ASP.NET Core hubs, and expects 0 from each.
+
+| Run | Server | The client reports |
+| --- | --- | --- |
+| `signal-int-ours`, `signal-term-ours` | `signalrpeers.SignalHubProgram`: `HubHosting.service` in a `ServicePlan`, run with `ProcessSignals.platform` | `signal-connected`, `signal-reconnect-after-close` |
+| `signal-int-aspnet10`, `signal-term-aspnet10` | The fixture hub on .NET 10 | `signal-connected`, `signal-reconnect-after-loss` |
+| `signal-int-aspnet11`, `signal-term-aspnet11` | The fixture hub on .NET 11 | `signal-connected`, `signal-reconnect-after-loss` |
+
+The client is `@microsoft/signalr` 11 in Node.js with automatic reconnect
+(`signalr-peers/js/hold.mjs`), as in the source. The source accepts a reconnect for any
+cause. This port names the cause, because the two servers differ there: our hub drains and
+sends a Close message that allows a reconnect, and ASP.NET Core ends the socket. The client
+reads the frames of its socket to tell the two apart. Its reconnect callback alone cannot:
+the package also reconnects with no error after a clean close of the socket.
+
+The first real run found a defect in the JVM adapter of J1.20. `ProcessSignals.platform`
+asked whether the handler from before equals `SIG_IGN`, and `equals` ran code of that
+handler. The handler of a `KyoApp` is a proxy that takes each call with an argument for its
+signal, so each `KyoApp` that took the signals of its process ended at once with 130 on
+Linux and macOS. The adapter now compares by identity (`ProcessSignalsTest` R41 "the
+handler from before is never called"). No test of J1.20 ran the adapter inside a `KyoApp`.
+
+The other two targets do not have this defect, by the sources of Kyo 1.0.0-RC7 and with no
+test of ours: a `KyoApp` of Scala.js installs no signal handler
+(`OSSignalPlatformSpecific.scala` of `js-wasm` is a no-op), and the one of Scala Native
+installs a handler with `signal`, which the `sigaction` of the adapter replaces and never
+calls. No test runs a Scala.js or Scala Native host inside a `KyoApp`.
+
+Differences from ASP.NET Core that stay:
+
+- The JVM keeps SIGQUIT for its thread dump, so a JVM host does not stop on it.
+- A JVM host of this port that inherits an ignored signal refuses to start
+  (`StartFailed(SignalOwnership)`, `WorkerProcessTest`). A Node.js or Scala Native host
+  installs its handler over the ignored signal and stops on it, as the source does (the
+  J1.20 table above); no test starts one with an ignored signal. ASP.NET Core starts and
+  ignores that signal. So the three targets differ here, and none does what ASP.NET Core
+  does. The suite starts each server of a signal run through
+  `env --default-signal=INT,TERM`.
+- A client of our hub reads a Close message, and a client of ASP.NET Core a lost
+  connection.
+- A host of this port ends at once with 130, 131 or 143 on a second signal. The probe did
+  not reach a second signal in ASP.NET Core: the process had ended.
+
+Differences from the source:
+
+- The exit code 0 where the source expects 130 or 143 (the owner decision above).
+- Six signal runs with one server of ours where the source has two servers, and two
+  ASP.NET Core hubs as the reference where the source has none in this leg.
+- The suite sends signals on Linux only. Windows and macOS report each signal run as not
+  run, count none as passed, and `--require-signal-runs` makes that a failure on Linux.
+
+### Where it ran (rule 3)
+
+Each row ran on 2026-12-31 with no failure, on the branch after its rebase onto `main`.
+CI is the evidence for Linux x64 and for the other Scala Native projects.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL (Ubuntu 26.04) |
+| --- | --- | --- |
+| `hostingJVM` | 15 | In CI |
+| `hostingTckJVM` | 62 | In CI |
+| `hostingJS` on Node.js | 23 | In CI |
+| `hostingTckJS` on Node.js | 62 | In CI |
+| `hostingNative` | Not run there | 18 |
+| `hostingTckNative` | Not run there | 62 |
+| `WorkerProcessTest` (real signals) | 5, the Linux and macOS leaves do not run there | 12 |
+| `signalrCompatJVM` | 83 | In CI |
+| `signalrCompatJS` on Node.js | 52 | In CI |
+| The four `@j34.signal` scenarios of the feature | Passed | In CI |
+| Every JVM project of `mise run test:jvm` | 1,668 tests | In CI |
+| Every Scala.js project of `mise run test:js` | 1,559 tests | In CI |
+| `mise run check:signalr`, all 25 runs | Not run: the signal runs need Linux | 16 of 16 pairs, 3 of 3 silent runs, 6 of 6 signal runs |
+
+The Linux run used the ASP.NET Core runtimes 10.0.16 and 11.0.1 and Node.js 24.14.1, and
+the task added `--require-signal-runs` by itself. In it our hub gave
+`signal-reconnect-after-close` and each ASP.NET Core hub `signal-reconnect-after-loss`, for
+SIGINT and for SIGTERM, and each server ended with 0.
+
+Mutations, each caught by the named test and then taken back:
+
+| Mutation | Caught by |
+| --- | --- |
+| The signal decides `Outcome.status` again | `OutcomeLaws` R42 |
+| The run keeps the reader of its parent after the outcome | `EnclosingContract` R47 R48 (a retained control is asked after the signal) |
+| A second signal ends Node.js with 0 | `ProcessSignalsTest` of Scala.js |
+| A second signal halts the JVM with 0 | `WorkerProcessTest` "Existing default signal policy" (Linux) |
+| `!=` on the handler from before | `ProcessSignalsTest` R41 of the JVM |
+| The signal goes out before `signal-connected` | `RunnerTest` R159 |
+| The input of the server closes before the client ends | `RunnerTest` R159 "Server that ignores the signal" |
+| The input of the server closes after the client ended | `RunnerTest` R159 "a server that drops its client and does not end" |
+| The exit code of the server is not judged | `RunnerTest` R159 "Server that ends with another code" |
+| A run that is not run counts as passed | `ReportTest` R159 |
+| `--require-signal-runs` is ignored | `ReportTest` R159 "Signal runs that are required" |
+| The two reconnect checks are swapped | `CompatLaws` R159 |
+
+Not proven here: a host of Scala.js or Scala Native inside a `KyoApp`, a Node.js or Scala
+Native host that inherits an ignored signal, a signal run on macOS or Windows, and what
+ASP.NET Core does on a second signal.
+
+### Scenario names that differ from the source
+
+| Capability | Source name | Name here | Why |
+| --- | --- | --- | --- |
+| `signalr-client` | Cancel an invocation with a .NET 10 server | Cancel an invocation at a .NET 10 server | Wording |
+| `signalr-client` | Deep negotiate or hub message closes the client connection | Deep message closes the client connection | Wording |
+| `signalr-client` | Send with no reply | Send with no response | Wording |
+| `signalr-client` | Same source on three js hosts | Same program on three hosts | Node.js, Bun and Chromium run one linked script |
+| `signalr-client` | Browser WebSocket | Host with only the two globals | The transport needs `fetch` and `WebSocket` and nothing else of a browser |
+| `signalr-client` | Native WebSocket | None | No Scala Native transport yet |
+| `signalr-compatibility` | Record to a .NET client | Record to a peer and back | Each pair runs it, not only the .NET client |
+
+Parity of `host-lifecycle`, `enclosing-host-controls`, `signalr-client` and
+`signalr-compatibility` stays `partial`. For `signalr-compatibility` the open points are
+the 24 pairs of the source against sixteen here, a second server, a signal leg that runs
+on Linux only, and the one scenario name above.
 
 ## J4.1 — Authorization evidence
 

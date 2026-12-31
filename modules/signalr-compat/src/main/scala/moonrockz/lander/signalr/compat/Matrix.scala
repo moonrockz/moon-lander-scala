@@ -124,8 +124,8 @@ object ScenarioId:
   extension (id: ScenarioId) def text: String = id
   given CanEqual[ScenarioId, ScenarioId] = CanEqual.derived
 
-/** What a client program is asked to do, and reports with one line: a scenario of the list, or a
-  * check of the silent leg.
+/** What a client program is asked to do, and reports with one line: a scenario of the list, a check
+  * of the silent leg, or a check of the signal leg.
   */
 sealed trait RunCheck:
   /** The name that a client program gets and reports. */
@@ -136,7 +136,7 @@ object RunCheck:
 
   /** The check with this name in a report. */
   def named(text: String): Option[RunCheck] =
-    Scenario.named(text).orElse(SilentCheck.named(text))
+    Scenario.named(text).orElse(SilentCheck.named(text)).orElse(SignalCheck.named(text))
 
 /** One scenario of the list, described one time. The order is the order of a run. */
 enum Scenario(name: String, val needs: Needs) extends RunCheck derives CanEqual:
@@ -194,6 +194,53 @@ object SilentCheck:
   /** The check with this name in a report. */
   def named(text: String): Option[SilentCheck] = SilentCheck.values.find(_.id.text == text)
 
+/** A signal that asks a server program to stop. `flag` is its name for the `kill` program. */
+enum StopSignal(val flag: String) derives CanEqual:
+  case Interrupt extends StopSignal("INT")
+  case Terminate extends StopSignal("TERM")
+
+/** The server of a signal run. */
+enum SignalServer derives CanEqual:
+  /** The hub of this port, as a service of a host that owns the signals of its process. */
+  case Ours
+
+  /** An ASP.NET Core hub. It is the reference: this port does what it does. */
+  case AspNet(version: DotNet)
+
+/** One check of the signal leg: what the official JavaScript client reports while a signal stops
+  * its server. The order is the order of a run.
+  */
+enum SignalCheck(name: String) extends RunCheck derives CanEqual:
+  /** An invocation completed, so the server has the connection when the signal comes. */
+  case Connected extends SignalCheck("signal-connected")
+
+  /** The client starts to reconnect, and a Close message arrived on its socket before: the server
+    * sent a Close message that allows a reconnect.
+    */
+  case ReconnectAfterClose extends SignalCheck("signal-reconnect-after-close")
+
+  /** The client starts to reconnect, and no Close message arrived on its socket: the server ended
+    * the connection with no Close message.
+    */
+  case ReconnectAfterLoss extends SignalCheck("signal-reconnect-after-loss")
+
+  val id: ScenarioId = ScenarioId.of(name)
+end SignalCheck
+
+object SignalCheck:
+  /** The check with this name in a report. */
+  def named(text: String): Option[SignalCheck] = SignalCheck.values.find(_.id.text == text)
+
+  /** How the client of `server` learns of the stop. Our hub sends each client a Close message; an
+    * ASP.NET Core hub ends the connection without one.
+    */
+  def reconnect(server: SignalServer): SignalCheck = server match
+    case SignalServer.Ours => ReconnectAfterClose
+    case SignalServer.AspNet(_) => ReconnectAfterLoss
+
+  /** What a signal run with `server` asks of its client. */
+  def expected(server: SignalServer): Vector[SignalCheck] = Vector(Connected, reconnect(server))
+
 /** Why a pair does not run a scenario. */
 enum SkipReason(val text: String) derives CanEqual:
   case NeedsDotNet11 extends SkipReason(".NET 10 has no cancel of a regular invocation")
@@ -246,20 +293,29 @@ enum Run derives CanEqual:
   /** The silent server and a client of this port that is a process. It runs the silent checks. */
   case Silent(client: OurClient)
 
+  /** A server that gets `signal` while the official JavaScript client holds a connection to it. */
+  case Signal(server: SignalServer, signal: StopSignal)
+
   /** The name that the report and `--pair` use. */
   def name: String = this match
     case OfPair(pair) => pair.name
     case Silent(client) => s"silent-${Run.clientName(client)}"
+    case Signal(server, signal) =>
+      val of = server match
+        case SignalServer.Ours => "ours"
+        case SignalServer.AspNet(version) => s"aspnet${version.major}"
+      s"signal-${signal.flag.toLowerCase}-$of"
 
   /** What the client of the run is asked for when the program names nothing. */
   def expected: Vector[RunCheck] = this match
     case OfPair(pair) => Support.expected(pair)
     case Silent(_) => SilentCheck.values.toVector
+    case Signal(server, _) => SignalCheck.expected(server)
 
-  /** The scenarios that the run does not run, each with its reason. A silent run skips none. */
+  /** The scenarios that the run does not run, each with its reason. Only a pair skips one. */
   def skipped: Vector[(Scenario, SkipReason)] = this match
     case OfPair(pair) => Support.skipped(pair)
-    case Silent(_) => Vector.empty
+    case Silent(_) | Signal(_, _) => Vector.empty
 end Run
 
 object Run:
@@ -274,34 +330,50 @@ object Run:
   val silent: Vector[Run] =
     (OurClient.Jvm +: JsHost.values.toVector.map(OurClient.Js(_))).map(Silent(_))
 
-  /** Every run, the pairs first. */
-  val all: Vector[Run] = pairs ++ silent
+  /** The signal runs, two for each server: six. */
+  val signals: Vector[Run] =
+    for
+      server <- SignalServer.Ours +: DotNet.values.toVector.map(SignalServer.AspNet(_))
+      signal <- StopSignal.values.toVector
+    yield Signal(server, signal)
+
+  /** Every run: the pairs, the silent runs, and then the signal runs. */
+  val all: Vector[Run] = pairs ++ silent ++ signals
 
   /** The run with this name. */
   def named(name: String): Option[Run] = all.find(_.name == name)
 end Run
 
 /** What one run asks of its client. The checks go with the kind of the run, so a pair is asked for
-  * scenarios of the list only, and a silent run for silent checks only.
+  * scenarios of the list only, and a silent run for silent checks only. The checks of a signal run
+  * follow from its server, so it holds no list.
   */
 enum Asked derives CanEqual:
   case OfPair(pair: Pair, scenarios: Vector[Scenario])
   case Silent(client: OurClient, silent: Vector[SilentCheck])
+  case Signal(server: SignalServer, signal: StopSignal)
 
   /** The run that asks. */
   def run: Run = this match
     case OfPair(pair, _) => Run.OfPair(pair)
     case Silent(client, _) => Run.Silent(client)
+    case Signal(server, signal) => Run.Signal(server, signal)
 
   /** What the client is asked for, as the lines of a report name it. */
   def checks: Vector[RunCheck] = this match
     case OfPair(_, scenarios) => scenarios
     case Silent(_, silent) => silent
+    case Signal(server, _) => SignalCheck.expected(server)
+end Asked
 
 object Asked:
-  /** Everything that `run` runs. `only` limits a pair to some scenarios, and no silent run. */
+  /** A run that gives its client a list of checks and sends no signal: a pair or a silent run. */
+  type Listed = OfPair | Silent
+
+  /** Everything that `run` runs. `only` limits a pair to some scenarios, and no other run. */
   def of(run: Run, only: Option[Vector[Scenario]] = None): Asked = run match
     case Run.OfPair(pair) =>
       val expected = Support.expected(pair)
       OfPair(pair, only.fold(expected)(some => expected.filter(some.contains)))
     case Run.Silent(client) => Silent(client, SilentCheck.values.toVector)
+    case Run.Signal(server, signal) => Signal(server, signal)

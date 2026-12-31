@@ -10,8 +10,12 @@ enum Phase:
 enum Lifetime:
   case Started, Stopping, Stopped
 
-/** A signal that asks a process to stop, with the status of a process that it ended. */
-enum SignalKind(val status: Int):
+/** A signal that asks a process to stop.
+  *
+  * `haltStatus` is the status of a process that a second signal ends at once, in the middle of its
+  * stop. A stop that completes does not use it: its status is `Outcome.status`.
+  */
+enum SignalKind(val haltStatus: Int):
   case Interrupt extends SignalKind(130)
   case Terminate extends SignalKind(143)
   case Quit extends SignalKind(131)
@@ -33,22 +37,27 @@ enum StopReason:
   case StartFailed(fault: Fault)
   case Failed(fault: Fault)
 
-/** The first cause and the final process status answer different questions. */
+/** The first cause and the final process status answer different questions.
+  *
+  * `signal` is the first signal that the run saw. It says why the run stopped and never what its
+  * status is: a run that a signal stopped with no fault has the status of its work, as a program of
+  * ASP.NET Core ends with 0 after SIGTERM.
+  */
 final case class Outcome(
     reason: StopReason,
     faults: Vector[Fault],
     signal: Option[SignalKind],
     application: Option[ExitCode]
 ):
-  def status: Int = signal match
-    case Some(kind) => kind.status
-    case None if faults.exists {
-          case Fault.Usage | Fault.Configuration(_) => true
-          case _ => false
-        } =>
-      2
-    case None if faults.nonEmpty => 1
-    case None => application.fold(0)(_.value)
+  /** Usage or configuration (2), any other fault (1), the status of the application, or 0. */
+  def status: Int =
+    val misuse = faults.exists {
+      case Fault.Usage | Fault.Configuration(_) => true
+      case _ => false
+    }
+    if misuse then 2
+    else if faults.nonEmpty then 1
+    else application.fold(0)(_.value)
 end Outcome
 
 type Operation = Unit < (Async & Abort[HostedCommandError])

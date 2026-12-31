@@ -57,11 +57,13 @@ limit such as `0s` exits 2 before service startup or opening an audit file.
 
 Set `once = false` (the default) and run the command in the foreground.
 It waits after its scan, even when no job was present. Wait for `Ready`,
-then press Ctrl+C for SIGINT (130), or on Linux and macOS send SIGTERM
-(143) from another terminal. On Windows the close of the console counts as
-SIGTERM. Both drain the log after `Stopped`. A second handled signal during
-shutdown immediately halts the JVM with the second signal's status.
-Buffered records can be lost on that path.
+then press Ctrl+C for SIGINT, or on Linux and macOS send SIGTERM from
+another terminal. On Windows the close of the console counts as SIGTERM.
+Both drain the log after `Stopped`, and the worker exits 0 when the stop met
+no fault. A program of ASP.NET Core does the same. The outcome still records
+the signal as the stop reason. A second handled signal during shutdown
+immediately halts the JVM with 130 for SIGINT or 143 for SIGTERM. Buffered
+records can be lost on that path.
 
 Only this launcher installs process handlers. The worker fails with
 `host.signals` if it cannot acquire both. That happens for an inherited
@@ -117,10 +119,11 @@ is cooperative. The budget excludes command unwinding and the log drain,
 and cannot preempt blocking foreign code.
 
 Set an application status with `ctx.exit` and `ExitCode.from(n)` for 0 through 255.
-The first signal takes precedence, followed by usage or configuration (2),
-host or cleanup failure (1), the first application code, and success (0).
-Delivery failure changes only success to 1. A late signal changes the process
-status while preserving the first stop reason.
+Usage or configuration faults take precedence (2), followed by a host or
+cleanup failure (1), the first application code, and success (0). Delivery
+failure changes only success to 1. A signal never changes the status: it is
+the stop reason when it came first, and a late one leaves both the reason
+and the status as they are.
 
 For a parent-owned process, see [Embed and control a host](parent.md).
 The worker delegates configured execution to `ConfiguredHost.run` and

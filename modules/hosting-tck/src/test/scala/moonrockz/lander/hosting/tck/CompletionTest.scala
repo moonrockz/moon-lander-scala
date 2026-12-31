@@ -26,16 +26,17 @@ class CompletionTest extends Test[Async]:
       val commands: Int,
       val selected: Int
   ):
-    case Pending(kind: SignalKind) extends Row(kind.status, "Signal", 0, 0, kind.status)
-    case Startup extends Row(143, "Signal", 1, 0, 143)
-    case Running extends Row(130, "Signal", 2, 1, 130)
+    // A signal is the reason of a stop and never its code: a stop with no fault selects 0.
+    case Pending(kind: SignalKind) extends Row(0, "Signal", 0, 0, 0)
+    case Startup extends Row(0, "Signal", 1, 0, 0)
+    case Running extends Row(0, "Signal", 2, 1, 0)
     case Clean extends Row(0, "Completed", 2, 1, 0)
     case CommandFailure extends Row(1, "Failed", 2, 1, 1)
     case BindingFailure extends Row(2, "Failed", 2, 1, 2)
     case ShutdownTimeout extends Row(1, "Completed", 2, 1, 1)
     case AlreadyClosed extends Row(0, "Completed", 2, 1, 0)
     case Throws extends Row(1, "Completed", 2, 1, 0)
-    case ThrowsPending(kind: SignalKind) extends Row(kind.status, "Signal", 0, 0, kind.status)
+    case ThrowsPending(kind: SignalKind) extends Row(1, "Signal", 0, 0, 0)
   end Row
 
   /** What the callback of a run saw at its entry. */
@@ -272,7 +273,7 @@ class CompletionTest extends Test[Async]:
         seen <- done.get
       yield
         assert(seen == Vector((StopReason.Completed, 0)))
-        assert(result.selected.value == 143 && result.outcome.reason == StopReason.Completed)
+        assert(result.selected.value == 0 && result.outcome.reason == StopReason.Completed)
         assert(result.outcome.signal.isEmpty)
     }
 
@@ -303,7 +304,8 @@ class CompletionTest extends Test[Async]:
             // A run that never suspends, with none of the new controls.
             plain <- ServicePlan.empty[Unit].run(app, ())(_ => ())(_ => ())
           yield
-            assert(result.selected.value == signal.fold(0)(_.status) && closed == 1)
+            assert(result.selected.value == 0 && closed == 1)
+            assert(result.outcome.signal == signal)
             assert(
               written == (if signal.isEmpty then
                             Vector("factory.accepted", "telemetry.start", "command")

@@ -305,4 +305,144 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     )
     assert(here.isRight, here.left.toOption.map(_.text).getOrElse(""))
   }
+
+  // ---- j34.signal -------------------------------------------------------------------------------
+  // The rules of the signal leg that need no process. The six runs themselves send a signal to a
+  // real server in `mise run check:signalr` on Linux.
+
+  private var signalRuns = Vector.empty[Run]
+  private var signalReport = Vector.empty[String]
+  private var signalVerdict = Option.empty[Verdict]
+  private var suiteResults = Vector.empty[SuiteResult]
+  private val passedRun: Verdict = Verdict.Passed(Vector.empty)
+  private val needsLinux = "the suite sends signals on Linux only"
+
+  /** Every pair and every silent run passed, and each signal run as a host of `host` gives it. */
+  private def suiteOn(host: SignalHost, runs: Vector[Run]): Vector[SuiteResult] =
+    runs.map(Asked.of(_)).map { asked =>
+      SuiteResult.notRunOn(host, asked).getOrElse(SuiteResult.Ran(asked, passedRun))
+    }
+
+  When("the suite lists its signal runs") { () =>
+    signalRuns = Run.signals
+  }
+
+  Then(
+    "it has SIGINT and SIGTERM for the hub program of this port and for each of the two ASP.NET Core hubs, six runs in all"
+  ) { () =>
+    assert(
+      signalRuns.map(_.name) == Vector(
+        "signal-int-ours",
+        "signal-term-ours",
+        "signal-int-aspnet10",
+        "signal-term-aspnet10",
+        "signal-int-aspnet11",
+        "signal-term-aspnet11"
+      )
+    )
+    assert(signalRuns.forall(run => Run.named(run.name).contains(run)))
+  }
+
+  Then(
+    "a run against our program asks for a reconnect after a close, and a run against ASP.NET Core for a reconnect after a lost connection"
+  ) { () =>
+    signalRuns.foreach {
+      case run @ Run.Signal(SignalServer.Ours, _) =>
+        assert(run.expected == Vector(SignalCheck.Connected, SignalCheck.ReconnectAfterClose))
+      case run @ Run.Signal(SignalServer.AspNet(_), _) =>
+        assert(run.expected == Vector(SignalCheck.Connected, SignalCheck.ReconnectAfterLoss))
+      case other => sys.error(s"${other.name} is no signal run")
+    }
+  }
+
+  When(
+    "the client of the SIGTERM run against our program reports a reconnect after a lost connection"
+  ) { () =>
+    val asked = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    val lines = Vector(
+      "package 11.0.0",
+      "pass signal-connected",
+      "pass signal-reconnect-after-loss"
+    ).map(ReportLine.parse)
+    val verdict = Judge.verdict(asked, Vector.empty, lines)
+    signalVerdict = Some(verdict)
+    signalReport = Judge.report(asked, verdict)
+  }
+
+  Then(
+    "the signal run fails, and its report names the check that the client did not pass and the one that it reported"
+  ) { () =>
+    assert(
+      signalVerdict.map(_.failures) == Some(
+        Vector(
+          Failure.NoResult(SignalCheck.ReconnectAfterClose),
+          Failure.NotExpected(SignalCheck.ReconnectAfterLoss)
+        )
+      ),
+      signalVerdict.toString
+    )
+    assert(
+      signalReport == Vector(
+        "FAIL signal-term-ours: signal-reconnect-after-close: the client did not report this",
+        "FAIL signal-term-ours: signal-reconnect-after-loss: the server of this run gives another result"
+      ),
+      signalReport.toString
+    )
+  }
+
+  When("the suite runs on Windows with every pair and every silent run passed") { () =>
+    suiteResults = suiteOn(SignalHost.named("Windows 11"), Run.all)
+  }
+
+  Then(
+    "it lists each of the six signal runs as not run with the reason, and its summary counts no signal run as passed"
+  ) { () =>
+    val lines = suiteResults.flatMap(Judge.reportOf(_, SignalRuns.WhereSupported))
+    assert(
+      lines.filter(_.startsWith("not run ")) ==
+        Run.signals.map(run => s"not run ${run.name}: $needsLinux"),
+      lines.toString
+    )
+    assert(!lines.exists(line => line.startsWith("pass signal-")), lines.toString)
+    assert(
+      Judge.summaryOf(suiteResults) ==
+        "16 of 16 pairs passed, 3 of 3 silent runs passed, 6 signal runs not run"
+    )
+  }
+
+  Then(
+    "the task ends with the exit code 0, and with a nonzero exit code when only signal runs were asked for"
+  ) { () =>
+    assert(Judge.exitOf(suiteResults, SignalRuns.WhereSupported) == 0)
+    val only = suiteOn(SignalHost.named("Windows 11"), Run.signals.take(1))
+    assert(Judge.exitOf(only, SignalRuns.WhereSupported) != 0)
+    // On Linux the same request runs, so the rule is about the host and not about the run.
+    assert(
+      Judge.exitOf(
+        suiteOn(SignalHost.named("Linux"), Run.signals.take(1)),
+        SignalRuns.WhereSupported
+      ) == 0
+    )
+  }
+
+  When("the suite runs with --require-signal-runs on a host that is not Linux") { () =>
+    val required = Runner.parse(Vector(Runner.RequireSignalRuns)) match
+      case Right(Runner.Request.Runs(asked, signalRuns)) =>
+        assert(signalRuns == SignalRuns.Required)
+        asked.map(_.run)
+      case other => sys.error(s"Unexpected request: $other")
+    suiteResults = suiteOn(SignalHost.named("Mac OS X"), required)
+  }
+
+  Then(
+    "the task ends with a nonzero exit code, and its report names each signal run as a failure"
+  ) { () =>
+    assert(Judge.exitOf(suiteResults, SignalRuns.Required) != 0)
+    val lines = suiteResults.flatMap(Judge.reportOf(_, SignalRuns.Required))
+    assert(
+      lines.filter(_.startsWith("FAIL ")) ==
+        Run.signals.map(run => s"FAIL ${run.name}: the signal run did not run: $needsLinux"),
+      lines.toString
+    )
+  }
 end SignalRCompatibilitySteps

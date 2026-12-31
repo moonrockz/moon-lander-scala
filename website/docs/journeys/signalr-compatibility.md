@@ -66,6 +66,49 @@ code of our server in it.
 A timeout check passes when it ends not before 2 seconds and within 6. A page
 has no silent run: the silent server is no hub and serves no page.
 
+## The signal leg
+
+Last, the suite stops a server with a signal while a client holds a connection
+to it. The rule for the server comes from ASP.NET Core: a program that SIGINT
+or SIGTERM stopped ends with the exit code 0 when its stop met no fault. The
+two ASP.NET Core hubs run as the reference, so the suite fails when a new
+version of ASP.NET Core does something else.
+
+| Run | Server | Signal |
+| --- | --- | --- |
+| `signal-int-ours`, `signal-term-ours` | The scenario hub as a service of a Moon-Lander host that owns the signals of its process | SIGINT, SIGTERM |
+| `signal-int-aspnet10`, `signal-term-aspnet10` | ASP.NET Core hub, .NET 10 | SIGINT, SIGTERM |
+| `signal-int-aspnet11`, `signal-term-aspnet11` | ASP.NET Core hub, .NET 11 | SIGINT, SIGTERM |
+
+The client is `@microsoft/signalr` 11 in Node.js with automatic reconnect. Each
+run takes these steps:
+
+1. The server says that it listens, and the client completes one invocation
+   (`signal-connected`).
+2. The runner sends the signal to the process of the server with `kill`.
+3. The client says how it learned of the stop, and ends.
+4. The server ends with the exit code 0.
+
+| Server | The client must report | Because |
+| --- | --- | --- |
+| Moon-Lander | `signal-reconnect-after-close` | The hub drains and sends each client a Close message that allows a reconnect |
+| ASP.NET Core | `signal-reconnect-after-loss` | The hub ends the connection with no Close message |
+
+Both servers end with 0. They differ in what the client reads, and the suite
+states that difference in place of hiding it.
+
+The suite sends signals on Linux only. On Windows and macOS it reports each
+signal run as not run, counts none as passed, and still ends with 0 when the
+other runs passed. A request for signal runs alone ends with 1 there, because
+nothing ran. The task adds `--require-signal-runs` on Linux, where a signal run
+that did not run fails the task. CI runs the suite on Linux.
+
+The hub program of the Moon-Lander runs is
+`modules/signalr-compat/.jvm/src/main/scala/signalrpeers/SignalHubProgram.scala`.
+It is outside the packages of the port and uses public names only, as your own
+program does: `HubHosting.service` in a `ServicePlan`, run with
+`signals = ProcessSignals.platform`, and `System.exit(outcome.status)`.
+
 ## The scenarios
 
 Each scenario is described one time, in the `Scenario` enum of
@@ -118,10 +161,12 @@ of times.
 mise run check:signalr -- --pair aspnet11-jvm
 mise run check:signalr -- --pair dotnet10-client --scenario group --scenario user
 mise run check:signalr -- --pair silent-node --pair ours-chromium
+mise run check:signalr -- --pair signal-term-ours --pair signal-term-aspnet11
 ```
 
-`--pair` takes the name of a pair or of a silent run. `--scenario` limits the
-pairs, so a run with `--scenario` and no `--pair` runs no silent run.
+`--pair` takes the name of a pair, of a silent run or of a signal run.
+`--scenario` limits the pairs, so a run with `--scenario` and no `--pair` runs
+no silent run and no signal run.
 
 The task installs the JavaScript packages with `npm ci` and Chromium with
 Playwright, builds the two .NET projects in locked mode, links the Scala.js
@@ -146,7 +191,15 @@ pass aspnet10-jvm: 17 scenarios
   not run regular-cancel: .NET 10 has no cancel of a regular invocation
   not run server-stop: an ASP.NET Core hub sends no Close message when it stops
 pass silent-node: 3 silent checks
-16 of 16 pairs passed, 3 of 3 silent runs passed
+pass signal-term-ours: 2 signal checks
+16 of 16 pairs passed, 3 of 3 silent runs passed, 6 of 6 signal runs passed
+```
+
+On Windows and macOS the last lines are these:
+
+```text
+not run signal-term-ours: the suite sends signals on Linux only
+16 of 16 pairs passed, 3 of 3 silent runs passed, 6 signal runs not run
 ```
 
 A failure names the pair, the scenario, and the reason that the client gave. The
@@ -175,6 +228,12 @@ The suite never passes in silence. Each of these fails its pair:
 | The client did not end in 60 seconds plus 15 seconds for each scenario | `the client did not end within its time limit` |
 | The client reported no failed scenario and did not end with the exit code 0 | `the client ended with the exit code 3 and reported no scenario that failed; its last lines:` and what the client wrote last, such as `The page threw TypeError.` |
 | The hub did not end with the exit code 0 after `server-stop` passed | `the server ended with the exit code 1 after it was stopped` |
+| The server of a signal run ended with another exit code than 0 | `the server ended with the exit code 143 after it was stopped` |
+| Server and client of a signal run still ran 15 seconds after the signal | `the server did not stop on SIGTERM: it still ran at the time limit` |
+| The client of a signal run reconnected for the other cause | `signal-reconnect-after-close: the client did not report this` and `signal-reconnect-after-loss: the server of this run gives another result` |
+| The connection of a signal run closed and no reconnect began | `signal-reconnect-after-close:` and the reason of the client |
+| `kill` did not send the signal | `the signal was not sent:` and why |
+| A signal run did not run, and the task requires each of them | `the signal run did not run: the suite sends signals on Linux only` |
 
 When a step fails or times out, the runner ends the whole process tree of the
 pair before it goes on. The other pairs still run.
@@ -227,6 +286,9 @@ joins fragments, which `kyo-http` 1.0.0-RC7 does not
 - A browser other than Chromium, the browser pair against an ASP.NET Core hub,
   and a page of another origin than its hub.
 - A silent run in a browser.
+- A signal run on Windows or macOS, a signal run with SIGQUIT, and a second
+  signal that cuts a stop short. The host tests cover the second signal
+  (`WorkerProcessTest`, and `ProcessSignalsTest` of Scala.js and Scala Native).
 - TLS between the pairs. Every pair runs on plain HTTP on the loopback address.
 - MessagePack, Server-Sent Events, long polling, and automatic reconnect.
 - A comparison of speed with ASP.NET Core.

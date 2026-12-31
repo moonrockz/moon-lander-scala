@@ -57,7 +57,7 @@ object ProcessSignals:
       action match
         case SignalAction.RequestStop => Sync.Unsafe.evalOrThrow(receive(kind))
         case SignalAction.EndProcess =>
-          val _ = process.exit(kind.status)
+          val _ = process.exit(kind.haltStatus)
         case SignalAction.Ignore => ()
 
     /** Take the signals, or give `false` when another lease has them or Node.js refuses one. */
