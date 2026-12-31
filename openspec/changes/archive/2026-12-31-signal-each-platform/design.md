@@ -56,6 +56,8 @@ test program itself during a run. For two signals it forks a child that runs onl
 fork copies one thread. The JVM worker raises the signal in its own process on each system, and
 gets it from another process on Linux and macOS.
 
-## SIG-5. `ported`
+## SIG-5. `partial` until Windows
 
-The J1.20 section of `PORTING.md` has the five rules.
+The J1.20 section of `PORTING.md` has the five rules of `ported`. Four of them hold. Scala Native
+on Windows refuses the signals, and the owner chose to close that gap in a later change. The
+status stays `partial` until then.

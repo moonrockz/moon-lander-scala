@@ -1774,7 +1774,7 @@ have, with one exception that this table names:
 | --- | --- | --- |
 | The console driver installs the signals when a program gives no probe | `SignalSource.Installed(ProcessSignals.platform)`. The default `SignalSource.Quiet` takes no signal | A library must not take the signals of its host without a word in the code. |
 | The JVM does not exist upstream | No Quit on the JVM | The JVM keeps SIGQUIT and Ctrl-Break for its thread dump and refuses a handler. |
-| **The native driver handles three console events on Windows** | Scala Native on Windows refuses the signals, and the run ends with `StartFailed(SignalOwnership)` | No Scala Native program of this repository has been linked on Windows, so a handler there could not be tested. `NativeFiles` has the same limit since J1.19. The row "each Windows console event maps to its kind and exit code" is asserted for Node.js only. |
+| **The native driver handles three console events on Windows** | Scala Native on Windows refuses the signals, and the run ends with `StartFailed(SignalOwnership)` | Open work, and the reason for the status `partial`. No Scala Native program of this repository has been linked on Windows yet, so no test of a handler has run there. `NativeFiles` has the same limit since J1.19. The row "each Windows console event maps to its kind and exit code" is asserted for Node.js only. |
 | Upstream leaves its handlers in place on native | The release puts the actions from before back | A Scala run ends inside its program, which can go on. |
 | `Signal(Unidentified)` | None | Only the Moonrun driver gives it, on Wasm. |
 | The embedded driver on Wasm and Wasm-GC | A command that never suspends, on each target | Scala has no driver of its own for it. R368 "An embedded caller uses the same check" has the same reads. |
@@ -1798,7 +1798,7 @@ The rules of "What `ported` means":
 | 1. Coverage | R360 to R371, one for each of the 12 pinned requirements, with the 27 source names. |
 | 2. Proof | The two tables above. |
 | 3. Every target has run | JVM, Scala.js on Node.js and Scala Native on Linux, see above. |
-| 4. No silent difference | The table of differences. The exception is Scala Native on Windows. The owner accepts it with the merge of this section, or the status goes back to `partial`. |
+| 4. No silent difference | The table of differences. Not met for Scala Native on Windows, which refuses the signals. The status is `partial` until it takes the console events. |
 | 5. Shared kit apart | No shared case counts for this status. |
 
 ## Hosting, core and logging parity campaign
@@ -1818,7 +1818,7 @@ one in its own slice.
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. | The console sinks of Scala.js and Scala Native, the text formats, and a fuller failure type. |
-| `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.20. |
+| `enclosing-host-controls` | 27 | 27 after J1.20 | The console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
 Decisions the owner must make before the slice that needs them:
@@ -1847,11 +1847,10 @@ Decisions the owner must make before the slice that needs them:
   runs on Node.js and Scala Native too, and `object-json-properties` is `ported`.
   The configured-file leaf now loads the pinned TOML and binds it on every target.
   `ObjectJsonFilesTest` keeps the JVM host path; the reusable contract proves the other targets.
-- **Scala Native on Windows.** `ProcessSignals.platform` refuses the signals there, as
+- **Scala Native on Windows (decided).** `ProcessSignals.platform` refuses the signals there, as
   `NativeFiles` refuses each file step. The pinned native driver handles the console events of
-  Windows. The owner accepts the difference for `ported`, or `enclosing-host-controls` goes back
-  to `partial`. The recommendation is to accept it until a Scala Native program runs on Windows
-  in CI.
+  Windows. On 2026-12-31 the owner chose to close the gap and not to accept it.
+  `enclosing-host-controls` stays `partial` until the tests of the console events pass on Windows.
 - **Where the file system adapters live.** J1.19 puts the Node.js and the Scala Native
   adapter in the platform source directories of `moon-lander-logging`, with a C source for
   Scala Native. The JVM adapter stays in `moon-lander`. The owner confirms the place, or asks

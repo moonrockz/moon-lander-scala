@@ -107,8 +107,8 @@ failure type of a session are open. J1.20 covers
 `enclosing-host-controls`: a run can take the signals of its process on the
 JVM, on Node.js and on Scala Native for Linux and macOS, with Quit as the
 third signal, and each pinned scenario has a test with its name. That
-capability is `ported`. The rest of `logging-sinks` and `host-lifecycle`
-follow.
+capability stays `partial` until Scala Native takes the console events of
+Windows. The rest of `logging-sinks` and `host-lifecycle` follow.
 
 ## J2 — Compose in-process messaging
 

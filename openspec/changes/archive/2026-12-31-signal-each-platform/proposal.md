@@ -49,8 +49,9 @@ Stable step keys: `@j1.stop`, `@j1.probe`, `@j1.poll`, `@j1.close`, `@j1.reuse`,
   process and no log session. `CompletionTest` has the completion scenarios with a real log
   session, and `PublicControlsTest` is a consumer in a package of its own.
 - **Tests**: child processes get real signals on Node.js, on Scala Native and on the JVM.
-- **Records**: R360 to R371, the J1.20 section of `PORTING.md`, the status `ported` in
-  `openspec/port.yaml`, and the guides.
+- **Records**: R360 to R371, the J1.20 section of `PORTING.md`, the note in
+  `openspec/port.yaml`, and the guides. The status stays `partial` until Scala Native takes the
+  console events of Windows.
 
 ## Out of Scope
 
