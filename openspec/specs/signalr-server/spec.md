@@ -292,3 +292,15 @@ The listener SHALL serve at most its connection limit (default 1000) of TCP conn
 #### Scenario: @j32.guard @R130 Response that was written before the close
 - **WHEN** the connection limit is 1, a client asks for a page of 16 KiB with `Connection: close`, and it reads nothing until a second client was served
 - **THEN** the first client reads the full page
+
+### Requirement: R603 Close after a refusal
+
+After the listener refused a request or a WebSocket frame, it SHALL read and drop what the client still sends until the client ends its side or the linger time (default 1 second) passes, and only then SHALL it close the connection. So no reset removes the status or the close code before the client reads it.
+
+#### Scenario: @j32.guard @R603 Refused client that still sends
+- **WHEN** a client sends a request body or a WebSocket message beyond its bound, sends more after the refusal, and the linger time is 2 seconds
+- **THEN** its connection is open one millisecond before the linger time on the test clock and closed at the linger time
+
+#### Scenario: @j32.guard @R603 Refused client that reads late
+- **WHEN** a client sends a request body or a WebSocket message beyond its bound over TCP, reads only 100 milliseconds after the refusal arrived, and then closes
+- **THEN** it reads the status `413` or the close code for a message that is too big, and the listener ends the connection without waiting for the linger time

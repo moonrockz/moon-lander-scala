@@ -479,6 +479,12 @@ so leave room for them. When the address cannot be bound, the host start fails w
 | `maxRequestBody` | 64 KiB | `413`, and the connection is closed |
 | `maxWebSocketMessage` | 1 MiB | Close code `1009` |
 
+`ListenerOptions.linger` (1 second) is the time that the listener still reads
+and drops what a client sends after a refusal, such as `413` or `1009`. A close
+with unread input resets the connection, and a reset can remove the answer
+before the client reads it. The connection ends earlier when the client closes
+its side. Until then it holds its place of `maxConnections`.
+
 Keep `maxWebSocketMessage` above the message size limit of the hub. The
 listener closes a larger WebSocket message with `1009` before the hub sees it,
 so with a smaller bound the client gets no hub Close message that names the
@@ -553,6 +559,11 @@ and the WebSocket is a client of this module over a `kyo-net` connection.
 - **TLS.** An `https` or `wss` hub URL connects with TLS. The trust store of
   the platform decides whether the certificate is trusted, and the host name
   must match. A trust store of your own is not an option yet.
+- **A failed TLS handshake leaves its connection open.** `kyo-net` 1.0.0-RC7
+  does not close the TCP connection when the client refuses the certificate.
+  Each such attempt of negotiate or of the WebSocket holds one descriptor,
+  also after the server closes its side. So do not start the client again and
+  again while a certificate is not valid.
 - **No proxy.** The WebSocket connects to the host of the URL directly.
 - **ASCII in the request.** The path, the host and the token of the upgrade
   request must be visible ASCII. Percent-encode other characters of a path.

@@ -101,6 +101,17 @@ final private class ConnectionLoop(
   /** Wait until what was written is with the operating system, within the time limit. */
   private def finish: Unit < Async = Deadline.within(limit)(link.flushed).unit
 
+  /** Hand the refusal that was written to the operating system, then read and drop what the client
+    * still sends, until it ends its side or `linger` passes. A close with unread input would reset
+    * the connection, and the client could lose the refusal.
+    */
+  private def finishRefused: Unit < Async =
+    def drop: Unit < Async = link.take.map {
+      case Absent => ()
+      case Present(_) => drop
+    }
+    finish.andThen(Deadline.within(options.linger)(drop).unit)
+
   /** Read one complete request: its head, and its body, which is discarded. */
   private def read(buffer: Chunk[Byte]): Read < Async =
     def more(held: Chunk[Byte])(next: Chunk[Byte] => Read < Async): Read < Async =
@@ -124,7 +135,7 @@ final private class ConnectionLoop(
   def serve(buffer: Chunk[Byte]): Unit < Async =
     Deadline.within(limit)(read(buffer)).map {
       case Absent | Present(Read.Ended) => ()
-      case Present(Read.Refused(status)) => write(Http1.refusal(status)).andThen(finish)
+      case Present(Read.Refused(status)) => write(Http1.refusal(status)).andThen(finishRefused)
       case Present(Read.Ready(head, rest)) => answer(head, rest)
     }
 
@@ -154,11 +165,25 @@ final private class ConnectionLoop(
             upgraded
           )
           _ <- session(socket)
-          _ <- socket.awaitPeerClose
-          _ <- finish
+          input <- socket.awaitPeerClose
+          _ <- input match
+            case _: PeerInput.Refused => finishRefused
+            case PeerInput.Open | _: PeerInput.Ended => finish
         yield ()
+        end for
     }
 end ConnectionLoop
+
+/** What the client can still send on an upgraded connection. */
+private enum PeerInput:
+  /** Its frames are read. */
+  case Open
+
+  /** Its Close frame came, or its input ended. Nothing follows. */
+  case Ended(event: SocketEvent.Closed)
+
+  /** The listener refused one of its frames and reads no frame after that. More bytes can come. */
+  case Refused(event: SocketEvent.Closed)
 
 /** The WebSocket of an upgraded connection, as the hub endpoint sees it. One fiber reads. */
 final private class WireSocket private (
@@ -168,7 +193,7 @@ final private class WireSocket private (
     assemblerRef: AtomicRef[WebSocketWire.Assembler],
     lock: WriteLock,
     closeSent: AtomicBoolean,
-    endedRef: AtomicRef[Maybe[SocketEvent.Closed]]
+    inputRef: AtomicRef[PeerInput]
 ) extends TextSocket:
   import WebSocketWire.*
 
@@ -195,12 +220,18 @@ final private class WireSocket private (
     }
 
   private def end(event: SocketEvent.Closed): SocketEvent < Sync =
-    endedRef.set(Present(event)).andThen(event)
+    inputRef.set(PeerInput.Ended(event)).andThen(event)
+
+  /** Answer a frame that breaks the protocol or a bound with a Close frame, and read no more. */
+  private def refuse(code: Int, detail: String): SocketEvent < Async =
+    val event: SocketEvent.Closed = new SocketEvent.Closed(code, detail)
+    sendClose(code, detail).andThen(inputRef.set(PeerInput.Refused(event))).andThen(event)
 
   def receive: SocketEvent < Async =
-    endedRef.get.map {
-      case Present(event) => event
-      case Absent => next
+    inputRef.get.map {
+      case PeerInput.Ended(event) => event
+      case PeerInput.Refused(event) => event
+      case PeerInput.Open => next
     }
 
   private def next: SocketEvent < Async =
@@ -212,8 +243,7 @@ final private class WireSocket private (
               case Absent => end(SocketEvent.Closed(Abnormal, ""))
               case Present(bytes) => bufferRef.set(buffer.concat(bytes)).andThen(next)
             }
-          case Decoded.Invalid(code, detail) =>
-            sendClose(code, detail).andThen(end(SocketEvent.Closed(code, detail)))
+          case Decoded.Invalid(code, detail) => refuse(code, detail)
           case frame: Decoded.Frame =>
             val (assembled, inbound) = assembler.accept(frame)
             bufferRef.set(buffer.drop(frame.length)).andThen(assemblerRef.set(assembled)).andThen {
@@ -226,8 +256,7 @@ final private class WireSocket private (
                   // The echo completes the close handshake that the client started.
                   sendClose(if code == NoStatus then NormalClosure else code, "")
                     .andThen(end(SocketEvent.Closed(code, reason)))
-                case Inbound.Invalid(code, detail) =>
-                  sendClose(code, detail).andThen(end(SocketEvent.Closed(code, detail)))
+                case Inbound.Invalid(code, detail) => refuse(code, detail)
             }
       }
     }
@@ -249,15 +278,16 @@ final private class WireSocket private (
   def abort: Unit < Async = closeSent.set(true).andThen(link.close)
 
   /** After the server sent its Close frame, wait within the time limit for the Close frame of the
-    * client, so the close handshake is complete before the connection ends.
+    * client, so the close handshake is complete before the connection ends. Gives what the client
+    * can still send; `Open` when the time limit passed.
     */
-  def awaitPeerClose: Unit < Async =
+  def awaitPeerClose: PeerInput < Async =
     def drain: Unit < Async =
       receive.map {
         case SocketEvent.Closed(_, _) => ()
         case _ => drain
       }
-    Deadline.within(limit)(drain).unit
+    Deadline.within(limit)(drain).andThen(inputRef.get)
 end WireSocket
 
 private object WireSocket:
@@ -276,10 +306,11 @@ private object WireSocket:
       assembler <- AtomicRef.init(WebSocketWire.Assembler.empty(maxMessage))
       lock <- WriteLock.init
       // two-state: this side has sent its last message, or it has not. Each side ends its own
-      // direction, so the end of the input in `ended` can come before this or after it.
+      // direction, so the end of the input in `input` can come before this or after it.
       closeSent <- AtomicBoolean.init(!open)
-      ended <- AtomicRef.init[Maybe[SocketEvent.Closed]](
-        if open then Absent else Present(SocketEvent.Closed(WebSocketWire.Abnormal, ""))
+      input <- AtomicRef.init[PeerInput](
+        if open then PeerInput.Open
+        else PeerInput.Ended(SocketEvent.Closed(WebSocketWire.Abnormal, ""))
       )
-    yield new WireSocket(link, limit, buffer, assembler, lock, closeSent, ended)
+    yield new WireSocket(link, limit, buffer, assembler, lock, closeSent, input)
 end WireSocket

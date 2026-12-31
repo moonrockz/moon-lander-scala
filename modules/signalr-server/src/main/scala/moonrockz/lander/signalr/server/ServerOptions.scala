@@ -139,12 +139,19 @@ enum ServerError derives CanEqual:
   * Keep `maxWebSocketMessage` above the message size limit of the hub (`HubOptions`). The listener
   * closes a WebSocket message beyond its own bound with the code `1009` before the hub sees it, so
   * with a smaller bound the client gets no hub Close message that names the hub limit.
+  *
+  * @param linger
+  *   How long the listener still reads and drops the input of a client after it refused a request
+  *   or a WebSocket frame. A close with unread input resets the connection, and a reset can remove
+  *   the answer before the client reads it. The connection keeps its place of `maxConnections` for
+  *   that time, or until the client ends its side.
   */
 final case class ListenerOptions(
     maxConnections: CountLimit = CountLimit.DefaultConnections,
     maxRequestHead: SizeLimit = SizeLimit.DefaultRequestHead,
     maxRequestBody: SizeLimit = SizeLimit.DefaultRequestBody,
-    maxWebSocketMessage: SizeLimit = SizeLimit.DefaultWebSocketMessage
+    maxWebSocketMessage: SizeLimit = SizeLimit.DefaultWebSocketMessage,
+    linger: TimeLimit = SignalRTimeDefaults.Linger
 ) derives CanEqual
 
 /** Configuration of one hub endpoint.

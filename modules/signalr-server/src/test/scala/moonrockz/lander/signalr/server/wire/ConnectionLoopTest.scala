@@ -12,9 +12,9 @@ import moonrockz.lander.signalr.wire.WebSocketWire
 import moonrockz.lander.testkit.Waits.{ends, eventually, settle}
 import moonrockz.lander.testkit.must
 
-/** The listener loop of one connection over an in-memory link (`R129`, `R130`): requests one after
-  * another, the WebSocket of an upgrade, and every time limit on a virtual clock, one millisecond
-  * before the limit and at it. It runs on JVM, Scala.js, and Scala Native.
+/** The listener loop of one connection over an in-memory link (`R129`, `R130`, `R603`): requests
+  * one after another, the WebSocket of an upgrade, and every time limit on a virtual clock, one
+  * millisecond before the limit and at it. It runs on JVM, Scala.js, and Scala Native.
   */
 class ConnectionLoopTest extends Test[Async]:
   import WebSocketWire.{Decoded, encode}
@@ -224,6 +224,7 @@ class ConnectionLoopTest extends Test[Async]:
         for
           served <- serve()
           _ <- served.link.send(request + get("/bytes/1"))
+          _ <- served.link.endInput
           _ <- served.loop.get
           output <- served.link.output
           closed <- served.link.isClosed
@@ -248,8 +249,10 @@ class ConnectionLoopTest extends Test[Async]:
         _ <- served.link.send(
           "POST /bytes/1 HTTP/1.1\r\nHost: hub.test\r\nContent-Length: 1000000\r\n\r\n"
         )
+        // The answer comes while the input is still open.
+        output <- eventually(served.link.output)(_.nonEmpty)
+        _ <- served.link.endInput
         _ <- served.loop.get
-        output <- served.link.output
         closed <- served.link.isClosed
       yield
         assert(text(output) == text(Http1.refusal(413)))
@@ -325,6 +328,7 @@ class ConnectionLoopTest extends Test[Async]:
         _ <- served.link.send(
           encode(WebSocketWire.Close, WebSocketWire.closePayload(1002, ""), maskKey = Present(Key))
         )
+        _ <- served.link.endInput
         _ <- served.loop.get
         output <- served.link.output
         gone <- eventually(served.gone.get)(_.nonEmpty)
@@ -575,6 +579,72 @@ class ConnectionLoopTest extends Test[Async]:
           assert(!early)
           assert(closed)
         end for
+      }
+    }
+
+  /** Refuse the client that `refuse` makes break a rule, let it send more, and give whether its
+    * connection was closed at each step: as it still sends, one millisecond before the linger time,
+    * and at it.
+    */
+  private def lingers(listener: ListenerOptions)(
+      refuse: Served => Unit < Async
+  ): (Boolean, Boolean, Boolean) < (Scope & Async) =
+    Clock.withTimeControl { control =>
+      for
+        served <- serve(listener = listener)
+        _ <- refuse(served)
+        _ <- settle()
+        waits <- served.link.waitsForInput
+        _ <- served.link.send(Chunk.from(new Array[Byte](64 * Kib)))
+        // The listener took those bytes and waits for more.
+        _ <- eventually(served.link.waitsForInput)(_ > waits)
+        sending <- served.link.isClosed
+        _ <- control.advance(1999.millis, Duration.Zero)
+        _ <- settle()
+        early <- served.link.isClosed
+        _ <- control.advance(1.millis, Duration.Zero)
+        _ <- served.loop.get
+        closed <- served.link.isClosed
+      yield (sending, early, closed)
+    }
+
+  private val twoSeconds: ListenerOptions = ListenerOptions(
+    maxWebSocketMessage = Limits.bytes(40 * Kib),
+    linger = Limits.seconds(2)
+  )
+
+  "R603 after a refused request or frame the listener drops what the client still sends, for the linger time at most" in
+    Scope.run {
+      for
+        body <- lingers(twoSeconds) { served =>
+          served.link
+            .send("POST /bytes/1 HTTP/1.1\r\nHost: hub.test\r\nContent-Length: 1000000\r\n\r\n")
+            .andThen(eventually(served.link.output)(_.nonEmpty).unit)
+        }
+        message <- lingers(twoSeconds) { served =>
+          attach(served)
+            .andThen(served.link.send(clientText("a" * (40 * Kib + 1))))
+            .andThen(eventually(served.link.output)(closeCode(_).isDefined))
+            .andThen(eventually(served.gone.get)(_.nonEmpty).unit)
+        }
+      yield
+        assert(body == (false, false, true))
+        assert(message == (false, false, true))
+    }
+
+  "R603 a refused client that ends its side ends the connection before the linger time" in
+    Clock.withTimeControl { _ =>
+      Scope.run {
+        for
+          served <- serve(listener = twoSeconds)
+          _ <- attach(served)
+          _ <- served.link.send(clientText("a" * (40 * Kib + 1)))
+          _ <- eventually(served.link.output)(closeCode(_).isDefined)
+          _ <- served.link.send(Chunk.from(new Array[Byte](Kib)))
+          _ <- served.link.endInput
+          _ <- served.loop.get
+          closed <- served.link.isClosed
+        yield assert(closed)
       }
     }
 end ConnectionLoopTest

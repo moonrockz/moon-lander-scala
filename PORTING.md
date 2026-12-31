@@ -2709,6 +2709,7 @@ Differences from the pinned MoonBit packages:
 15. **Header values:** `HttpResponse.make` and `HttpRequest.parse` refuse a header value with a character beyond U+00FF, because a header is written as one byte for each character.
 16. **Redirect token:** a redirect with no token keeps the token function of the program, as in the source and in the .NET and JavaScript clients, so the redirect host gets that token.
 17. **Client WebSocket:** on the JVM the client reads and writes WebSocket frames itself over `kyo-net`, with the codec of the listener, because a `kyo-http` WebSocket cannot read a message in fragments ([getkyo/kyo#2302](https://github.com/getkyo/kyo/issues/2302)). `kyo-http` sends the negotiate request only.
+18. **Close after a refusal (R603):** after the listener refused a request or a WebSocket frame, it reads and drops the input of the client for `ListenerOptions.linger` (1 second), or until the client ends its side. Without that, a close with unread input reset the connection, and on Windows a client that read 50 ms late lost the close code `1009` in 91 of 160 runs.
 
 This slice also corrected six J3.1 defects in `moon-lander-hubs`. A cancelled
 invocation was not interrupted, because `interruptDiscard` with no argument is only a
@@ -2788,6 +2789,13 @@ option yet), an IPv6 host, a connection that arrives after its link was closed, 
 interrupt in the last step of an open, after its handshake succeeded, and the `epoll`
 backend, which nothing here ran. `kyo-http` decides the trust of an `https`
 negotiate request, and no test covers that path.
+
+Known defect of `kyo-net` 1.0.0-RC7: when the TCP connect of a TLS client does not
+complete at once, a failed handshake leaves the connection open. On Linux with a delay
+of 5 ms on the loopback interface, 20 of 20 refused certificates left a connection open
+through `connectTls`, and 20 of 20 through `HttpClient`, which sends the negotiate
+request. Without the delay none did. That is why the two refused-certificate tests of
+R154 take the ten seconds of the read limit of their server on macOS.
 
 ## J3.3 stage B — compatibility with real peers
 

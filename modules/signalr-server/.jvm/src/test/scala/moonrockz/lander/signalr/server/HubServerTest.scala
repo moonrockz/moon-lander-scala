@@ -195,6 +195,9 @@ class HubServerTest extends Test[Async]:
 
   private val Ended = ReadEnd(0L, endOfStream = true, "end of stream")
 
+  /** Bounds of a listener that soon closes the connection of a refused client that stays open. */
+  private val shortLinger = ListenerOptions(linger = Limits.millis(100))
+
   /** Fetch `path` again until the listener serves the request, for about ten seconds. A listener
     * with no free place ends a connection with no response, which the client sees as an error.
     */
@@ -438,12 +441,15 @@ class HubServerTest extends Test[Async]:
   "R129 an unmasked frame closes the connection with the close code 1002" in
     Scope.run {
       for
-        server <- serve()
+        server <- serve(listener = shortLinger)
         result <- using(attach(server)) { client =>
           client.sendFrame(WebSocketWire.Text, utf8(invoke("1", "add", "1,2")), masked = false)
-          // The client sends nothing more. The server reads nothing after a frame that it refused, so
-          // bytes that arrive between its Close frame and its close turn the end into a reset.
-          (readToClose(client), client.readToEnd())
+          val closed = readToClose(client)
+          client.sendFrame(
+            WebSocketWire.Close,
+            WebSocketWire.closePayload(WebSocketWire.ProtocolError, "").toArray
+          )
+          (closed, client.readToEnd())
         }
         idle <- awaitConnections(server, 0)
       yield
@@ -488,10 +494,55 @@ class HubServerTest extends Test[Async]:
       yield assert(result == (Vector.empty[String], WebSocketWire.MessageTooBig))
     }
 
+  "R603 a refused client that still sends, and reads only later, gets the close code or the status" in {
+    val patient = ListenerOptions(
+      maxWebSocketMessage = Limits.bytes(64 * Kib),
+      linger = Limits.seconds(60)
+    )
+    // The answer is with the client and unread. Time passes, in which a listener that closes with
+    // unread input would reset the connection. Gives whether the listener still holds it.
+    def held(server: HubServer, client: RawClient): Boolean < Async =
+      awaitArrival(client).map { arrived =>
+        Async.sleep(100.millis).andThen(server.connections).map(open => arrived && open == 1)
+      }
+    def late[A](server: HubServer, opened: => RawClient)(send: RawClient => Unit)(
+        read: RawClient => A
+    ): (Boolean, A) < (Scope & Async) =
+      for
+        client <- Scope.acquireRelease(OwnThread.run(opened))(c => Sync.defer(c.close()))
+        _ <- OwnThread.run(send(client))
+        stays <- held(server, client)
+        result <- OwnThread.run(read(client))
+      yield (stays, result)
+    for
+      server <- serve(listener = patient)
+      message <- Scope.run(
+        late(server, attach(server))(
+          _.sendFrame(WebSocketWire.Text, new Array[Byte](256 * Kib))
+        )(readToClose)
+      )
+      between <- awaitConnections(server, 0)
+      body <- Scope.run(
+        late(server, RawClient.connect(server.address.port)) { client =>
+          client.send(
+            s"POST /chat/negotiate HTTP/1.1\r\nHost: ${RawClient.Host}\r\nContent-Length: 262144\r\n\r\n"
+          )
+          client.write(new Array[Byte](256 * Kib))
+        }(_.readResponse().status)
+      )
+      // Each client ended its side, which ends the connection long before the linger time.
+      after <- awaitConnections(server, 0)
+    yield
+      assert(message == (true, (Vector.empty[String], WebSocketWire.MessageTooBig)))
+      assert(body == (true, 413))
+      assert(between && after)
+    end for
+  }
+
   "R129 a malformed request gets 400 and its connection is closed" in
     Scope.run {
       for
-        server <- serve()
+        server <- serve(listener = shortLinger)
         noVersion <- answer(server, s"GET /chat\r\nHost: ${RawClient.Host}\r\n\r\n")
         folded <- answer(
           server,
@@ -513,7 +564,7 @@ class HubServerTest extends Test[Async]:
   "R129 a Content-Length of 1000000 gets 413 with no body sent, and the connection is closed" in
     Scope.run {
       for
-        server <- serve()
+        server <- serve(listener = shortLinger)
         refused <- answer(
           server,
           s"POST /chat/negotiate HTTP/1.1\r\nHost: ${RawClient.Host}\r\nContent-Length: 1000000\r\n\r\n"
