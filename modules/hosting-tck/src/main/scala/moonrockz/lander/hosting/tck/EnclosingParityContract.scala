@@ -146,12 +146,15 @@ abstract class EnclosingParityContract extends Test[Async]:
     }
   }
 
-  /** A command that only polls, with no point where another fiber can run. */
+  /** A command that only polls, with no point where another fiber can run. The stop interrupts it,
+    * so it says that its loop ended in the same step as the loop.
+    */
   private def polling(kind: SignalKind) =
     for
       t <- AtomicRef.init(Vector.empty[String])
       reasons <- AtomicRef.init(Vector.empty[Option[StopReason]])
       flag <- AtomicRef.init(Option.empty[SignalKind])
+      polled <- Fiber.Promise.init[Unit, Any]
       result <- plan(recorded("a", t, reasons), recorded("b", t, reasons))
         .run(app, (), SignalSource.External(reader(flag)))(_ => ()) { ctx =>
           note(t, "ready")
@@ -159,9 +162,11 @@ abstract class EnclosingParityContract extends Test[Async]:
             .andThen(Sync.defer {
               val token = ctx.control.token
               while !token.stopRequestedNow() do ()
+              import kyo.AllowUnsafe.embrace.danger
+              polled.unsafe.completeUnitDiscard()
             })
-            .andThen(note(t, "polled"))
         }
+      _ <- polled.get
       trace <- t.get
       seen <- reasons.get
     yield (result, trace, seen)
@@ -176,7 +181,7 @@ abstract class EnclosingParityContract extends Test[Async]:
         assert(result.outcome.reason == StopReason.Signal(kind))
         assert(result.selected.value == kind.status && result.outcome.faults.isEmpty)
         assert(reasons == Vector.fill(2)(Some(StopReason.Signal(kind))))
-        assert(trace == Vector("a.start", "b.start", "ready", "polled") ++ cleanup)
+        assert(trace == Vector("a.start", "b.start", "ready") ++ cleanup)
       }
     }
 
