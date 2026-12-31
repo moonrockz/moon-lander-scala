@@ -169,13 +169,14 @@ class ForeignCallbackTest extends Test[Async]:
     "Synchronous worker cancellation" in Sync.defer {
       val lines = owned(Owned.Interrupt)
       assert(lines.take(7) == stopped(SignalKind.Interrupt), lines.toString)
-      assert(lines.contains("selected=7"), lines.toString)
+      // The signal selects 0, which the finalizer gets, and the 7 of the finalizer is the final code.
+      assert(lines.drop(7).take(3) == drained, lines.toString)
     }
 
     "Parent termination signal" in Sync.defer {
       val lines = owned(Owned.Terminate)
       assert(lines.take(7) == stopped(SignalKind.Terminate), lines.toString)
-      assert(lines.contains("selected=7") && !lines.contains("selected=143"), lines.toString)
+      assert(lines.drop(7).take(3) == drained, lines.toString)
     }
 
     "External ownership is retained" in Sync.defer {
