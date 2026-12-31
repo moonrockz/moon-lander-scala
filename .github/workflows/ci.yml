@@ -81,7 +81,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: node
+          tools: java sbt node
       - run: npm ci
         working-directory: website
       - run: mise run check:docs

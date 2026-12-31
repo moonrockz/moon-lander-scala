@@ -4,6 +4,10 @@
   "private": true,
   "scripts": {
     "docusaurus": "docusaurus",
+    "api": "cd .. && sbt apiDocs",
+    "prestart": "npm run api",
+    "prebuild": "npm run api",
+    "postbuild": "node scripts/check-api.mjs",
     "start": "docusaurus start",
     "build": "docusaurus build",
     "swizzle": "docusaurus swizzle",

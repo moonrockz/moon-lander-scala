@@ -179,6 +179,14 @@ lazy val fetchDependenciesSettings = Seq(
 lazy val checkTestCounts =
   taskKey[Unit]("Check zero-test enforcement on the configured testFull loggers")
 
+// Only run Scaladoc on published projects, leaving demos and test fixtures out of the site.
+lazy val publishedApi = Def.taskDyn {
+  if (publish / skip).value then Def.task(Option.empty[(String, File)])
+  else Def.task(Option(thisProject.value.id -> (Compile / doc).value))
+}
+lazy val apiDocs =
+  taskKey[Unit]("Stage searchable Scaladoc for each published target on the website")
+
 lazy val root = (project in file("."))
   .aggregate(
     tui.jvm,
@@ -276,6 +284,12 @@ lazy val root = (project in file("."))
   )
   .settings(
     name := "moon-lander-scala",
+    apiDocs := Def.uncached {
+      val docs = publishedApi.all(ScopeFilter(inAnyProject)).value.flatten
+      val destination = file("website/target/reference/api")
+      IO.delete(destination)
+      docs.foreach { case (id, source) => IO.copyDirectory(source, destination / id) }
+    },
     publish / skip := true,
     kyoDependencyCheckSettings,
     fetchDependenciesSettings,

@@ -22,6 +22,9 @@ skins and [navigate a menu](./journeys/terminal-menus.md) with the keyboard.
 
 ## Use the library
 
+[Browse the module guides and API reference](./modules.md) to find a dependency,
+try an example or search the Scaladoc for your platform.
+
 For a Scala 3.9.0 JVM project, choose the modules you need in `build.sbt`.
 
 ```scala
