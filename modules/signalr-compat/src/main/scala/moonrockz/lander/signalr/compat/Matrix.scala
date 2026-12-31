@@ -214,13 +214,13 @@ enum SignalCheck(name: String) extends RunCheck derives CanEqual:
   /** An invocation completed, so the server has the connection when the signal comes. */
   case Connected extends SignalCheck("signal-connected")
 
-  /** The client starts to reconnect after a close with no error: the server sent a Close message
-    * that allows a reconnect.
+  /** The client starts to reconnect, and a Close message arrived on its socket before: the server
+    * sent a Close message that allows a reconnect.
     */
   case ReconnectAfterClose extends SignalCheck("signal-reconnect-after-close")
 
-  /** The client starts to reconnect after an error of its connection: the server ended the
-    * connection with no Close message.
+  /** The client starts to reconnect, and no Close message arrived on its socket: the server ended
+    * the connection with no Close message.
     */
   case ReconnectAfterLoss extends SignalCheck("signal-reconnect-after-loss")
 
