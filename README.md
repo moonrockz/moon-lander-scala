@@ -4,6 +4,13 @@
   <img src="docs/assets/moon-lander-scala-badge.png" alt="The pink Moonrockz bunny piloting a gold lunar lander bearing the crimson Scala emblem above the moon-lander SCALA wordmark" width="360" />
 </p>
 
+<p align="center">
+  <a href="https://central.sonatype.com/artifact/io.github.moonrockz/moon-lander-core_3"><img src="https://img.shields.io/maven-central/v/io.github.moonrockz/moon-lander-core_3?label=Maven%20Central" alt="Moon-Lander Core on Maven Central" /></a>
+  <a href="https://index.scala-lang.org/moonrockz/moon-lander-scala"><img src="https://img.shields.io/badge/Scaladex-Scala%203-dc322f?logo=scala&amp;logoColor=white" alt="Moon-Lander for Scala 3 on Scaladex" /></a>
+  <a href="https://github.com/moonrockz/moon-lander-scala/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/moonrockz/moon-lander-scala/ci.yml?branch=main&amp;label=GitHub%20Actions" alt="GitHub Actions CI status on main" /></a>
+  <a href="https://github.com/moonrockz/moon-lander-scala/releases/latest"><img src="https://img.shields.io/github/v/release/moonrockz/moon-lander-scala?label=GitHub%20Release" alt="Latest GitHub release" /></a>
+</p>
+
 An application framework for **Scala 3** powered by [Kyo](https://github.com/getkyo/kyo), ported
 incrementally from [moonrockz/moon-lander](https://github.com/moonrockz/moon-lander) through
 end-to-end user journeys.
