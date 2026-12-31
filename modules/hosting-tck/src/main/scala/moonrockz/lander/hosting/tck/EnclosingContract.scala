@@ -119,7 +119,7 @@ abstract class EnclosingContract extends Test[Async]:
       assert(
         first.outcome.reason == StopReason.Signal(
           SignalKind.Terminate
-        ) && first.selected.value == 143 && n == 1
+        ) && first.selected.value == 0 && n == 1
       )
       assert(
         second.selected.value == 0 && trace == Vector(
@@ -167,7 +167,7 @@ abstract class EnclosingContract extends Test[Async]:
           after <- calls.get
         yield
           assert(
-            before.isEmpty && result.selected.value == 130 && result.outcome.reason == StopReason
+            before.isEmpty && result.selected.value == 0 && result.outcome.reason == StopReason
               .Signal(SignalKind.Interrupt)
           )
           assert(second.selected.value == 0 && after == count)
@@ -196,8 +196,10 @@ abstract class EnclosingContract extends Test[Async]:
       _ <- bc.requestStop()
       other <- b.await
     yield
-      assert(result.outcome.reason == StopReason.Embedder && result.selected.value == 143)
+      assert(result.outcome.reason == StopReason.Embedder && result.selected.value == 0)
+      assert(result.outcome.signal == Some(SignalKind.Terminate))
       assert(!idle && other.outcome.reason == StopReason.Requested && other.selected.value == 0)
+      assert(other.outcome.signal.isEmpty)
   }
 
   "R47 R48 report, finalize, complete and return keep immutable snapshots" in
@@ -206,8 +208,9 @@ abstract class EnclosingContract extends Test[Async]:
         for
           t <- AtomicRef.init(Vector.empty[String])
           signal <- AtomicRef.init(Option.empty[SignalKind])
+          // A consuming reader: a read after the outcome would take the signal from its owner.
           probe = new SignalProbe:
-            def read = signal.get
+            def read = signal.getAndSet(None)
           send = (i: Int) => if i == stage then signal.set(Some(SignalKind.Terminate)) else Kyo.unit
           reporting = Reporting(
             report = _ => note(t, "report").andThen(send(1)),
@@ -216,20 +219,21 @@ abstract class EnclosingContract extends Test[Async]:
           )
           r <- plan().run(app, (), SignalSource.External(probe), reporting)(events(t))(_ => ())
           trace <- t.get
+          owner <- signal.get
         yield
-          val f = if stage == 1 then 143 else 0
-          val c = if stage == 1 || stage == 2 then 143 else 7
           assert(
             trace == Vector(
               "Started",
               "Stopping",
               "Stopped",
               "report",
-              s"finalize $f",
-              s"complete 0 $c"
+              "finalize 0",
+              "complete 0 7"
             )
           )
-          assert(r.selected.value == (if stage == 0 then 7 else 143) && r.outcome.status == 0)
+          assert(r.selected.value == 7 && r.outcome.status == 0)
+          assert(r.outcome.reason == StopReason.Completed && r.outcome.signal.isEmpty)
+          assert(owner == Option.when(stage != 0)(SignalKind.Terminate))
       }
       .andThen {
         val refused: Signals = _ => false
@@ -250,30 +254,32 @@ abstract class EnclosingContract extends Test[Async]:
 
   "R48 reporting errors change only zero and never re-enter completion" in
     Kyo
-      .foreach(List(0, 2, 7, 130)) { status =>
-        Kyo.foreach(List(true, false)) { finalizeFails =>
-          for
-            entries <- AtomicRef.init(Vector.empty[Int])
-            source =
-              if status == 130 then
-                SignalSource.External(new SignalProbe:
-                  def read = Some(SignalKind.Interrupt))
-              else SignalSource.Quiet
-            reporting = Reporting(
-              finalizeRun = c => if finalizeFails then sys.error("finalize") else c,
-              complete = (_, c) =>
-                entries
-                  .updateAndGet(_ :+ c.value)
-                  .andThen(if finalizeFails then Kyo.unit else Abort.fail(ReportingError.Failed))
-            )
-            result <- plan().run(app, (), source, reporting)(_ => ())(ctx =>
-              if status == 2 then Abort.fail(HostedCommandError.Usage) else ctx.exit(code(status))
-            )
-            seen <- entries.get
-          yield seen == Vector(
-            if status == 0 && finalizeFails then 1 else status
-          ) && result.selected.value == (if status == 0 then 1 else status)
-        }
+      .foreach(List(0 -> false, 2 -> false, 7 -> false, 130 -> false, 0 -> true)) {
+        (status, signalled) =>
+          Kyo.foreach(List(true, false)) { finalizeFails =>
+            for
+              entries <- AtomicRef.init(Vector.empty[Int])
+              // A signal stops the run before its command and selects 0, as a stop with no fault.
+              source =
+                if signalled then
+                  SignalSource.External(new SignalProbe:
+                    def read = Some(SignalKind.Interrupt))
+                else SignalSource.Quiet
+              reporting = Reporting(
+                finalizeRun = c => if finalizeFails then sys.error("finalize") else c,
+                complete = (_, c) =>
+                  entries
+                    .updateAndGet(_ :+ c.value)
+                    .andThen(if finalizeFails then Kyo.unit else Abort.fail(ReportingError.Failed))
+              )
+              result <- plan().run(app, (), source, reporting)(_ => ())(ctx =>
+                if status == 2 then Abort.fail(HostedCommandError.Usage) else ctx.exit(code(status))
+              )
+              seen <- entries.get
+            yield seen == Vector(
+              if status == 0 && finalizeFails then 1 else status
+            ) && result.selected.value == (if status == 0 then 1 else status)
+          }
       }
       .map(rows => assert(rows.forall(_.forall(identity))))
 
@@ -367,8 +373,7 @@ abstract class EnclosingContract extends Test[Async]:
           yield
             val rest = if stage == Gate.Timeout then Vector.empty
             else Vector("A.stop", "B.stopped", "A.stopped")
-            val observed =
-              if stage == Gate.Timeout then 1 else if stage == Gate.Drain then 143 else 0
+            val observed = if stage == Gate.Timeout then 1 else 0
             assert(before.isEmpty && lease.isDefined)
             assert(
               trace.head == "Started" && trace.slice(1, 3).sorted == Vector("command", "sibling")
@@ -386,7 +391,7 @@ abstract class EnclosingContract extends Test[Async]:
             assert(
               result.outcome.faults == Option.when(stage == Gate.Timeout)(Fault.Timeout).toVector
             )
-            assert(result.selected.value == (if late then 143 else observed))
+            assert(result.selected.value == observed && result.outcome.signal.isEmpty)
         }
     }
   }
@@ -433,7 +438,7 @@ abstract class EnclosingContract extends Test[Async]:
     yield assert(seen == Vector("Started", "Stopping", "Stopped", "Requested"))
   }
 
-  "R48 a replacement code and throwing completion cannot hide a retained signal" in {
+  "R48 a retained signal replaces neither the code of the finalizer nor the stop reason" in {
     for
       seen <- AtomicRef.init(Vector.empty[Int])
       source = SignalSource.External(new SignalProbe:
@@ -444,6 +449,8 @@ abstract class EnclosingContract extends Test[Async]:
       )
       result <- plan().run(app, (), source, reporting)(_ => ())(_ => ())
       codes <- seen.get
-    yield assert(codes == Vector(130) && result.selected.value == 130)
+    yield
+      assert(codes == Vector(7) && result.selected.value == 7)
+      assert(result.outcome.reason == StopReason.Signal(SignalKind.Interrupt))
   }
 end EnclosingContract

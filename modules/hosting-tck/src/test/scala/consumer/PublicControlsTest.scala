@@ -44,7 +44,7 @@ class PublicControlsTest extends Test[Async]:
         assert(closed.outcome.reason == StopReason.Embedder && closed.selected.value == 7)
         assert(embedder == Vector.fill(3)(Some(StopReason.Embedder)))
         val signal = StopReason.Signal(SignalKind.Interrupt)
-        assert(signalled.outcome.reason == signal && signalled.selected.value == 130)
+        assert(signalled.outcome.reason == signal && signalled.selected.value == 0)
         assert(interrupted == Vector.fill(3)(Some(signal)))
     }
   }

@@ -93,7 +93,7 @@ private[lander] def finish(outcome: Outcome): RunResult < Async =
 
 The rule "a failed callback changes only a successful status to 1" stays.
 
-A reader of the parent can be one that hands each signal out one time. If the run kept reading after its outcome, it would take a signal that it can no longer show, and the parent would never see it. So the run gives the reader back when it makes its outcome. `RunState` already has the state for that: its reader is `Some(probe)` while the run reads and `None` after a signal was taken or the run was closed. The new step `detach` sets it to `None` under the same lock, and the watch fiber ends at its next turn, as it does today after a signal.
+A reader of the parent can be one that hands each signal out one time. If the run kept reading after its outcome, it would take a signal that it can no longer show, and the parent would never see it. So the run gives the reader back when it makes its outcome. `RunState` already has the state for that: its reader is `Some(probe)` while the run reads and `None` after a signal was taken or the run was closed. `RunState.outcome` is the one step that makes the outcome, so it also sets the reader to `None` under the same lock, after its last read. No caller can make an outcome and keep the reader. The watch fiber ends at its next turn, as it does today after a signal.
 
 | Reader of a run | Means | Next |
 | --- | --- | --- |

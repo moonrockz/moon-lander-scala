@@ -65,7 +65,7 @@ class ProcessSignalsTest extends Test[Async]:
         seen <- trace.get
       yield
         val reason = StopReason.Signal(kind.get)
-        assert(result.outcome.reason == reason && result.selected.value == kind.get.status)
+        assert(result.outcome.reason == reason && result.selected.value == 0)
         assert(seen == Vector(s"b.stopping $reason", s"a.stopping $reason", "b.stop", "a.stop"))
         assert(defaults)
     }
@@ -83,7 +83,10 @@ class ProcessSignalsTest extends Test[Async]:
             while !ctx.stopRequestedNow() do ()
           }
         }
-        .map(result => assert(result.selected.value == kind.get.status))
+        .map { result =>
+          assert(result.outcome.reason == StopReason.Signal(kind.get))
+          assert(result.selected.value == 0)
+        }
     }
   }
 
@@ -111,7 +114,7 @@ class ProcessSignalsTest extends Test[Async]:
     for
       (first, _) <- firsts
       (second, kind) <- numbers
-    do assert(SignalTestGlue.two(first, second) == kind.get.status, s"$first then $second")
+    do assert(SignalTestGlue.two(first, second) == kind.get.haltStatus, s"$first then $second")
   }
 
   "R364 a hangup on POSIX, and a logoff or a shutdown on Windows, keeps its action" in

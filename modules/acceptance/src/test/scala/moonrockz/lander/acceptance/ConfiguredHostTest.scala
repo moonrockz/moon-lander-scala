@@ -113,7 +113,7 @@ class ConfiguredHostTest extends Test[Async]:
             seen <- trace.get
           yield
             val reason = if i == 0 then "Requested" else "StartFailed"
-            val status = if signal then 130 else if i == 0 then 0 else 2
+            val status = if i == 0 then 0 else 2
             result.selected.value == status && seen == Vector(
               s"finalize $status",
               s"$reason $status NoSession"
@@ -235,7 +235,7 @@ class ConfiguredHostTest extends Test[Async]:
           val (reason, status, count) = mode match
             case Mode.Factory | Mode.Refused | Mode.Startup => ("StartFailed", 1, 0)
             case Mode.Usage | Mode.Binding => ("Failed", 2, 1)
-            case Mode.Pending => ("Signal", 130, 0)
+            case Mode.Pending => ("Signal", 0, 0)
             case Mode.Owner => ("Embedder", 7, 1)
             case Mode.Delivery | Mode.Timeout => ("Completed", 1, 1)
             case _ => ("Completed", 0, 1)

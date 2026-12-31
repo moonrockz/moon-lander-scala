@@ -154,8 +154,8 @@ format="jsonl"
 
   "R364 Explicit signal ownership" - {
     // Each leaf runs on Linux, macOS and Windows.
-    "a signal of the process stops the worker with its code" in {
-      for (kind, name, status) <- Vector(("TERM", "Terminate", 143), ("INT", "Interrupt", 130)) do
+    "a signal of the process stops the worker, which ends with 0" in {
+      for (kind, name, status) <- Vector(("TERM", "Terminate", 0), ("INT", "Interrupt", 0)) do
         HelloProcess.inDirectory { dir =>
           Files.writeString(dir.resolve("worker.toml"), toml)
           val out = HelloProcess(dir, Vector(s"raise=$kind"), machine, probe)
@@ -172,6 +172,7 @@ format="jsonl"
         }
     }
 
+    // The second signal cuts the stop short, so the process ends with the status of that signal.
     "Existing default signal policy" in {
       for (first, second, name, status) <- Vector(
           ("TERM", "INT", "Terminate", 130),
@@ -205,7 +206,7 @@ format="jsonl"
             signal(p, "TERM")
           }
         )
-        assert(out.status == 143 && out.err.isEmpty, out.toString)
+        assert(out.status == 0 && out.err.isEmpty, out.toString)
       }
       "rejects inherited ignored signals before announcing readiness" in {
         for sig <- Vector("INT", "TERM") do
@@ -236,7 +237,7 @@ format="jsonl"
             }
           )
           assert(
-            out.status == 143 && codes(out) == Vector("command.usage", "host.hook"),
+            out.status == 2 && codes(out) == Vector("command.usage", "host.hook"),
             out.toString
           )
           assert(
@@ -248,7 +249,7 @@ format="jsonl"
           )
       }
       "gracefully closes the real inbox on TERM and INT" in {
-        for (kind, status) <- Vector(("TERM", 143), ("INT", 130)) do
+        for (kind, status) <- Vector(("TERM", 0), ("INT", 0)) do
           HelloProcess.inDirectory { dir =>
             Files.writeString(dir.resolve("worker.toml"), toml)
             val out = HelloProcess(
@@ -282,7 +283,7 @@ format="jsonl"
           assert(out.status == 130 && out.err.isEmpty, out.toString)
           assert(!out.out.contains("Final hook"))
       }
-      "R42 late TERM changes status while failure and timeout remain visible" in HelloProcess
+      "R42 a late TERM keeps the status of the failure, and the timeout stays visible" in HelloProcess
         .inDirectory { dir =>
           Files.writeString(dir.resolve("worker.toml"), "server.shutdown_timeout='2s'\n" + toml)
           val out = HelloProcess(
@@ -296,12 +297,12 @@ format="jsonl"
             }
           )
           assert(
-            out.status == 143 && codes(out) == Vector("command.failed", "host.timeout"),
+            out.status == 1 && codes(out) == Vector("command.failed", "host.timeout"),
             out.toString
           )
           assert(messages(dir).take(3) == Vector("Started", "Stopping", "Stopped"))
         }
-      "R42 signal status survives timeout and delivery failures" in HelloProcess.inDirectory {
+      "R42 a timeout and a delivery failure after a signal give 1" in HelloProcess.inDirectory {
         dir =>
           Files.writeString(dir.resolve("blocked"), "file")
           // Allow the real JVM to reach the blocked hook under load. ServiceContract checks
@@ -322,7 +323,7 @@ format="jsonl"
             }
           )
           assert(
-            out.status == 143 && codes(out) == Vector("host.timeout", "logging.delivery"),
+            out.status == 1 && codes(out) == Vector("host.timeout", "logging.delivery"),
             out.toString
           )
       }

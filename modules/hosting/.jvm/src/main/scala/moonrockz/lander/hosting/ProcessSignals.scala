@@ -43,7 +43,7 @@ object ProcessSignals:
       hold = next
       action match
         case SignalAction.RequestStop => Sync.Unsafe.evalOrThrow(receive(kind))
-        case SignalAction.EndProcess => Runtime.getRuntime.halt(kind.status)
+        case SignalAction.EndProcess => Runtime.getRuntime.halt(kind.haltStatus)
         case SignalAction.Ignore => ()
     }
 

@@ -103,9 +103,17 @@ final private[lander] class RunState(
     }
   }
 
-  /** Join observation first, then close admission to decisions before reading the final code. */
+  /** Join observation first, then close admission to decisions before reading the outcome. */
   def seal: Outcome < Sync = sample.andThen(close).andThen(outcome)
-  def outcome: Outcome < Sync = sample.map(_ => synchronized(decision.outcome))
+
+  /** Make the outcome of the run: read the probe one last time, and then give it back to its owner.
+    * A signal that the owner publishes later stays with the owner, because this run has no place
+    * left to show it.
+    */
+  def outcome: Outcome < Sync = sample.map { _ =>
+    sampling.synchronized { probe = None }
+    synchronized(decision.outcome)
+  }
   def reason = sample.map(_ => synchronized(decision.first))
   def stopRequested = reason.map(_.isDefined)
   def exit(code: ExitCode): Unit < Sync = Sync.defer {

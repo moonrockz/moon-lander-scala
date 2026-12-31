@@ -2,13 +2,13 @@
 
 ## 1. Status rule of the host
 
-- [ ] 1.1 `Outcome.status` without the signal; `SignalKind.haltStatus`; the adapters of the JVM and of Scala.js read it
-- [ ] 1.2 `Reporting.finish(outcome)` with no second look; remove `Enclosing.select` and the override in `Enclosing.launch`
-- [ ] 1.3 `RunState.detach`: the run gives the reader back when its outcome is made
-- [ ] 1.4 `LifecycleLaws`: the status of an outcome does not depend on its signal
-- [ ] 1.5 `ServiceContract` and `EnclosingContract` for R37, R42, R43, R45 to R48, and a leaf for a consuming reader that keeps a late signal
-- [ ] 1.6 The tests of the pinned scenarios R362 to R370 on the three targets, and `ForeignCallbackTest`
-- [ ] 1.7 `WorkerProcessTest`, `ConfiguredHostTest` and the tests of `modules/lander` for R41 and R42
+- [x] 1.1 `Outcome.status` without the signal; `SignalKind.haltStatus`; the adapters of the JVM and of Scala.js read it
+- [x] 1.2 `Reporting.finish(outcome)` with no second look; remove `Enclosing.select` and the override in `Enclosing.launch`
+- [x] 1.3 `RunState.outcome` gives the reader back when it makes the outcome
+- [x] 1.4 `LifecycleLaws`: the status of an outcome does not depend on its signal
+- [x] 1.5 `ServiceContract` and `EnclosingContract` for R37, R42, R43, R45 to R48, and a leaf for a consuming reader that keeps a late signal
+- [x] 1.6 The tests of the pinned scenarios R362 to R370 on the three targets, and `ForeignCallbackTest`
+- [x] 1.7 `WorkerProcessTest`, `ConfiguredHostTest` and the tests of `modules/lander` for R41 and R42
 
 ## 2. Signal runs of the SignalR suite
 

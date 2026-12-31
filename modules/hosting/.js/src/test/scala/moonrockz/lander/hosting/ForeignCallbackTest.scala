@@ -162,20 +162,20 @@ class ForeignCallbackTest extends Test[Async]:
       "a.stopped"
     )
 
-  private def drained(kind: SignalKind): List[String] =
-    List(s"finalizer=begin ${kind.status}", "drained=true", s"selected=${kind.status}")
+  /** The finalizer gets 0, the code of a stop with no fault, and its own 7 is the final code. */
+  private val drained: List[String] = List("finalizer=begin 0", "drained=true", "selected=7")
 
   "R363 External console reader" - {
     "Synchronous worker cancellation" in Sync.defer {
       val lines = owned(Owned.Interrupt)
       assert(lines.take(7) == stopped(SignalKind.Interrupt), lines.toString)
-      assert(lines.contains("selected=130"), lines.toString)
+      assert(lines.contains("selected=7"), lines.toString)
     }
 
     "Parent termination signal" in Sync.defer {
       val lines = owned(Owned.Terminate)
       assert(lines.take(7) == stopped(SignalKind.Terminate), lines.toString)
-      assert(lines.contains("selected=143"), lines.toString)
+      assert(lines.contains("selected=7") && !lines.contains("selected=143"), lines.toString)
     }
 
     "External ownership is retained" in Sync.defer {
@@ -191,7 +191,7 @@ class ForeignCallbackTest extends Test[Async]:
         val kind = signal.kind
         val lines = owned(signal)
         assert(
-          lines == stopped(kind) ++ drained(kind) :+ "owner-listeners=intact",
+          lines == stopped(kind) ++ drained :+ "owner-listeners=intact",
           lines.toString
         )
     }

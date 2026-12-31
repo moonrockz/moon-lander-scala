@@ -16,19 +16,20 @@ final case class Reporting(
     finalizeRun: Finalize = code => code,
     complete: Complete = (_, _) => ()
 ):
-  private[lander] def finish(control: RunState, outcome: Outcome): RunResult < Async =
+  /** Report, finalize and complete a made outcome, in this order. The code comes from the outcome
+    * and from the callbacks only: a signal that comes meanwhile changes nothing here.
+    */
+  private[lander] def finish(outcome: Outcome): RunResult < Async =
     def attempt(code: ExitCode)(body: => ExitCode < (Async & Abort[ReportingError])) =
       Abort.run[ReportingError](Async.defer(body)).map {
         case Result.Success(value) => value
         case _ => if code.value == 0 then Enclosing.code(1) else code
       }
+    val initial = Enclosing.code(outcome.status)
     for
-      initial <- Enclosing.select(control, Enclosing.code(outcome.status))
       reported <- attempt(initial)(report(outcome).map(_ => initial))
-      current <- Enclosing.select(control, reported)
-      finalized <- attempt(current)(finalizeRun(current))
-      entry <- Enclosing.select(control, finalized)
-      returned <- attempt(entry)(complete(outcome, entry).map(_ => entry))
+      finalized <- attempt(reported)(finalizeRun(reported))
+      returned <- attempt(finalized)(complete(outcome, finalized).map(_ => finalized))
     yield RunResult(outcome, returned)
 end Reporting
 
@@ -69,14 +70,12 @@ final class EnclosingRunner[S] private[hosting] (
     Enclosing.launch(source) { (control, wake) =>
       Enclosing
         .lifecycle(control, wake, app, state, services, origins, timeout, source, observe, command)
-        .map(outcome => reporting.finish(control, outcome))
+        .map(outcome => reporting.finish(outcome))
     }
 
 object Enclosing:
   private[lander] def code(n: Int): ExitCode =
     ExitCode.from(n).getOrElse(sys.error("invalid status"))
-  private[lander] def select(control: RunState, current: ExitCode): ExitCode < Sync =
-    control.outcome.map(_.signal.fold(current)(s => code(s.status)))
 
   private[lander] def launch(source: SignalSource, initial: Option[StopReason] = None)(
       body: (RunState, Fiber.Promise[Unit, Any]) => RunResult < (Scope & Async)
@@ -90,17 +89,11 @@ object Enclosing:
       gate <- Fiber.Promise.init[Unit, Any]
       fiber <- Scope.acquireRelease(Fiber.initUnscoped {
         Sync.ensure(control.close) {
-          gate.get
-            .andThen(Scope.run {
-              val watch: Unit < (Scope & Sync) =
-                if probe.isDefined then Fiber.init(control.watch).unit else ()
-              watch.andThen(body(control, wake))
-            })
-            .map(result =>
-              control.seal.map(last =>
-                result.copy(selected = last.signal.fold(result.selected)(s => code(s.status)))
-              )
-            )
+          gate.get.andThen(Scope.run {
+            val watch: Unit < (Scope & Sync) =
+              if probe.isDefined then Fiber.init(control.watch).unit else ()
+            watch.andThen(body(control, wake))
+          })
         }
       }) { f =>
         gate.completeUnitDiscard.andThen(control.requestStop()).andThen(f.getResult.unit)

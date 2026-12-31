@@ -116,7 +116,7 @@ class ProcessSignalsTest extends Test[Async]:
       for kind <- SignalKind.values do
         val (status, lines) = child(Entry.Signalled, kind)
         val why = s"Signal($kind)"
-        assert(status == kind.status, lines.toString)
+        assert(status == 0, lines.toString)
         assert(
           lines == List(
             "a.Start",
@@ -144,7 +144,7 @@ class ProcessSignalsTest extends Test[Async]:
       do
         val (status, lines) = child(Entry.Hanging, first, second)
         val why = s"Signal($first)"
-        assert(status == second.status, lines.toString)
+        assert(status == second.haltStatus, lines.toString)
         assert(
           lines == List(
             "a.Start",
@@ -204,7 +204,7 @@ class ProcessSignalsTest extends Test[Async]:
                 process.send(event)
                 assert(seen == Vector(kind) && process.exits.isEmpty)
                 process.send(event)
-                assert(seen == Vector(kind) && process.exits == Vector(kind.status))
+                assert(seen == Vector(kind) && process.exits == Vector(kind.haltStatus))
                 added
               }
             }

@@ -72,4 +72,19 @@ class OutcomeLaws extends PropertyTest[Async]:
         assert(out.reason == (if request then StopReason.Requested else StopReason.Completed))
       }
   }
+
+  "R42 a signal never changes the status of an outcome" - forAll(Gen.int) { seed =>
+    val pool =
+      Vector(Fault.Command, Fault.Usage, Fault.Timeout, Fault.SignalOwnership, Fault.Source)
+    val faults = pool.zipWithIndex.collect { case (fault, i) if (seed >>> i & 1) == 1 => fault }
+    val application = Option.when((seed & 32) != 0)(must(ExitCode.from(seed >>> 8 & 255)))
+    val kind = SignalKind.values((seed >>> 16) % SignalKind.values.length)
+    val quiet = Outcome(StopReason.Completed, faults, None, application)
+    val signalled = quiet.copy(reason = StopReason.Signal(kind), signal = Some(kind))
+    val expected =
+      if faults.contains(Fault.Usage) then 2
+      else if faults.nonEmpty then 1
+      else application.fold(0)(_.value)
+    assert(signalled.status == quiet.status && quiet.status == expected)
+  }
 end OutcomeLaws

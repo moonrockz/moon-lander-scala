@@ -179,7 +179,8 @@ abstract class EnclosingParityContract extends Test[Async]:
     ).foreach { (scenario, kind) =>
       scenario in polling(kind).map { (result, trace, reasons) =>
         assert(result.outcome.reason == StopReason.Signal(kind))
-        assert(result.selected.value == kind.status && result.outcome.faults.isEmpty)
+        assert(result.selected.value == 0 && result.outcome.faults.isEmpty)
+        assert(result.outcome.signal.contains(kind))
         assert(reasons == Vector.fill(2)(Some(StopReason.Signal(kind))))
         assert(trace == Vector("a.start", "b.start", "ready") ++ cleanup)
       }
@@ -200,7 +201,7 @@ abstract class EnclosingParityContract extends Test[Async]:
         trace <- t.get
       yield
         assert(result.outcome.reason == StopReason.Signal(SignalKind.Interrupt))
-        assert(result.selected.value == 130 && result.outcome.faults.isEmpty)
+        assert(result.selected.value == 0 && result.outcome.faults.isEmpty)
         assert(trace == Vector("a.start", "b.start") ++ cleanup)
     }
   }
@@ -219,7 +220,7 @@ abstract class EnclosingParityContract extends Test[Async]:
       yield
         assert(result.outcome.reason == StopReason.Signal(SignalKind.Interrupt))
         assert(result.outcome.signal.contains(SignalKind.Interrupt))
-        assert(seen == Vector((None, 130)) && result.selected.value == 130)
+        assert(seen == Vector((None, 0)) && result.selected.value == 0)
     }
 
     "Each run keeps its own first signal (pinned test)" in Scope.run {
@@ -247,8 +248,9 @@ abstract class EnclosingParityContract extends Test[Async]:
         changed <- first.reason
       yield
         val interrupt = Some(StopReason.Signal(SignalKind.Interrupt))
-        assert((idle, empty, changed) == (None, interrupt, interrupt) && a.selected.value == 130)
-        assert(fresh.isEmpty && b.selected.value == 143)
+        assert((idle, empty, changed) == (None, interrupt, interrupt) && a.selected.value == 0)
+        assert(a.outcome.reason == StopReason.Signal(SignalKind.Interrupt))
+        assert(fresh.isEmpty && b.selected.value == 0)
         assert(b.outcome.reason == StopReason.Signal(SignalKind.Terminate))
     }
   }
@@ -275,10 +277,10 @@ abstract class EnclosingParityContract extends Test[Async]:
           trace <- t.get
         yield
           assert(result.outcome.reason == StopReason.Signal(kind))
-          assert(result.selected.value == kind.status)
+          assert(result.selected.value == 7)
           assert(
             trace == Vector("a.start", "b.start") ++ cleanup ++
-              Vector(s"finalizer begins ${kind.status}", "drained")
+              Vector("finalizer begins 0", "drained")
           )
       }
 
@@ -364,7 +366,7 @@ abstract class EnclosingParityContract extends Test[Async]:
       }.map { (result, seen) =>
         assert(seen == List(true, true, true))
         assert(result.outcome.reason == StopReason.Signal(SignalKind.Terminate))
-        assert(result.selected.value == 143 && result.outcome.faults.isEmpty)
+        assert(result.selected.value == 0 && result.outcome.faults.isEmpty)
       }
     }
 
@@ -379,7 +381,8 @@ abstract class EnclosingParityContract extends Test[Async]:
         before :: views(ctx)
       }.map { (result, seen) =>
         assert(seen == List(true, true, true, true))
-        assert(result.outcome.reason == StopReason.Requested && result.selected.value == 130)
+        assert(result.outcome.reason == StopReason.Requested && result.selected.value == 7)
+        assert(result.outcome.signal.contains(SignalKind.Interrupt))
         assert(result.outcome.application.map(_.value).contains(7))
         assert(result.outcome.faults.isEmpty)
       }
