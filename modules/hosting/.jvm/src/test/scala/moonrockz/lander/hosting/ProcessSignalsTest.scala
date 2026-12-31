@@ -29,4 +29,32 @@ class ProcessSignalsTest extends Test[Async]:
       again <- Scope.run(install)
     yield assert(!denied && restored && pair == (true, false, true) && again && current == initial)
   }
+
+  "R41 the handler from before is never called, not even for a comparison" in {
+    // The handler of a `KyoApp` is a proxy that takes each call with an argument for its signal.
+    var calls = Vector.empty[String]
+    val proxy = java.lang.reflect.Proxy
+      .newProxyInstance(
+        getClass.getClassLoader,
+        Array(classOf[SignalHandler]),
+        (_, method, arguments) =>
+          if arguments != null && arguments.nonEmpty then calls = calls :+ method.getName
+          null
+      )
+      .asInstanceOf[SignalHandler]
+    var current = Map("INT" -> proxy, "TERM" -> proxy)
+    val adapter = new ProcessSignals.Adapter((signal, handler) =>
+      val previous = current(signal.getName)
+      current = current.updated(signal.getName, handler)
+      previous
+    )
+    for
+      installed <- Scope.run(adapter.install(_ => ()))
+      restored <- Sync.defer(current.values.forall(_ eq proxy))
+      // A signal that the process inherited as ignored still refuses the installation.
+      ignored <- Sync.defer {
+        current = Map("INT" -> SignalHandler.SIG_IGN, "TERM" -> SignalHandler.SIG_DFL)
+      }.andThen(Scope.run(adapter.install(_ => ())))
+    yield assert(installed && restored && calls.isEmpty && !ignored)
+  }
 end ProcessSignalsTest
