@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use this module to inspect an API description, preserve source locations during edits and choose a validation policy before exporting it.
 
-<Module name="openrpc" />
+<Module />
 
 ## Read a document with a source name
 

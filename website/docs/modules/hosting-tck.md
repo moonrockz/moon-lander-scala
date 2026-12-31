@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Verify that a host handles arguments, configuration and command lifetimes before connecting process-level services.
 
-<Module name="hosting-tck" />
+<Module />
 
 ## Run a reference suite
 

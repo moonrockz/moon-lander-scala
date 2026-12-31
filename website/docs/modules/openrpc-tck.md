@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Choose whether you are testing syntax, reference handling or validation. Running all three against one driver checks how the layers work together.
 
-<Module name="openrpc-tck" />
+<Module />
 
 ## Run a reference suite
 

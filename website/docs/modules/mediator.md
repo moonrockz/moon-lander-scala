@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use a sender when a caller expects one reply. Use a topic when several subscribers should see the same notification.
 
-<Module name="mediator" />
+<Module />
 
 ## Keep request data separate from context
 

@@ -1,18 +1,29 @@
 import React, { useState } from 'react';
 import Link from '@docusaurus/Link';
 import useBaseUrl from '@docusaurus/useBaseUrl';
+import { useDoc } from '@docusaurus/plugin-content-docs/client';
 import CodeBlock from '@theme/CodeBlock';
 import { groups } from '../../modules';
 import styles from './Module.module.css';
 
-function targets(name: string) {
+type Groups = typeof groups;
+type ModuleName = { [K in keyof Groups]: keyof Groups[K] }[keyof Groups];
+
+function moduleName(input: string): ModuleName {
+  const known = (name: string): name is ModuleName =>
+    Object.values(groups).some(group => Object.hasOwn(group, name));
+  if (!known(input)) throw new Error(`Unknown module: ${input}`);
+  return input;
+}
+
+function targets(name: ModuleName) {
   const project = name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
   if (name === 'browser') return [['Scala.js', project]];
   if (name === 'lander' || name === 'tui-terminal') return [['JVM', project]];
   return [['JVM', project + 'JVM'], ['Scala.js', project + 'JS'], ['Native', project + 'Native']];
 }
 
-function Reference({ name }: { name: string }) {
+function Reference({ name }: { name: ModuleName }) {
   const base = useBaseUrl('/api/');
   const pkg = name === 'tui-terminal' ? 'tui' : name.replaceAll('-', '/');
   const path = name === 'lander' ? 'moonrockz/lander' : `moonrockz/lander/${pkg}`;
@@ -54,7 +65,7 @@ export function Directory() {
                 <tr key={name}>
                   <td><Link to={`/docs/modules/${name}`}>{name}</Link></td>
                   <td>{purpose}</td>
-                  <td><Reference name={name} /></td>
+                  <td><Reference name={moduleName(name)} /></td>
                 </tr>
               ))}
             </tbody>
@@ -65,7 +76,9 @@ export function Directory() {
   );
 }
 
-export default function Module({ name }: { name: string }) {
+export default function Module() {
+  const { metadata } = useDoc();
+  const name = moduleName(metadata.id.replace(/^modules\//, ''));
   const artifact = name === 'lander' ? 'moon-lander' : 'moon-lander-' + name;
   const scope = name.endsWith('testkit') || name.endsWith('-tck') ? ' % Test' : '';
   const operator = name === 'browser' ? '%%%' : '%%';

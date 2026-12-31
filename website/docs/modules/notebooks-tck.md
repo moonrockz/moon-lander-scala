@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Exercise source preservation, format conversion and virtual tree behavior independently.
 
-<Module name="notebooks-tck" />
+<Module />
 
 ## Run a reference suite
 

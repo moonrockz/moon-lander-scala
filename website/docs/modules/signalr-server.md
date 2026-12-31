@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use a portable `HubEndpoint` when an existing server owns the connection. On the JVM, `HubServer` can also own the listening socket.
 
-<Module name="signalr-server" />
+<Module />
 
 ## Choose a route and a local JVM address
 

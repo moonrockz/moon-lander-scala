@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 The bridge tests need a fresh event store and checkpoint store. The reference implementation also needs `"io.github.moonrockz" %% "eventing-memory" % "0.7.0" % Test` on the JVM.
 
-<Module name="eventing-tck" />
+<Module />
 
 ## Run a reference suite
 

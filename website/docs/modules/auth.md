@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use this module to separate the identity that signed in from the access an API request presents.
 
-<Module name="auth" />
+<Module />
 
 ## Identify the intended resource server
 

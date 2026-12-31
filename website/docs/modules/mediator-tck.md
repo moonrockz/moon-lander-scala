@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Check the behavior of requests and notifications independently from the handlers in an application.
 
-<Module name="mediator-tck" />
+<Module />
 
 ## Run a reference suite
 

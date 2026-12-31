@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use this module to turn inputs into typed settings while keeping track of which source supplied each value.
 
-<Module name="config" />
+<Module />
 
 ## Inspect the origin of a default
 

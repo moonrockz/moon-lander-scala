@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use a hub to connect a SignalR contract to application code. Build the bindings before accepting sessions.
 
-<Module name="hubs" />
+<Module />
 
 ## Attach a handler
 

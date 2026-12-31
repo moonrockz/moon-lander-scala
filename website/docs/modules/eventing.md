@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use this bridge to dispatch a command through a mediator and store the events produced by a decider. The application supplies the event store.
 
-<Module name="eventing" />
+<Module />
 
 ## Wrap a decider runner
 

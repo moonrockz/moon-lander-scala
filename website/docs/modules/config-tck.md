@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Choose the contracts for the parts of configuration your adapter implements. Start with key resolution before adding discovery or decoding.
 
-<Module name="config-tck" />
+<Module />
 
 ## Run a reference suite
 

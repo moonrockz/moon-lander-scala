@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use a runtime contract when implementing a mailbox, directory or scheduling adapter. Exercise each capability you expose.
 
-<Module name="actors-tck" />
+<Module />
 
 ## Run a reference suite
 

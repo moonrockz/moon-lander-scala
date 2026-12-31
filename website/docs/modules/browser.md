@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use this Scala.js module at the boundary between a browser application and portable configuration or logging code.
 
-<Module name="browser" />
+<Module />
 
 ## Return a Promise to JavaScript
 

@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use a host to own command selection, configuration and lifetime notifications. Keep conversion to a process exit status in the launcher.
 
-<Module name="hosting" />
+<Module />
 
 ## Check a selection before starting work
 

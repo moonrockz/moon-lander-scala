@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 The artifact named `moon-lander` contains the JVM entry points and examples of how to connect application code to process arguments, files and exit statuses.
 
-<Module name="lander" />
+<Module />
 
 ## Run a launcher from the checkout
 

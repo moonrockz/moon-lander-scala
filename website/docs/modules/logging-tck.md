@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Start with deterministic console formatting. Exercise delivery and file I/O separately so a formatting failure can be reproduced without a disk.
 
-<Module name="logging-tck" />
+<Module />
 
 ## Run a reference suite
 

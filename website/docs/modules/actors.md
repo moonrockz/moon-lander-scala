@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Choose an actor when several producers share a state transition that must run one message at a time.
 
-<Module name="actors" />
+<Module />
 
 ## Send an increment and read the result
 

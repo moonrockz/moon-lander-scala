@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Start here when a command, environment variable or settings file gives you text. A successful parse gives downstream code a value it can use without repeating the checks.
 
-<Module name="core" />
+<Module />
 
 ## Parse a deadline
 

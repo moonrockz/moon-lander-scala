@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Choose a transport for the target and keep calls within the scope that owns the connection.
 
-<Module name="signalr-client" />
+<Module />
 
 ## Invoke a typed method
 

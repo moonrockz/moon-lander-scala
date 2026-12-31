@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use a diagnostic when a caller needs a stable code, a severity and enough context to correct an input. Keep the code stable when you reword a message.
 
-<Module name="diagnostics" />
+<Module />
 
 ## Produce a machine-readable finding
 

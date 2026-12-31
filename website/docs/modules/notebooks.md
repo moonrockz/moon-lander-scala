@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use the portable notebook model for import, source control and export. Parsing a document does not run its cells.
 
-<Module name="notebooks" />
+<Module />
 
 ## Round-trip source text
 

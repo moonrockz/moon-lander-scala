@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use these helpers in Kyo tests to separate broken fixtures from unexpected application results.
 
-<Module name="testkit" />
+<Module />
 
 ## Require a fixture and assert the result
 

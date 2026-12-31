@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use the logging module for events you want to filter, inspect or send to multiple destinations.
 
-<Module name="logging" />
+<Module />
 
 ## Capture an event in a test
 

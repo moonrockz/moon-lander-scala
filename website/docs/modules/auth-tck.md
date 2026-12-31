@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Check policy decisions separately from the external provider that authenticates a person or a request.
 
-<Module name="auth-tck" />
+<Module />
 
 ## Run a reference suite
 

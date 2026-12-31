@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use this portable module to share a method definition between a hub and a client. It handles the JSON protocol without opening a connection.
 
-<Module name="signalr" />
+<Module />
 
 ## Describe a two-argument method
 

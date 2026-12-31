@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Build reports and interactive applications in memory. The portable library owns layout, messages and transitions. The application chooses where to display the result.
 
-<Module name="tui" />
+<Module />
 
 ## Test a narrow viewport
 

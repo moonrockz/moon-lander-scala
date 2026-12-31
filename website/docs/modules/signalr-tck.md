@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Select the suite for the protocol, session or transport boundary you own. Start with the portable protocol driver.
 
-<Module name="signalr-tck" />
+<Module />
 
 ## Run a reference suite
 

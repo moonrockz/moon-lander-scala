@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Add this module at the JVM entry point to display portable views through JLine. It brings in the portable TUI module.
 
-<Module name="tui-terminal" />
+<Module />
 
 ## Print a report without acquiring a raw terminal
 

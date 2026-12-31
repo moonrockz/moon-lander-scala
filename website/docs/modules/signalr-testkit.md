@@ -7,7 +7,7 @@ import Module from '@site/src/components/Module';
 
 Use the fixture builders to construct valid protocol values in tests. A broken fixture fails at its construction site.
 
-<Module name="signalr-testkit" />
+<Module />
 
 ## Pair a call with a completion
 
