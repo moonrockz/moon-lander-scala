@@ -11,6 +11,14 @@ import kyo.test.prop.*
 class ConsoleParityTest extends Test[Any]:
   import ConsoleSamples.*
 
+  "a raw text is no visible line, and a visible line has no control character but TAB" in {
+    import scala.compiletime.testing.typeChecks
+    assert(typeChecks("""val line: VisibleLine = VisibleLine.of("text")"""))
+    assert(!typeChecks("""val line: VisibleLine = "text" """))
+    assert(VisibleLine.of("a\tb\n\u001b[2J").text == "a\tb\\x0a\\x1b[2J")
+    assert(VisibleLine.split("a\r\n\u009b").map(_.text) == Vector("a\\x0d", "\\x9b"))
+  }
+
   "R604 formatting/format_test.mbt" - {
     "plain console output matches the examples byte for byte" in {
       val output = examples.map(Format.console(_, Theme.Plain)).mkString

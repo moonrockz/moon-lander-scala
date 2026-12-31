@@ -152,3 +152,20 @@ end ConsoleIoContract
 
 object ConsoleIoContract:
   private val roomy: Limits = must(Limits.create(4096, 64L * 1024 * 1024, 1024 * 1024, 30.seconds))
+
+  /** Let a use of `real` fail, and give the results of a write to standard output and to standard
+    * error after that. Each is a failure when the streams of the test are closed.
+    */
+  def afterFailure(real: RealConsole): List[Result[String, Unit]] < (Async & Scope) =
+    for
+      kept <- AtomicRef.init(Option.empty[ConsoleIo])
+      run <- Abort.run[Throwable](
+        real.captured(io => kept.set(Some(io)).andThen(Abort.panic(new Exception("the use fails"))))
+      )
+      _ = assert(run.isPanic)
+      io <- kept.get
+      writes <- Kyo.foreach(
+        io.toList.flatMap(io => List(Target.Stdout, Target.Stderr).map(io -> _))
+      )((io, stream) => io.write(stream, "late"))
+    yield writes.toList
+end ConsoleIoContract

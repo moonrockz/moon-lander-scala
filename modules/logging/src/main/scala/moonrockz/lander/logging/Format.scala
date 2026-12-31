@@ -82,9 +82,9 @@ object Format:
       includeContext: Boolean = false
   ): String =
     val header = Vector(
-      Piece.Span(Style.Meta, s"[${record.time} "),
-      Piece.Span(Style.of(record.event.level), record.event.level.short),
-      Piece.Span(Style.Meta, "]"),
+      span(Style.Meta, s"[${record.time} "),
+      span(Style.of(record.event.level), record.event.level.short),
+      span(Style.Meta, "]"),
       Piece.Space
     )
     render(header ++ body(record.event, includeContext), theme)
@@ -130,18 +130,19 @@ object Format:
       case _ => Number
   end Style
 
-  /** One part of an event. The text of a span has no line feed and no control character but TAB. */
+  /** One part of an event. */
   private enum Piece:
-    case Span(style: Style, text: String)
+    case Span(style: Style, line: VisibleLine)
     case Space
     case Break
 
+  /** `text` on one line. */
+  private def span(style: Style, text: String): Piece = Piece.Span(style, VisibleLine.of(text))
+
   /** The pieces of a text that can have more than one line. */
   private def lines(style: Style, text: String): Vector[Piece] =
-    ControlText
-      .escape(text)
-      .split("\n", -1)
-      .toVector
+    VisibleLine
+      .split(text)
       .flatMap(line => Vector(Piece.Break, Piece.Span(style, line)))
       .drop(1)
 
@@ -152,12 +153,12 @@ object Format:
       val pairs = context.flatMap { property =>
         Vector(
           Piece.Space,
-          Piece.Span(Style.Meta, ControlText.escapeLine(property.name) + "="),
-          Piece.Span(Style.of(property.value), ControlText.escapeLine(property.value.text))
+          span(Style.Meta, property.name + "="),
+          span(Style.of(property.value), property.value.text)
         )
       }
-      Vector(Piece.Space, Piece.Span(Style.Meta, "{")) ++ pairs.drop(1) :+
-        Piece.Span(Style.Meta, "}")
+      Vector(Piece.Space, span(Style.Meta, "{")) ++ pairs.drop(1) :+
+        span(Style.Meta, "}")
 
   /** The category, the message and the error text. The context stays on the first line. */
   private def body(event: LogEvent, includeContext: Boolean): Vector[Piece] =
@@ -178,14 +179,20 @@ object Format:
     pieces.foreach {
       case Piece.Break => out.append("\n    ")
       case Piece.Space => out.append(' ')
-      case Piece.Span(_, "") => ()
-      case Piece.Span(style, text) =>
+      case Piece.Span(_, line) if line.text.isEmpty => ()
+      case Piece.Span(style, line) =>
         theme match
-          case Theme.Plain => out.append(text)
+          case Theme.Plain => out.append(line.text)
           case Theme.Literate =>
-            out.append("\u001b[").append(style.codes).append('m').append(text).append("\u001b[0m")
+            out
+              .append("\u001b[")
+              .append(style.codes)
+              .append('m')
+              .append(line.text)
+              .append("\u001b[0m")
     }
     out.append('\n').result()
+  end render
 
   private def quote(s: String): String = JsonString.quote(s)
   private def obj(fields: Seq[(String, String)]): String =

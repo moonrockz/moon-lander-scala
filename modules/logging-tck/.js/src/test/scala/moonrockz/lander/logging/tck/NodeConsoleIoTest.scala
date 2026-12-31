@@ -29,13 +29,22 @@ class NodeConsoleIoTest extends ConsoleIoContract with NodeRealFiles:
         .map(emitter => seen.get.andThen(emitter))
     }
 
+  private def stream(path: String): sjs.Dynamic < (Async & Scope) =
+    Scope.acquireRelease(Sync.defer(fs.createWriteStream(path)))(open =>
+      after("close")(open.end()).unit
+    )
+
   def captured(use: ConsoleIo => Unit < (Async & Scope)): Captured < (Async & Scope) =
     emptyDirectory.map { directory =>
       val paths = List("out", "err").map(name => s"${directory.value}/$name")
-      val streams = paths.map(fs.createWriteStream(_))
-      val process = literal(stdout = streams(0), stderr = streams(1), env = literal())
-      use(NodeConsole.consoleIo(process))
-        .andThen(Kyo.foreachDiscard(streams)(stream => after("close")(stream.end()).unit))
+      // The streams close before the test reads the files and before their scope deletes them.
+      Scope
+        .run(Kyo.foreach(paths)(stream).map { streams =>
+          use(
+            NodeConsole
+              .consoleIo(literal(stdout = streams(0), stderr = streams(1), env = literal()))
+          )
+        })
         .andThen {
           val texts = paths.map(fs.readFileSync(_, "utf8").asInstanceOf[String])
           Captured(texts(0), texts(1))
@@ -52,4 +61,9 @@ class NodeConsoleIoTest extends ConsoleIoContract with NodeRealFiles:
           literal(stdio = sjs.Array("pipe", "ignore", "ignore"), windowsHide = true)
         )
     }.map(program => use(NodeConsole.consoleIo(literal(stderr = program.stdin, env = literal()))))
+
+  "a run that fails closes both streams" in
+    ConsoleIoContract
+      .afterFailure(this)
+      .map(writes => assert(writes.size == 2 && writes.forall(_.isFailure), writes.toString))
 end NodeConsoleIoTest

@@ -2,7 +2,7 @@ package moonrockz.lander.logging
 
 /** One admission unit. Neither escaped text nor JSON can contain a literal NUL. */
 object ConsolePayload:
-  private def escape(text: String): String = ControlText.escape(text).replace("\n", "\n    ")
+  private def escape(text: String): String = VisibleLine.split(text).map(_.text).mkString("\n    ")
 
   def render(record: LogRecord, context: Boolean = false): String =
     val e = record.event

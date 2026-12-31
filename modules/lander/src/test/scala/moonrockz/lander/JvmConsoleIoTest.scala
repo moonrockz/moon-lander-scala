@@ -14,15 +14,24 @@ class JvmConsoleIoTest extends ConsoleIoContract:
       Sync.defer { val _ = Files.deleteIfExists(made) }
     )
 
+  private def stream(path: Path): PrintStream < (Async & Scope) =
+    Scope.acquireRelease(Sync.defer(new PrintStream(new FileOutputStream(path.toFile))))(open =>
+      Sync.defer(open.close())
+    )
+
   def captured(use: ConsoleIo => Unit < (Async & Scope)): Captured < (Async & Scope) =
     for
       out <- file(".out")
       err <- file(".err")
-      streams = List(out, err).map(path => new PrintStream(new FileOutputStream(path.toFile)))
-      _ <- use(JvmLogging.consoleIo(streams(0), streams(1)))
-    yield
-      streams.foreach(_.close())
-      Captured(Files.readString(out, UTF_8), Files.readString(err, UTF_8))
+      // The streams close before the test reads the files and before their scope deletes them.
+      _ <- Scope.run {
+        for
+          first <- stream(out)
+          second <- stream(err)
+          _ <- use(JvmLogging.consoleIo(first, second))
+        yield ()
+      }
+    yield Captured(Files.readString(out, UTF_8), Files.readString(err, UTF_8))
 
   // The adapter gets a stream whose file is closed, because Java has no pipe without a reader.
   def unread[A](use: ConsoleIo => A < (Async & Scope)): A < (Async & Scope) =
@@ -31,4 +40,9 @@ class JvmConsoleIoTest extends ConsoleIoContract:
       closed.close()
       use(JvmLogging.consoleIo(java.lang.System.out, new PrintStream(closed)))
     }
+
+  "a run that fails closes both streams" in
+    ConsoleIoContract
+      .afterFailure(this)
+      .map(writes => assert(writes.size == 2 && writes.forall(_.isFailure), writes.toString))
 end JvmConsoleIoTest

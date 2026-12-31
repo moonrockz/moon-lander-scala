@@ -1946,13 +1946,13 @@ Differences that remain:
 
 | Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
 | --- | --- | --- |
-| `loggingJVM` | 313 passed | not run |
-| `loggingJS` | 329 passed | not run |
+| `loggingJVM` | 314 passed | not run |
+| `loggingJS` | 330 passed | not run |
 | `loggingTckJVM` | 23 passed | not run |
-| `loggingTckJS` | 74 passed | not run |
-| `lander` | 77 passed | not run |
+| `loggingTckJS` | 75 passed | not run |
+| `lander` | 78 passed | not run |
 | `acceptance` | 33 passed | not run |
-| `loggingNative` | 326 passed | 327 passed |
+| `loggingNative` | 327 passed | 328 passed |
 | `loggingTckNative` | 80 passed | 78 passed |
 
 Seeded faults: 39 faults were put one at a time into the formatter, the settings, `Console.scala`,
@@ -1965,6 +1965,10 @@ Two faults passed first, and each led to a stronger test. A character cut at the
 needs writes that truly overlap, so the contract starts 8 writes of 200000 characters at once. That
 fault fails on Linux only: Windows wrote each text to the pipe whole without the lock. There the lock
 serves a console, which gets a long text in parts, and no test proves that.
+
+The type `VisibleLine` came after those faults: only its functions make the text of a console span,
+so a raw text does not compile there. Two more faults, a test stream of the JVM and of Node.js that
+stays open after a failure, each fail a test.
 
 A program that reads the old text of the JVM must change: the console line has only the time of the
 day, inside the bracket of the level, an indent has four spaces, an error has no `error: ` before
