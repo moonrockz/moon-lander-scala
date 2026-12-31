@@ -49,3 +49,18 @@ Feature: Watch work without interfering with scripts
   Scenario: Omit the plan in machine mode
     When I capture the example tree in machine mode
     Then the fixture emits no UI output
+
+  @JW.focus @JW.find @JW.read @JW.act @R18 @R19 @R20 @R21
+  Scenario: Inspect and mark a simulated file without touching a repository
+    When I filter the workspace and confirm the selected file from its preview
+    Then the preview retains focus and only the matching file is staged
+
+  @JW.act @R21
+  Scenario: Print a simulated review
+    When I capture the review workspace in plain mode
+    Then the workspace summarizes the files on stderr without commands
+
+  @JW.act @R21
+  Scenario: Suppress the review
+    When I capture the review workspace in machine mode
+    Then the fixture emits no UI output

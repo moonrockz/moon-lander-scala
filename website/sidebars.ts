@@ -24,6 +24,7 @@ const sidebars: SidebarsConfig = {
           items: [
             'journeys/terminal-progress',
             'journeys/terminal-apps',
+            'journeys/terminal-workspaces',
             'journeys/terminal-grids',
             'journeys/terminal-themes',
             'journeys/terminal-trees',

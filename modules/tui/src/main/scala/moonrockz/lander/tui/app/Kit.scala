@@ -4,6 +4,99 @@ import moonrockz.lander.tui.{View as Block, *}
 
 /** Controls emit application messages. Their selection and content belong to application state. */
 object Kit:
+  /** Single-line modal draft with explicit commit and cancellation. */
+  def input[M](id: Id, draft: Input)(edit: Input => M, submit: String => M, dismiss: M): View[M] =
+    View
+      .control(id) {
+        case Key.Enter => Some(submit(draft.text))
+        case Key.Escape => Some(dismiss)
+        case key =>
+          val next = draft.edit(key)
+          Option.when(next != draft)(edit(next))
+      }((size, _) => Block(Vector(draft.draw(size.columns))))
+      .height(Rows(1))
+      .modal
+
+  /** Scroll a styled document without losing the selection when the panel shrinks. */
+  def viewer[M](id: Id, doc: Document)(change: Document => M): View[M] =
+    View.responsive { area =>
+      View.themed { theme =>
+        View.control(id)(key => doc.handle(key, area).map(change))((size, focus) =>
+          doc.draw(size, focus, theme)
+        )
+      }
+    }
+
+  def list[A, K, M](id: Id, model: Picker[A, K])(
+      draw: A => Line,
+      change: Picker[A, K] => M,
+      activate: A => M
+  ): View[M] = View.responsive { area =>
+    val row = model.cursor.count
+    View.control(id) { key =>
+      def go(to: Rows) = model.current.map(_ => change(model.move(to)))
+      key match
+        case Key.Home | Key.Text('g') => go(Rows(0))
+        case Key.End | Key.Text('G') => go(Rows(model.items.size - 1))
+        case Key.PageUp => go(Rows(row - area.rows.count))
+        case Key.PageDown => go(Rows(row + area.rows.count.min(model.items.size - row)))
+        case Key.Up | Key.Text('k') => go(Rows(row - 1))
+        case Key.Down | Key.Text('j') => go(Rows(row + 1))
+        case Key.Enter => model.current.map(activate)
+        case _ => None
+    } { (size, focus) =>
+      if model.items.isEmpty then Block.line("No matches", Tone.Hint)
+      else
+        val marker = Columns(if size.columns.count >= 3 then 2 else 0)
+        Block(window(model.items, model.cursor, size.rows, focus, marker)((item, _) => draw(item)))
+    }
+  }
+
+  /** The active page owns its bindings. Use a stable control ID across pages to keep focus. */
+  def tabs[A, M](id: Id, pages: Vector[A], selected: A)(
+      label: A => String,
+      change: A => M,
+      body: A => View[M]
+  ): View[M] =
+    if pages.isEmpty then View.text("No pages", Tone.Hint)
+    else
+      val index = pages.indexOf(selected).max(0)
+      val current = pages(index)
+      val active = body(current)
+      val page = new View[M]((area, theme) =>
+        val child = active.layout(area, theme)
+        if child.bindings.nonEmpty || child.routing != Routing.Normal || area.columns.count == 0 || area.rows.count == 0
+        then child
+        else child.copy(bindings = Vector(Binding(id, _ => None)))
+      ).shortcuts(
+        Shortcut(
+          Key.Text('['),
+          "previous tab",
+          change(pages(Math.floorMod(index - 1, pages.size)))
+        ),
+        Shortcut(Key.Text(']'), "next tab", change(pages((index + 1) % pages.size)))
+      )
+      View.responsive { size =>
+        if size.rows.count < 2 then page
+        else
+          val header = View
+            .canvas { area =>
+              val labels = pages.zipWithIndex.map { (item, i) =>
+                if i == index then Line.plain("[" + label(item) + "]", Tone.Active)
+                else Line.plain(" " + label(item) + " ", Tone.Hint)
+              }
+              val before = labels.take(index).map(_.text.length).sum
+              val start = (before + labels(index).text.length - area.columns.count).min(before)
+              Block(Vector(labels.reduce(_ ++ _).drop(Columns(start))))
+            }
+            .height(Rows(1))
+          View.column(header, page)
+      }
+
+  /** Render the same shortcut declarations passed to View.shortcuts. */
+  def hints(keys: Shortcut[?]*): View[Nothing] =
+    View.canvas(_ => Block(Vector(Shortcut.row(keys)))).height(Rows(1))
+
   def button[M](id: Id, label: String, onPress: M): View[M] =
     View
       .control(id) {

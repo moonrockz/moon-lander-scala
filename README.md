@@ -80,6 +80,9 @@ mise exec -- sbt "tuiDemo/prepareTui"
 mise exec -- java @target/tui.args
 ```
 
+Add `--workspace` to the Java command for a [keyboard-driven file review](website/docs/journeys/terminal-workspaces.md).
+The example uses simulated changes. Press `?` for help.
+
 The [terminal module guide](modules/tui/README.md) covers dependencies,
 headless tests and output modes. See the website guides to
 [compose an application](website/docs/journeys/terminal-apps.md),

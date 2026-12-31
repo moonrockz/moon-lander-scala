@@ -150,4 +150,38 @@ class TuiTest extends Test[Async]:
       assert(fixture.output.toString(UTF_8).contains("> [ Second ]"))
     }
   }
+  "JW.act R21 decode navigation and consume an unsupported sequence as one key" in {
+    import moonrockz.lander.tui.app.{Action, App, Control, Key, View as Ui}
+    val fixture =
+      new Fixture("\u001b[H\u001bOF\u001b[5~\u001b[6~\u001b[3~\u001b[1;5Cz\u001b[4~\u0015\u0003")
+    val program = App[Vector[Key], Key](
+      Vector.empty,
+      (keys, key) => Action.Continue(keys :+ key),
+      _ => Ui.text("keys"),
+      _ => true,
+      _ => View.empty,
+      (_, key) => Some(key)
+    )
+    drive(
+      program,
+      Interactive(Mono),
+      Some(new Device(fixture.terminal, () => ())),
+      _ => fail("summary")
+    )(
+      fail("poll")
+    ).map { keys =>
+      assert(
+        keys == Vector(
+          Key.Home,
+          Key.End,
+          Key.PageUp,
+          Key.PageDown,
+          Key.Delete,
+          Key.Text('z'),
+          Key.End,
+          Key.Ctrl(Control.U)
+        )
+      )
+    }
+  }
 end TuiTest
