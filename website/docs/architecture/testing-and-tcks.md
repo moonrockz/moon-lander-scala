@@ -8,6 +8,24 @@ A developer moving a configuration file from MoonBit to Scala should get
 the same timeout or the same reason for rejection. The time limit pilot
 uses one Gherkin feature and two sets of bindings to check that promise.
 
+## Run a module contract in Scala {#module-contracts}
+
+A technology compatibility kit (TCK) provides test suites that exercise an
+implementation through its public API. Pick a [module contract](../modules.md)
+and add its dependency in test scope. For a fresh JVM test project, configure
+the Kyo runner used by this checkout in `build.sbt`.
+
+```scala
+libraryDependencies += "io.getkyo" %% "kyo-test-runner" % "1.0.0-RC7" % Test
+Test / testFrameworks += new TestFramework("kyo.test.runner.SbtFramework")
+```
+
+Start with the reference fixture in the guide. Run `sbt testFull` on sbt 2,
+confirm the expected cases ran, then substitute your implementation and run
+the same suite again. Report the suite and target that passed. For example,
+the [command host contract](../modules/hosting-tck.md) and the
+[logging contracts](../modules/logging-tck.md) exercise different boundaries.
+
 ## From rule to example
 
 The [upstream specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/time-limits/spec.md)

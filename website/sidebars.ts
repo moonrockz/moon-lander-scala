@@ -1,8 +1,20 @@
 import type { SidebarsConfig } from '@docusaurus/plugin-content-docs';
 
+import { groups } from './modules';
+
 const sidebars: SidebarsConfig = {
   docsSidebar: [
     'intro',
+    {
+      type: 'category',
+      label: 'Modules & API',
+      link: { type: 'doc', id: 'modules' },
+      items: Object.entries(groups).map(([label, entries]) => ({
+        type: 'category' as const,
+        label,
+        items: Object.keys(entries).map(name => `modules/${name}`),
+      })),
+    },
     {
       type: 'category',
       label: 'Architecture',

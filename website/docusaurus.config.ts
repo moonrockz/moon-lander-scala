@@ -13,6 +13,7 @@ const config: Config = {
   organizationName: 'moonrockz',
   projectName: 'moon-lander-scala',
 
+  staticDirectories: ['static', 'target/reference'],
   onBrokenLinks: 'throw',
   onBrokenMarkdownLinks: 'throw',
 
@@ -63,6 +64,11 @@ const config: Config = {
           label: 'Docs',
         },
         {
+          to: '/docs/modules',
+          label: 'Modules & API',
+          position: 'left',
+        },
+        {
           to: '/docs/journeys/roadmap',
           label: 'User Journeys',
           position: 'left',
@@ -81,6 +87,7 @@ const config: Config = {
           title: 'Documentation',
           items: [
             { label: 'Getting Started', to: '/docs/intro' },
+            { label: 'Modules & API', to: '/docs/modules' },
             { label: 'Design Principles', to: '/docs/architecture/principles' },
             { label: 'Testing & TCKs', to: '/docs/architecture/testing-and-tcks' },
             { label: 'User Journey Roadmap', to: '/docs/journeys/roadmap' },

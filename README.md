@@ -35,6 +35,9 @@ effects, then land it cleanly on the JVM, Scala.js, or Scala Native.
 
 ## Use the library
 
+Browse the [module guides and searchable API reference](https://moonrockz.github.io/moon-lander-scala/docs/modules)
+for dependencies, examples and signatures by platform.
+
 For a Scala 3.9.0 JVM project, choose the modules you need in `build.sbt`.
 
 ```scala
@@ -207,8 +210,15 @@ as shown in [Quick start](#quick-start), then run these commands from the reposi
 
 ```sh
 mise run dev:docs     # local live preview
-mise run check:docs   # typecheck and production build
+mise run check:docs   # typecheck, build and check the API links
 ```
+
+Both commands run `sbt apiDocs` to generate Scaladoc for the published targets
+from this checkout. After Scala edits, rerun `mise exec -- sbt apiDocs` to refresh
+the local reference. When adding a module, register it in
+[`website/modules.ts`](website/modules.ts) and add its [guide](website/docs/modules/).
+The production build checks the directory and guides against the generated packages
+and search indexes.
 
 On a push to `main`, CI publishes the checked `website/build` to GitHub Pages
 after `ci-ok` passes. Pull requests only build and check the site. A run skips
