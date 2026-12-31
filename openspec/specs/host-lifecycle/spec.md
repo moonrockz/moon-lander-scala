@@ -9,8 +9,8 @@ startup succeeds and release resources before reporting the outcome.
 
 This partial J1 specification tracks the revision pinned in
 `openspec/port.yaml`. The service runner supports JVM, JS and Native.
-The dedicated Linux JVM worker owns process signals. See R43–R48 in
-`enclosing-host-controls` for per-run controls and returning completion.
+The dedicated JVM worker owns process signals. See `enclosing-host-controls` for
+per-run controls, returning completion and the process signals of each target (R364).
 
 ## Requirements
 
@@ -197,7 +197,7 @@ When shutdown starts, the host SHALL publish Stopping, run stopping, stop and st
 
 ### Requirement: R41 Handle process signals in the worker
 
-When the opt-in Linux JVM worker receives SIGINT or SIGTERM, it SHALL request graceful shutdown with the corresponding Interrupt or Terminate reason and return 130 or 143 respectively for a signal stop. A second handled signal during signal shutdown SHALL terminate immediately with its own status. Other commands SHALL keep their existing signal behavior.
+When the opt-in JVM worker receives SIGINT or SIGTERM on Linux, macOS or Windows, it SHALL request graceful shutdown with the corresponding Interrupt or Terminate reason and return 130 or 143 respectively for a signal stop. A second handled signal during signal shutdown SHALL terminate immediately with its own status. Other commands SHALL keep their existing signal behavior.
 
 #### Scenario: @j1.stop @R41 Graceful termination
 

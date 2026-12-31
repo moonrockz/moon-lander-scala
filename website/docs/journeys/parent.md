@@ -55,7 +55,7 @@ The default `SignalSource.Quiet` starts no watcher. Use
 `SignalSource.Installed(owner)` for an exclusive handler lease or
 `SignalSource.External(reader)` to keep listeners and escalation in the
 parent. Implement `SignalProbe.read` as a cheap, thread-safe, non-throwing
-read of an optional Interrupt or Terminate. Don't call back into the host.
+read of an optional Interrupt, Terminate or Quit. Don't call back into the host.
 Publish a persistent level. A pulse between samples can be missed.
 
 The external path checks at lifecycle boundaries, on synchronous polls
@@ -64,8 +64,38 @@ run, including a consuming read. A repeat never escalates. On a busy JS
 thread, poll the token directly and arrange for another thread to set
 an atomic flag. Run the Node worker and timer tests with
 `mise exec -- sbt "hostingJS/testFull"`. This covers Node workers with
-shared memory. Browser isolation and OS signal installation on JS and
-Native are outside this example.
+shared memory. Browser isolation is outside this example.
+
+## Take the signals of your process
+
+A program that owns its process passes one value, on each target:
+
+```scala
+plan
+  .enclosing()
+  .run(app, state, SignalSource.Installed(ProcessSignals.platform))(observe)(command)
+```
+
+The first signal asks for a graceful stop. A second one ends the process at
+once with its own code, so an operator can leave a stop hook that hangs. The
+end of the run gives back the handlers or listeners from before.
+
+| Stop | Code | Linux and macOS | Windows |
+| --- | --- | --- | --- |
+| Interrupt | 130 | SIGINT | Ctrl-C |
+| Terminate | 143 | SIGTERM | The close of the console |
+| Quit | 131 | SIGQUIT on Node.js, Bun and Scala Native | Ctrl-Break on Node.js and Bun |
+
+The JVM keeps SIGQUIT and Ctrl-Break for its thread dump. When the program
+cannot have the signals, the run starts no service and ends with
+`StartFailed(SignalOwnership)`. This happens while another run has them, in
+a browser, on Scala Native for Windows, and on the JVM for an inherited
+ignored signal or the option `-Xrs`.
+
+A listener of Node.js runs only between two turns. A command that loops with
+no turn sees no signal there, not even the second one. Put such work into a
+worker and use an external reader. On the JVM and Scala Native a loop can
+poll `ctx.stopRequestedNow()`, and the second signal ends it in any case.
 
 ## Hand back the result
 

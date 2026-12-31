@@ -54,18 +54,21 @@ limit such as `0s` exits 2 before service startup or opening an audit file.
 ## Stop a running worker
 
 Set `once = false` (the default) and run the command in the foreground.
-It waits after its scan, even when no job was present. On Linux with the
-pinned Temurin 25 JDK, wait for `Ready`, then press Ctrl+C for SIGINT (130)
-or send SIGTERM (143) from another terminal. Both drain the log after
-`Stopped`. A second handled signal during shutdown immediately halts the JVM
-with the second signal's status. Buffered records can be lost on that path.
+It waits after its scan, even when no job was present. Wait for `Ready`,
+then press Ctrl+C for SIGINT (130), or on Linux and macOS send SIGTERM
+(143) from another terminal. On Windows the close of the console counts as
+SIGTERM. Both drain the log after `Stopped`. A second handled signal during
+shutdown immediately halts the JVM with the second signal's status.
+Buffered records can be lost on that path.
 
-Only this launcher installs process handlers. The Linux worker fails with
-`host.signals` if it cannot acquire both, including an inherited ignored
-signal. Some shells ignore SIGINT for background jobs. With GNU coreutils,
-use `env --default-signal=INT,TERM "$java_bin" "@$worker" &` in that case.
-The portable API supports typed stop requests on JVM, JS and Native.
-Process signal handling on other platforms remains unqualified.
+Only this launcher installs process handlers. The worker fails with
+`host.signals` if it cannot acquire both. That happens for an inherited
+ignored signal and for a JVM with the option `-Xrs`. Some shells ignore
+SIGINT for background jobs. With GNU coreutils, use
+`env --default-signal=INT,TERM "$java_bin" "@$worker" &` in that case.
+
+Your own program can take the signals of its process on each target. See
+[Take the signals of your process](parent.md#take-the-signals-of-your-process).
 
 ## Register your own services
 

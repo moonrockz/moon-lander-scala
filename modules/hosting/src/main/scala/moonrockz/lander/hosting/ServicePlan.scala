@@ -10,9 +10,11 @@ enum Phase:
 enum Lifetime:
   case Started, Stopping, Stopped
 
+/** A signal that asks a process to stop, with the status of a process that it ended. */
 enum SignalKind(val status: Int):
   case Interrupt extends SignalKind(130)
   case Terminate extends SignalKind(143)
+  case Quit extends SignalKind(131)
 
 enum HostedCommandError:
   case Usage, Failed, StopRequested

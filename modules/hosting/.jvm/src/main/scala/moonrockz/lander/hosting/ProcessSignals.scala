@@ -1,61 +1,58 @@
-package moonrockz.lander
+package moonrockz.lander.hosting
 
 import kyo.{Scope, Sync, <}
-import moonrockz.lander.hosting.{SignalKind, Signals}
 import sun.misc.{Signal, SignalHandler}
 import scala.util.control.NonFatal
 
-/** Process-wide ownership is confined to the standalone Linux worker. */
-private[lander] object WorkerSignals:
-  /** The one lease that has the signals of this process. The monitor of this object guards it and
-    * the stage of each lease.
-    */
+/** The signals of this process, for a program that owns its process. */
+object ProcessSignals:
+  // The one lease that has the signals. The monitor of this object guards it and the hold of each
+  // lease.
   private var owner = Option.empty[Lease]
-  private val supported = sys.props.get("os.name").contains("Linux")
-  val platform: Signals = if supported then new Adapter(Signal.handle) else Signals.none
+
+  /** The signals of the JVM: SIGINT asks for a stop as `Interrupt` and SIGTERM as `Terminate`. On
+    * Windows these are Ctrl-C and the close of the console. A second one ends the process at once
+    * with its own status. The handlers from before come back with the end of the scope.
+    *
+    * The JVM keeps SIGQUIT, and Ctrl-Break on Windows, for its thread dump, so no `Quit` comes from
+    * here.
+    *
+    * The installation gives `false` while another run has the signals, when the process was started
+    * with one of them ignored, and when the JVM refuses a handler, as with the option `-Xrs`.
+    */
+  val platform: Signals = new Adapter(Signal.handle)
 
   /** The handlers that a lease replaced, the last one first. */
   private type Replaced = List[(Signal, SignalHandler)]
-
-  /** The life of a lease. It only goes forward. */
-  private enum Stage:
-    /** The next signal asks for a stop. */
-    case Listening(replaced: Replaced)
-
-    /** A stop was asked for, and the next signal ends the process at once. */
-    case Stopping(replaced: Replaced)
-
-    /** The handlers from before are back. A signal that comes late does nothing. */
-    case Released
 
   final private class Lease(
       swap: (Signal, SignalHandler) => SignalHandler,
       receive: SignalKind => Unit < Sync
   ):
-    private var stage: Stage = Stage.Listening(Nil)
+    private var hold: SignalHold[Replaced] = SignalHold.Listening(Nil)
 
-    private def handle(kind: SignalKind): Unit = WorkerSignals.synchronized {
+    private def handle(kind: SignalKind): Unit = ProcessSignals.synchronized {
       import kyo.AllowUnsafe.embrace.danger
-      stage match
-        case Stage.Listening(replaced) =>
-          stage = Stage.Stopping(replaced)
-          Sync.Unsafe.evalOrThrow(receive(kind))
-        case Stage.Stopping(_) => Runtime.getRuntime.halt(kind.status)
-        case Stage.Released => ()
+      val (next, action) = SignalHold.signal(hold)
+      hold = next
+      action match
+        case SignalAction.RequestStop => Sync.Unsafe.evalOrThrow(receive(kind))
+        case SignalAction.EndProcess => Runtime.getRuntime.halt(kind.status)
+        case SignalAction.Ignore => ()
     }
 
     private def register(name: String, kind: SignalKind): Boolean =
       val signal = new Signal(name)
       val old = swap(signal, _ => handle(kind))
-      stage = stage match
-        case Stage.Listening(replaced) => Stage.Listening((signal, old) :: replaced)
+      hold = hold match
+        case SignalHold.Listening(replaced) => SignalHold.Listening((signal, old) :: replaced)
         // `acquire` holds the monitor, so no signal is handled and no close runs before it ends.
         case later => later
       // HotSpot can preserve an inherited SIG_IGN even though handle returned normally.
       old != SignalHandler.SIG_IGN
 
     /** Take the signals, or give `false` when another lease has them or a handler is refused. */
-    def acquire(): Boolean = WorkerSignals.synchronized {
+    def acquire(): Boolean = ProcessSignals.synchronized {
       if owner.isDefined then false
       else
         owner = Some(this)
@@ -70,12 +67,9 @@ private[lander] object WorkerSignals:
             false
     }
 
-    def close(): Unit = WorkerSignals.synchronized {
-      val replaced = stage match
-        case Stage.Listening(replaced) => replaced
-        case Stage.Stopping(replaced) => replaced
-        case Stage.Released => Nil
-      stage = Stage.Released
+    def close(): Unit = ProcessSignals.synchronized {
+      val replaced = SignalHold.held(hold).getOrElse(Nil)
+      hold = SignalHold.Released
       try
         replaced.foreach { (signal, old) =>
           val _ = swap(signal, old)
@@ -93,4 +87,4 @@ private[lander] object WorkerSignals:
           Option.when(lease.acquire())(lease)
         })(lease => Sync.defer(lease.foreach(_.close())))
         .map(_.isDefined)
-end WorkerSignals
+end ProcessSignals

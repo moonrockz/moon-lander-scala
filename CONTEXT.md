@@ -10,7 +10,8 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Service plan** | Immutable registrations for a run. Each eligible service receives cleanup even after partial startup. |
 | **Stop reason** | First terminal cause accepted in a run. Later faults or a signal can change the exit status. |
 | **Run control** | Per-run authority to request an application or embedder stop. Its read-only token permits synchronous polling. |
-| **Signal probe** | Parent-owned reader of the current interrupt or termination level. Each child retains its first observed signal. |
+| **Signal probe** | Parent-owned reader of the current signal: interrupt, terminate or quit. Each child retains its first observed signal. |
+| **Process signals (`ProcessSignals`)** | The signals of the operating system for a program that owns its process. One run has them at a time: the first signal asks for a stop and the second ends the process. |
 | **Completion** | One handoff of an immutable outcome and selected code after reporting. A later signal can still change the return code. |
 | **Log close** | Frozen per-sink delivery counts at acknowledgement or deadline, or an indication that no session opened. |
 | **TimeLimit** | Validated positive finite duration used for timeouts, shutdown budgets, and deadlines (bridged cleanly to Kyo `Duration`). |
