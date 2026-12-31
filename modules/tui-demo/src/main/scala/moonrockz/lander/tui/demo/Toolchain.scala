@@ -307,19 +307,29 @@ object Toolchain:
     else if args.contains("--plain") then Output.Plain
     else Output.Auto
     val color = if args.contains("--no-color") then Color.Never else Color.Auto
-    if args.contains("--workspace") then
-      if !args.forall(Set("--workspace", "--machine", "--plain", "--no-color")) then
-        if output != Output.Machine then
-          System.err.println("Use --workspace with --no-color, --plain or --machine.")
+    def load(options: Vector[String], base: Theme): Theme =
+      DemoThemes.load(options, base) match
+        case Left(error) =>
+          if output != Output.Machine then System.err.println(Line.plain("Theme: " + error).text)
+          sys.exit(2)
+        case Right(theme) => theme
+
+    def runFixture[S, M](flag: "--workspace" | "--panes", fixture: App[S, M]): Unit =
+      val options = args.toVector.filterNot(_ == flag)
+      if options.contains("--table") then
+        if output != Output.Machine then System.err.println("Choose one terminal example.")
         sys.exit(2)
+      val themed = fixture.copy(theme = load(options, fixture.theme))
       val _ = Sync.Unsafe
         .evalOrThrow(
           Fiber
-            .initUnscoped(Tui.runApp(Review.app, output, color)(None))
+            .initUnscoped(Tui.runApp(themed, output, color)(None))
             .map(_.block(Duration.Infinity))
         )
-        .getOrElse(sys.error("review demo failed"))
-      return
+        .getOrElse(sys.error("terminal demo failed"))
+
+    if args.contains("--panes") then return runFixture("--panes", Panes.app)
+    if args.contains("--workspace") then return runFixture("--workspace", Review.app)
     if args.contains("--tree") then
       val allowed = Set("--tree", "--ascii", "--plain", "--machine", "--no-color")
       if !args.forall(allowed) then
@@ -329,26 +339,20 @@ object Toolchain:
       val connectors = if args.contains("--ascii") then TreeTheme.ascii else TreeTheme.unicode
       Sync.Unsafe.evalOrThrow(Tui.printReport(output, color)(FactoryPlan.render(_, connectors)))
       return
-    DemoThemes.load(args.toVector) match
-      case Left(error) =>
-        if output != Output.Machine then System.err.println(Line.plain("Theme: " + error).text)
-        sys.exit(2)
-      case Right(table) =>
-        val theme = Theme.dark.copy(table = table)
-        if args.contains("--table") then
-          val finalBoard = script.foldLeft(app.initial.board)(_.update(_))
-          val report = Table(finalBoard.entries, fields)
-          Sync.Unsafe.evalOrThrow(Tui.printReport(output, color) { width =>
-            report.render(Viewport(width, Rows(20)), theme)
-          })
-        else
-          Sync.Unsafe
-            .evalOrThrow(
-              Fiber
-                .initUnscoped(demo(app.copy(theme = theme), output, color))
-                .map(_.block(Duration.Infinity))
-            )
-            .getOrElse(sys.error("terminal demo failed"))
-    end match
+    val theme = load(args.toVector, Theme.dark)
+    if args.contains("--table") then
+      val finalBoard = script.foldLeft(app.initial.board)(_.update(_))
+      val report = Table(finalBoard.entries, fields)
+      Sync.Unsafe.evalOrThrow(Tui.printReport(output, color) { width =>
+        report.render(Viewport(width, Rows(20)), theme)
+      })
+    else
+      Sync.Unsafe
+        .evalOrThrow(
+          Fiber
+            .initUnscoped(demo(app.copy(theme = theme), output, color))
+            .map(_.block(Duration.Infinity))
+        )
+        .getOrElse(sys.error("terminal demo failed"))
   end main
 end Toolchain

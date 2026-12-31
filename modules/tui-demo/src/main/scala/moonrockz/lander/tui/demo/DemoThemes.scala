@@ -25,44 +25,57 @@ private object DemoThemes:
       case (result, (name, value)) =>
         result.flatMap { acc =>
           val key = prefix + name
-          if name.contains('.') || name.isEmpty then Left("invalid key in tui.table")
+          if name.contains('.') || name.isEmpty then Left("invalid key in tui")
           else
             value match
               case Value.Table(children) if prefix.isEmpty && children.nonEmpty =>
                 fields(children, key + ".").map(acc ++ _)
               case Value.Text(s)
-                  if key == "preset" || key == "separators" ||
+                  if key == "preset" || key == "separators" || key == "borders" ||
                     key.endsWith(".foreground") || key.endsWith(".background") =>
                 Right(acc.updated(key, s))
               case Value.Whole(n) if key == "padding" => Right(acc.updated(key, n.toString))
               case Value.Flag(b) if key == "show_index" || prefix.nonEmpty =>
                 Right(acc.updated(key, b.toString))
-              case _ => Left("invalid table setting or type: " + key)
+              case _ => Left("invalid theme setting or type: " + key)
         }
     }
 
-  private def file(path: String): Either[String, TableTheme] =
+  private def file(path: String, base: Theme): Either[String, Theme] =
     Try(Files.readString(Path.of(path))).toEither.left.map(_ => "cannot read theme file").flatMap {
       text =>
         TomlFormat.parse(text, path) match
           case Result.Success(root) =>
             root.get("tui") match
               case Some(Value.Table(sections)) =>
-                sections.get("table") match
-                  case Some(Value.Table(values)) =>
-                    fields(values, "").flatMap(TableTheme.fromSettings(_, presets))
-                  case _ => Left("expected [tui.table]")
-              case _ => Left("expected [tui.table]")
+                for
+                  start <- sections.get("skin") match
+                    case None if sections.contains("table") => Right(base)
+                    case Some(Value.Table(values)) if values.nonEmpty =>
+                      fields(values, "").flatMap(Theme.fromSettings(_, base))
+                    case _ => Left("expected [tui.skin] or [tui.table]")
+                  theme <- sections.get("table") match
+                    case None => Right(start)
+                    case Some(Value.Table(values)) =>
+                      fields(values, "")
+                        .flatMap(TableTheme.fromSettings(_, presets))
+                        .map(t => start.copy(table = t))
+                    case _ => Left("expected [tui.table]")
+                yield theme
+              case _ => Left("expected [tui.skin] or [tui.table]")
           case Result.Failure(_) => Left("invalid theme TOML")
           case Result.Panic(error) => throw error
     }
 
-  def load(args: Vector[String]): Either[String, TableTheme] =
+  def load(args: Vector[String], base: Theme = Theme.dark): Either[String, Theme] =
     val options = args.filterNot(Set("--machine", "--plain", "--no-color", "--table"))
     options match
       case Vector() =>
-        Right(if args.contains("--table") then TableTheme.rounded else TableTheme.minimal)
-      case Vector("--theme", name) => TableTheme.fromSettings(Map("preset" -> name), presets)
-      case Vector("--theme-file", path) => file(path)
+        Right(if args.contains("--table") then base.copy(table = TableTheme.rounded) else base)
+      case Vector("--theme", "midnight") => Right(Theme.midnight)
+      case Vector("--theme", "dark") => Right(Theme.dark)
+      case Vector("--theme", name) =>
+        TableTheme.fromSettings(Map("preset" -> name), presets).map(t => base.copy(table = t))
+      case Vector("--theme-file", path) => file(path, base)
       case _ => Left("expected --theme NAME or --theme-file PATH")
 end DemoThemes

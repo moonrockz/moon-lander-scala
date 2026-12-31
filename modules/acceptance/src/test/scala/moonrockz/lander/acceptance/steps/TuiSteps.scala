@@ -273,4 +273,65 @@ bold = true
     assert(results.head.err.contains("?[2J?") && results(1).err.contains("preset"), results)
     assert(results.drop(2).forall(_.err.isEmpty), results)
   }
+  When("I supply valid and malformed pane skins") { () =>
+    val valid = """[tui.skin.cursor]
+background = "#0000aa"
+"""
+    val bad = "[tui.skin.cursor]\nbold = 1"
+    val hostile = "[tui.skin.\"\\u001b[2J\\n\"]\nbold = true"
+    results = Vector(
+      run(valid, "--panes", "--plain"),
+      run(valid, "--panes", "--machine"),
+      run(bad, "--panes"),
+      run(hostile, "--panes"),
+      run(bad, "--panes", "--machine")
+    )
+  }
+  Then("the pane example accepts valid settings and rejects invalid settings safely") { () =>
+    val summary = results.head
+    assert(
+      summary.status == 0 && summary.out.isEmpty && summary.err.contains("README.md") &&
+        !summary.err.contains(27.toChar),
+      results
+    )
+    assert(results(1) == Output(0, "", "") && results.last == Output(2, "", ""), results)
+    assert(
+      results
+        .slice(2, 4)
+        .forall(r =>
+          r.status == 2 && r.out.isEmpty &&
+            r.err.linesIterator.size == 1 && !r.err.contains(27.toChar)
+        ),
+      results
+    )
+  }
 end ThemeSteps
+
+final class PaneSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{Columns, Rows, Viewport, Ink}
+  import moonrockz.lander.tui.app.{Key, TestApp}
+  import moonrockz.lander.tui.demo.Panes
+
+  private var screen = TestApp(Panes.app, Viewport(Columns(82), Rows(15)))
+  When("I mark a file in the second pane and open its details") { () =>
+    screen = screen.press(Key.Tab).press(Key.Down).press(Key.Text(' '))
+    assert(screen.text.contains(">+"))
+  }
+  Then("the dialog isolates the keyboard and returns to the marked file") { () =>
+    val modal = screen.press(Key.Enter)
+    assert(modal.text.contains("Inspect"))
+    assert(
+      modal.snapshot.frame.lines.exists(_.spans.exists(_.style.background.contains(Ink.White)))
+    )
+    val restored = modal
+      .press(Key.Text(' '))
+      .press(Key.Tab)
+      .press(Key.Down)
+      .press(Key.Text('q'))
+      .press(Key.Escape)
+    assert(
+      !restored.stopped && restored.focus == screen.focus && restored.snapshot == screen.snapshot
+    )
+    assert(restored.resize(Viewport(Columns(24), Rows(6))).text.contains(">+"))
+  }
+end PaneSteps

@@ -64,3 +64,13 @@ Feature: Watch work without interfering with scripts
   Scenario: Suppress the review
     When I capture the review workspace in machine mode
     Then the fixture emits no UI output
+
+  @JSkin.paint @JSkin.mark @JSkin.inspect @R22 @R23 @R24
+  Scenario: Inspect a marked item on the other side of a split screen
+    When I mark a file in the second pane and open its details
+    Then the dialog isolates the keyboard and returns to the marked file
+
+  @JSkin.paint @R24
+  Scenario: Load a user skin before entering the terminal
+    When I supply valid and malformed pane skins
+    Then the pane example accepts valid settings and rejects invalid settings safely

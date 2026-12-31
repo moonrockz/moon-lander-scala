@@ -30,6 +30,8 @@ object TableBorders:
   private val ascii = rule('+', '-', '+', '+')
   val basic: TableBorders = TableBorders(ascii, ascii, ascii, ascii, glyph('|'))
   private val light = rule('├', '─', '┼', '┤')
+  val lightFrame: TableBorders =
+    TableBorders(rule('┌', '─', '┬', '┐'), light, light, rule('└', '─', '┴', '┘'), glyph('│'))
   val rounded: TableBorders = TableBorders(
     rule('╭', '─', '┬', '╮'),
     light,

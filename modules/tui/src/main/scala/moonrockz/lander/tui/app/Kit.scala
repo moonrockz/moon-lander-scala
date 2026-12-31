@@ -7,13 +7,17 @@ object Kit:
   /** Single-line modal draft with explicit commit and cancellation. */
   def input[M](id: Id, draft: Input)(edit: Input => M, submit: String => M, dismiss: M): View[M] =
     View
-      .control(id) {
-        case Key.Enter => Some(submit(draft.text))
-        case Key.Escape => Some(dismiss)
-        case key =>
-          val next = draft.edit(key)
-          Option.when(next != draft)(edit(next))
-      }((size, _) => Block(Vector(draft.draw(size.columns))))
+      .themed { theme =>
+        View
+          .control(id) {
+            case Key.Enter => Some(submit(draft.text))
+            case Key.Escape => Some(dismiss)
+            case key =>
+              val next = draft.edit(key)
+              Option.when(next != draft)(edit(next))
+          }((size, _) => Block(Vector(draft.draw(size.columns, theme))))
+      }
+      .decorated(Role.Input)
       .height(Rows(1))
       .modal
 
@@ -27,28 +31,42 @@ object Kit:
       }
     }
 
-  def list[A, K, M](id: Id, model: Picker[A, K])(
+  def list[A, K, M](id: Id, model: Picker[A, K], mark: A => Mark = (_: A) => Mark.Clear)(
       draw: A => Line,
       change: Picker[A, K] => M,
       activate: A => M
   ): View[M] = View.responsive { area =>
     val row = model.cursor.count
-    View.control(id) { key =>
-      def go(to: Rows) = model.current.map(_ => change(model.move(to)))
-      key match
-        case Key.Home | Key.Text('g') => go(Rows(0))
-        case Key.End | Key.Text('G') => go(Rows(model.items.size - 1))
-        case Key.PageUp => go(Rows(row - area.rows.count))
-        case Key.PageDown => go(Rows(row + area.rows.count.min(model.items.size - row)))
-        case Key.Up | Key.Text('k') => go(Rows(row - 1))
-        case Key.Down | Key.Text('j') => go(Rows(row + 1))
-        case Key.Enter => model.current.map(activate)
-        case _ => None
-    } { (size, focus) =>
-      if model.items.isEmpty then Block.line("No matches", Tone.Hint)
-      else
-        val marker = Columns(if size.columns.count >= 3 then 2 else 0)
-        Block(window(model.items, model.cursor, size.rows, focus, marker)((item, _) => draw(item)))
+    View.themed { theme =>
+      View.control(id) { key =>
+        def go(to: Rows) = model.current.map(_ => change(model.move(to)))
+        key match
+          case Key.Home | Key.Text('g') => go(Rows(0))
+          case Key.End | Key.Text('G') => go(Rows(model.items.size - 1))
+          case Key.PageUp => go(Rows(row - area.rows.count))
+          case Key.PageDown => go(Rows(row + area.rows.count.min(model.items.size - row)))
+          case Key.Up | Key.Text('k') => go(Rows(row - 1))
+          case Key.Down | Key.Text('j') => go(Rows(row + 1))
+          case Key.Enter => model.current.map(activate)
+          case _ => None
+      } { (size, focus) =>
+        if model.items.isEmpty then Block.line("No matches", Tone.Hint)
+        else
+          val start = (row - size.rows.count / 2).min(model.items.size - size.rows.count).max(0)
+          Block(model.items.slice(start, start + size.rows.count).zipWithIndex.map { (item, i) =>
+            val cursor = Option.when(i + start == row)(focus)
+            val state = RowState(cursor, mark(item))
+            val tone = if cursor.isDefined then Tone.Active else Tone.Normal
+            val line = Line.plain(state.prefix(size.columns), tone) ++ draw(item)
+            val highlight = state.overlay(theme)
+            if highlight == Style.default then line
+            else
+              line
+                .pad(size.columns)
+                .resolve(theme)
+                .mapStyle(s => theme.normal ++ s.style ++ highlight)
+          })
+      }
     }
   }
 
@@ -80,22 +98,32 @@ object Kit:
         if size.rows.count < 2 then page
         else
           val header = View
-            .canvas { area =>
-              val labels = pages.zipWithIndex.map { (item, i) =>
-                if i == index then Line.plain("[" + label(item) + "]", Tone.Active)
-                else Line.plain(" " + label(item) + " ", Tone.Hint)
-              }
-              val before = labels.take(index).map(_.text.length).sum
-              val start = (before + labels(index).text.length - area.columns.count).min(before)
-              Block(Vector(labels.reduce(_ ++ _).drop(Columns(start))))
+            .themed { theme =>
+              View
+                .canvas { area =>
+                  val labels = pages.zipWithIndex.map { (item, i) =>
+                    if i == index then
+                      Line.styled(
+                        "[" + label(item) + "]",
+                        theme.style(Role.MenuSelected, Tone.Active)
+                      )
+                    else Line.styled(" " + label(item) + " ", theme.style(Role.Menu, Tone.Hint))
+                  }
+                  val before = labels.take(index).map(_.text.length).sum
+                  val start = (before + labels(index).text.length - area.columns.count).min(before)
+                  Block(Vector(labels.reduce(_ ++ _).drop(Columns(start))))
+                }
             }
+            .decorated(Role.Menu)
             .height(Rows(1))
           View.column(header, page)
       }
 
   /** Render the same shortcut declarations passed to View.shortcuts. */
   def hints(keys: Shortcut[?]*): View[Nothing] =
-    View.canvas(_ => Block(Vector(Shortcut.row(keys)))).height(Rows(1))
+    View
+      .themed(theme => View.canvas(size => Block(Vector(Shortcut.row(keys, theme, size.columns)))))
+      .height(Rows(1))
 
   def button[M](id: Id, label: String, onPress: M): View[M] =
     View
@@ -226,12 +254,21 @@ object Kit:
   /** An isolated confirmation with explicit accept and dismiss messages. */
   def dialog[M](id: Id, title: String, question: Block, accept: M, dismiss: M): View[M] =
     View
-      .control(id) {
-        case Key.Enter => Some(accept)
-        case Key.Escape => Some(dismiss)
-        case _ => None
-      }((_, _) => question ++ Block.line("Enter confirm   Esc cancel", Tone.Hint))
-      .border(title)
+      .themed { theme =>
+        View
+          .control(id) {
+            case Key.Enter => Some(accept)
+            case Key.Escape => Some(dismiss)
+            case _ => None
+          }((_, _) =>
+            question ++ Block(
+              Vector(
+                Line.styled("Enter confirm   Esc cancel", theme.style(Role.DialogAction, Tone.Hint))
+              )
+            )
+          )
+      }
+      .dialogFrame(title)
       .modal
 
   final case class Command[+M](label: String, message: M)

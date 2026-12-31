@@ -50,7 +50,7 @@ final case class Table[A](
       TableFrame.Row(
         index,
         marker,
-        selected,
+        RowState(selection.collect { case (at, focus) if at == index => focus }, Mark.Clear),
         fields.map { (field, width) =>
           cell(field.value(item), field, width, tone).paint(field.appearance(item))
         }

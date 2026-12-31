@@ -1,0 +1,79 @@
+# Overrides for the --panes example. The other roles keep the base theme.
+[tui.skin]
+borders = "rounded"
+
+[tui.skin.panel]
+foreground = "#DAE6F1"
+background = "#11243A"
+
+[tui.skin.heading]
+foreground = "#83CFFF"
+
+[tui.skin.success]
+foreground = "#6CE5BA"
+
+[tui.skin.frame]
+foreground = "#748DA3"
+
+[tui.skin.focus_frame]
+foreground = "#56E2D2"
+
+[tui.skin.title]
+foreground = "#B7D0EB"
+background = "#11243A"
+
+[tui.skin.focus_title]
+foreground = "#11243A"
+background = "#56E2D2"
+
+[tui.skin.cursor]
+foreground = "#001426"
+background = "#80D8FF"
+
+[tui.skin.inactive_cursor]
+foreground = "#B7D0EB"
+background = "#29425C"
+underline = false
+
+[tui.skin.marked]
+foreground = "#FFCC66"
+
+[tui.skin.marked_cursor]
+foreground = "#11243A"
+background = "#FFCC66"
+
+[tui.skin.marked_inactive_cursor]
+foreground = "#FFCC66"
+underline = false
+
+[tui.skin.menu]
+foreground = "#002334"
+background = "#56E2D2"
+
+[tui.skin.status]
+foreground = "#CEE4F9"
+background = "#091626"
+
+[tui.skin.hotkey]
+foreground = "#FFCC66"
+background = "#091626"
+
+[tui.skin.caption]
+foreground = "#11243A"
+background = "#80D8FF"
+
+[tui.skin.dialog]
+foreground = "#11243A"
+background = "#CEE4F9"
+
+[tui.skin.dialog_frame]
+foreground = "#11243A"
+background = "#CEE4F9"
+
+[tui.skin.dialog_title]
+foreground = "#11243A"
+background = "#FFCC66"
+
+[tui.skin.dialog_action]
+foreground = "#11243A"
+background = "#56E2D2"

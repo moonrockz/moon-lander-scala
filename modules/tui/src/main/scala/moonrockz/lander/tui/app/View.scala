@@ -60,6 +60,34 @@ final class View[+M] private[app] (
     fixedHeight
   )
 
+  /** Paint the entire assigned rectangle. Inner backgrounds and explicit colors win. */
+  def surface(role: Role): View[M] = new View(
+    (size, theme) =>
+      val local = theme.copy(normal = theme.style(role))
+      val child = layout(size, local)
+      child.copy(draw = focus =>
+        val lines = child.draw(focus).lines
+        Block(Vector.tabulate(size.rows.count) { row =>
+          lines
+            .lift(row)
+            .getOrElse(Line.plain(""))
+            .pad(size.columns)
+            .resolve(local)
+            .mapStyle(span => local.normal ++ span.style)
+        }))
+    ,
+    fixedWidth,
+    fixedHeight
+  )
+
+  private[app] def decorated(role: Role): View[M] = new View(
+    (size, theme) =>
+      if theme.roles.contains(role) then surface(role).layout(size, theme)
+      else layout(size, theme),
+    fixedWidth,
+    fixedHeight
+  )
+
   /** A modal owns all routing, including unhandled keys and empty viewports. */
   def modal: View[M] =
     new View(
@@ -121,12 +149,15 @@ final class View[+M] private[app] (
       child.copy(draw = focus =>
         val local = child.targets.find(b => focus.active.contains(b.id)).toVector.flatMap(_.keys)
         val keys = if child.routing == Routing.Normal then local ++ global else local
-        val line = Shortcut.row(keys).clip(size.columns)
+        val line = Shortcut.row(keys, theme, size.columns)
         Block(child.draw(focus).lines.padTo(rows, Line.plain("")) :+ line))
   )
 
   /** Mark the active panel even when color is disabled. */
-  def panel(title: String): View[M] = frame(title, View.Frame.Panel)
+  def panel(title: String): View[M] = frame(title, View.Frame.Panel).decorated(Role.Panel)
+
+  private[app] def dialogFrame(title: String): View[M] =
+    frame(title, View.Frame.Dialog).decorated(Role.Dialog)
 
   /** Collapse the border when it would leave no content cells. */
   def border(title: String): View[M] = frame(title, View.Frame.Border)
@@ -143,15 +174,24 @@ final class View[+M] private[app] (
           val body = child.draw(focus).lines
           val hot =
             kind == View.Frame.Panel && focus.active.exists(id => child.targets.exists(_.id == id))
-          val accent = if hot then Tone.Active else Tone.Hint
-          val mark = if hot then "*" else "-"
-          val edge = Line.plain("|", accent)
-          val top =
-            Line.plain(
-              "+" + (s"$mark $title " + "-" * width).take(width - 2) + "+",
-              if hot then Tone.Active else Tone.Heading
+          val dialog = kind == View.Frame.Dialog
+          val rule =
+            if dialog then Role.DialogFrame else if hot then Role.FocusFrame else Role.Frame
+          val label =
+            if dialog then Role.DialogTitle else if hot then Role.FocusTitle else Role.Title
+          val accent = theme.style(rule, if hot then Tone.Active else Tone.Hint)
+          val heading = theme.style(label, if hot then Tone.Active else Tone.Heading)
+          val frame = theme.borders
+          def glyph(g: BorderGlyph) = Line.border(g, accent)
+          val edge = glyph(frame.vertical)
+          val mark = if hot then Line.styled("*", accent) else glyph(frame.top.horizontal)
+          val caption = (" " + title + " ").take(width - 3)
+          val top = glyph(frame.top.left) ++ mark ++ Line.styled(caption, heading) ++
+            Line.border(frame.top.horizontal, accent, Columns(width - 3 - caption.length)) ++ glyph(
+              frame.top.right
             )
-          val bottom = Line.plain("+" + "-" * (width - 2) + "+", accent)
+          val bottom = glyph(frame.bottom.left) ++
+            Line.border(frame.bottom.horizontal, accent, inner.columns) ++ glyph(frame.bottom.right)
           val lines = Vector.tabulate(inner.rows.count)(i =>
             edge ++ body.lift(i).getOrElse(Line.plain("")).pad(inner.columns) ++ edge
           )
@@ -165,7 +205,7 @@ end View
 
 object View:
   private enum Frame:
-    case Panel, Border
+    case Panel, Border, Dialog
   def withTheme[M](theme: Theme)(child: View[M]): View[M] = child.withTheme(theme)
 
   def themed[M](choose: Theme => View[M]): View[M] =

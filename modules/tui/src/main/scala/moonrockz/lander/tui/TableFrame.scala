@@ -66,7 +66,7 @@ final private[tui] class TableFrame(
   private def row(
       prefix: String,
       index: Option[Rows],
-      selected: Boolean,
+      state: RowState,
       cells: Vector[Line]
   ): Line =
     val base = index match
@@ -74,9 +74,14 @@ final private[tui] class TableFrame(
       case Some(n) =>
         theme.normal ++ table.body ++
           (if n.count % 2 == 1 then table.alternateRow else Style.default)
-    val highlight = if selected then table.selectedRow else Style.default
+    val highlight = state.overlay(theme) ++
+      (if state.cursor.isDefined then table.selectedRow else Style.default)
     val divider = borders.fold(Line.plain(""))(b => Line.border(b.vertical, edge))
-    val start = Line.plain(prefix, Tone.Active).pad(Columns(gutter)).resolve(theme) ++ divider
+    val start = Line
+      .plain(prefix, Tone.Active)
+      .pad(Columns(gutter))
+      .resolve(theme)
+      .mapStyle(span => span.style ++ highlight) ++ divider
     def append(line: Line, cell: Line, style: Style): Line =
       line ++ Line.styled(blank, style) ++ cell ++ Line.styled(blank, style) ++ divider
     val numbered = if !hasIndex then start
@@ -103,13 +108,14 @@ final private[tui] class TableFrame(
   ): View =
     val top = borders.map(b => horizontal(widths, b.top)).toVector
     val header =
-      if heading || total.count == 0 then Vector(row("", None, false, titles)) else Vector.empty
+      if heading || total.count == 0 then Vector(row("", None, RowState(None, Mark.Clear), titles))
+      else Vector.empty
     val separator =
       borders.filter(_ => rule && rows.nonEmpty).map(b => horizontal(widths, b.header)).toVector
     val middle = borders.filter(_ => between).map(b => horizontal(widths, b.row)).toVector
     val body = rows.zipWithIndex.flatMap { (r, i) =>
       val before = if i == 0 then Vector.empty else middle
-      before :+ row(r.marker, Some(r.index), r.selected, r.cells)
+      before :+ row(r.marker, Some(r.index), r.state, r.cells)
     }
     val bottom = borders.map(b => horizontal(widths, b.bottom)).toVector
     View(top ++ header ++ separator ++ body ++ bottom).fit(size).resolve(theme)
@@ -117,5 +123,4 @@ final private[tui] class TableFrame(
 end TableFrame
 
 private[tui] object TableFrame:
-  // two-state: selected rows receive the selection overlay.
-  final case class Row(index: Rows, marker: String, selected: Boolean, cells: Vector[Line])
+  final case class Row(index: Rows, marker: String, state: RowState, cells: Vector[Line])

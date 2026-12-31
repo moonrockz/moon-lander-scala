@@ -66,8 +66,16 @@ final case class Theme(
     failure: Style = Style.bold.fg(Ink.Red),
     hint: Style = Style.dim,
     table: TableTheme = TableTheme.minimal,
-    tree: TreeTheme = TreeTheme.unicode
+    tree: TreeTheme = TreeTheme.unicode,
+    roles: Map[Role, Style] = Map.empty,
+    borders: TableBorders = TableBorders.basic
 ):
+  def updated(role: Role, style: Style): Theme = copy(roles = roles.updated(role, style))
+
+  /** Role colors are overlays. Use the fallback only if the role has no definition. */
+  def style(role: Role, fallback: Tone = Tone.Normal): Style =
+    roles.get(role).fold(apply(fallback))(normal ++ _)
+
   def apply(tone: Tone): Style = tone match
     case Tone.Normal => normal
     case Tone.Heading => normal ++ heading
@@ -79,3 +87,47 @@ end Theme
 
 object Theme:
   val dark: Theme = Theme()
+
+  /** A two-pane palette. All colors and glyphs are ordinary theme values. */
+  val midnight: Theme =
+    import Ink.*
+    import Role.*
+    val paper = Style.fg(Black).bg(White)
+    val bar = Style.fg(Black).bg(Cyan)
+    val plain = Style.fg(White).bg(Blue)
+    Theme(
+      normal = plain,
+      hint = Style.fg(White),
+      heading = Style.fg(White).bold,
+      active = Style.fg(White).bold,
+      borders = TableBorders.lightFrame,
+      roles = Map(
+        Panel -> plain,
+        Frame -> Style.fg(White),
+        FocusFrame -> Style.fg(Cyan).bold,
+        Title -> plain,
+        FocusTitle -> bar,
+        Cursor -> bar,
+        InactiveCursor -> plain.underline,
+        Marked -> Style.fg(Yellow).bold,
+        MarkedCursor -> Style.fg(Black).bg(Yellow).bold,
+        MarkedInactiveCursor -> Style.fg(Yellow).underline.bold,
+        Dialog -> paper,
+        DialogTitle -> paper.fg(Blue).bold,
+        DialogFrame -> paper,
+        DialogAction -> bar,
+        Input -> bar,
+        Caret -> Style.fg(White).bg(Black),
+        Menu -> bar,
+        MenuSelected -> Style.fg(White).bg(Black),
+        Status -> Style.fg(White).bg(Black),
+        Hotkey -> Style.fg(White).bg(Black),
+        Caption -> bar
+      )
+    )
+  end midnight
+
+  /** Decode settings relative to a caller-supplied theme. No file system access. */
+  def fromSettings(settings: Map[String, String], base: Theme = dark): Either[String, Theme] =
+    SkinSettings.decode(settings, base)
+end Theme

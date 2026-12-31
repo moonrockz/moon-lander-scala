@@ -72,7 +72,8 @@ private object GridView:
     val index = model.currentIndex.getOrElse(Rows(0))
     val start = frame.start(index).count
     val body = model.rows.slice(start, start + frame.capacity.count).zipWithIndex.map { (row, i) =>
-      val marker = if model.marked(model.key(row)) then "*" else " "
+      val mark = if model.marked(model.key(row)) then Mark.Marked else Mark.Clear
+      val marker = if mark == Mark.Marked then "*" else " "
       val selected = Rows(start + i) == index
       val cells = visible.map { slot =>
         val active = selected && model.column == slot.index
@@ -93,7 +94,7 @@ private object GridView:
           else ("(", ")")
           Line.plain(open, tone) ++ label ++ Line.plain(close, tone)
       }
-      TableFrame.Row(Rows(start + i), marker, selected, cells)
+      TableFrame.Row(Rows(start + i), marker, RowState(Option.when(selected)(focus), mark), cells)
     }
     val contents = if body.isEmpty then Block.line("No rows", Tone.Hint)
     else frame.render(visible.map(_.width), header, body)
