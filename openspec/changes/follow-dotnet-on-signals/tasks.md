@@ -30,6 +30,6 @@
 
 - [x] 4.1 Mutations of the design, each with a failing test
 - [x] 4.2 Independent code review, and its findings fixed
-- [ ] 4.3 `Strict` gate on Windows: format, lint, validate, build, JVM and Scala.js tests, `check:docs`
-- [ ] 4.4 Linux in WSL: `WorkerProcessTest`, the hosting tests of Scala Native, the six signal runs
-- [ ] 4.5 Sync the specs, archive the change, rebase onto `main` after #74, open the pull request
+- [x] 4.3 `Strict` gate on Windows: format, lint, validate, build, JVM and Scala.js tests, `check:docs`
+- [x] 4.4 Linux in WSL: `WorkerProcessTest`, the hosting tests of Scala Native, the six signal runs
+- [x] 4.5 Sync the specs, archive the change, rebase onto `main` after #74, open the pull request

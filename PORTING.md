@@ -3097,6 +3097,53 @@ Differences from the source:
 - The suite sends signals on Linux only. Windows and macOS report each signal run as not
   run, count none as passed, and `--require-signal-runs` makes that a failure on Linux.
 
+### Where it ran (rule 3)
+
+Each row ran on 2026-12-31 with no failure, on the branch after its rebase onto `main`.
+CI is the evidence for Linux x64 and for the other Scala Native projects.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL (Ubuntu 26.04) |
+| --- | --- | --- |
+| `hostingJVM` | 15 | In CI |
+| `hostingTckJVM` | 62 | In CI |
+| `hostingJS` on Node.js | 23 | In CI |
+| `hostingTckJS` on Node.js | 62 | In CI |
+| `hostingNative` | Not run there | 18 |
+| `hostingTckNative` | Not run there | 62 |
+| `WorkerProcessTest` (real signals) | 5, the Linux and macOS leaves do not run there | 12 |
+| `signalrCompatJVM` | 83 | In CI |
+| `signalrCompatJS` on Node.js | 52 | In CI |
+| The four `@j34.signal` scenarios of the feature | Passed | In CI |
+| Every JVM project of `mise run test:jvm` | 1,668 tests | In CI |
+| Every Scala.js project of `mise run test:js` | 1,559 tests | In CI |
+| `mise run check:signalr`, all 25 runs | Not run: the signal runs need Linux | 16 of 16 pairs, 3 of 3 silent runs, 6 of 6 signal runs |
+
+The Linux run used the ASP.NET Core runtimes 10.0.16 and 11.0.1 and Node.js 24.14.1, and
+the task added `--require-signal-runs` by itself. In it our hub gave
+`signal-reconnect-after-close` and each ASP.NET Core hub `signal-reconnect-after-loss`, for
+SIGINT and for SIGTERM, and each server ended with 0.
+
+Mutations, each caught by the named test and then taken back:
+
+| Mutation | Caught by |
+| --- | --- |
+| The signal decides `Outcome.status` again | `OutcomeLaws` R42 |
+| The run keeps the reader of its parent after the outcome | `EnclosingContract` R47 R48 (a retained control is asked after the signal) |
+| A second signal ends Node.js with 0 | `ProcessSignalsTest` of Scala.js |
+| A second signal halts the JVM with 0 | `WorkerProcessTest` "Existing default signal policy" (Linux) |
+| `!=` on the handler from before | `ProcessSignalsTest` R41 of the JVM |
+| The signal goes out before `signal-connected` | `RunnerTest` R159 |
+| The input of the server closes before the client ends | `RunnerTest` R159 "Server that ignores the signal" |
+| The input of the server closes after the client ended | `RunnerTest` R159 "a server that drops its client and does not end" |
+| The exit code of the server is not judged | `RunnerTest` R159 "Server that ends with another code" |
+| A run that is not run counts as passed | `ReportTest` R159 |
+| `--require-signal-runs` is ignored | `ReportTest` R159 "Signal runs that are required" |
+| The two reconnect checks are swapped | `CompatLaws` R159 |
+
+Not proven here: a host of Scala.js or Scala Native inside a `KyoApp`, a Node.js or Scala
+Native host that inherits an ignored signal, a signal run on macOS or Windows, and what
+ASP.NET Core does on a second signal.
+
 ### Scenario names that differ from the source
 
 | Capability | Source name | Name here | Why |
