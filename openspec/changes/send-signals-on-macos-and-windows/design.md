@@ -66,11 +66,12 @@ The owner answered "no" to the question whether a signal leg for Linux alone is 
 A system either has a way to send a signal or the run does not run, and the value that says so names the run that it is about. The runner cannot start a signal run without the way, so a run that does not run starts no process.
 
 ```scala
-/** A system where the suite sends signals. `word` names it for `--require-signal-runs`. */
-enum SignalSystem(val word: String) derives CanEqual:
-  case Linux extends SignalSystem("linux")
-  case MacOs extends SignalSystem("macos")
-  case Windows extends SignalSystem("windows")
+/** A system where the suite sends signals. `word` names it for `--require-signal-runs`, and
+  * `title` in a report. */
+enum SignalSystem(val word: String, val title: String) derives CanEqual:
+  case Linux extends SignalSystem("linux", "Linux")
+  case MacOs extends SignalSystem("macos", "macOS")
+  case Windows extends SignalSystem("windows", "Windows")
 
 /** The system that runs the suite, as far as a signal run needs to know it. */
 enum SignalHost derives CanEqual:
@@ -119,7 +120,10 @@ enum SignalRuns derives CanEqual:
 
 object SignalPlan:
   /** The way of the run `asked` on `host`, or why it starts no process. Pure. */
-  def of(host: SignalHost, rule: SignalRuns, asked: Asked.Signal): Either[NotRun, SignalWay]
+  def of(host: SignalHost, rule: SignalRuns, asked: Asked.Signal): Either[NotRun, SignalPlan]
+
+/** A signal run that its system runs, with the way of its signal. Only `SignalPlan.of` makes one. */
+final case class SignalPlan private (asked: Asked.Signal, way: SignalWay)
 ```
 
 `SignalHost.named` gives `Known(Linux)` for `Linux`, `Known(MacOs)` for `Mac OS X`, `Known(Windows)` for a name that starts with `Windows`, and `Other` for each other name. These are the values that a JVM reports.
@@ -131,7 +135,7 @@ object SignalPlan:
 3. Linux and macOS give `Kill(signal)`.
 4. Windows gives `Console(CtrlC)` for an interrupt, and `NoTerminateOnWindows(server)` for a terminate run.
 
-`NoTerminateOnWindows` holds a server and no signal, so it cannot name an interrupt run. `Required` holds a `SignalSystem`, so it cannot require a system that has no way. `Launches.ofSignal(asked, way, layout)` takes the way that `SignalPlan.of` gave for the same `asked`, and `Runner.result` is its one caller. `SuiteResult.notRunOn` goes away: `SignalPlan.of` replaces it.
+`NoTerminateOnWindows` holds a server and no signal, so it cannot name an interrupt run. `Required` holds a `SignalSystem`, so it cannot require a system that has no way. `Launches.ofSignal(plan, layout)` takes a `SignalPlan`, which only `SignalPlan.of` makes, so a run and a way of two different decisions cannot meet in one launch. `Runner.result` hands the plan to `Runner.run`. `SuiteResult.notRunOn` goes away: `SignalPlan.of` replaces it.
 
 A signal run keeps its name on each system: `signal-int-ours` is the Ctrl+C run on Windows. A reader of two reports can then compare them line by line.
 
@@ -179,8 +183,8 @@ ConsoleEvents check
 
 1. Makes two named events of the session that hold its own process ID: one that asks for Ctrl+C and one that says that Ctrl+C was sent.
 2. Turns Ctrl+C on for itself (`SetConsoleCtrlHandler(NULL, FALSE)`), so that its child does not inherit "ignore Ctrl+C". This is the Windows counterpart of POSIX-1.
-3. Starts the program suspended, in a new console whose window is hidden (`CREATE_NEW_CONSOLE` with `SW_HIDE`), with its own three standard streams.
-4. Puts the program into a job that ends its processes when the last handle closes, and resumes it. When a step after the start fails, it ends the program before it ends itself.
+3. Makes a job that ends its processes when the last handle closes.
+4. Starts the program as a member of that job (`PROC_THREAD_ATTRIBUTE_JOB_LIST`), in a new console whose window is hidden (`CREATE_NEW_CONSOLE` with `SW_HIDE`), with its own three standard streams. The start and the job are one call, so no step can fail between them.
 5. Waits for the end of the program or for a request. For a request it joins the console of the program, whose process ID it has from the start, adds a handler that takes each event, sends Ctrl+C to the console, waits until its own handler took the event, leaves the console, and sets the second event.
 6. Ends with the exit code of the program.
 
@@ -189,6 +193,8 @@ So the runner still reads the lines and the exit code of the server and holds it
 `send` opens the two events of the host with the given process ID. With no such events it ends with 4. It sets the first, waits at most 3 seconds for the second, and ends with 0, or with 7 when the second did not come. The runner gives a sender 5 seconds, so it sees the code 7 and not its own time limit. It already turns a sender that ends with another code than 0 into `Failure.SignalNotSent`.
 
 `host` knows its child from the start of the process, so no step looks a process up by the ID of its parent. The runner holds the handle of `host`, so Windows cannot give its process ID to another process while the run lasts.
+
+One host takes one sender at a time. Two senders at once give the server two events, and a JVM host of this port halts for the second. The runner starts one sender for each run.
 
 `check` is the test of the program itself, because no test of sbt can build a .NET fixture. It turns "ignore Ctrl+C" on for itself, starts `host` with a child of its own kind that waits for Ctrl+C, calls `send`, and expects the exit code that this child gives for Ctrl+C. It also expects `send` to end with 4 for a process ID that is no host. It writes one line for each check and ends with 1 when one failed. The task runs it on Windows before the suite.
 
@@ -228,10 +234,10 @@ The console program has two short lives, each in one process with no shared stat
 
 | Program | States | Step | Owner |
 | --- | --- | --- | --- |
-| `host` | `Starting` (no child), `Running` (child, job), `Sending` (child, job, in the console of the child), `Ended` (exit code) | `Starting` to `Running` when the child is in the job and resumed; `Running` to `Sending` for a request; `Sending` to `Running` when its handler took the event or 3 seconds passed; `Running` to `Ended` when the child ends | The main thread. The handler only sets one event object |
+| `host` | `Starting` (no child), `Running` (child in the job), `Sending` (child in the job, `host` in the console of the child), `Ended` (exit code) | `Starting` to `Running` when the one call that starts the child in the job returns; `Running` to `Sending` for a request; `Sending` to `Running` when its handler took the event or 3 seconds passed; `Running` to `Ended` when the child ends | The main thread. The handler only sets one event object |
 | `send` | `Asked` (the request is set), `Answered` or `TimedOut` | One wait | The main thread |
 
-A child that started and is not in the job cannot run: it starts suspended, and `host` ends it when the step into the job fails. `host` is in the console of the child only between two steps of one thread, and a child that ends meanwhile is seen at the next wait.
+A child that started and is not in the job does not exist: Windows makes it a member of the job when it makes the process. `host` is in the console of the child only between two steps of one thread, and a child that ends meanwhile is seen at the next wait.
 
 ## Evidence
 
@@ -242,10 +248,10 @@ A child that started and is not in the job cannot run: it starts suspended, and 
 | A run that does not run starts no process | `RunnerTest`, with a step that fails the test when it is looked at |
 | The report and the exit code for the three cases of `NotRun` | `ReportTest` and the feature |
 | `--require-signal-runs <system>` and its faults | `RunnerTest` (the arguments), `ReportTest`, the feature |
-| `perl` gives a server the default actions | `RunnerTest` on Linux and macOS: a fixture program that a parent with an ignored SIGINT starts through `withDefaultSignals` ends for SIGINT |
+| `perl` gives a server the default actions | `RunnerTest` on Linux and macOS: a fixture program that a parent with ignored SIGINT and SIGTERM starts through `withDefaultSignals` ends for each of the two. It runs on Linux in the job `Linux`, and on macOS in the job `macOS`, which the label `ci:macos` selects |
 | The six runs on Linux and on macOS, the three on Windows | The job `SignalR peers` on each system, each with its own `--require-signal-runs` |
 | The matrix of the job | A test of `scripts/ci` that reads the workflow |
-| The console program | `ConsoleEvents check` in the task on Windows, and the three runs. Mutations: `host` without step 2, `host` that sends to its own console, a handler that is not waited for, a child that is left after a failed step |
+| The console program | `ConsoleEvents check` in the task on Windows, and the three runs. Mutations: `host` without step 2, `host` that sends to its own console, a handler that is not waited for, a job that does not end its processes |
 
 ## Performance and ergonomics
 

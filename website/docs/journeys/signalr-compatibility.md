@@ -116,7 +116,9 @@ On Windows a console event goes to each process of a console, and a program
 inherits "ignore Ctrl+C" from its parent. So the runner starts each server
 through the fixture program `ConsoleEvents`, which gives it a hidden console of
 its own with Ctrl+C turned on, and asks that program to send Ctrl+C. The name
-of a run stays the same: `signal-int-ours` is the Ctrl+C run there.
+of a run stays the same: `signal-int-ours` is the Ctrl+C run there, and a
+failure text of it says SIGINT for Ctrl+C. The report shows an exit code as a
+signed number, so `0xC000013A` reads `-1073741510`.
 
 Windows runs no terminate run. .NET takes the shutdown of the system as
 SIGTERM, and Windows has no documented call that sends that event to one
