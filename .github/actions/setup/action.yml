@@ -11,6 +11,10 @@ runs:
       with:
         version: '2026.12.4'
         install_args: ${{ inputs.tools }}
+      env:
+        # One tool at a time. mise writes one shared dotnet-install.sh for each .NET SDK that it
+        # installs, so two SDKs at the same time can fail with "Permission denied".
+        MISE_JOBS: '1'
 
     - name: Cache Scala dependencies
       if: inputs.tools != 'node'
