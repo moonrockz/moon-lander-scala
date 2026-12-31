@@ -92,7 +92,7 @@ class ProcessSignalsTest extends Test[Async]:
       });
   """
 
-  private def child(entry: String, signals: SignalKind*)(using
+  private def child(entry: Entry, signals: SignalKind*)(using
       AssertScope
   ): (Int, List[String]) =
     val process = sjs.Dynamic.global.process
@@ -101,7 +101,7 @@ class ProcessSignalsTest extends Test[Async]:
       .require("node:child_process")
       .spawnSync(
         process.execPath,
-        sjs.Array(Seq("-e", script, path, entry) ++ signals.map(names)*),
+        sjs.Array(Seq("-e", script, path, entry.name) ++ signals.map(names)*),
         sjs.Dynamic.literal(encoding = "utf8", timeout = 25000, windowsHide = true)
       )
     assert(result.stderr.asInstanceOf[String].isEmpty, result.stderr.asInstanceOf[String])
@@ -114,7 +114,7 @@ class ProcessSignalsTest extends Test[Async]:
   "R364 a signal of the process stops the run, and the listeners of the program stay" in Sync
     .defer {
       for kind <- SignalKind.values do
-        val (status, lines) = child("runSignalled", kind)
+        val (status, lines) = child(Entry.Signalled, kind)
         val why = s"Signal($kind)"
         assert(status == kind.status, lines.toString)
         assert(
@@ -142,7 +142,7 @@ class ProcessSignalsTest extends Test[Async]:
           (SignalKind.Quit, SignalKind.Interrupt)
         )
       do
-        val (status, lines) = child("runHanging", first, second)
+        val (status, lines) = child(Entry.Hanging, first, second)
         val why = s"Signal($first)"
         assert(status == second.status, lines.toString)
         assert(
@@ -157,22 +157,29 @@ class ProcessSignalsTest extends Test[Async]:
         )
     }
 
+  /** The two programs of `SignalledChild`. */
+  private enum Entry(val name: String):
+    case Signalled extends Entry("runSignalled")
+    case Hanging extends Entry("runHanging")
+
   /** A process that a test looks into. */
   final private class FakeProcess(platform: String, refuse: Set[String] = Set.empty):
     var listeners: Vector[(String, sjs.Function0[Unit])] = Vector.empty
     var exits: Vector[Int] = Vector.empty
+
+    /** What the program does for each new listener, before the process has it. */
+    var newListener: () => Unit = () => ()
+    private def on(name: String, listener: sjs.Function0[Unit]): Unit =
+      if refuse(name) then throw sjs.JavaScriptException("refused")
+      newListener()
+      listeners = listeners :+ (name, listener)
+    private def off(name: String, listener: sjs.Function0[Unit]): Unit =
+      listeners = listeners.filterNot((n, l) => n == name && (l eq listener))
     val value: sjs.Object = sjs.Dynamic.literal(
       platform = platform,
-      on = (
-          (name: String, listener: sjs.Function0[Unit]) =>
-            if refuse(name) then throw sjs.JavaScriptException("refused")
-            listeners = listeners :+ (name, listener)
-      ): sjs.Function2[String, sjs.Function0[Unit], Unit],
-      off = (
-          (name: String, listener: sjs.Function0[Unit]) =>
-            listeners = listeners.filterNot((n, l) => n == name && (l eq listener))
-      ): sjs.Function2[String, sjs.Function0[Unit], Unit],
-      exit = ((status: Int) => exits = exits :+ status): sjs.Function1[Int, Unit]
+      on = sjs.Any.fromFunction2(on),
+      off = sjs.Any.fromFunction2(off),
+      exit = sjs.Any.fromFunction1((status: Int) => exits = exits :+ status)
     )
     val signals: Signals = new ProcessSignals.Adapter(() => value)
     def send(name: String): Unit = listeners.filter(_._1 == name).foreach(_._2())
@@ -230,6 +237,22 @@ class ProcessSignalsTest extends Test[Async]:
         process.listeners.isEmpty
     )
     end for
+  }
+
+  "R364 a signal in the middle of the installation leaves no listener behind" in {
+    val process = new FakeProcess("linux")
+    var seen = Vector.empty[SignalKind]
+    // The program sends SIGINT as soon as the process has the first listener.
+    process.newListener = () => if process.listeners.sizeIs == 1 then process.send("SIGINT")
+    for answer <- Scope.run(
+        process.signals
+          .install(kind => Sync.defer { seen = seen :+ kind })
+          .map(installed => (installed, process.listeners.size))
+      )
+    yield assert(
+      answer == (true, 3) && seen == Vector(SignalKind.Interrupt) &&
+        process.exits.isEmpty && process.listeners.isEmpty
+    )
   }
 
   "R364 a runtime with no process refuses the signals" in

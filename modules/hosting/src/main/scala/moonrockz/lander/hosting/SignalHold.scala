@@ -25,9 +25,17 @@ private[hosting] object SignalHold:
       case Stopping(_) => (hold, SignalAction.EndProcess)
       case Released => (hold, SignalAction.Ignore)
 
+  /** The same hold with more to give back. A signal can come before a holder has all of it. */
+  def add[H](hold: SignalHold[List[H]], replaced: H): SignalHold[List[H]] =
+    hold match
+      case Listening(before) => Listening(replaced :: before)
+      case Stopping(before) => Stopping(replaced :: before)
+      case Released => Released
+
   /** What the holder must give back: nothing for a hold that was released before. */
   def held[H](hold: SignalHold[H]): Option[H] =
     hold match
       case Listening(replaced) => Some(replaced)
       case Stopping(replaced) => Some(replaced)
       case Released => None
+end SignalHold

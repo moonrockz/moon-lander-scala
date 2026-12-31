@@ -45,16 +45,28 @@ static void send_message(unsigned int message) {
     errno = saved;
 }
 
+unsigned int moonrockz_lander_signals_state(void) { return atomic_load(&state); }
+
+// What one signal does: 0 nothing, 1 ask for a stop, 2 end the process. `seen` is the state that
+// its handler read. The system can stop a handler after that read, and a new lease can start
+// before it goes on. A signal of the old lease then does nothing to the new one.
+int moonrockz_lander_signals_decide(unsigned int seen) {
+    unsigned int lease = seen >> 2;
+    unsigned int now = seen;
+    while (now == with(lease, LISTENING)) {
+        if (atomic_compare_exchange_weak(&state, &now, with(lease, STOPPING)))
+            return 1;
+    }
+    return now == with(lease, STOPPING) ? 2 : 0;
+}
+
 static void on_signal(int number) {
     unsigned int kind = kind_of(number);
-    unsigned int now = atomic_load(&state);
-    while ((now & 3) == LISTENING) {
-        if (atomic_compare_exchange_weak(&state, &now, with(now >> 2, STOPPING))) {
-            send_message(with(now >> 2, kind));
-            return;
-        }
-    }
-    if ((now & 3) == STOPPING)
+    unsigned int seen = moonrockz_lander_signals_state();
+    int action = moonrockz_lander_signals_decide(seen);
+    if (action == 1)
+        send_message(with(seen >> 2, kind));
+    else if (action == 2)
         _exit(status_of(kind));
 }
 

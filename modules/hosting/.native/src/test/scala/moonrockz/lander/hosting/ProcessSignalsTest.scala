@@ -16,6 +16,8 @@ object SignalTestGlue:
   @blocking
   @name("moonrockz_lander_signals_test_two")
   def two(first: CInt, second: CInt): CInt = extern
+  @name("moonrockz_lander_signals_test_late")
+  def late(): CInt = extern
 
 class ProcessSignalsTest extends Test[Async]:
   // The signals of a process have one owner, so the leaves cannot run at the same time.
@@ -97,4 +99,7 @@ class ProcessSignalsTest extends Test[Async]:
       (second, kind) <- numbers
     do assert(SignalTestGlue.two(first, second) == kind.get.status, s"$first then $second")
   }
+
+  "R364 a handler of an earlier run does nothing to the next one" in
+    assert(SignalTestGlue.late() == 0)
 end ProcessSignalsTest

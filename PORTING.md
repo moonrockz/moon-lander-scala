@@ -1697,7 +1697,7 @@ Differences in API shape that remain:
 The [parent guide](website/docs/journeys/parent.md#take-the-signals-of-your-process) covers the
 pinned [`enclosing-host-controls` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/enclosing-host-controls/spec.md):
 12 requirements and 27 scenarios. Local requirements R360 to R371 hold the 27 scenarios with
-their source names, and 8 more: 6 from the pinned tests and 2 for Scala rules. R43 to R48 are
+their source names, and 9 more: 6 from the pinned tests and 3 for Scala rules. R43 to R48 are
 unchanged.
 
 | Pinned requirement | Scenarios | Local | Where each scenario is asserted |
@@ -1739,9 +1739,9 @@ Where each target ran (rule 3), with no failure:
 
 | Suite | Windows ARM64 development machine | Linux ARM64 under WSL |
 | --- | --- | --- |
-| `hostingJVM` | 12 | 12 |
-| `hostingJS` on Node.js | 20 | 20 |
-| `hostingNative` | Does not link there | 15 |
+| `hostingJVM` | 13 | 13 |
+| `hostingJS` on Node.js | 22 | 22 |
+| `hostingNative` | Does not link there | 17 |
 | `hostingTckJVM` | 62 | In CI |
 | `hostingTckJS` on Node.js | 62 | In CI |
 | `hostingTckNative` | Does not link there | 62 |
@@ -1753,7 +1753,7 @@ The signal child of the Scala.js tests also ran by hand under Bun 1.4.5 on both 
 the same codes and lines. On Linux it got SIGINT, SIGTERM, SIGQUIT, and SIGTERM then SIGQUIT.
 No automated test runs it under Bun.
 
-Seeded faults: 13 faults were put one at a time into the four adapter sources, the state and
+Seeded faults: 15 faults were put one at a time into the four adapter sources, the state and
 the runner. Each fails at least one test. One of them, a Node.js adapter with no check of the
 owner, passed at first. The leaf "the signals have one owner" now asks with a process that
 accepts listeners.
@@ -1787,6 +1787,7 @@ Scala additions:
 | Addition | Reason | Evidence |
 | --- | --- | --- |
 | A second run in one process gets a refusal while the first has the signals | Two owners would each take the signals of the other | R364 "One owner" on each target |
+| A signal in the middle of an installation, or a handler that goes on in the next run, leaves nothing behind | The adapters give the signals back, which the pinned driver does not | R364 "A signal at the edge of a hold": the `ProcessSignalsTest` of Scala.js and of Scala Native, and `SignalHoldTest` |
 | Scala.js in a runtime with no `process` gets a refusal | A browser has no signals | R364 "No process" |
 | The JVM refuses a signal that the process inherited as ignored | HotSpot does not install a handler for it | `WorkerProcessTest`, on Linux and macOS. Node.js and Scala Native install over it, as upstream does |
 

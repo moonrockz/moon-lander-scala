@@ -246,6 +246,11 @@ A run SHALL accept a typed probe of its owner. It SHALL use the probe for its ca
 - **WHEN** a run asks for the signals while another run has them, or one of them is refused
 - **THEN** it gets a refusal and changes nothing, and a run after the release can take them
 
+#### Scenario: @j1.stop @R364 A signal at the edge of a hold
+
+- **WHEN** a signal comes in the middle of an installation, or its handler starts in one run and goes on after the next run has the signals
+- **THEN** the release still gives back everything that the installation took, and the late handler does nothing to the next run
+
 #### Scenario: @j1.stop @R364 No process
 
 - **WHEN** a Scala.js program in a runtime with no `process` asks for the signals

@@ -12,6 +12,10 @@ The C file cannot use the Scala value, because a signal handler may touch nothin
 has the same states in one atomic number, `lease << 2 | phase`. The number of the lease is in
 the same value, so a handler that runs late cannot act for another lease.
 
+A handler can lose its processor between its read of that number and the change. The change then
+applies only to the lease that the handler read. The Node.js hold has all listeners before the
+first registration, because `process.on` runs the `newListener` callbacks of the program at once.
+
 **Rejected:** a flag for "a signal came" and a flag for "released". They allow a hold that is
 released and listening.
 

@@ -22,6 +22,12 @@ object ProcessSignals:
     */
   val platform: Signals = new Adapter(Signal.handle)
 
+  /** A signal that the JVM lets a program handle, with the kind that it always means. */
+  private enum HandledSignal(name: String, val kind: SignalKind):
+    case Interrupt extends HandledSignal("INT", SignalKind.Interrupt)
+    case Terminate extends HandledSignal("TERM", SignalKind.Terminate)
+    def toSignal: Signal = new Signal(name)
+
   /** The handlers that a lease replaced, the last one first. */
   private type Replaced = List[(Signal, SignalHandler)]
 
@@ -41,13 +47,10 @@ object ProcessSignals:
         case SignalAction.Ignore => ()
     }
 
-    private def register(name: String, kind: SignalKind): Boolean =
-      val signal = new Signal(name)
-      val old = swap(signal, _ => handle(kind))
-      hold = hold match
-        case SignalHold.Listening(replaced) => SignalHold.Listening((signal, old) :: replaced)
-        // `acquire` holds the monitor, so no signal is handled and no close runs before it ends.
-        case later => later
+    private def register(handled: HandledSignal): Boolean =
+      val signal = handled.toSignal
+      val old = swap(signal, _ => handle(handled.kind))
+      hold = SignalHold.add(hold, (signal, old))
       // HotSpot can preserve an inherited SIG_IGN even though handle returned normally.
       old != SignalHandler.SIG_IGN
 
@@ -57,8 +60,7 @@ object ProcessSignals:
       else
         owner = Some(this)
         try
-          val acquired =
-            register("INT", SignalKind.Interrupt) && register("TERM", SignalKind.Terminate)
+          val acquired = HandledSignal.values.forall(register)
           if !acquired then close()
           acquired
         catch

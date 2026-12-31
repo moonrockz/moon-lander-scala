@@ -133,14 +133,19 @@ class ForeignCallbackTest extends Test[Async]:
     });
   """
 
-  /** The lines of the worker after the parent got the signal `name`. */
-  private def owned(name: String)(using AssertScope): List[String] =
+  /** The two signals that the parent of the worker owns. */
+  private enum Owned(val event: String, val kind: SignalKind):
+    case Interrupt extends Owned("SIGINT", SignalKind.Interrupt)
+    case Terminate extends Owned("SIGTERM", SignalKind.Terminate)
+
+  /** The lines of the worker after its parent got `signal`. */
+  private def owned(signal: Owned)(using AssertScope): List[String] =
     val path = sjs.Dynamic.global.__dirname.asInstanceOf[String] + "/child.js"
     val result = sjs.Dynamic.global
       .require("node:child_process")
       .spawnSync(
         sjs.Dynamic.global.process.execPath,
-        sjs.Array("-e", launcher, path, name),
+        sjs.Array("-e", launcher, path, signal.event),
         sjs.Dynamic.literal(encoding = "utf8", timeout = 25000, windowsHide = true)
       )
     assert(result.status.asInstanceOf[Int] == 0, result.stderr.asInstanceOf[String])
@@ -162,29 +167,29 @@ class ForeignCallbackTest extends Test[Async]:
 
   "R363 External console reader" - {
     "Synchronous worker cancellation" in Sync.defer {
-      val lines = owned("SIGINT")
+      val lines = owned(Owned.Interrupt)
       assert(lines.take(7) == stopped(SignalKind.Interrupt), lines.toString)
       assert(lines.contains("selected=130"), lines.toString)
     }
 
     "Parent termination signal" in Sync.defer {
-      val lines = owned("SIGTERM")
+      val lines = owned(Owned.Terminate)
       assert(lines.take(7) == stopped(SignalKind.Terminate), lines.toString)
       assert(lines.contains("selected=143"), lines.toString)
     }
 
     "External ownership is retained" in Sync.defer {
       // The worker raises an error for each listener that the host would add.
-      val lines = owned("SIGINT")
+      val lines = owned(Owned.Interrupt)
       assert(lines.last == "owner-listeners=intact", lines.toString)
     }
   }
 
   "R366 Console finalization with external signals" - {
     "Finalizer after worker stop" in Sync.defer {
-      for (name, kind) <- List("SIGINT" -> SignalKind.Interrupt, "SIGTERM" -> SignalKind.Terminate)
-      do
-        val lines = owned(name)
+      for signal <- Owned.values do
+        val kind = signal.kind
+        val lines = owned(signal)
         assert(
           lines == stopped(kind) ++ drained(kind) :+ "owner-listeners=intact",
           lines.toString

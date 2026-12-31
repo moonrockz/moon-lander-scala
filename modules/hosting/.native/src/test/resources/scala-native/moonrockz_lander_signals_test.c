@@ -7,6 +7,10 @@
 #include <unistd.h>
 
 int moonrockz_lander_signals_install(void);
+void moonrockz_lander_signals_restore(int lease);
+void moonrockz_lander_signals_free(int lease);
+unsigned int moonrockz_lander_signals_state(void);
+int moonrockz_lander_signals_decide(unsigned int seen);
 
 static int number_of(int kind) {
     return kind == 1 ? SIGINT : kind == 2 ? SIGTERM : SIGQUIT;
@@ -38,7 +42,28 @@ int moonrockz_lander_signals_test_two(int first, int second) {
         return -1;
     return WEXITSTATUS(status);
 }
+
+// A handler reads the state of one lease, and goes on only after the next lease has the signals.
+// Gives what it then does, and -1 when a lease cannot be taken or the next one was changed.
+int moonrockz_lander_signals_test_late(void) {
+    int first = moonrockz_lander_signals_install();
+    if (first < 0)
+        return -1;
+    unsigned int seen = moonrockz_lander_signals_state();
+    moonrockz_lander_signals_restore(first);
+    moonrockz_lander_signals_free(first);
+    int next = moonrockz_lander_signals_install();
+    if (next < 0)
+        return -1;
+    unsigned int before = moonrockz_lander_signals_state();
+    int action = moonrockz_lander_signals_decide(seen);
+    int changed = moonrockz_lander_signals_state() != before;
+    moonrockz_lander_signals_restore(next);
+    moonrockz_lander_signals_free(next);
+    return changed ? -1 : action;
+}
 #else
+int moonrockz_lander_signals_test_late(void) { return -1; }
 void moonrockz_lander_signals_test_send(int kind) { (void)kind; }
 int moonrockz_lander_signals_test_default(int kind) {
     (void)kind;

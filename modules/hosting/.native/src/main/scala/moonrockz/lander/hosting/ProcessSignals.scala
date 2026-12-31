@@ -29,30 +29,41 @@ object ProcessSignals:
       case 3 => Some(SignalKind.Quit)
       case _ => None
 
+  /** The proof that this program has the signals. Only a successful installation makes one. */
+  final private class LeaseId private (number: CInt):
+    /** Wait for the first signal, or for `restore`, which gives `None`. */
+    def await(): Option[SignalKind] = kind(SignalGlue.await(number))
+    def restore(): Unit = SignalGlue.restore(number)
+    def free(): Unit = SignalGlue.free(number)
+
+  private object LeaseId:
+    def install(): Option[LeaseId] =
+      val number = SignalGlue.install()
+      Option.when(number >= 0)(new LeaseId(number))
+
   /** One hold on the signals. The C source has its state, because a signal handler may touch
     * nothing of Scala. The thread of the lease waits there for the first signal, or for the
     * release.
     */
-  final private class Lease(number: Int, waiting: Thread):
+  final private class Lease(id: LeaseId, waiting: Thread):
     def close(): Unit =
-      SignalGlue.restore(number)
+      id.restore()
       // The thread ends before the signals are free, so it takes no message of the next lease.
       waiting.join()
-      SignalGlue.free(number)
+      id.free()
 
   private object Lease:
     def acquire(receive: SignalKind => Unit < Sync): Option[Lease] =
-      val number = SignalGlue.install()
-      Option.when(number >= 0) {
+      LeaseId.install().map { id =>
         val waiting = new Thread(() =>
-          kind(SignalGlue.await(number)).foreach { first =>
+          id.await().foreach { first =>
             import kyo.AllowUnsafe.embrace.danger
             Sync.Unsafe.evalOrThrow(receive(first))
           }
         )
         waiting.setDaemon(true)
         waiting.start()
-        new Lease(number, waiting)
+        new Lease(id, waiting)
       }
 end ProcessSignals
 

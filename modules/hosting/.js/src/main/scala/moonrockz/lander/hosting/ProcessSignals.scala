@@ -26,26 +26,29 @@ object ProcessSignals:
     else js.Dynamic.global.process
   )
 
-  /** The event that Node.js has for each kind on this platform. */
-  private def events(windows: Boolean): List[(String, SignalKind)] =
-    if windows then
-      List(
-        "SIGINT" -> SignalKind.Interrupt,
-        "SIGHUP" -> SignalKind.Terminate,
-        "SIGBREAK" -> SignalKind.Quit
-      )
-    else
-      List(
-        "SIGINT" -> SignalKind.Interrupt,
-        "SIGTERM" -> SignalKind.Terminate,
-        "SIGQUIT" -> SignalKind.Quit
-      )
+  /** An event of Node.js for a signal, with the kind that it always means. */
+  private enum SignalEvent(val name: String, val kind: SignalKind):
+    case Interrupt extends SignalEvent("SIGINT", SignalKind.Interrupt)
+    case Terminate extends SignalEvent("SIGTERM", SignalKind.Terminate)
+    case Quit extends SignalEvent("SIGQUIT", SignalKind.Quit)
+    case ConsoleClose extends SignalEvent("SIGHUP", SignalKind.Terminate)
+    case ConsoleBreak extends SignalEvent("SIGBREAK", SignalKind.Quit)
+
+  private object SignalEvent:
+    /** The events that the platform of `process` has, one for each kind. */
+    def of(process: js.Dynamic): List[SignalEvent] =
+      if "" + process.platform == "win32" then List(Interrupt, ConsoleClose, ConsoleBreak)
+      else List(Interrupt, Terminate, Quit)
 
   private type Listener = js.Function0[Unit]
-  private type Listeners = List[(String, Listener)]
+  private type Listeners = List[(SignalEvent, Listener)]
 
   final private class Lease(process: js.Dynamic, receive: SignalKind => Unit < Sync):
-    private var hold: SignalHold[Listeners] = SignalHold.Listening(Nil)
+    // The hold has each listener before Node.js gets the first one. `process.on` calls the
+    // `newListener` callbacks of the program at once, and one of them can send a signal.
+    private val listeners: Listeners =
+      SignalEvent.of(process).map(event => (event, () => handle(event.kind)))
+    private var hold: SignalHold[Listeners] = SignalHold.Listening(listeners)
 
     private def handle(kind: SignalKind): Unit =
       import kyo.AllowUnsafe.embrace.danger
@@ -57,21 +60,15 @@ object ProcessSignals:
           val _ = process.exit(kind.status)
         case SignalAction.Ignore => ()
 
-    private def register(name: String, kind: SignalKind): Unit =
-      val listener: Listener = () => handle(kind)
-      val _ = process.on(name, listener)
-      hold = hold match
-        case SignalHold.Listening(added) => SignalHold.Listening((name, listener) :: added)
-        // No listener runs before `acquire` ends.
-        case later => later
-
     /** Take the signals, or give `false` when another lease has them or Node.js refuses one. */
     def acquire(): Boolean =
       if owner.isDefined then false
       else
         owner = Some(this)
         try
-          events("" + process.platform == "win32").foreach(register)
+          listeners.foreach { (event, listener) =>
+            val _ = process.on(event.name, listener)
+          }
           true
         catch
           case NonFatal(_) =>
@@ -82,8 +79,9 @@ object ProcessSignals:
       val added = SignalHold.held(hold).getOrElse(Nil)
       hold = SignalHold.Released
       try
-        added.foreach { (name, listener) =>
-          val _ = process.off(name, listener)
+        // Node.js ignores the removal of a listener that it never got.
+        added.foreach { (event, listener) =>
+          val _ = process.off(event.name, listener)
         }
       finally if owner.contains(this) then owner = None
   end Lease

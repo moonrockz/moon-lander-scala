@@ -28,4 +28,10 @@ class SignalHoldTest extends Test[Sync]:
     assert(SignalHold.held(SignalHold.Released).isEmpty)
     assert(signals(2)(SignalHold.Released) == List(SignalAction.Ignore, SignalAction.Ignore))
   }
+
+  "R364 a hold that already stops still takes more to give back" in {
+    val (stopping, _) = SignalHold.signal(SignalHold.Listening(List("first")))
+    assert(SignalHold.held(SignalHold.add(stopping, "second")).contains(List("second", "first")))
+    assert(SignalHold.held(SignalHold.add(SignalHold.Released, "late")).isEmpty)
+  }
 end SignalHoldTest
