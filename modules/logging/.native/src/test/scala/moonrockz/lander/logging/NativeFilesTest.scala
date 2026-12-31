@@ -48,7 +48,7 @@ class NativeFilesTest extends Test[Async]:
     "a failed marker close cannot authorize a roll under another writer's lock" in Scope.run {
       val calls = new Forwarding:
         private val failures = new AtomicLong(1L)
-        override def closeMarker(marker: Descriptor): Called[Unit] =
+        override def closeMarker(marker: LockedMarker): Called[Unit] =
           super.closeMarker(marker).flatMap { _ =>
             if failures.getAndDecrement() > 0L then Left(brokenDisk("close")) else Right(())
           }
@@ -84,10 +84,11 @@ class NativeFilesTest extends Test[Async]:
 
     "a directory created by another process during mkdir is accepted" in Scope.run {
       def raced(asLink: Boolean, target: LogDirectory): NativeCalls = new Forwarding:
-        override def makeDirectory(path: String): Called[Unit] =
+        override def makeDirectory(path: HostPath): Called[Unit] =
           if asLink then
-            val _ = Files.createSymbolicLink(Paths.get(path), Paths.get(target.value))
-          else if !new File(path).mkdir() then sys.error("race fixture did not create directory")
+            val _ = Files.createSymbolicLink(Paths.get(path.text), Paths.get(target.value))
+          else if !new File(path.text).mkdir() then
+            sys.error("race fixture did not create directory")
           // The entry is there now, so the operating system gives its own error.
           super.makeDirectory(path)
       for
@@ -106,7 +107,7 @@ class NativeFilesTest extends Test[Async]:
 
     "a foreign path is refused before mkdir" in Scope.run {
       val calls = new Forwarding:
-        override def makeDirectory(path: String): Called[Unit] =
+        override def makeDirectory(path: HostPath): Called[Unit] =
           sys.error("mkdir called on a foreign path")
       val path = directory(
         if LinktimeInfo.isWindows then "/lander-no-drive/logs" else "C:/lander-drive/logs"
@@ -116,11 +117,43 @@ class NativeFilesTest extends Test[Async]:
       }
     }
 
+    "a marker name that leads to another directory is refused" in Scope.run {
+      for
+        root <- emptyDirectory
+        io = NativeFiles.fileIo()
+        _ <- io.makeDirectory(directory(s"${root.value}/logs"))
+        taken <- io.takeOwnership(directory(s"${root.value}/logs"), "../acme.log.lock")
+        made <- Sync.defer(new File(s"${root.value}/acme.log.lock").exists())
+      yield assert(taken.isFailure && !made, taken.toString)
+    }
+
+    "a log directory has a path on its own platform, with the directories that lead to it" in {
+      def parents(path: Option[HostPath]): Option[Vector[String]] =
+        path.map(_.parents.map(_.text))
+      def posix(path: String) = parents(HostPath.posix(directory(path)))
+      def windows(path: String) = parents(HostPath.windows(directory(path)))
+      assert(posix("/var/log/acme") == Some(Vector("/var", "/var/log")))
+      assert(posix("/") == Some(Vector.empty))
+      assert(posix("C:/log/acme") == None)
+      assert(windows("C:/log/acme") == Some(Vector("C:/log")))
+      assert(windows("C:/") == Some(Vector.empty))
+      assert(windows("//server/share/log/acme") == Some(Vector("//server/share/log")))
+      assert(windows("/log/acme") == None)
+    }
+
+    "a name of an entry leads to no other directory" in {
+      val refused = Vector("", ".", "..", "a/b", "a\u0000b")
+      val ofWindows = Vector("a\\b", "a:b")
+      assert(refused.forall(EntryName.parse(_).isEmpty))
+      val isWindows = if LinktimeInfo.isWindows then true else false
+      assert(ofWindows.forall(EntryName.parse(_).isEmpty == isWindows))
+      assert(EntryName.parse("acme..log").map(_.text) == Some("acme..log"))
+    }
+
     "each error of an open that meets a link is a nonregular file refusal" in Scope.run {
       def refusing(code: Int): NativeCalls = new Forwarding:
-        override def open(path: String, use: FileUse): Called[Descriptor] =
-          if path.endsWith("/acme.log") then Left(NativeCalls.error("open", code))
-          else super.open(path, use)
+        override def openLog(path: HostPath): Called[OpenLog] =
+          Left(NativeCalls.error("open", code))
       Kyo.foreachDiscard(linkCodes) { code =>
         for
           root <- emptyDirectory
@@ -201,7 +234,7 @@ class NativeFilesTest extends Test[Async]:
           root <- emptyDirectory
           target <- emptyDirectory
           _ <- Sync.defer(put(target, "other.txt", "keep"))
-          io = NativeFiles.fileIo(linking("/acme.log", s"${target.value}/other.txt"))
+          io = NativeFiles.fileIo(linking(s"${target.value}/other.txt"))
           made <- io.makeDirectory(root)
           owned <- io.takeOwnership(root, "acme.log.lock")
           opened <- io.openAppend(root, fileName(root, "acme.log"))
@@ -220,7 +253,7 @@ class NativeFilesTest extends Test[Async]:
       "a log file that becomes a FIFO after the check of its kind is not written" in Scope.run {
         for
           root <- emptyDirectory
-          io = NativeFiles.fileIo(piping("/acme.log"))
+          io = NativeFiles.fileIo(piping)
           made <- io.makeDirectory(root)
           owned <- io.takeOwnership(root, "acme.log.lock")
           // The open of a FIFO for a read and a write succeeds, so the descriptor says the kind.
@@ -268,20 +301,20 @@ object NativeFilesTest:
   /** The calls of the operating system. A test overrides one of them. */
   private class Forwarding extends NativeCalls:
     private val to = NativeCalls.system
-    def root(path: String): Option[String] = to.root(path)
-    def makeDirectory(path: String): Called[Unit] = to.makeDirectory(path)
-    def entry(path: String): Called[Entry] = to.entry(path)
-    def leadsToDirectory(path: String): Boolean = to.leadsToDirectory(path)
-    def open(path: String, use: FileUse): Called[Descriptor] = to.open(path, use)
-    def lock(marker: Descriptor): Called[LockAnswer] = to.lock(marker)
-    def closeMarker(marker: Descriptor): Called[Unit] = to.closeMarker(marker)
-    def close(file: Descriptor): Called[Unit] = to.close(file)
+    def place(directory: LogDirectory): Option[HostPath] = to.place(directory)
+    def makeDirectory(path: HostPath): Called[Unit] = to.makeDirectory(path)
+    def entry(path: HostPath): Called[Entry] = to.entry(path)
+    def leadsToDirectory(path: HostPath): Boolean = to.leadsToDirectory(path)
+    def openMarker(path: HostPath): Called[OpenMarker] = to.openMarker(path)
+    def openLog(path: HostPath): Called[OpenLog] = to.openLog(path)
+    def lock(marker: OpenMarker): Called[LockAnswer] = to.lock(marker)
+    def closeMarker(marker: LockedMarker): Called[Unit] = to.closeMarker(marker)
+    def close(file: Unlocked): Called[Unit] = to.close(file)
     def status(file: Descriptor): Called[Entry] = to.status(file)
-    def byteAt(log: Descriptor, offset: Long): Called[Option[Byte]] = to.byteAt(log, offset)
-    def write(log: Descriptor, bytes: Array[Byte], offset: Int, length: Int): Called[Int] =
-      to.write(log, bytes, offset, length)
-    def names(path: String): Called[Vector[String]] = to.names(path)
-    def remove(path: String): Called[Unit] = to.remove(path)
+    def byteAt(log: OpenLog, offset: ByteOffset): Called[Option[Byte]] = to.byteAt(log, offset)
+    def write(log: OpenLog, part: Part): Called[Int] = to.write(log, part)
+    def names(path: HostPath): Called[Vector[EntryName]] = to.names(path)
+    def remove(path: HostPath): Called[Unit] = to.remove(path)
   end Forwarding
 
   // The numbers of winerror.h: ERROR_STOPPED_ON_SYMLINK, ERROR_DISK_FULL and ERROR_IO_DEVICE.
@@ -373,70 +406,57 @@ object NativeFilesTest:
     settings(root).files.parseName(text).getOrElse(sys.error("an owned name"))
 
   /** The calls of the operating system, with `replaced` in place of its `write`. */
-  private def withWrite(replaced: (Descriptor, Array[Byte], Int, Int) => Called[Int]): NativeCalls =
+  private def withWrite(replaced: (OpenLog, Part) => Called[Int]): NativeCalls =
     new Forwarding:
-      override def write(
-          log: Descriptor,
-          bytes: Array[Byte],
-          offset: Int,
-          length: Int
-      ): Called[Int] = replaced(log, bytes, offset, length)
+      override def write(log: OpenLog, part: Part): Called[Int] = replaced(log, part)
 
   /** A disk that takes `budget` bytes in all, and is full after that. */
   private def limited(budget: Int): NativeCalls =
     var left = budget
-    withWrite { (log, bytes, offset, length) =>
+    withWrite { (log, part) =>
       if left == 0 then Left(fullDisk)
       else
-        val count = math.min(left, length)
-        left -= count
-        NativeCalls.system.write(log, bytes, offset, count)
+        val taken = part.first(left)
+        left -= taken.length
+        NativeCalls.system.write(log, taken)
     }
 
   /** A disk that takes `budget` bytes in all, and then takes no byte and reports no error. */
   private def stalled(budget: Int): NativeCalls =
     var left = budget
-    withWrite { (log, bytes, offset, length) =>
-      val count = math.min(left, length)
-      left -= count
-      if count == 0 then Right(0) else NativeCalls.system.write(log, bytes, offset, count)
+    withWrite { (log, part) =>
+      val taken = part.first(left)
+      left -= taken.length
+      NativeCalls.system.write(log, taken)
     }
 
   /** Calls that count each `write`. */
   final private class Interrupted(signals: Int) extends Forwarding:
     val writes = new AtomicLong(0L)
-    override def write(
-        log: Descriptor,
-        bytes: Array[Byte],
-        offset: Int,
-        length: Int
-    ): Called[Int] =
+    override def write(log: OpenLog, part: Part): Called[Int] =
       // A signal stops each of the first `signals` calls, and each later call takes 4 bytes.
       if writes.incrementAndGet() <= signals.toLong then Left(stopped)
-      else super.write(log, bytes, offset, math.min(4, length))
+      else super.write(log, part.first(4))
 
   private def interrupted(signals: Int): Interrupted = new Interrupted(signals)
 
-  /** Calls that run `change` on the entry whose path ends with `suffix`, just before the open of
-    * that entry.
-    */
-  private def changing(suffix: String)(change: String => Unit): NativeCalls =
+  /** Calls that run `change` on the path of a log file, just before its open. */
+  private def changing(change: String => Unit): NativeCalls =
     new Forwarding:
-      override def open(path: String, use: FileUse): Called[Descriptor] =
-        if path.endsWith(suffix) then
-          val _ = new File(path).delete()
-          change(path)
-        super.open(path, use)
+      override def openLog(path: HostPath): Called[OpenLog] =
+        val _ = new File(path.text).delete()
+        change(path.text)
+        super.openLog(path)
 
   /** Calls that replace the entry by a symbolic link to `target`. */
-  private def linking(suffix: String, target: String): NativeCalls =
-    changing(suffix) { path =>
+  private def linking(target: String): NativeCalls =
+    changing { path =>
       val _ = Files.createSymbolicLink(Paths.get(path), Paths.get(target))
     }
 
   /** Calls that replace the entry by a FIFO. */
-  private def piping(suffix: String): NativeCalls =
-    changing(suffix) { path =>
+  private def piping: NativeCalls =
+    changing { path =>
       Zone.acquire { implicit zone =>
         val _ = scala.scalanative.posix.sys.stat.mkfifo(toCString(path), 0x1b6.toUInt)
       }
@@ -446,11 +466,12 @@ object NativeFilesTest:
   final private class Recording extends Forwarding:
     private var found = Vector.empty[Descriptor]
     def opened: Vector[Descriptor] = found
-    override def open(path: String, use: FileUse): Called[Descriptor] =
-      super.open(path, use).map { file =>
-        found = found :+ file
-        file
-      }
+    override def openMarker(path: HostPath): Called[OpenMarker] =
+      super.openMarker(path).map(recorded)
+    override def openLog(path: HostPath): Called[OpenLog] = super.openLog(path).map(recorded)
+    private def recorded[A <: Descriptor](file: A): A =
+      found = found :+ file
+      file
 
   private def recording(): Recording = new Recording
 end NativeFilesTest

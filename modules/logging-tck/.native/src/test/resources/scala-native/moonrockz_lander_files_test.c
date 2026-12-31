@@ -1,9 +1,11 @@
 // What the file tests do to a directory without the adapter: a lock of their own on a marker, a
-// read of a file that a writer has open, and the entries that the Java library of Scala Native cannot make on each platform.
+// read of a file that a writer has open, and the entries that the Java library of Scala Native
+// cannot make on each platform.
 //
 // A test lock is the file that holds it: a number above -1, -1 when another open file has a lock,
 // or -2 when the file does not open. A read gives the number of bytes, 0 at the end and -1 at an
-// error. `unlock` closes each file. A function that makes an entry gives 1, or 0 when the platform
+// error. `unlock` ends the lock that `lock` took with the same `jvm` and closes the file, and `close`
+// closes a file without a lock. A function that makes an entry gives 1, or 0 when the platform
 // made none.
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -30,6 +32,10 @@ static BOOL take(HANDLE file, int jvm) {
     return LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0,
                       jvm ? 0xffffffff : 1, jvm ? 0x7fffffff : 0, &at);
 }
+static BOOL end(HANDLE file, int jvm) {
+    OVERLAPPED at = region(jvm);
+    return UnlockFileEx(file, 0, jvm ? 0xffffffff : 1, jvm ? 0x7fffffff : 0, &at);
+}
 
 int moonrockz_lander_files_test_lock(const char *path, int jvm) {
     wchar_t text[1024];
@@ -44,13 +50,18 @@ int moonrockz_lander_files_test_lock(const char *path, int jvm) {
     return -1;
 }
 
-int moonrockz_lander_files_test_holds(int file) {
+int moonrockz_lander_files_test_holds(int file, int jvm) {
     // Only the open file that has a lock can end it.
-    OVERLAPPED at = region(0);
-    return UnlockFileEx(handle_of(file), 0, 1, 0, &at) && take(handle_of(file), 0);
+    return end(handle_of(file), jvm) && take(handle_of(file), jvm);
 }
 
-void moonrockz_lander_files_test_unlock(int file) { CloseHandle(handle_of(file)); }
+// Windows ends the lock of a closed file at a time of its own, so the lock ends first.
+int moonrockz_lander_files_test_unlock(int file, int jvm) {
+    BOOL ended = end(handle_of(file), jvm);
+    return CloseHandle(handle_of(file)) && ended;
+}
+
+void moonrockz_lander_files_test_close(int file) { CloseHandle(handle_of(file)); }
 
 int moonrockz_lander_files_test_link(const char *link, const char *target) {
     wchar_t from[1024], to[1024];
@@ -146,9 +157,17 @@ int moonrockz_lander_files_test_lock(const char *path, int jvm) {
     return -1;
 }
 
-int moonrockz_lander_files_test_holds(int file) { return flock(file, LOCK_EX | LOCK_NB) == 0; }
+int moonrockz_lander_files_test_holds(int file, int jvm) {
+    (void)jvm;
+    return flock(file, LOCK_EX | LOCK_NB) == 0;
+}
 
-void moonrockz_lander_files_test_unlock(int file) { close(file); }
+int moonrockz_lander_files_test_unlock(int file, int jvm) {
+    (void)jvm;
+    return close(file) == 0;
+}
+
+void moonrockz_lander_files_test_close(int file) { close(file); }
 
 int moonrockz_lander_files_test_open(const char *path) {
     int file = open(path, O_RDONLY);

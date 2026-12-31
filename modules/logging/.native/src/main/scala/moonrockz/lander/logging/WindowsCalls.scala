@@ -81,74 +81,71 @@ private[logging] object WindowsCalls extends NativeCalls:
 
   private def found(call: String)(read: Ptr[WindowsGlue.Found] => Int): Called[Entry] =
     val at = stackalloc[WindowsGlue.Found]()
-    done(call, read(at)).map { _ =>
+    done(call, read(at)).flatMap { _ =>
       val kind = at._1 match
         case 0L => Kind.Regular
         case 1L => Kind.Directory
         case 2L => Kind.Link
         case _ => Kind.Other
-      Entry(kind, at._2, Identity(at._3, at._4, at._5))
+      Entry.read(kind, at._2, Identity(at._3, at._4, at._5))
     }
 
-  def root(path: String): Option[String] =
-    if path.startsWith("//") then
-      path.substring(2).split("/", -1) match
-        case Array(server, share, _*) => Some(s"//$server/$share")
-        case _ => None
-    else Option.when(!path.startsWith("/") && path.startsWith(":/", 1))(path.take(2))
+  def place(directory: LogDirectory): Option[HostPath] = HostPath.windows(directory)
 
-  def makeDirectory(path: String): Called[Unit] =
+  def makeDirectory(path: HostPath): Called[Unit] =
     Zone.acquire(implicit zone => done("mkdir", WindowsGlue.makeDirectory(native(path))))
 
-  def entry(path: String): Called[Entry] =
+  def entry(path: HostPath): Called[Entry] =
     Zone.acquire(implicit zone => found("stat")(WindowsGlue.entry(native(path), 0, _)))
 
-  def leadsToDirectory(path: String): Boolean =
+  def leadsToDirectory(path: HostPath): Boolean =
     Zone
       .acquire(implicit zone => found("stat")(WindowsGlue.entry(native(path), 1, _)))
       .exists(_.kind == Kind.Directory)
 
-  def open(path: String, use: FileUse): Called[Descriptor] =
-    val log = use match
-      case FileUse.Marker => 0
-      case FileUse.Log => 1
+  def openMarker(path: HostPath): Called[OpenMarker] =
     Zone
-      .acquire(implicit zone => counted("open", WindowsGlue.open(native(path), log)))
-      .map(Descriptor.of)
+      .acquire(implicit zone => counted("open", WindowsGlue.open(native(path), 0)))
+      .map(Descriptor.marker)
 
-  def lock(marker: Descriptor): Called[LockAnswer] =
+  def openLog(path: HostPath): Called[OpenLog] =
+    Zone
+      .acquire(implicit zone => counted("open", WindowsGlue.open(native(path), 1)))
+      .map(Descriptor.log)
+
+  def lock(marker: OpenMarker): Called[LockAnswer] =
     val state = WindowsGlue.lock(marker.number)
     if state < 0 then Right(LockAnswer.Held)
     else if state > 0 then Left(error("lock", state))
-    else Right(LockAnswer.Taken)
+    else Right(LockAnswer.Taken(Descriptor.locked(marker)))
 
-  def closeMarker(marker: Descriptor): Called[Unit] =
+  def closeMarker(marker: LockedMarker): Called[Unit] =
     done("close", WindowsGlue.close(marker.number, 1))
 
-  def close(file: Descriptor): Called[Unit] = done("close", WindowsGlue.close(file.number, 0))
+  def close(file: Unlocked): Called[Unit] = done("close", WindowsGlue.close(file.number, 0))
 
   def status(file: Descriptor): Called[Entry] = found("stat")(WindowsGlue.status(file.number, _))
 
-  def byteAt(log: Descriptor, offset: Long): Called[Option[Byte]] =
+  def byteAt(log: OpenLog, offset: ByteOffset): Called[Option[Byte]] =
     val byte = stackalloc[Byte]()
-    counted("read", WindowsGlue.readByte(log.number, offset, byte))
+    counted("read", WindowsGlue.readByte(log.number, offset.number, byte))
       .map(count => Option.when(count == 1)(!byte))
 
-  def write(log: Descriptor, bytes: Array[Byte], offset: Int, length: Int): Called[Int] =
-    counted("write", WindowsGlue.write(log.number, bytes.at(offset), length))
+  def write(log: OpenLog, part: Part): Called[Int] =
+    counted("write", WindowsGlue.write(log.number, part.address, part.length))
 
-  def names(path: String): Called[Vector[String]] = Zone.acquire { implicit zone =>
+  def names(path: HostPath): Called[Vector[EntryName]] = Zone.acquire { implicit zone =>
     val failed = stackalloc[CInt]()
     val listing = WindowsGlue.list(native(path), failed)
     if listing == null then Left(error("list", !failed))
     else
       try
-        val names = Vector.newBuilder[String]
-        @tailrec def next(): Called[Vector[String]] =
+        val names = Vector.newBuilder[EntryName]
+        @tailrec def next(): Called[Vector[EntryName]] =
           val name = WindowsGlue.next(listing, failed)
           if name != null then
-            val text = fromCString(name, UTF_8)
-            if text != "." && text != ".." then names += text
+            // The directory itself and its parent are no names.
+            EntryName.parse(fromCString(name, UTF_8)).foreach(names += _)
             next()
           else if !failed != 0 then Left(error("list", !failed))
           else Right(names.result())
@@ -156,6 +153,6 @@ private[logging] object WindowsCalls extends NativeCalls:
       finally WindowsGlue.end(listing)
   }
 
-  def remove(path: String): Called[Unit] =
+  def remove(path: HostPath): Called[Unit] =
     Zone.acquire(implicit zone => done("remove", WindowsGlue.remove(native(path))))
 end WindowsCalls

@@ -57,75 +57,78 @@ private[logging] object PosixCalls extends NativeCalls:
   private def done(call: String, result: Int): Called[Unit] =
     if result == 0 then Right(()) else Left(error(call, codes.errno))
 
-  private def read(found: Ptr[stat.stat]): Entry =
+  private def read(found: Ptr[stat.stat]): Called[Entry] =
     val mode = found.st_mode
     val kind =
       if stat.S_ISREG(mode) != 0 then Kind.Regular
       else if stat.S_ISDIR(mode) != 0 then Kind.Directory
       else if stat.S_ISLNK(mode) != 0 then Kind.Link
       else Kind.Other
-    Entry(kind, found.st_size, Identity(found.st_dev.toLong, found.st_ino.toLong, 0L))
+    Entry.read(kind, found.st_size, Identity(found.st_dev.toLong, found.st_ino.toLong, 0L))
 
-  def root(path: String): Option[String] = Option.when(path.startsWith("/"))("")
+  def place(directory: LogDirectory): Option[HostPath] = HostPath.posix(directory)
 
-  def makeDirectory(path: String): Called[Unit] =
+  def makeDirectory(path: HostPath): Called[Unit] =
     Zone.acquire(implicit zone => done("mkdir", stat.mkdir(native(path), 0x1ff.toUInt)))
 
-  def entry(path: String): Called[Entry] = Zone.acquire { implicit zone =>
+  def entry(path: HostPath): Called[Entry] = Zone.acquire { implicit zone =>
     val found = stackalloc[stat.stat]()
-    done("lstat", stat.lstat(native(path), found)).map(_ => read(found))
+    done("lstat", stat.lstat(native(path), found)).flatMap(_ => read(found))
   }
 
-  def leadsToDirectory(path: String): Boolean = Zone.acquire { implicit zone =>
+  def leadsToDirectory(path: HostPath): Boolean = Zone.acquire { implicit zone =>
     val found = stackalloc[stat.stat]()
     stat.stat(native(path), found) == 0 && stat.S_ISDIR(found.st_mode) != 0
   }
 
   // A new file is for the owner, the group and the others, as the mask of the process allows.
-  def open(path: String, use: FileUse): Called[Descriptor] =
-    val flags = use match
-      case FileUse.Marker => fcntl.O_WRONLY | fcntl.O_CREAT
-      case FileUse.Log => fcntl.O_RDWR | fcntl.O_APPEND | fcntl.O_CREAT
-    Zone
-      .acquire { implicit zone =>
-        counted("open", fcntl.open(native(path), flags | guard, 0x1b6.toUInt))
-      }
-      .map(Descriptor.of)
+  private def open(path: HostPath, use: Int): Called[Int] = Zone.acquire { implicit zone =>
+    counted("open", fcntl.open(native(path), use | fcntl.O_CREAT | guard, 0x1b6.toUInt))
+  }
 
-  def lock(marker: Descriptor): Called[LockAnswer] =
+  def openMarker(path: HostPath): Called[OpenMarker] =
+    open(path, fcntl.O_WRONLY).map(Descriptor.marker)
+
+  def openLog(path: HostPath): Called[OpenLog] =
+    open(path, fcntl.O_RDWR | fcntl.O_APPEND).map(Descriptor.log)
+
+  def lock(marker: OpenMarker): Called[LockAnswer] =
     val state = PosixGlue.lock(marker.number)
     if state < 0 then Right(LockAnswer.Held)
     else if state > 0 then Left(error("flock", state))
-    else Right(LockAnswer.Taken)
+    else Right(LockAnswer.Taken(Descriptor.locked(marker)))
 
-  def closeMarker(marker: Descriptor): Called[Unit] = close(marker)
+  // The close ends the lock of flock(2).
+  def closeMarker(marker: LockedMarker): Called[Unit] = closed(marker)
 
-  def close(file: Descriptor): Called[Unit] = done("close", unistd.close(file.number))
+  def close(file: Unlocked): Called[Unit] = closed(file)
+
+  private def closed(file: Descriptor): Called[Unit] = done("close", unistd.close(file.number))
 
   def status(file: Descriptor): Called[Entry] =
     val found = stackalloc[stat.stat]()
-    done("fstat", stat.fstat(file.number, found)).map(_ => read(found))
+    done("fstat", stat.fstat(file.number, found)).flatMap(_ => read(found))
 
-  def byteAt(log: Descriptor, offset: Long): Called[Option[Byte]] =
+  def byteAt(log: OpenLog, offset: ByteOffset): Called[Option[Byte]] =
     val byte = stackalloc[Byte]()
-    val count = unistd.pread(log.number, byte, 1.toCSize, offset.toCSSize).toInt
+    val count = unistd.pread(log.number, byte, 1.toCSize, offset.number.toCSSize).toInt
     counted("pread", count).map(found => Option.when(found == 1)(!byte))
 
-  def write(log: Descriptor, bytes: Array[Byte], offset: Int, length: Int): Called[Int] =
-    counted("write", unistd.write(log.number, bytes.at(offset), length.toCSize))
+  def write(log: OpenLog, part: Part): Called[Int] =
+    counted("write", unistd.write(log.number, part.address, part.length.toCSize))
 
-  def names(path: String): Called[Vector[String]] = Zone.acquire { implicit zone =>
+  def names(path: HostPath): Called[Vector[EntryName]] = Zone.acquire { implicit zone =>
     val stream = dirent.opendir(native(path))
     if stream == null then Left(error("opendir", codes.errno))
     else
       try
         val failed = stackalloc[CInt]()
-        val names = Vector.newBuilder[String]
-        @tailrec def next(): Called[Vector[String]] =
+        val names = Vector.newBuilder[EntryName]
+        @tailrec def next(): Called[Vector[EntryName]] =
           val name = PosixGlue.nextName(stream, failed)
           if name != null then
-            val text = fromCString(name, UTF_8)
-            if text != "." && text != ".." then names += text
+            // The directory itself and its parent are no names.
+            EntryName.parse(fromCString(name, UTF_8)).foreach(names += _)
             next()
           else if !failed != 0 then Left(error("readdir", !failed))
           else Right(names.result())
@@ -135,6 +138,6 @@ private[logging] object PosixCalls extends NativeCalls:
     end if
   }
 
-  def remove(path: String): Called[Unit] =
+  def remove(path: HostPath): Called[Unit] =
     Zone.acquire(implicit zone => done("unlink", unistd.unlink(native(path))))
 end PosixCalls

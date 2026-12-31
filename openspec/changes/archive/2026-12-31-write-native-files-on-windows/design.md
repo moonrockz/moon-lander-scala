@@ -10,6 +10,12 @@ handles: `Missing`, `Exists`, `Link` and `Interrupted`. So the adapter compares 
 
 The calls of POSIX are the ones from before, and only moved.
 
+The port takes no plain text or number that has a rule. A `HostPath` comes only from a log directory
+of this platform and from the name of an entry below it. An `EntryName` leads to no other directory.
+A `ByteOffset` is the position of a byte that a file with a known size has. The lock turns an
+`OpenMarker` into a `LockedMarker`, and only that one can go to `closeMarker`. The plain `close`
+does not take it, so no path can forget the end of the lock.
+
 **Rejected:** the POSIX functions of the C library of Windows. They open no file without following
 a link, and give no lock and no file number.
 

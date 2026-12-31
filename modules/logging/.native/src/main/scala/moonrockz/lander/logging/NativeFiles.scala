@@ -60,42 +60,30 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
   private def exclusive[A](body: => A): Result[String, A] < Sync = attempt(synchronized(body))
 
   /** The entry at `path`, or none when no entry is there. A link is not followed. */
-  private def entry(path: String): Option[Entry] = calls.entry(path) match
+  private def entry(path: HostPath): Option[Entry] = calls.entry(path) match
     case Left(CallError(CallFailure.Missing, _)) => None
     case found => Some(sure(found))
 
   /** The volume and the file number of the directory at `path`, or none when the path leads to no
     * directory. A link to a directory is no directory here.
     */
-  private def identity(path: String): Option[Identity] =
+  private def identity(path: HostPath): Option[Identity] =
     entry(path).filter(_.kind == Kind.Directory).map(_.identity)
 
   /** Create the directory at `path` with each parent that is missing. A parent can be a link to a
     * directory. The last name must not be a link.
     */
-  private def create(path: String): Unit =
-    val root = calls.root(path).getOrElse {
-      throw new Refused("the log directory is not an absolute path of this platform")
-    }
-    path
-      .substring(root.length)
-      .split('/')
-      .toVector
-      .filter(_.nonEmpty)
-      .dropRight(1)
-      .scanLeft(root)((parent, name) => s"$parent/$name")
-      .drop(1)
-      .foreach(parent => if !calls.leadsToDirectory(parent) then make(parent))
+  private def create(path: HostPath): Unit =
+    path.parents.foreach(parent => if !calls.leadsToDirectory(parent) then make(parent))
     entry(path).map(_.kind) match
       case Some(Kind.Link) => throw new Refused("symbolic log directory")
       case Some(Kind.Directory) => ()
       case _ => make(path)
-  end create
 
   /** Create one directory. Another process can create it first, which is no error: the caller
     * checks the kind and the identity.
     */
-  private def make(path: String): Unit = calls.makeDirectory(path) match
+  private def make(path: HostPath): Unit = calls.makeDirectory(path) match
     case Left(CallError(CallFailure.Exists, _)) => ()
     case made => sure(made)
 
@@ -105,7 +93,7 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
   private def verified(directory: LogDirectory): Known =
     known.get() match
       case Some(seen) if seen.configured == directory =>
-        if !identity(directory.value).contains(seen.identity) then
+        if !identity(seen.path).contains(seen.identity) then
           throw new Refused("logging directory changed")
         seen
       case _ => throw new Refused("the log directory was not created through this adapter")
@@ -124,9 +112,12 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
       case Some(seen) if seen.owned =>
         val _ = verified(directory)
       case _ =>
-        create(directory.value)
-        identity(directory.value) match
-          case Some(found) => known.set(Some(Known(directory, found, Holding.Free)))
+        val path = calls.place(directory).getOrElse {
+          throw new Refused("the log directory is not an absolute path of this platform")
+        }
+        create(path)
+        identity(path) match
+          case Some(found) => known.set(Some(Known(directory, path, found, Holding.Free)))
           case None => throw new Refused("logging directory changed")
   }
 
@@ -136,46 +127,47 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
   ): Result[String, Ownership] < Async = exclusive {
     val seen = verified(directory)
     if seen.owned then throw new Refused("this adapter serves one writer")
-    val marker = sure(calls.open(path(directory, markerName), FileUse.Marker))
-    try
-      if sure(calls.lock(marker)) == LockAnswer.Held then
-        throw new Refused("another writer has the lock")
-    catch
-      case NonFatal(error) =>
-        val _ = calls.close(marker)
-        throw error
-    val claim = new Claim(marker)
+    val name = EntryName.parse(markerName).getOrElse {
+      throw new Refused("the marker name is not the name of one entry")
+    }
+    val marker = sure(calls.openMarker(seen.path.below(name)))
+    val locked =
+      try
+        sure(calls.lock(marker)) match
+          case LockAnswer.Taken(locked) => locked
+          case LockAnswer.Held => throw new Refused("another writer has the lock")
+      catch
+        case NonFatal(error) =>
+          val _ = calls.close(marker)
+          throw error
+    val claim = new Claim(locked)
     known.set(Some(seen.copy(holding = Holding.Owned(claim))))
     new Ownership:
       // The close releases the lock also when it reports an error, and a descriptor is closed
       // once: its number can serve another file after that.
       def release: Result[String, Unit] < Async = attempt {
         if known.getAndUpdate(_.map(_.without(claim))).exists(_.has(claim)) then
-          sure(calls.closeMarker(claim.descriptor))
+          sure(calls.closeMarker(claim.marker))
       }
   }
 
-  private def regularOrMissing(file: String): Unit =
+  private def regularOrMissing(file: HostPath): Unit =
     if entry(file).exists(_.kind != Kind.Regular) then throw new Refused("not a regular log file")
 
   def openAppend(
       directory: LogDirectory,
       name: LogFileName
   ): Result[String, OpenedFile] < Async = attempt {
-    val _ = verified(directory)
-    val file = path(directory, name.value)
+    val file = verified(directory).path.below(EntryName.of(name))
     regularOrMissing(file)
-    val log = calls.open(file, FileUse.Log) match
+    val log = calls.openLog(file) match
       // A link took the name after the check of the kind.
       case Left(CallError(CallFailure.Link, _)) => throw new Refused("not a regular log file")
       case opened => sure(opened)
     try
       val found = sure(calls.status(log))
       if found.kind != Kind.Regular then throw new Refused("not a regular log file")
-      val bytes = ByteCount.of(found.size) match
-        case Result.Success(count) => count
-        case _ => throw new Refused(s"the file system gave the size ${found.size}")
-      OpenedFile(new Appender(directory, log), bytes)
+      OpenedFile(new Appender(directory, log), found.size)
     catch
       case NonFatal(error) =>
         val _ = calls.close(log)
@@ -185,7 +177,7 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
   /** An open log file. Each write checks the directory first, so a record never goes to a file
     * below a directory that was replaced.
     */
-  final private class Appender(directory: LogDirectory, log: Descriptor) extends OpenFile:
+  final private class Appender(directory: LogDirectory, log: OpenLog) extends OpenFile:
     // two-state: the descriptor is open, or it was closed and must not be used again.
     private val open = new AtomicBoolean(true)
 
@@ -196,30 +188,32 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
     def wholeLines: Result[String, Boolean] < Async = attempt {
       usable()
       val _ = verified(directory)
-      val size = sure(calls.status(log)).size
-      size == 0L || (sure(calls.byteAt(log, size - 1L)) match
-        case Some(last) => last == '\n'.toByte
-        case None => throw new Refused("the log file has no last byte"))
+      ByteOffset.last(sure(calls.status(log)).size) match
+        case None => true
+        case Some(offset) =>
+          sure(calls.byteAt(log, offset)) match
+            case Some(last) => last == '\n'.toByte
+            case None => throw new Refused("the log file has no last byte")
     }
 
     def write(text: String): Result[String, Unit] < Async = Sync.defer {
-      val bytes = Utf8.encode(text)
-      val total = bytes.length
+      val all = Part.all(Utf8.encode(text))
       // As the pinned Node.js adapter: a partial write names the bytes that the file has.
       def failed(reason: String, done: Int): Result[String, Unit] =
         Result.fail(if done > 0 then s"$reason (after $done bytes)" else reason)
-      @tailrec def send(done: Int): Result[String, Unit] =
-        if done >= total then Result.succeed(())
+      @tailrec def send(rest: Part): Result[String, Unit] =
+        val done = all.length - rest.length
+        if rest.length == 0 then Result.succeed(())
         else
-          calls.write(log, bytes, done, total - done) match
-            case Right(count) if count > 0 => send(done + count)
+          calls.write(log, rest) match
+            case Right(count) if count > 0 => send(rest.after(count))
             case Right(_) => failed("short log write", done)
-            case Left(CallError(CallFailure.Interrupted, _)) => send(done)
+            case Left(CallError(CallFailure.Interrupted, _)) => send(rest)
             case Left(error) => failed(error.text, done)
       try
         usable()
         val _ = verified(directory)
-        send(0)
+        send(all)
       catch case NonFatal(error) => failed(describe(error), 0)
     }
 
@@ -231,27 +225,23 @@ final private class NativeFileIo(calls: NativeCalls) extends FileIo[LogDirectory
   /** One entry of a listing, without following a link. An entry that disappeared while the listing
     * ran is left out, and an entry that cannot be inspected is not regular.
     */
-  private def inspect(directory: LogDirectory, name: String): Option[ListedFile] =
-    val other = ListedFile(name, ByteCount.zero, regular = false)
+  private def inspect(directory: HostPath, name: EntryName): Option[ListedFile] =
+    val other = ListedFile(name.text, ByteCount.zero, regular = false)
     try
-      entry(path(directory, name)).map { found =>
+      entry(directory.below(name)).map { found =>
         if found.kind != Kind.Regular then other
-        else
-          ByteCount.of(found.size) match
-            case Result.Success(bytes) => ListedFile(name, bytes, regular = true)
-            case _ => other
+        else ListedFile(name.text, found.size, regular = true)
       }
     catch case NonFatal(_) => Some(other)
 
   def listDirectory(directory: LogDirectory): Result[String, Seq[ListedFile]] < Async = attempt {
-    val _ = verified(directory)
-    sure(calls.names(directory.value)).sorted.flatMap(inspect(directory, _))
+    val path = verified(directory).path
+    sure(calls.names(path)).sortBy(_.text).flatMap(inspect(path, _))
   }
 
   def removeFile(directory: LogDirectory, name: LogFileName): Result[String, Unit] < Async =
     attempt {
-      val _ = verified(directory)
-      val file = path(directory, name.value)
+      val file = verified(directory).path.below(EntryName.of(name))
       regularOrMissing(file)
       sure(calls.remove(file))
     }
@@ -264,12 +254,19 @@ private object NativeFileIo:
     *
     * @param configured
     *   the directory that the writer gives to each step
+    * @param path
+    *   the path of that directory on this platform
     * @param identity
     *   the volume and the file number of the directory when `makeDirectory` ran
     * @param holding
     *   what the writer owns in the directory
     */
-  final case class Known(configured: LogDirectory, identity: Identity, holding: Holding):
+  final case class Known(
+      configured: LogDirectory,
+      path: HostPath,
+      identity: Identity,
+      holding: Holding
+  ):
     def owned: Boolean = holding match
       case Holding.Owned(_) => true
       case Holding.Free => false
@@ -280,11 +277,11 @@ private object NativeFileIo:
 
     /** The directory after the release of `claim`. A later claim of the same writer stays. */
     def without(claim: Claim): Known = if has(claim) then copy(holding = Holding.Free) else this
+  end Known
 
-  /** One ownership, with the open descriptor of its marker. Two claims are the same only when they
-    * are one object.
+  /** One ownership, with its locked marker. Two claims are the same only when they are one object.
     */
-  final class Claim(val descriptor: Descriptor)
+  final class Claim(val marker: LockedMarker)
 
   enum Holding:
     case Free

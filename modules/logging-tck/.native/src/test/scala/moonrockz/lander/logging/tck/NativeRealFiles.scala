@@ -54,9 +54,11 @@ private object TestGlue:
   @name("moonrockz_lander_files_test_lock")
   def lock(path: CString, jvm: CInt): CInt = extern
   @name("moonrockz_lander_files_test_holds")
-  def holds(file: CInt): CInt = extern
+  def holds(file: CInt, jvm: CInt): CInt = extern
   @name("moonrockz_lander_files_test_unlock")
-  def unlock(file: CInt): Unit = extern
+  def unlock(file: CInt, jvm: CInt): CInt = extern
+  @name("moonrockz_lander_files_test_close")
+  def close(file: CInt): Unit = extern
   @name("moonrockz_lander_files_test_open")
   def open(path: CString): CInt = extern
   @name("moonrockz_lander_files_test_read")
@@ -123,7 +125,7 @@ object NativeRealFiles:
         .map(count => if count < 0 then sys.error(s"no read of $path") else count)
         .takeWhile(_ > 0)
         .foldLeft(Array.empty[Byte])((all, count) => all ++ part.take(count))
-    finally TestGlue.unlock(file)
+    finally TestGlue.close(file)
   }
 
   /** Create the symbolic link `link` to `target`. It gives false when the platform made no link. */
@@ -146,19 +148,20 @@ object NativeRealFiles:
 
   /** Create the file at `path`. It gives false when the process cannot. */
   def opens(path: String): Boolean =
-    Zone.acquire(implicit zone => TestGlue.lock(toCString(path, UTF_8), 0)) match
+    Zone.acquire(implicit zone => TestGlue.lock(toCString(path, UTF_8), Writer.Pinned.jvm)) match
       case file if file < 0 => false
       case file =>
-        TestGlue.unlock(file)
+        new TestLock(file, Writer.Pinned).unlock()
         true
 
   /** An open file that has the exclusive lock of the test. */
-  final class TestLock private[NativeRealFiles] (private val file: Int):
+  final class TestLock private[NativeRealFiles] (file: Int, writer: Writer):
     /** True when the file is open and has its lock. */
-    def holds: Boolean = TestGlue.holds(file) != 0
+    def holds: Boolean = TestGlue.holds(file, writer.jvm) != 0
 
-    /** Close the file, which releases its lock. */
-    def unlock(): Unit = TestGlue.unlock(file)
+    /** End the lock and close the file. */
+    def unlock(): Unit =
+      if TestGlue.unlock(file, writer.jvm) == 0 then sys.error("no end of the test lock")
 
   /** The part of a marker that another kind of writer locks. */
   enum Writer derives CanEqual:
@@ -168,15 +171,16 @@ object NativeRealFiles:
     /** `FileChannel.tryLock` of a JVM on Windows. */
     case Jvm
 
+    private[NativeRealFiles] def jvm: Int = this match
+      case Pinned => 0
+      case Jvm => 1
+
   /** Open the file at `path`, create it when it is missing, and take the exclusive lock of `writer`
     * without a wait: none when another open file has the lock.
     */
   def lock(path: String, writer: Writer = Writer.Pinned): Option[TestLock] =
-    val jvm = writer match
-      case Writer.Pinned => 0
-      case Writer.Jvm => 1
-    Zone.acquire(implicit zone => TestGlue.lock(toCString(path, UTF_8), jvm)) match
+    Zone.acquire(implicit zone => TestGlue.lock(toCString(path, UTF_8), writer.jvm)) match
       case -1 => None
       case file if file < 0 => sys.error(s"no open of $path")
-      case file => Some(new TestLock(file))
+      case file => Some(new TestLock(file, writer))
 end NativeRealFiles

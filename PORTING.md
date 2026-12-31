@@ -1863,7 +1863,7 @@ Where each suite ran, with no failure and no skipped test:
 
 | Suite | Windows 11 ARM64, as an x64 program | Linux ARM64 under WSL |
 | --- | --- | --- |
-| `loggingNative` | 307 | 308 |
+| `loggingNative` | 310 | 311 |
 | `loggingTckNative` | 69 | 67 |
 
 The counts differ in the leaves of one platform. Windows has no FIFO in a directory, which two
