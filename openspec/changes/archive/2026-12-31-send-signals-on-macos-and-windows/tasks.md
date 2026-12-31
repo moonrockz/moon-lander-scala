@@ -32,4 +32,4 @@
 - [x] 5.2 Independent code review, and its findings fixed
 - [x] 5.3 `Strict` gate on Windows: format, lint, validate, build, JVM and Scala.js tests, `check:docs`, and the whole suite with the three interrupt runs
 - [x] 5.4 Linux in WSL: the whole suite with the six signal runs through `perl`
-- [ ] 5.5 Sync the specs, archive the change, open the pull request, and read the three systems of the job in CI
+- [x] 5.5 Sync the specs, archive the change, open the pull request, and read the three systems of the job in CI

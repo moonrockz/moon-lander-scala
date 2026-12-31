@@ -3349,6 +3349,18 @@ the task added `--require-signal-runs` with its system by itself. On Windows our
 Ctrl+C, and each server ended with 0, as on Linux for SIGINT. The Linux run was before
 the changes of the review below, and the Windows run after them.
 
+CI ran the suite on the three systems for pull request #87 on 2026-12-31, at the commit
+`76ba706`, which holds the changes of the review. These are the first runs on macOS and
+on x64:
+
+| Job of CI | Result |
+| --- | --- |
+| `SignalR peers (ubuntu-latest)`, Linux x64 | 16 of 16 pairs, 3 of 3 silent runs, 6 of 6 signal runs, with `--require-signal-runs linux` |
+| `SignalR peers (macos-latest)`, macOS ARM64 | 16 of 16 pairs, 3 of 3 silent runs, 6 of 6 signal runs, with `--require-signal-runs macos` |
+| `SignalR peers (windows-latest)`, Windows x64 | `ConsoleEvents check` 3 of 3, then 16 of 16 pairs, 3 of 3 silent runs, 3 of 3 signal runs, 3 signal runs not run, with `--require-signal-runs windows` |
+| `macOS JVM and acceptance`, selected with `ci:macos` | Passed. It runs `mise run test:jvm`, which holds `signalrCompatJVM/testFull` with the leaf of the parent that ignores the signals. The line of that leaf was not read from its log |
+| `Linux JVM and acceptance`, `Build and check docs` and the other jobs | Passed: 18 checks in all, none failed |
+
 Mutations, each caught by the named test or check and then taken back:
 
 | Mutation | Caught by |
@@ -3389,10 +3401,10 @@ An independent review of the change found no fault of the first rank. What it ch
 - Two senders at once give a server two events. The runner starts one for each run, and
   the console program now says so.
 
-Not proven here: any run on macOS and any run on x64 before CI, a terminate run on
-Windows, a run for SIGQUIT or Ctrl+Break, and two senders for one host. The leaf with the
-parent that ignores the signals runs on macOS only in the job `macOS`, which the label
-`ci:macos` selects.
+Not proven here: a terminate run on Windows, a run for SIGQUIT or Ctrl+Break, and two
+senders for one host. macOS has the runs of CI above and no other. The leaf with the
+parent that ignores the signals runs on macOS only in the job `macOS JVM and acceptance`,
+which the label `ci:macos` selects.
 
 Parity of `signalr-compatibility` stays `partial`. The open points are the 24 pairs of
 the source against sixteen here, a second server, the terminate runs on Windows, and the
