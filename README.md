@@ -105,6 +105,8 @@ Use the [repository toolchain](AGENTS.md#toolchain-and-tasks) and PowerShell 7.
 Install Visual Studio 2022 Build Tools with Desktop development with C++,
 the MSVC v143 **x64** libraries and a Windows 11 SDK. Install standalone LLVM
 with `clang.exe`, `clang++.exe` and `llvm-lib.exe` in the same directory.
+Each MSVC release needs a minimum Clang version: MSVC 14.52 of Visual Studio
+2026 refuses a Clang before 22. CI uses Visual Studio 2022 on `windows-2022`.
 For example, with Scoop use `scoop install llvm` on x64 or
 `scoop install llvm-arm64` on ARM64. Restart sbt after changing tools.
 

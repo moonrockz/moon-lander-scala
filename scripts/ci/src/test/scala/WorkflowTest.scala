@@ -64,7 +64,7 @@ class WorkflowTest extends Test[Any]:
     assert(native.contains("run: mise run test:native:${{ matrix.half }}"))
     val windows =
       workflow.substring(workflow.indexOf("\n  windows-native:"), workflow.indexOf("\n  native:"))
-    assert(windows.contains("runs-on: windows-latest"))
+    assert(windows.contains("runs-on: windows-2022"))
     assert(windows.contains("half: [" + halves.mkString(", ") + "]"))
     assert(windows.contains("fail-fast: false"))
     assert(windows.contains("run: mise run test:windows-native:${{ matrix.half }}"))

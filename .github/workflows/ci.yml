@@ -126,7 +126,9 @@ jobs:
     name: Scala Native on Windows
     needs: scope
     if: fromJSON(needs.scope.outputs.plan || '{}').windows-native == 'run'
-    runs-on: windows-latest
+    # Visual Studio 2022, as the README asks for. The headers of the Visual Studio on windows-latest
+    # refuse the Clang of that image.
+    runs-on: windows-2022
     timeout-minutes: 60
     strategy:
       fail-fast: false
