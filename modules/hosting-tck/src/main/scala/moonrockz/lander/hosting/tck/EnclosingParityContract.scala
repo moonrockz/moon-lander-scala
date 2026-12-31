@@ -308,7 +308,8 @@ abstract class EnclosingParityContract extends Test[Async]:
     )
 
   /** Run a command that waits while a foreign turn does `body`. The stop hook waits for that turn,
-    * so the run cannot end in the middle of it.
+    * so the run cannot end in the middle of it. A stop interrupts the command, and a plain wait
+    * would pass the interrupt on to `done` before the turn completes it.
     */
   private def called[A](source: SignalSource = SignalSource.Quiet)(
       body: RunContext[Unit] => A
@@ -325,7 +326,7 @@ abstract class EnclosingParityContract extends Test[Async]:
               catch case NonFatal(error) => Result.panic(error)
             Sync.Unsafe.evalOrThrow(done.completeDiscard(answer.map(a => a: A < Any)))
           })
-          .andThen(done.get)
+          .andThen(done.uninterruptible.map(_.get))
           .unit
       }
       answer <- done.get
