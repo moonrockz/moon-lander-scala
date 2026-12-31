@@ -62,6 +62,28 @@ class WorkflowTest extends Test[Any]:
     assert(native.contains("half: [" + halves.mkString(", ") + "]"))
     assert(native.contains("fail-fast: false"))
     assert(native.contains("run: mise run test:native:${{ matrix.half }}"))
+    val windows =
+      workflow.substring(workflow.indexOf("\n  windows-native:"), workflow.indexOf("\n  native:"))
+    assert(windows.contains("runs-on: windows-2022"))
+    assert(windows.contains("half: [" + halves.mkString(", ") + "]"))
+    assert(windows.contains("fail-fast: false"))
+    assert(windows.contains("run: mise run test:windows-native:${{ matrix.half }}"))
+    val posixOnly = Set("logging", "loggingTck")
+    val runner = read("scripts/ci/windows-native.ps1")
+    assert(runner.contains("sbt --server $Commands"))
+    assert(runner.contains("[test-counts") && runner.contains("[error"))
+    halves.foreach { name =>
+      val linuxTask = task("test:native:" + name).mkString
+      val windowsTask = task("test:windows-native:" + name).mkString
+      val test = """(\w+)Native/testFull""".r
+      val expected = test
+        .findAllMatchIn(linuxTask)
+        .map(_.group(1))
+        .filterNot(posixOnly)
+        .toList
+      assert(windowsTask.contains("scripts/ci/windows-native.ps1"))
+      assert(test.findAllMatchIn(windowsTask).map(_.group(1)).toList == expected)
+    }
   }
   "only main saves linked native programs, and only PRs restore them" in {
     val workflow = Files.readString(Path.of(".github/workflows/ci.yml")).replace("\r\n", "\n")

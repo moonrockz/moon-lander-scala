@@ -14,16 +14,6 @@ object Wire:
   final case class Labels(labels: List[Label]) derives Schema
   final case class Step(outputs: Option[Map[String, Structure.Value]]) derives Schema
   final case class Job(result: Option[String], outputs: Option[Map[String, String]]) derives Schema
-  final case class Plan(
-      linux: String,
-      windows: String,
-      macos: String,
-      js: String,
-      native: String,
-      tck: String,
-      browser: String,
-      signalr: String
-  ) derives Schema
 
   def decode[A: Schema](input: String): Result[CiError, A] =
     Json.decode[A](input).mapFailure(_ => CiError("Invalid CI JSON"))
@@ -51,20 +41,8 @@ object Wire:
           Selection(Policy.slices.filter(s => selected.contains(s.name)).toSet, suffix)
         val hits = Policy.slices.filter(s => output(s.name, "cache-hit").contains("true")).toSet
         val decisions = Policy.plan(selection, hits)
-        def state(s: Slice) = decisions(s).name
-        import Slice.*
-        Json.encode(
-          Plan(
-            state(Linux),
-            state(Windows),
-            state(Macos),
-            state(Js),
-            state(Native),
-            state(Tck),
-            state(Browser),
-            state(Signalr)
-          )
-        )
+        val states = Policy.slices.map(s => s.name -> decisions(s).name)
+        Json.encode[Map[String, String]](scala.collection.immutable.ListMap.from(states))
       }
     }
 

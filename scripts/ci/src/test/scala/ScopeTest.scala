@@ -17,6 +17,11 @@ class ScopeTest extends Test[Any]:
   private val all = Selection(Slice.values.toSet)
 
   "select" - {
+    "selects Windows Native independently of Windows JVM and Linux Native" in {
+      val expected = Result.succeed(Selection(Set(Linux, WindowsNative)))
+      assert(Policy.select("pull_request", List("ci:windows-native"), "") == expected)
+      assert(Policy.select("workflow_dispatch", Nil, "windows-native") == expected)
+    }
     "adds known slices to Linux and only rejects unknown manual tokens" in {
       assert(
         Policy.select(
@@ -197,6 +202,7 @@ class ScopeTest extends Test[Any]:
       "windows" -> "skip",
       "js" -> "skip",
       "native" -> "run",
+      "windows-native" -> "skip",
       "tck" -> "skip",
       "browser" -> "skip",
       "signalr" -> "skip"

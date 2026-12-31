@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.testkit.must
+import scala.scalanative.meta.LinktimeInfo
 import scala.scalanative.unsafe.{blocking, extern, name, CInt}
 
 /** The functions of `moonrockz_lander_signals_test.c`. A kind has its number of the C source. */
@@ -14,10 +15,16 @@ object SignalTestGlue:
   @name("moonrockz_lander_signals_test_default")
   def default(kind: CInt): CInt = extern
   @blocking
+  @name("moonrockz_lander_signals_test_one")
+  def one(kind: CInt): CInt = extern
+  @blocking
   @name("moonrockz_lander_signals_test_two")
   def two(first: CInt, second: CInt): CInt = extern
   @name("moonrockz_lander_signals_test_late")
   def late(): CInt = extern
+  @name("moonrockz_lander_signals_test_others")
+  def others(): CInt = extern
+end SignalTestGlue
 
 class ProcessSignalsTest extends Test[Async]:
   // The signals of a process have one owner, so the leaves cannot run at the same time.
@@ -93,12 +100,22 @@ class ProcessSignalsTest extends Test[Async]:
       .andThen(Scope.run(ProcessSignals.platform.install(_ => ())))
       .map(again => assert(again && defaults))
 
+  "R364 a real signal of each kind reaches the lease of its process" in {
+    for (number, _) <- numbers do assert(SignalTestGlue.one(number) == 10 + number)
+  }
+
   "R364 Existing default signal policy: a second signal ends the process with its own code" in {
+    // Windows gives a process no other event after the close of its console.
+    val firsts =
+      numbers.filterNot((_, kind) => LinktimeInfo.isWindows && kind.contains(SignalKind.Terminate))
     for
-      (first, _) <- numbers
+      (first, _) <- firsts
       (second, kind) <- numbers
     do assert(SignalTestGlue.two(first, second) == kind.get.status, s"$first then $second")
   }
+
+  "R364 a hangup on POSIX, and a logoff or a shutdown on Windows, keeps its action" in
+    assert(SignalTestGlue.others() == 1)
 
   "R364 a handler of an earlier run does nothing to the next one" in
     assert(SignalTestGlue.late() == 0)

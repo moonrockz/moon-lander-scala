@@ -99,6 +99,40 @@ Run `mise run tck:compare` from a clean checkout to compare fresh JVM results
 with the [pinned MoonSpec evidence](website/docs/architecture/testing-and-tcks.md).
 The Scala checkout needs no MoonBit installation.
 
+## Scala Native on Windows
+
+Use the [repository toolchain](AGENTS.md#toolchain-and-tasks) and PowerShell 7.
+Install Visual Studio 2022 Build Tools with Desktop development with C++,
+the MSVC v143 **x64** libraries and a Windows 11 SDK. Install standalone LLVM
+with `clang.exe`, `clang++.exe` and `llvm-lib.exe` in the same directory.
+Each MSVC release needs a minimum Clang version: MSVC 14.52 of Visual Studio
+2026 refuses a Clang before 22. CI uses Visual Studio 2022 on `windows-2022`.
+For example, with Scoop use `scoop install llvm` on x64 or
+`scoop install llvm-arm64` on ARM64. Restart sbt after changing tools.
+
+```powershell
+where.exe clang
+clang --version
+sbt shutdown
+mise run test:windows-native:hosting
+mise run test:windows-native:protocols
+```
+
+The build targets `x86_64-pc-windows-msvc` even with ARM64 Clang. Windows 11
+on ARM runs the resulting programs under x64 emulation. Native Windows ARM64
+support [arrived in Scala Native 0.5.13](https://scala-native.org/en/latest/changelog/0.5.x/0.5.13.html).
+The repository pins 0.5.12. Kyo RC7's scheduler calls `pthread_self` on Windows.
+The build compiles a [thread ID adapter](project/windows/pthread_self.c) into
+`target/windows/` and links it locally. It supplies only the ID that Kyo
+needs. These suites need neither vcpkg nor OpenSSL.
+
+To run a single project use `sbt --server "coreNative/testFull"`. Keep sbt in
+the foreground because Native test programs inherit its output handles. In
+the background a long suite can block when the output pipe fills. Check the
+`[test-counts]` and `[error]` lines even if the client exits successfully.
+The Windows tasks leave out `loggingNative` and `loggingTckNative`, because
+the real file tests need POSIX file operations. Linux runs both projects.
+
 ## CI slices
 
 A code PR runs Linux JVM tests and Cucumber acceptance by default. Lint, OpenSpec,
@@ -113,10 +147,11 @@ selection. Changing a label alone does not start another run.
 | `ci:macos` | `macos` | macOS JVM and acceptance suites |
 | `ci:js` | `js` | Scala.js on Linux |
 | `ci:native` | `native` | Scala Native on Linux, as two parallel jobs that must both pass |
+| `ci:windows-native` | `windows-native` | [Scala Native on Windows x64](#scala-native-on-windows), both halves |
 | `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
 | `ci:browser` | `browser` | Chromium and Firefox on PRs. Manual runs also require WebKit. |
 | `ci:signalr` | `signalr` | SignalR against real ASP.NET Core hubs, .NET clients and official JavaScript clients |
-| `ci:full` | `full` | All eight slices |
+| `ci:full` | `full` | All nine slices |
 
 PRs automatically select browser checks for browser modules and tests, core,
 configuration, diagnostics, logging, their contracts, build inputs and CI
@@ -130,7 +165,7 @@ PRs automatically select the SignalR peers for a change of a SignalR module, of
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
 all three Scala targets. Manual runs start fresh. Main pushes run Linux,
-Scala Native and the SignalR peers, and merge groups run Linux. A verified PR or push diff confined to
+Scala Native on Linux and the SignalR peers, and merge groups run Linux. A verified PR or push diff confined to
 `openspec/specs/`, `openspec/changes/` and `openspec/ears.yaml` skips all code
 slices. Changes to the upstream pin, schemas, build or CI configuration still
 trigger code checks.
@@ -142,7 +177,7 @@ when another slice fails. A rerun reuses exact matches for the PR number and Git
 tree hash excluding requirements. Forks always run selected slices without pass
 reuse. A failed live label lookup fails the gate.
 
-Linking takes most of the time of a Scala Native run. Each push to `main` links
+Linking takes most of the time of a Scala Native run. On Linux each push to `main` links
 every native test program from scratch and saves the programs. A PR restores the
 newest save and links only the projects whose classes, dependencies or settings
 differ from it, then runs every test. PRs and manual runs never save programs, and

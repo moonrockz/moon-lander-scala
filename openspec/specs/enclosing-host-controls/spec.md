@@ -239,7 +239,18 @@ A run SHALL accept a typed probe of its owner. It SHALL use the probe for its ca
 
 - **WHEN** a run takes the signals
 - **THEN** Node.js has listeners for SIGINT, SIGTERM and SIGQUIT, or on Windows for SIGINT, SIGHUP and SIGBREAK, for Interrupt, Terminate and Quit in this order
-- **AND** Scala Native has actions for SIGINT, SIGTERM and SIGQUIT, and the JVM has handlers for SIGINT and SIGTERM
+- **AND** Scala Native has actions for SIGINT, SIGTERM and SIGQUIT, or on Windows a handler for Ctrl+C, the close of the console and Ctrl+Break in the same order
+- **AND** the JVM has handlers for SIGINT and SIGTERM
+
+#### Scenario: @j1.stop @R364 The close of a Windows console
+
+- **WHEN** a Scala Native program on Windows has the signals and its console closes
+- **THEN** the run gets Terminate, and its stop hooks run until the process ends or the time limit of Windows is over
+
+#### Scenario: @j1.stop @R364 Other signals keep their action (pinned test)
+
+- **WHEN** a Scala Native program has the signals and gets a hangup, or on Windows the event of a logoff or of a shutdown
+- **THEN** the adapter leaves the action of that signal as it was
 
 #### Scenario: @j1.stop @R364 One owner
 

@@ -3,8 +3,10 @@ package moonrockz.ci
 import kyo.Result
 
 enum Slice:
-  case Linux, Windows, Macos, Js, Native, Tck, Browser, Signalr
-  def name: String = toString.toLowerCase(java.util.Locale.ROOT)
+  case Linux, Windows, Macos, Js, Native, WindowsNative, Tck, Browser, Signalr
+  def name: String = this match
+    case WindowsNative => "windows-native"
+    case _ => toString.toLowerCase(java.util.Locale.ROOT)
 
 enum Decision:
   case Run, Cached, Skip
