@@ -202,6 +202,24 @@ private[logging] object JsonString:
   end formatDouble
 end JsonString
 
+/** Text for a terminal or a readable file. */
+private[logging] object ControlText:
+  private def unsafe(c: Char): Boolean = c.isControl && c != '\n' && c != '\t'
+
+  /** `text` with the visible form `\xNN` for each control character but line feed and TAB: the
+    * other C0 characters, DEL and the C1 characters. For example ESC is `\x1b`.
+    */
+  def escape(text: String): String =
+    if text.exists(unsafe) then text.flatMap(c => if unsafe(c) then visible(c) else c.toString)
+    else text
+
+  /** As `escape`, with `\x0a` for a line feed too, so the text stays on one line. */
+  def escapeLine(text: String): String = escape(text).replace("\n", visible('\n'))
+
+  private def visible(c: Char): String =
+    "\\x" + Character.forDigit(c / 16, 16) + Character.forDigit(c % 16, 16)
+end ControlText
+
 /** The UTF-8 bytes of a text, the same on JVM, Scala.js and Scala Native. */
 private[logging] object Utf8:
   /** The UTF-8 bytes of `text`. Half of a surrogate pair is written as U+FFFD, which has three

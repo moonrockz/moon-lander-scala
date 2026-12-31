@@ -136,9 +136,9 @@ class FileWriterParityTest extends Test[Async]:
       yield
         assert(report.delivery.accepted == 1L)
         assert(!plain.getOrElse(fail("no plain file")).contains("RequestId"))
-        // The Scala text line writes the context with no braces. The upstream line has
-        // `{Target=native RequestId=req-7}`.
-        assert(context.getOrElse(fail("no context file")).contains("Target=native RequestId=req-7"))
+        assert(
+          context.getOrElse(fail("no context file")).contains("{Target=native RequestId=req-7}")
+        )
         assert(
           v1.getOrElse(fail("no v1 file"))
             .contains(

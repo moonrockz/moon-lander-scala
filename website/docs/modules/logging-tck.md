@@ -27,6 +27,8 @@ Delegate to your renderer and forward the context flag in both modes.
 Use `DeliveryContract.adapt` to wrap the probe destination. For a file
 backend supply the path and file operations required by `RealFiles` and
 run `FileIoContract` and `FileDeliveryContract` on each supported system.
+For a console adapter supply the captured streams of `RealConsole` and run
+`ConsoleIoContract`.
 
 In this checkout, run `mise exec -- sbt "loggingTckJVM/testFull"`.
 Replace `JVM` with `JS` or `Native` to exercise that target.

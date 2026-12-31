@@ -924,12 +924,12 @@ a leaf reads the same facts from two places: the delivery counts of the session,
 `FileFault` values of the `FileFaultException` that the destination raises. A wrapper around
 the destination notes them.
 
-Two leaves assert a value that differs from the pinned test (rule 4). Each difference belongs
-to a part of `logging-sinks` that is still open, and neither is in the file writer:
+One leaf asserts a value that differs from the pinned test (rule 4). The difference belongs to a
+part of `logging-sinks` that is still open, and it is not in the file writer. J1.23 ended the other:
 
 | Pinned test | Upstream asserts | The Scala leaf asserts | Open part |
 | --- | --- | --- | --- |
-| `file sinks respect include_context for Text and include context in JSONL v1 and v2` | The text line has `{Target=native RequestId=req-7}` | The text line has `Target=native RequestId=req-7`, with no braces | The text formats |
+| `file sinks respect include_context for Text and include context in JSONL v1 and v2` | The text line has `{Target=native RequestId=req-7}` | The same since J1.23. Before, the line had no braces | None |
 | `a deletion failure is reported and the active file keeps the event` | `report.delivery_failed()` is false, because the pinned report keeps a retention failure apart from a failed delivery | The delivery has the one failure `Operation.Retention`, no undelivered record and no timeout. `Delivery.successful` is false. | The session report. The J1.10 section lists this difference of the success test. |
 
 The three tests of
@@ -1118,7 +1118,7 @@ Pinned rows that this slice does not port:
   `Operation.Retention`.
 - **The `Drain` operation.** `SinkOperation.Drain` exists with its text, and the writer never
   gives it.
-- **The console sink and the text formats.**
+- **The console sink and the text formats.** J1.23 adds them.
 
 `openspec/port.yaml` keeps `logging-sinks` and `object-json-properties` at `partial`.
 
@@ -1555,7 +1555,7 @@ Not covered by a test:
   `tests/logging-owner-program`, which start processes.
 
 Status. `openspec/port.yaml` keeps `logging-sinks` at `partial`: the typed failure of the
-session report, the console sink and the text formats are open. `object-json-properties`
+session report, the console sink and the text formats are open (J1.23 adds the last two). `object-json-properties`
 changes to `ported`. The five rules of "What `ported` means" for it:
 
 | Rule | State |
@@ -1901,12 +1901,85 @@ Differences that remain:
 Not covered by a test: two processes with the adapter on Windows, a volume that is not NTFS, and
 Scala Native on macOS since the calls moved to `PosixCalls`.
 
+## J1.23 — Console output on each target evidence
+
+Before J1.23 only the JVM had a console destination, and its text was not the pinned text. Now
+`ConsoleOutput.destination` is one destination for each target on the port `ConsoleIo`, and
+`Format.console` and `Format.text` give the text of the pinned formatter.
+
+| Pinned source | Tests | Scala evidence |
+| --- | --- | --- |
+| `pkgs/logging/formatting/format_test.mbt` | 10 | `ConsoleParityTest`, R604 and R605, with the pinned names and texts |
+| `pkgs/logging/formatting/context_format_test.mbt`, the two tests of the text | 2 | `ConsoleParityTest`, R604 |
+| `pkgs/logging-hosting-async/settings_test.mbt`, the two tests of the colors | 2 | `ConsoleParityTest`, R605 |
+| `runtime/console.js.mbt` and `adapters/node/index.ts`, `writeStream` and `streamKind` | None | `NodeConsoleTest`, R607, and `NodeConsoleIoTest`, R606 |
+| `runtime/console.native.mbt` | None | `NativeConsoleIoTest`, R606 and R608 |
+
+The pinned `logging-sinks` scenarios about the console and the text:
+
+| Pinned requirement and scenario | Scala evidence |
+| --- | --- |
+| Literate console output: "Styled values are distinct from text" | R605 "each JSON type of a value has its own style" and "literate output without styles equals plain output for each event" |
+| Literate console output: "Application output stays separate" | R606 "the default console writes to standard error, and standard output stays free", and `console_output.feature` |
+| Explicit console color policy: "Redirected and unknown terminals stay plain" | R605 "Auto colors need a color terminal, no NO_COLOR and a terminal that is not dumb", and R606 "redirected output is plain for Auto and has styles for Always" |
+| Explicit console color policy: "NO_COLOR and explicit force" | R605, the same test, and R607 "the hint comes from the environment of the process" |
+| Log text cannot inject terminal commands: "A property contains an ANSI sequence" | R604 "control characters become visible text before any style", the law "no input adds a style, a control character or a line without its indent", and `console_output.feature` |
+| Readable and JSON Lines file formats: "Human-readable file output" | R604 "text file output matches the examples byte for byte" |
+| Opt-in console and text context rendering: both scenarios | R604 "console and text formatting omit context by default and render escaped context on opt-in" |
+| Sink failures are observable and isolated: "File output fails but console output survives" | In part. R606 "a console without a reader stops, and another destination goes on" has the two roles exchanged. |
+| Portable formatting and host-only I/O: "Unsupported browser runtime" | R607 "a runtime without process streams has an unknown terminal and a failed write". No session installs a console by itself. |
+
+`ConsoleIoContract` reads what the streams got without the adapter. On the JVM and Node.js its two
+streams are real streams that lead to files. On Scala Native they are the standard streams of the
+test process, sent through a pipe with a slow reader. A real pseudoterminal on POSIX and a real
+console on Windows check the characters and the colors.
+
+Differences that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| Auto writes no styles on native, because the runtime cannot tell what the stream is | Auto writes styles on a terminal on Scala Native. On Windows it asks the console for its ANSI mode, which stays on after the program | The requirement asks for styles when the destination reports support. This is a Scala addition. |
+| None | On the JVM, Auto writes styles only on standard output | Java does not tell about standard error. |
+| None | A write that fails on the JVM has the text `the stream reports an error` | `PrintStream` keeps no reason. |
+| `write_diagnostic` writes one line outside each session | `ConsoleIo.write` does this | One function serves both. |
+| The failure of a write has the error text in the report | The report has the console and `Operation.Write`. `ConsoleFaultException` has the text | The typed session failure is open. |
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `loggingJVM` | 313 passed | not run |
+| `loggingJS` | 329 passed | not run |
+| `loggingTckJVM` | 23 passed | not run |
+| `loggingTckJS` | 74 passed | not run |
+| `lander` | 77 passed | not run |
+| `acceptance` | 33 passed | not run |
+| `loggingNative` | 326 passed | 327 passed |
+| `loggingTckNative` | 80 passed | 78 passed |
+
+Seeded faults: 39 faults were put one at a time into the formatter, the settings, `Console.scala`,
+the three adapters and `moonrockz_lander_console.c`: 15 in shared code, 3 on the JVM, 6 on Node.js,
+10 on Scala Native under Linux and 5 on Windows. Each fails at least one suite. Three of the Linux
+faults stop the test process or make it wait and so fail the run without the name of a test.
+
+Two faults passed first, and each led to a stronger test. A character cut at the end of a part of
+4096 bytes on Windows needs a text that has a character there. A Scala Native write without its lock
+needs writes that truly overlap, so the contract starts 8 writes of 200000 characters at once. That
+fault fails on Linux only: Windows wrote each text to the pipe whole without the lock. There the lock
+serves a console, which gets a long text in parts, and no test proves that.
+
+A program that reads the old text of the JVM must change: the console line has only the time of the
+day, inside the bracket of the level, an indent has four spaces, an error has no `error: ` before
+it, and a control character is `\xNN` and not `\uNNNN`. U+2028 and U+2029 stay as they are, as
+upstream. `Format.line`, the short line of `logging`, did not change.
+
+Not covered by a test: a write that waits for a reader longer than the close of the session, the
+pinned acceptance programs, Bun, and a console of Windows before Windows 10.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
-J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth and J1.22 is the tenth. The
-table records a reading of the pinned specifications against `main` at `9057624`. The
+J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth and J1.23
+is the eleventh. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -1917,7 +1990,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. | The console sinks of Scala.js and Scala Native, the text formats, and a fuller failure type. |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. | A fuller failure type of a session, the pinned acceptance programs and the shared-kit overload cases. |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -1985,8 +2058,9 @@ Decisions the owner must make before the slice that needs them:
 - **Command line.** Upstream requires subcommands, application options, `--version`,
   `--isolated`, `--project` and argument overrides. Port the argument model, or define a
   smaller one and record the rest as a difference.
-- **Console and file text.** The Scala console line, escapes and context block differ from
-  the upstream text formats.
+- **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
+  The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
+  `partial`.
 
 Shared-kit cases for hosting and for sink overload cannot be added here. Moon-Lander owns
 the kit, and its runner does not export the hosting or managed-delivery packages. Rule 5

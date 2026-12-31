@@ -155,6 +155,13 @@ final case class ConsoleSettings(
     */
   def minimum: Level = LoggingSettings.floor(filter)
 
+  /** The theme to render with: the theme of the console when the color mode, the terminal and the
+    * environment permit styles, else `Plain`.
+    */
+  def renderTheme(terminal: TerminalCapability, hint: ColorHint): Theme =
+    if color.styles(terminal, hint) then theme else Theme.Plain
+end ConsoleSettings
+
 /** One log file destination. Each field is valid by construction, so a caller can make the settings
   * in code or bind them from configuration.
   *

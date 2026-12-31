@@ -8,11 +8,29 @@ enum JsonProperties:
 enum Theme:
   case Plain, Literate
 
+/** When the console writes ANSI styles. */
 enum Color:
-  case Auto, Always, Never
+  /** Only when the stream is a terminal that shows colors and the environment is not against it. */
+  case Auto
+
+  /** Always, by explicit request. */
+  case Always
+
+  case Never
+
+  /** True when a console with this mode writes styles. */
+  def styles(terminal: TerminalCapability, hint: ColorHint): Boolean = this match
+    case Always => true
+    case Never => false
+    case Auto => terminal == TerminalCapability.ColorTerminal && hint == ColorHint.Permitted
 
 final case class LogRecord(sequence: Long, timestamp: Instant, event: LogEvent):
   def utc: String = UtcFormat.format(timestamp)
+
+  /** The time of the day in UTC, for example `14:23:07.012Z`. */
+  private[logging] def time: String =
+    val text = utc
+    text.substring(text.indexOf('T') + 1)
 
 /** The named form of an ordered property list. `winners` has one property for each name, in the
   * order of the first occurrence of the names, with the value of the last occurrence. `history` has
@@ -47,24 +65,127 @@ object Format:
     "[" + event.level.short + "] " + event.category.fold("")(c => safe(c) + ": ") + safe(
       event.message
     ) + event.error.fold("")(e => "\n  error: " + safe(e.text))
-  def text(record: LogRecord, includeContext: Boolean = false, colored: Boolean = false): String =
-    val e = record.event
-    def paint(code: String, s: String) =
-      if colored then "\u001b[" + code + "m" + s + "\u001b[0m" else s
-    val severity = if e.level.ordinal >= Level.Error.ordinal then "31"
-    else if e.level == Level.Warning then "33"
-    else "32"
-    val context = if includeContext then
-      e.context.map(p => " " + safe(p.name) + "=" + safe(p.value.text)).mkString
-    else ""
-    val body = e.segments.map {
-      case Segment.Literal(s) => safe(s)
-      case Segment.Bound(p) => paint("36", safe(p.value.text))
-    }.mkString
-    paint("90", record.utc) + " " + paint(severity, "[" + e.level.short + "]") + " " + e.category
-      .fold("")(s => paint("35", safe(s)) + ": ") + body + context +
-      e.error.fold("")(e => "\n  " + paint("31", "error: " + safe(e.text))) + "\n"
-  end text
+
+  /** One event of the console, with a final line feed, for example
+    * `[14:23:07.012Z INF] workspace.loader: Loaded 3 files from src`.
+    *
+    * Each further line of the message and each line of the error text has an indent of four spaces.
+    * A control character is visible text, so no input can send a command to a terminal. The styles
+    * of `Theme.Literate` end before each line feed, and `Theme.Plain` has none.
+    *
+    * @param includeContext
+    *   true to write the context properties as `{Key=Value ...}` at the end of the first line
+    */
+  def console(
+      record: LogRecord,
+      theme: Theme = Theme.Plain,
+      includeContext: Boolean = false
+  ): String =
+    val header = Vector(
+      Piece.Span(Style.Meta, s"[${record.time} "),
+      Piece.Span(Style.of(record.event.level), record.event.level.short),
+      Piece.Span(Style.Meta, "]"),
+      Piece.Space
+    )
+    render(header ++ body(record.event, includeContext), theme)
+
+  /** One event of a readable log file, with a final line feed, for example
+    * `2026-10-27T14:23:07.024Z [INF] workspace.loader: Loaded 3 files from src`. The rest is as in
+    * `console` with `Theme.Plain`.
+    */
+  def text(record: LogRecord, includeContext: Boolean = false): String =
+    s"${record.utc} [${record.event.level.short}] " +
+      render(body(record.event, includeContext), Theme.Plain)
+
+  /** The style of one part of a console line, with its ANSI codes. */
+  private enum Style(val codes: String):
+    case Meta extends Style("90")
+    case Literal extends Style("37")
+    case Bright extends Style("97")
+    case Warning extends Style("93")
+    case Severe extends Style("97;41")
+    case Fatal extends Style("1;97;41")
+    case Fault extends Style("91")
+    case Number extends Style("95")
+    case Text extends Style("96")
+    case Truth extends Style("94")
+    case Null extends Style("34")
+    case Nested extends Style("92")
+
+  private object Style:
+    def of(level: Level): Style = level match
+      case Level.Trace => Meta
+      case Level.Debug => Literal
+      case Level.Information => Bright
+      case Level.Warning => Warning
+      case Level.Error => Severe
+      case Level.Critical => Fatal
+
+    /** The style of the JSON type of a value. The first character of a JSON text names its type. */
+    def of(value: LogValue): Style = value.json.headOption match
+      case Some('"') => Text
+      case Some('t' | 'f') => Truth
+      case Some('n') => Null
+      case Some('[' | '{') => Nested
+      case _ => Number
+  end Style
+
+  /** One part of an event. The text of a span has no line feed and no control character but TAB. */
+  private enum Piece:
+    case Span(style: Style, text: String)
+    case Space
+    case Break
+
+  /** The pieces of a text that can have more than one line. */
+  private def lines(style: Style, text: String): Vector[Piece] =
+    ControlText
+      .escape(text)
+      .split("\n", -1)
+      .toVector
+      .flatMap(line => Vector(Piece.Break, Piece.Span(style, line)))
+      .drop(1)
+
+  /** The context properties on one line, or no piece without one. */
+  private def block(context: Vector[Property]): Vector[Piece] =
+    if context.isEmpty then Vector.empty
+    else
+      val pairs = context.flatMap { property =>
+        Vector(
+          Piece.Space,
+          Piece.Span(Style.Meta, ControlText.escapeLine(property.name) + "="),
+          Piece.Span(Style.of(property.value), ControlText.escapeLine(property.value.text))
+        )
+      }
+      Vector(Piece.Space, Piece.Span(Style.Meta, "{")) ++ pairs.drop(1) :+
+        Piece.Span(Style.Meta, "}")
+
+  /** The category, the message and the error text. The context stays on the first line. */
+  private def body(event: LogEvent, includeContext: Boolean): Vector[Piece] =
+    val category =
+      event.category.toVector.flatMap(name => lines(Style.Meta, name + ":") :+ Piece.Space)
+    val message = event.segments.flatMap {
+      case Segment.Literal(text) => lines(Style.Literal, text)
+      case Segment.Bound(property) => lines(Style.of(property.value), property.value.text)
+    }
+    val (first, rest) = (category ++ message).span(_ != Piece.Break)
+    val context = if includeContext then block(event.context) else Vector.empty
+    val error =
+      event.error.toVector.flatMap(fault => Piece.Break +: lines(Style.Fault, fault.text))
+    first ++ context ++ rest ++ error
+
+  private def render(pieces: Vector[Piece], theme: Theme): String =
+    val out = new StringBuilder
+    pieces.foreach {
+      case Piece.Break => out.append("\n    ")
+      case Piece.Space => out.append(' ')
+      case Piece.Span(_, "") => ()
+      case Piece.Span(style, text) =>
+        theme match
+          case Theme.Plain => out.append(text)
+          case Theme.Literate =>
+            out.append("\u001b[").append(style.codes).append('m').append(text).append("\u001b[0m")
+    }
+    out.append('\n').result()
 
   private def quote(s: String): String = JsonString.quote(s)
   private def obj(fields: Seq[(String, String)]): String =

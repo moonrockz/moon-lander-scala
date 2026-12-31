@@ -271,6 +271,11 @@ assert partial writes, interrupted writes, marker identity, competing directory
 creation, and files that change kind between the check and the open. The FIFO
 seam checks the nonblocking flag before opening a real FIFO, so a seeded
 missing flag fails without hanging the process. Six scenarios in
-`file_writer.feature` run on the JVM. `logging-sinks` stays `partial` for
-the console sink, the text formats and the failure type of a session. See
+`file_writer.feature` run on the JVM. See
 [Write rolled log files](../journeys/file-writer.md).
+
+`ConsoleIoContract` runs the console destination on the real streams of the JVM,
+Node.js and Scala Native, and reads them back without the adapter. The Scala
+Native suite also writes to a real terminal: a pseudoterminal on Linux and
+macOS, and a console on Windows. `logging-sinks` stays `partial` for the failure
+type of a session.
