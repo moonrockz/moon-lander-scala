@@ -36,6 +36,11 @@ Feature: Watch work without interfering with scripts
     Then stderr shows the package plan with target details and aligned branches
 
   @JR.output @R17
+  Scenario: Print the plan to a stream that has no box characters
+    When I print the example tree in plain mode to a stream without box characters
+    Then stderr shows the same plan with ASCII in place of each box character
+
+  @JR.output @R17
   Scenario: Request ASCII connectors
     When I print the example tree with ASCII connectors
     Then the plan uses only printable ASCII cells and line breaks

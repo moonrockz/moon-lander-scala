@@ -27,6 +27,10 @@ server:package [linux, x64]
 
 `--tree --plain` keeps the connectors and drops styling. Add `--ascii`
 for ASCII connectors. Redirection and CI disable styling automatically.
+Where the charset of stderr has no box characters, the driver writes ASCII in
+their place. Java uses the code page of the machine for redirected output, so
+this is what you get on many Windows machines. Pass `-Dstderr.encoding=UTF-8`
+to `java` to keep the box characters.
 `--no-color` and a nonempty `NO_COLOR` also disable styling.
 `--tree --machine` writes nothing to either stream.
 

@@ -1,19 +1,21 @@
 package moonrockz.lander.acceptance.steps
 
 import io.cucumber.scala.{EN, ScalaDsl}
+import java.nio.charset.{Charset, StandardCharsets}
 import moonrockz.lander.acceptance.{HelloProcess, Output}
 
 final class TuiSteps extends ScalaDsl with EN:
   private var result = Option.empty[Output]
 
-  private def capture(args: Vector[String]): Unit =
+  private def capture(args: Vector[String], console: Charset = StandardCharsets.UTF_8): Unit =
     result = Some(
       HelloProcess.inDirectory(dir =>
         HelloProcess(
           dir,
           args,
           env = Map("TERM" -> "xterm"),
-          main = "moonrockz.lander.tui.demo.Toolchain"
+          main = "moonrockz.lander.tui.demo.Toolchain",
+          console = Some(console)
         )
       )
     )
@@ -38,6 +40,9 @@ final class TuiSteps extends ScalaDsl with EN:
   }
 
   When("I print the example tree in plain mode")(() => capture(Vector("--tree", "--plain")))
+  When("I print the example tree in plain mode to a stream without box characters")(() =>
+    capture(Vector("--tree", "--plain"), StandardCharsets.US_ASCII)
+  )
   When("I print the example tree with ASCII connectors")(() => capture(Vector("--tree", "--ascii")))
   When("I capture the example tree in machine mode")(() => capture(Vector("--tree", "--machine")))
 
@@ -50,6 +55,23 @@ final class TuiSteps extends ScalaDsl with EN:
       "    │   ├── web:assets",
       "    │   └── project:version",
       "    └── server:sources"
+    )
+    assert(
+      result.exists(r =>
+        r.status == 0 && r.out.isEmpty && r.err.linesIterator.toVector == expected
+      ),
+      result
+    )
+  }
+  Then("stderr shows the same plan with ASCII in place of each box character") { () =>
+    val expected = Vector(
+      "server:package [linux, x64]",
+      "+-- server:compile [native, release]",
+      "    +-- web:bundle",
+      "    |   +-- web:compile [js, release]",
+      "    |   +-- web:assets",
+      "    |   +-- project:version",
+      "    +-- server:sources"
     )
     assert(
       result.exists(r =>
@@ -161,7 +183,8 @@ final class ThemeSteps extends ScalaDsl with EN:
         dir,
         Vector("--theme-file", "theme.toml") ++ args,
         env = Map("TERM" -> "xterm"),
-        main = "moonrockz.lander.tui.demo.Toolchain"
+        main = "moonrockz.lander.tui.demo.Toolchain",
+        console = Some(StandardCharsets.UTF_8)
       )
     }
 
