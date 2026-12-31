@@ -5,7 +5,7 @@ import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.Deadline
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.server.*
-import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.{CloseCode, WebSocketWire}
 
 /** One accepted connection, as bytes. */
 trait ByteLink:
@@ -213,7 +213,7 @@ final private class WireSocket private (
         }
     loop(0)
 
-  private def sendClose(code: Int, reason: String): Unit < Async =
+  private def sendClose(code: CloseCode, reason: String): Unit < Async =
     closeSent.compareAndSet(false, true).map {
       case true => write(encode(Close, closePayload(code, reason))).unit
       case false => ()
@@ -223,8 +223,8 @@ final private class WireSocket private (
     inputRef.set(PeerInput.Ended(event)).andThen(event)
 
   /** Answer a frame that breaks the protocol or a bound with a Close frame, and read no more. */
-  private def refuse(code: Int, detail: String): SocketEvent < Async =
-    val event: SocketEvent.Closed = new SocketEvent.Closed(code, detail)
+  private def refuse(code: CloseCode, detail: String): SocketEvent < Async =
+    val event: SocketEvent.Closed = new SocketEvent.Closed(code.value, detail)
     sendClose(code, detail).andThen(inputRef.set(PeerInput.Refused(event))).andThen(event)
 
   def receive: SocketEvent < Async =
@@ -254,8 +254,8 @@ final private class WireSocket private (
                 case Inbound.PingFrame(payload) => write(encode(Pong, payload)).andThen(next)
                 case Inbound.CloseFrame(code, reason) =>
                   // The echo completes the close handshake that the client started.
-                  sendClose(if code == NoStatus then NormalClosure else code, "")
-                    .andThen(end(SocketEvent.Closed(code, reason)))
+                  sendClose(code.getOrElse(CloseCode.Normal), "")
+                    .andThen(end(SocketEvent.Closed(code.fold(NoStatus)(_.value), reason)))
                 case Inbound.Invalid(code, detail) => refuse(code, detail)
             }
       }
@@ -272,7 +272,7 @@ final private class WireSocket private (
       }
     )
 
-  def close(code: Int, reason: String): Unit < Async = sendClose(code, reason)
+  def close(code: CloseCode, reason: String): Unit < Async = sendClose(code, reason)
 
   /** Closing the link ends a write that waits for the client, and ends the read. */
   def abort: Unit < Async = closeSent.set(true).andThen(link.close)

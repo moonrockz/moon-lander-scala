@@ -3,6 +3,7 @@ package moonrockz.lander.signalr.tck
 import kyo.{Hub as _, *}
 import moonrockz.lander.hubs.Hub
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.wire.CloseCode
 // `kyo-http` brings its own `kyo.HttpMethod` and `kyo.HttpRequest` on the JVM, so the hub request
 // values are imported by name.
 import moonrockz.lander.signalr.{HttpMethod, HttpRequest}
@@ -188,8 +189,8 @@ final class MemoryLink private (
           }
       }
     def send(text: String): Boolean < Async = down.put(ClientSocketEvent.Text(text))
-    def close(code: Int, reason: String): Unit < Async =
-      end(SocketEvent.Closed(code, reason), ClientSocketEvent.Closed(Some(code)))
+    def close(code: CloseCode, reason: String): Unit < Async =
+      end(SocketEvent.Closed(code.value, reason), ClientSocketEvent.Closed(Some(code.value)))
     def abort: Unit < Async = end(SocketEvent.Closed(1006, ""), ClientSocketEvent.Closed(None))
 
   /** The server side of the link as a socket that a test drives by hand, for a test that plays the
@@ -204,7 +205,7 @@ final class MemoryLink private (
           ClientSocketEvent.Closed(if code == 1006 then None else Some(code))
       }
     def send(text: String): Boolean < Async = server.send(text)
-    def close: Unit < Async = server.close(1000, "")
+    def close: Unit < Async = server.close(CloseCode.Normal, "")
     def sendBinary: Boolean < Async = false
     def break: Unit < Async = MemoryLink.this.break
 

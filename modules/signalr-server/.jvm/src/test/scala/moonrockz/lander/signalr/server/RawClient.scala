@@ -131,7 +131,7 @@ final class RawClient private (socket: Socket):
         case WebSocketWire.Decoded.Incomplete =>
           if !fill() then throw new IOException("The stream ended inside a WebSocket frame.")
         case WebSocketWire.Decoded.Invalid(code, detail) =>
-          throw new IOException(s"The server sent a frame that is not valid: $code $detail")
+          throw new IOException(s"The server sent a frame that is not valid: ${code.value} $detail")
     frame.getOrElse(throw new IOException("no frame"))
 
   /** Read one text message that came in one frame. */

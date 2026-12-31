@@ -4,6 +4,7 @@ import kyo.{Hub as _, *}
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
+import moonrockz.lander.signalr.wire.CloseCode
 
 /** What a transport must do with one request. */
 enum Decision:
@@ -42,7 +43,7 @@ trait TextSocket:
   /** End the socket with a close code. A socket of a network can first have to wait for a client
     * that does not read.
     */
-  def close(code: Int, reason: String): Unit < Async
+  def close(code: CloseCode, reason: String): Unit < Async
 
   /** End the socket now, with no close handshake and with no wait for a client that does not read.
     * A write that waits for the client ends with `false`.
@@ -317,7 +318,7 @@ final class HubEndpoint private (
           for
             reader <- Fiber.init(up)
             _ <- down
-            _ <- socket.close(NormalClosure, "")
+            _ <- socket.close(CloseCode.Normal, "")
             _ <- reader.interruptAwait
           yield ()
         }
@@ -367,7 +368,6 @@ end HubEndpoint
 object HubEndpoint:
   final private class Bridge(val socket: TextSocket, val done: Fiber.Promise[Unit, Any])
 
-  private val NormalClosure = 1000
   private val TokenDraws = 8
   private val WeakEntropy =
     "The random source gave fewer than 128 bits, or the same identifier again and again."

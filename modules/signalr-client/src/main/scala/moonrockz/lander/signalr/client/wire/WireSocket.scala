@@ -5,7 +5,7 @@ import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.Deadline
 import moonrockz.lander.signalr.{AccessToken, HubUrl, SizeLimit, Utf8}
 import moonrockz.lander.signalr.client.{ClientSocket, ClientSocketEvent, TransportFailure}
-import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.{CloseCode, WebSocketWire}
 import moonrockz.lander.signalr.wire.WebSocketWire.{Assembler, Decoded, Inbound}
 
 /** The bytes of one connection to a server, as a client sees them. A platform gives one for each
@@ -47,20 +47,6 @@ private[client] object MaskKey:
   def of(random: Chunk[Byte]): Maybe[MaskKey] =
     if random.length == Bytes then Present(MaskKey(random)) else Absent
 
-/** A close code that a Close frame may hold (RFC 6455, section 7.4). Only `of` and the named values
-  * make one, so an opcode or another number is no close code.
-  */
-final private[client] case class CloseCode private (value: Int) derives CanEqual
-
-private[client] object CloseCode:
-  val Normal: CloseCode = CloseCode(WebSocketWire.NormalClosure)
-  val ProtocolError: CloseCode = CloseCode(WebSocketWire.ProtocolError)
-  val UnsupportedData: CloseCode = CloseCode(WebSocketWire.UnsupportedData)
-
-  /** The code with this number, when a Close frame may hold it. */
-  def of(value: Int): Maybe[CloseCode] =
-    if WebSocketWire.isSendableCode(value) then Present(CloseCode(value)) else Absent
-
 /** What a Close frame says about the end of a socket: a code, or nothing. */
 private[client] enum CloseStatus derives CanEqual:
   /** A Close frame with an empty payload. */
@@ -70,13 +56,8 @@ private[client] enum CloseStatus derives CanEqual:
   case Code(code: CloseCode)
 
 private[client] object CloseStatus:
-  /** The status for a number of the frame codec: the code of a Close frame of the server, or the
-    * code that the codec names for a broken rule. The codec gives 1005 for a frame with no code. A
-    * number that no Close frame may hold is a protocol error.
-    */
-  def ofFrame(number: Int): CloseStatus =
-    if number == WebSocketWire.NoStatus then NoCode
-    else Code(CloseCode.of(number).getOrElse(CloseCode.ProtocolError))
+  /** The status of a Close frame of the server. */
+  def ofFrame(code: Maybe[CloseCode]): CloseStatus = code.fold(NoCode)(Code(_))
 
 /** A client WebSocket over a `ClientLink`: the opening handshake, text messages in one frame or in
   * fragments, Ping answers, and the close handshake.
@@ -110,7 +91,7 @@ final private[client] class WireSocket private (
           case Out.Close(status) =>
             val payload = status match
               case CloseStatus.NoCode => Chunk.empty[Byte]
-              case CloseStatus.Code(code) => WebSocketWire.closePayload(code.value, "")
+              case CloseStatus.Code(code) => WebSocketWire.closePayload(code, "")
             WebSocketWire.encode(WebSocketWire.Close, payload, maskKey = mask)
         link.put(bytes)
     }
@@ -174,8 +155,8 @@ final private[client] class WireSocket private (
           case Inbound.CloseFrame(code, _) => endWith(CloseStatus.ofFrame(code))
           // The JSON hub protocol has text messages only.
           case Inbound.BinaryMessage => endWith(CloseStatus.Code(CloseCode.UnsupportedData))
-          case Inbound.Invalid(code, _) => endWith(CloseStatus.ofFrame(code))
-      case Decoded.Invalid(code, _) => endWith(CloseStatus.ofFrame(code))
+          case Inbound.Invalid(code, _) => endWith(CloseStatus.Code(code))
+      case Decoded.Invalid(code, _) => endWith(CloseStatus.Code(code))
 
   /** Wait for the next text, or for the end of the socket.
     *

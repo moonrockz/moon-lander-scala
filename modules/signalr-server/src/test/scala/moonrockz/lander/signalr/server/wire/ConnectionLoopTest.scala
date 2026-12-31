@@ -8,7 +8,7 @@ import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.{Codec, HttpRequest, HttpResponse}
 import moonrockz.lander.signalr.server.*
 import moonrockz.lander.signalr.testkit.{Limits, Messages, Names}
-import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.{CloseCode, WebSocketWire}
 import moonrockz.lander.testkit.Waits.{ends, eventually, settle}
 import moonrockz.lander.testkit.must
 
@@ -326,7 +326,11 @@ class ConnectionLoopTest extends Test[Async]:
         // The client answers the Close frame of the listener, which ends the connection.
         _ <- eventually(served.link.output)(output => closeCode(output).isDefined)
         _ <- served.link.send(
-          encode(WebSocketWire.Close, WebSocketWire.closePayload(1002, ""), maskKey = Present(Key))
+          encode(
+            WebSocketWire.Close,
+            WebSocketWire.closePayload(CloseCode.ProtocolError, ""),
+            maskKey = Present(Key)
+          )
         )
         _ <- served.link.endInput
         _ <- served.loop.get
@@ -360,7 +364,7 @@ class ConnectionLoopTest extends Test[Async]:
         _ <- served.link.send(
           encode(
             WebSocketWire.Close,
-            WebSocketWire.closePayload(1000, "bye"),
+            WebSocketWire.closePayload(CloseCode.Normal, "bye"),
             maskKey = Present(Key)
           )
         )

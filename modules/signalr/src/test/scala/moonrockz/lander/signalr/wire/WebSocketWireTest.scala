@@ -22,7 +22,7 @@ class WebSocketWireTest extends Test[Any]:
 
   private def code(decoded: Decoded): Option[Int] =
     decoded match
-      case Decoded.Invalid(found, _) => Some(found)
+      case Decoded.Invalid(found, _) => Some(found.value)
       case _ => None
 
   private def frame(opcode: Int, payload: Chunk[Byte], fin: Boolean = true): Decoded.Frame =
@@ -141,17 +141,18 @@ class WebSocketWireTest extends Test[Any]:
   }
 
   "R129 a close payload holds the code and a reason of at most 123 bytes" in {
-    assert(closePayload(1000, "") == raw(0x03, 0xe8))
-    assert(closePayload(1001, "bye") == raw(0x03, 0xe9, 'b', 'y', 'e'))
-    assert(closePayload(1002, "a" * 123).length == 125)
-    assert(closePayload(1002, "a" * 124) == raw(0x03, 0xea))
+    assert(closePayload(CloseCode.Normal, "") == raw(0x03, 0xe8))
+    assert(closePayload(CloseCode.GoingAway, "bye") == raw(0x03, 0xe9, 'b', 'y', 'e'))
+    assert(closePayload(CloseCode.ProtocolError, "a" * 123).length == 125)
+    assert(closePayload(CloseCode.ProtocolError, "a" * 124) == raw(0x03, 0xea))
   }
 
   "R129 only the close codes of RFC 6455 for a Close frame are valid in one" in {
     assert(
-      Vector(1000, 1001, 1002, 1003, 1007, 1009, 1011, 1014, 3000, 4999).forall(isSendableCode)
+      Vector(1000, 1001, 1002, 1003, 1007, 1009, 1011, 1014, 3000, 4999)
+        .forall(code => CloseCode.of(code).map(_.value) == Present(code))
     )
-    assert(!Vector(0, 999, 1004, 1005, 1006, 1015, 2999, 5000).exists(isSendableCode))
+    assert(!Vector(0, 999, 1004, 1005, 1006, 1015, 2999, 5000).exists(CloseCode.of(_).isDefined))
   }
 
   "R129 three text fragments with a Ping between them give one message and the Ping" in {
@@ -192,11 +193,15 @@ class WebSocketWireTest extends Test[Any]:
     val (_, binaryInside) =
       feed(Assembler.empty(Big), frame(Text, utf8("a"), fin = false), frame(Binary, utf8("b")))
     assert(alone.map(_.isInstanceOf[Inbound.Invalid]) == Vector(true))
-    assert(alone.collect { case Inbound.Invalid(found, _) => found } == Vector(ProtocolError))
-    assert(inside.collect { case Inbound.Invalid(found, _) => found } == Vector(ProtocolError))
+    assert(alone.collect { case Inbound.Invalid(found, _) =>
+      found
+    } == Vector(CloseCode.ProtocolError))
+    assert(inside.collect { case Inbound.Invalid(found, _) =>
+      found
+    } == Vector(CloseCode.ProtocolError))
     assert(binaryInside.collect { case Inbound.Invalid(found, _) =>
       found
-    } == Vector(ProtocolError))
+    } == Vector(CloseCode.ProtocolError))
   }
 
   "R129 fragments up to the message bound are joined, and one byte more is 1009" in {
@@ -214,29 +219,38 @@ class WebSocketWireTest extends Test[Any]:
     assert(read.lastOption == Some(Inbound.TextMessage("a" * 8)))
     assert(atBound.room == 8)
     assert(partial.room == 3)
-    assert(beyond.collect { case Inbound.Invalid(found, _) => found } == Vector(MessageTooBig))
+    assert(beyond.collect { case Inbound.Invalid(found, _) =>
+      found
+    } == Vector(CloseCode.MessageTooBig))
   }
 
   "R129 a text message that is not UTF-8 is 1007, and a binary message is reported as binary" in {
     val (_, broken) = feed(Assembler.empty(Big), frame(Text, raw(0xc3, 0x28)))
     val (_, cut) = feed(Assembler.empty(Big), frame(Text, utf8("€").take(2)))
     val (_, binary) = feed(Assembler.empty(Big), frame(Binary, raw(0xc3, 0x28)))
-    assert(broken.collect { case Inbound.Invalid(found, _) => found } == Vector(InvalidPayload))
-    assert(cut.collect { case Inbound.Invalid(found, _) => found } == Vector(InvalidPayload))
+    assert(broken.collect { case Inbound.Invalid(found, _) =>
+      found
+    } == Vector(CloseCode.InvalidPayload))
+    assert(cut.collect { case Inbound.Invalid(found, _) =>
+      found
+    } == Vector(CloseCode.InvalidPayload))
     assert(binary == Vector(Inbound.BinaryMessage))
   }
 
   "R129 a Close frame gives its code and reason, and a broken one is refused" in {
     def close(payload: Chunk[Byte]): Inbound =
       feed(Assembler.empty(Big), frame(Close, payload))._2.head
-    assert(close(Chunk.empty) == Inbound.CloseFrame(NoStatus, ""))
-    assert(close(closePayload(1001, "bye")) == Inbound.CloseFrame(1001, "bye"))
+    assert(close(Chunk.empty) == Inbound.CloseFrame(Absent, ""))
+    assert(
+      close(closePayload(CloseCode.GoingAway, "bye")) ==
+        Inbound.CloseFrame(Present(CloseCode.GoingAway), "bye")
+    )
     assert(close(raw(0x03)).isInstanceOf[Inbound.Invalid])
     assert(close(raw(0x03, 0xed)) match
-      case Inbound.Invalid(found, _) => found == ProtocolError
+      case Inbound.Invalid(found, _) => found == CloseCode.ProtocolError
       case _ => false)
     assert(close(raw(0x03, 0xe8, 0xc3, 0x28)) match
-      case Inbound.Invalid(found, _) => found == InvalidPayload
+      case Inbound.Invalid(found, _) => found == CloseCode.InvalidPayload
       case _ => false)
   }
 

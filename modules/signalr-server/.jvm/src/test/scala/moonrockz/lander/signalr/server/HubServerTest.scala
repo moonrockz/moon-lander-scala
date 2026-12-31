@@ -11,7 +11,7 @@ import moonrockz.lander.hubs.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.Codec
 import moonrockz.lander.signalr.testkit.{Limits, Names}
-import moonrockz.lander.signalr.wire.WebSocketWire
+import moonrockz.lander.signalr.wire.{CloseCode, WebSocketWire}
 import moonrockz.lander.testkit.{OwnThread, Waits, must}
 
 /** The JVM listener on real loopback sockets (`R129`, `R130`): what reaches a client around a
@@ -380,7 +380,7 @@ class HubServerTest extends Test[Async]:
             val completion = client.readText()
             client.sendFrame(
               WebSocketWire.Close,
-              WebSocketWire.closePayload(WebSocketWire.NormalClosure, "").toArray
+              WebSocketWire.closePayload(CloseCode.Normal, "").toArray
             )
             val echo = client.readFrame()
             (negotiated, token, upgraded, handshake, completion, echo, client.readToEnd())
@@ -398,7 +398,7 @@ class HubServerTest extends Test[Async]:
         assert(handshake == s"{}$record")
         assert(completion == s"""{"type":3,"invocationId":"1","result":3}$record""")
         assert(echo.opcode == WebSocketWire.Close)
-        assert(echo.payload == WebSocketWire.closePayload(WebSocketWire.NormalClosure, ""))
+        assert(echo.payload == WebSocketWire.closePayload(CloseCode.Normal, ""))
         assert(end == ReadEnd(0L, endOfStream = true, "end of stream"))
         assert(closed)
     }
@@ -447,7 +447,7 @@ class HubServerTest extends Test[Async]:
           val closed = readToClose(client)
           client.sendFrame(
             WebSocketWire.Close,
-            WebSocketWire.closePayload(WebSocketWire.ProtocolError, "").toArray
+            WebSocketWire.closePayload(CloseCode.ProtocolError, "").toArray
           )
           (closed, client.readToEnd())
         }
