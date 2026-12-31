@@ -9,10 +9,9 @@ import moonrockz.lander.notebooks.files.*
 import moonrockz.lander.notebooks.files.dib as dibTree
 import moonrockz.lander.notebooks.files.ipynb as ipynbTree
 import moonrockz.lander.notebooks.nbformat as nb
+import moonrockz.lander.testkit.must
 
 final class NotebooksSteps extends ScalaDsl with EN:
-  private def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected fixture error: $r"))
 
   private def err[E, A](r: Result[E, A]): E =
     r match
@@ -60,30 +59,30 @@ final class NotebooksSteps extends ScalaDsl with EN:
         extends sourceDib.KernelDescriptor:
       def kernelInfo: sourceDib.KernelInfo =
         sourceDib.KernelInfo(
-          ok(sourceDib.KernelName.parse(name)),
-          aliases.map(a => ok(sourceDib.KernelName.parse(a))),
+          must(sourceDib.KernelName.parse(name)),
+          aliases.map(a => must(sourceDib.KernelName.parse(a))),
           Some(sourceDib.LanguageName.of(lang))
         )
 
-    val base = ok(sourceDib.Codec.lossless(LangDesc("scala", Vector("sc"), "Scala")))
-    val extended = ok(base.withKernel(LangDesc("rego", Vector("opa"), "Rego")))
+    val base = must(sourceDib.Codec.lossless(LangDesc("scala", Vector("sc"), "Scala")))
+    val extended = must(base.withKernel(LangDesc("rego", Vector("opa"), "Rego")))
 
     val raw =
       "\uFEFF#!meta\n\n{\"polyglot_notebook\":{\"kernelInfo\":{\"defaultKernelName\":\"scala\",\"items\":[{\"name\":\"scala\",\"aliases\":[\"sc\"],\"languageName\":\"Scala\"}]}}}\n" +
         "#!sc\n\nval x = 1\n\n" +
         "#!md\n\n" +
         "#!opa\nallow := true\n"
-    val parsed = ok(extended.parse(raw))
-    val roundTripped = ok(extended.parse(ok(extended.write(parsed))))
+    val parsed = must(extended.parse(raw))
+    val roundTripped = must(extended.parse(must(extended.write(parsed))))
 
-    val metaCell = ok(extended.cell("#!meta yaml\na: 1", Some(sourceDib.KernelName.Markdown)))
-    val metaNb = ok(extended.notebook(Vector(metaCell)))
-    val protectedText = ok(extended.write(metaNb))
-    val protectedRoundTrip = ok(extended.parse(protectedText))
+    val metaCell = must(extended.cell("#!meta yaml\na: 1", Some(sourceDib.KernelName.Markdown)))
+    val metaNb = must(extended.notebook(Vector(metaCell)))
+    val protectedText = must(extended.write(metaNb))
+    val protectedRoundTrip = must(extended.parse(protectedText))
 
     val badCell =
-      ok(extended.cell("ok\n#!opa\nboom", Some(ok(sourceDib.KernelName.parse("scala")))))
-    val selectorConflict = err(extended.write(ok(extended.notebook(Vector(badCell)))))
+      must(extended.cell("ok\n#!opa\nboom", Some(must(sourceDib.KernelName.parse("scala")))))
+    val selectorConflict = err(extended.write(must(extended.notebook(Vector(badCell)))))
     val yamlHeaderError = err(extended.parse("#!meta yaml\na: 1\n#!scala\n1\n"))
 
     dibState = Some(
@@ -105,11 +104,11 @@ final class NotebooksSteps extends ScalaDsl with EN:
   ) { () =>
     val s = dibState.get
     assert(s.parsed.cells.size == 3)
-    assert(s.parsed.cells(0).kernel == ok(sourceDib.KernelName.parse("scala")))
+    assert(s.parsed.cells(0).kernel == must(sourceDib.KernelName.parse("scala")))
     assert(s.parsed.cells(0).source == "\nval x = 1\n")
     assert(s.parsed.cells(1).kernel == sourceDib.KernelName.Markdown)
     assert(s.parsed.cells(1).source == "")
-    assert(s.parsed.cells(2).kernel == ok(sourceDib.KernelName.parse("rego")))
+    assert(s.parsed.cells(2).kernel == must(sourceDib.KernelName.parse("rego")))
     assert(s.roundTripped == s.parsed)
   }
 
@@ -121,7 +120,7 @@ final class NotebooksSteps extends ScalaDsl with EN:
     assert(s.protectedRoundTrip.cells.head.source == "#!meta yaml\na: 1")
     assert(
       s.selectorConflict ==
-        sourceDib.FormatError.UnrepresentableSource(CellIndex.Zero, ok(LineNumber.parse(2)))
+        sourceDib.FormatError.UnrepresentableSource(CellIndex.Zero, must(LineNumber.parse(2)))
     )
   }
 
@@ -133,11 +132,13 @@ final class NotebooksSteps extends ScalaDsl with EN:
       s.yamlHeaderError ==
         sourceDib.FormatError.UnsupportedMetadataFormat(
           sourceDib.MetadataFormat.Yaml,
-          ok(LineNumber.parse(2))
+          must(LineNumber.parse(2))
         )
     )
     assert(s.baseCodec.registry.resolve("opa").isEmpty)
-    assert(s.extendedCodec.registry.resolve("opa").contains(ok(sourceDib.KernelName.parse("rego"))))
+    assert(
+      s.extendedCodec.registry.resolve("opa").contains(must(sourceDib.KernelName.parse("rego")))
+    )
   }
 
   When(
@@ -146,54 +147,56 @@ final class NotebooksSteps extends ScalaDsl with EN:
     val dibFmt = dibTree.Format.standard
     val ipynbFmt = ipynbTree.Format.default
 
-    val tree = ok(
+    val tree = must(
       FileTree.create(
         Vector(
-          ok(
+          must(
             dibFmt.file(
-              ok(TreePath.parse("docs/hello world.md")),
+              must(TreePath.parse("docs/hello world.md")),
               "# Hello\n",
               Some(sourceDib.KernelName.Markdown)
             )
           ),
-          ok(
+          must(
             dibFmt.file(
-              ok(TreePath.parse("notes.txt")),
+              must(TreePath.parse("notes.txt")),
               "line1\r\nline2",
               Some(sourceDib.KernelName.Text)
             )
           ),
-          ok(
+          must(
             dibFmt.file(
-              ok(TreePath.parse("src/App.cs")),
+              must(TreePath.parse("src/App.cs")),
               "Console.WriteLine(1);",
               Some(sourceDib.KernelName.CSharp)
             )
           )
         ),
-        Vector(ok(TreePath.parse("assets/empty dir")))
+        Vector(must(TreePath.parse("assets/empty dir")))
       )
     )
 
-    val dibText = ok(dibFmt.write(tree))
-    val ipynbText = ok(FileTrees.convertTree(dibText, dibFmt, ipynbFmt))
-    val backDib = ok(FileTrees.convertTree(ipynbText, ipynbFmt, dibFmt))
-    val roundTripped = ok(dibFmt.read(backDib))
+    val dibText = must(dibFmt.write(tree))
+    val ipynbText = must(FileTrees.convertTree(dibText, dibFmt, ipynbFmt))
+    val backDib = must(FileTrees.convertTree(ipynbText, ipynbFmt, dibFmt))
+    val roundTripped = must(dibFmt.read(backDib))
 
     val reservedErr = err(
       dibFmt.toNotebook(
-        ok(
+        must(
           FileTree.create(
-            Vector(TextFile(ok(TreePath.parse("bad.txt")), "x", sourceDib.KernelName.Tree))
+            Vector(TextFile(must(TreePath.parse("bad.txt")), "x", sourceDib.KernelName.Tree))
           )
         )
       )
     )
     val aliasErr = err(
       dibFmt.toNotebook(
-        ok(
+        must(
           FileTree.create(
-            Vector(TextFile(ok(TreePath.parse("a.cs")), "x", ok(sourceDib.KernelName.parse("c#"))))
+            Vector(
+              TextFile(must(TreePath.parse("a.cs")), "x", must(sourceDib.KernelName.parse("c#")))
+            )
           )
         )
       )
@@ -214,15 +217,15 @@ final class NotebooksSteps extends ScalaDsl with EN:
     assert(err(TreePath.parse("a/../b")) == TreeError.InvalidPath("a/../b", PathRule.DotSegment))
 
     val s = treeState.get
-    assert(s.tree.directories.contains(ok(TreePath.parse("docs"))))
-    assert(s.tree.directories.contains(ok(TreePath.parse("src"))))
-    assert(s.tree.directories.contains(ok(TreePath.parse("assets"))))
+    assert(s.tree.directories.contains(must(TreePath.parse("docs"))))
+    assert(s.tree.directories.contains(must(TreePath.parse("src"))))
+    assert(s.tree.directories.contains(must(TreePath.parse("assets"))))
     val dupFile = s.tree.files.head
     assert(err(FileTree.create(Vector(dupFile, dupFile))) == TreeError.DuplicatePath(dupFile.path))
-    val dirCollision = TextFile(ok(TreePath.parse("docs")), "x", sourceDib.KernelName.Text)
+    val dirCollision = TextFile(must(TreePath.parse("docs")), "x", sourceDib.KernelName.Text)
     assert(
       err(FileTree.create(Vector(dirCollision, dupFile))) ==
-        TreeError.FileDirectoryConflict(ok(TreePath.parse("docs")))
+        TreeError.FileDirectoryConflict(must(TreePath.parse("docs")))
     )
   }
 
@@ -242,7 +245,7 @@ final class NotebooksSteps extends ScalaDsl with EN:
       s.aliasErr ==
         dibTree.DibTreeError.Declaration(
           dibTree.DeclarationError.NonCanonicalKernel(
-            sourceDib.AliasKernelName.fromKernelName(ok(sourceDib.KernelName.parse("c#"))),
+            sourceDib.AliasKernelName.fromKernelName(must(sourceDib.KernelName.parse("c#"))),
             sourceDib.KernelName.CSharp
           )
         )
@@ -263,10 +266,10 @@ final class NotebooksSteps extends ScalaDsl with EN:
     val strict = Converter.standard(LossPolicy.Reject)
     val relaxed = Converter.standard(LossPolicy.SourceOnly)
 
-    val dibNb = ok(
+    val dibNb = must(
       sourceDib.Codec.lossless.parse("#!csharp\n#!import helper.cs\n1 + 1\n#!md\n# Title\n")
     )
-    val dibToJup = ok(strict.toJupyter(dibNb))
+    val dibToJup = must(strict.toJupyter(dibNb))
 
     val richJupJson =
       """{
@@ -291,19 +294,19 @@ final class NotebooksSteps extends ScalaDsl with EN:
         |    }
         |  ]
         |}""".stripMargin
-    val richJup = ok(nb.NbFormat.parse(richJupJson))
+    val richJup = must(nb.NbFormat.parse(richJupJson))
 
     val strictErr = err(strict.toDib(richJup))
-    val relaxedRes = ok(relaxed.toDib(richJup))
+    val relaxedRes = must(relaxed.toDib(richJup))
 
-    val unknownJup = ok(
+    val unknownJup = must(
       nb.NbFormat.parse(
         """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"custom_future","id":"u0","metadata":{}}]}"""
       )
     )
     val unknownErr = err(relaxed.toDib(unknownJup))
 
-    val conflictJup = ok(
+    val conflictJup = must(
       nb.NbFormat.parse(
         """{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[{"cell_type":"code","id":"c0","metadata":{},"source":"a\n#!csharp\nb","execution_count":null,"outputs":[]}]}"""
       )
@@ -336,7 +339,7 @@ final class NotebooksSteps extends ScalaDsl with EN:
       case ConversionError.Lossy(losses) =>
         assert(losses.size == 6)
         assert(losses.toVector.contains(Loss.Outputs(CellIndex.Zero)))
-        assert(losses.toVector.contains(Loss.Attachments(ok(CellIndex.parse(1)))))
+        assert(losses.toVector.contains(Loss.Attachments(must(CellIndex.parse(1)))))
       case other => sys.error(s"Expected Lossy, got $other")
     assert(s.relaxedRes.losses.size == 6)
     assert(s.relaxedRes.notebook.cells.size == 2)
@@ -348,12 +351,15 @@ final class NotebooksSteps extends ScalaDsl with EN:
     val s = convertState.get
     assert(
       s.unknownErr ==
-        ConversionError.UnsupportedCell(CellIndex.Zero, ok(UnknownCellType.parse("custom_future")))
+        ConversionError.UnsupportedCell(
+          CellIndex.Zero,
+          must(UnknownCellType.parse("custom_future"))
+        )
     )
     assert(
       s.conflictErr ==
         ConversionError.Dib(
-          sourceDib.FormatError.UnrepresentableSource(CellIndex.Zero, ok(LineNumber.parse(2)))
+          sourceDib.FormatError.UnrepresentableSource(CellIndex.Zero, must(LineNumber.parse(2)))
         )
     )
   }

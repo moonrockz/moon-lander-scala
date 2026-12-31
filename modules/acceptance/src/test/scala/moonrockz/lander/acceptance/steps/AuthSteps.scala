@@ -8,35 +8,34 @@ import moonrockz.lander.config.Bound
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.{CommandError, Exit, Host, HostEvent}
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 final class AuthSteps extends ScalaDsl with EN:
-  private def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected fixture error: $r"))
 
   private def run[A](body: A < (Async & KyoScope & Abort[Any])): A =
     import kyo.AllowUnsafe.embrace.danger
     KyoApp.Unsafe.runAndBlock(10.seconds)(body).getOrThrow
 
-  private val issuer = ok(Issuer.parse("https://issuer.example"))
-  private val audience = ok(Audience.parse("reports"))
+  private val issuer = must(Issuer.parse("https://issuer.example"))
+  private val audience = must(Audience.parse("reports"))
   private val profile = Profile(issuer, audience)
-  private val rev1 = ok(Revision.parse("r1"))
-  private val rev2 = ok(Revision.parse("r2"))
-  private val northTenant = ok(Tenant.parse("North"))
-  private val southTenant = ok(Tenant.parse("South"))
-  private val orgKind = ok(ResourceKind.parse("org"))
-  private val projectKind = ok(ResourceKind.parse("project"))
-  private val north = Resource(northTenant, orgKind, ok(ResourceId.parse("North")))
-  private val atlas = Resource(northTenant, projectKind, ok(ResourceId.parse("Atlas")))
-  private val beta = Resource(northTenant, projectKind, ok(ResourceId.parse("Beta")))
-  private val south = Resource(southTenant, projectKind, ok(ResourceId.parse("Atlas")))
-  private val read = ok(Entitlement.parse("reports.read"))
-  private val edit = ok(Entitlement.parse("reports.edit"))
-  private val manage = ok(Entitlement.parse("reports.manage"))
-  private val activate = ok(Entitlement.parse("reports.activate"))
-  private val scopeRead = ok(Scope.parse("reports.read"))
-  private val ana = Principal(issuer, ok(Subject.parse("ana")), Kind.Person)
-  private val bot = Principal(issuer, ok(Subject.parse("ana")), Kind.Agent)
+  private val rev1 = must(Revision.parse("r1"))
+  private val rev2 = must(Revision.parse("r2"))
+  private val northTenant = must(Tenant.parse("North"))
+  private val southTenant = must(Tenant.parse("South"))
+  private val orgKind = must(ResourceKind.parse("org"))
+  private val projectKind = must(ResourceKind.parse("project"))
+  private val north = Resource(northTenant, orgKind, must(ResourceId.parse("North")))
+  private val atlas = Resource(northTenant, projectKind, must(ResourceId.parse("Atlas")))
+  private val beta = Resource(northTenant, projectKind, must(ResourceId.parse("Beta")))
+  private val south = Resource(southTenant, projectKind, must(ResourceId.parse("Atlas")))
+  private val read = must(Entitlement.parse("reports.read"))
+  private val edit = must(Entitlement.parse("reports.edit"))
+  private val manage = must(Entitlement.parse("reports.manage"))
+  private val activate = must(Entitlement.parse("reports.activate"))
+  private val scopeRead = must(Scope.parse("reports.read"))
+  private val ana = Principal(issuer, must(Subject.parse("ana")), Kind.Person)
+  private val bot = Principal(issuer, must(Subject.parse("ana")), Kind.Agent)
 
   final private case class ProviderResult(
       jwtDecision: Decision,
@@ -77,7 +76,7 @@ final class AuthSteps extends ScalaDsl with EN:
     "a verified report manager checks access to Atlas through equivalent JWT and opaque providers"
   ) { () =>
     providerResult = Some(run {
-      val policy = ok(
+      val policy = must(
         Policy.create(
           profile = profile,
           revision = rev1,
@@ -85,8 +84,8 @@ final class AuthSteps extends ScalaDsl with EN:
           resources = Vector(atlas -> Some(north), north -> None, south -> None),
           implications = Vector(manage -> edit, edit -> read),
           grants = Vector(
-            Grant(ok(GrantId.parse("g-north")), ana, north, manage, Extent.Subtree),
-            Grant(ok(GrantId.parse("g-south")), ana, south, read, Extent.Exact)
+            Grant(must(GrantId.parse("g-north")), ana, north, manage, Extent.Subtree),
+            Grant(must(GrantId.parse("g-south")), ana, south, read, Extent.Exact)
           )
         )
       )
@@ -115,7 +114,7 @@ final class AuthSteps extends ScalaDsl with EN:
           audience = audience,
           start = EpochSecond.of(10L),
           expiry = EpochSecond.of(20L),
-          roles = Set(ok(Role.parse("manager"))),
+          roles = Set(must(Role.parse("manager"))),
           scopes = Set(scopeRead)
         ) match
           case Result.Success(access) => Verification.Verified(access)
@@ -144,7 +143,7 @@ final class AuthSteps extends ScalaDsl with EN:
     val r = providerResult.get
     assert(r.jwtDecision.allowed)
     assert(r.jwtDecision == r.opaqueDecision)
-    assert(r.jwtDecision.grant.contains(ok(GrantId.parse("g-north"))))
+    assert(r.jwtDecision.grant.contains(must(GrantId.parse("g-north"))))
     assert(r.jwtDecision.revision.contains(rev1))
   }
 
@@ -164,21 +163,21 @@ final class AuthSteps extends ScalaDsl with EN:
   When(
     "a person grants an unattended agent edit access on Atlas while holding activate access personally"
   ) { () =>
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
         revision = rev1,
         entitlements = Vector(edit, activate),
         resources = Vector(atlas -> None, beta -> None),
         grants = Vector(
-          Grant(ok(GrantId.parse("delegated-edit")), bot, atlas, edit, grantor = Some(ana)),
-          Grant(ok(GrantId.parse("person-activate")), ana, atlas, activate)
+          Grant(must(GrantId.parse("delegated-edit")), bot, atlas, edit, grantor = Some(ana)),
+          Grant(must(GrantId.parse("person-activate")), ana, atlas, activate)
         )
       )
     )
     val auth = Authority.Current(policy)
     val botAccess = Verification.Verified(
-      ok(profile.fromVerifiedTyped(bot, audience, EpochSecond.of(10L), EpochSecond.of(20L)))
+      must(profile.fromVerifiedTyped(bot, audience, EpochSecond.of(10L), EpochSecond.of(20L)))
     )
     val now = EpochSecond.of(15L)
     delegationResult = Some(
@@ -197,7 +196,7 @@ final class AuthSteps extends ScalaDsl with EN:
     assert(d.allowed)
     assert(d.actor.contains(bot))
     assert(d.grantor.contains(ana))
-    assert(d.grant.contains(ok(GrantId.parse("delegated-edit"))))
+    assert(d.grant.contains(must(GrantId.parse("delegated-edit"))))
     assert(d.revision.contains(rev1))
   }
 
@@ -212,17 +211,17 @@ final class AuthSteps extends ScalaDsl with EN:
   ) { () =>
     boundaryResult = Some(run {
       Clock.withTimeControl { control =>
-        val atlasPolicy = ok(
+        val atlasPolicy = must(
           Policy.create(
             profile = profile,
             revision = rev1,
             entitlements = Vector(read),
             resources = Vector(atlas -> None, beta -> None),
             grants =
-              Vector(Grant(ok(GrantId.parse("g-atlas")), bot, atlas, read, grantor = Some(ana)))
+              Vector(Grant(must(GrantId.parse("g-atlas")), bot, atlas, read, grantor = Some(ana)))
           )
         )
-        val revokedPolicy = ok(
+        val revokedPolicy = must(
           Policy.create(
             profile = profile,
             revision = rev2,
@@ -231,11 +230,11 @@ final class AuthSteps extends ScalaDsl with EN:
           )
         )
         val botCaller = Verification.Verified(
-          ok(profile.fromVerifiedTyped(bot, audience, EpochSecond.of(10L), EpochSecond.of(20L)))
+          must(profile.fromVerifiedTyped(bot, audience, EpochSecond.of(10L), EpochSecond.of(20L)))
         )
         val reqAtlas = Request(read, atlas)
         val reqBeta = Request(read, beta)
-        val app = ok(AppName.parse("reports"))
+        val app = must(AppName.parse("reports"))
 
         enum WorkerMessage:
           case Hold

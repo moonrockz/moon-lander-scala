@@ -98,10 +98,12 @@ object Store:
         val previous = tails.getOrElse(namespace, Future.successful(()))
         val next = Promise[Unit]()
         tails = tails.updated(namespace, next.future)
-        Sync.ensure(Sync.defer {
-          if tails.get(namespace).contains(next.future) then tails -= namespace
-          val _ = next.success(())
-        })(Async.fromFuture(previous).map(_ => body))
+        Sync.ensure[A, LoadFailure, Async](_ =>
+          Sync.defer {
+            if tails.get(namespace).contains(next.future) then tails -= namespace
+            val _ = next.success(())
+          }
+        )(Async.fromFuture(previous).map(_ => body))
       }
     }
 

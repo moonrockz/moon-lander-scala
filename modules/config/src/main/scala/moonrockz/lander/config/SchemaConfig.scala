@@ -219,9 +219,12 @@ object SchemaConfig:
       originsSink: scala.collection.mutable.Map[KeyPath, Origin],
       prefix: Vector[String] = Vector.empty
   ) extends Codec.Reader:
+    /** An open object or array, with the index of its next child. The path has a step for the child
+      * before that one, so it has none while the index is zero.
+      */
     private enum FrameKind:
-      case Obj(entries: Vector[(String, ConfigNode)], var idx: Int, var hasStep: Boolean)
-      case Arr(items: Vector[ConfigNode], var idx: Int, var hasStep: Boolean)
+      case Obj(entries: Vector[(String, ConfigNode)], var idx: Int)
+      case Arr(items: Vector[ConfigNode], var idx: Int)
 
     private var current: ConfigNode = root
     private var lastKey: String = ""
@@ -252,12 +255,12 @@ object SchemaConfig:
         else DecodeError.Nested(DecodePath(pathSteps), DecodeError(rule))
       throw new NodeDecodeAbort(err)
 
-    private def replaceTopStep(step: PathStep, hasStep: Boolean): Unit =
-      if hasStep && pathSteps.nonEmpty then pathSteps = pathSteps.init :+ step
+    private def replaceTopStep(step: PathStep, read: Int): Unit =
+      if read > 0 && pathSteps.nonEmpty then pathSteps = pathSteps.init :+ step
       else pathSteps = pathSteps :+ step
 
-    private def popStep(hasStep: Boolean): Unit =
-      if hasStep && pathSteps.nonEmpty then pathSteps = pathSteps.init
+    private def popStep(read: Int): Unit =
+      if read > 0 && pathSteps.nonEmpty then pathSteps = pathSteps.init
 
     def objectStart(): Int =
       guardSecret()
@@ -265,20 +268,20 @@ object SchemaConfig:
       current.value match
         case Value.Table(_) =>
           val entries = current.fields.toVector.sortBy(_._1)
-          stack = FrameKind.Obj(entries, 0, false) :: stack
+          stack = FrameKind.Obj(entries, 0) :: stack
           entries.size
         case _ => failDecode("expected table")
 
     def objectEnd(): Unit =
       decrementDepth()
       stack match
-        case FrameKind.Obj(_, _, hasStep) :: tail =>
-          popStep(hasStep)
+        case FrameKind.Obj(_, read) :: tail =>
+          popStep(read)
           stack = tail
         case _ => failDecode("unbalanced object")
 
     def hasNextField(): Boolean = stack match
-      case FrameKind.Obj(entries, idx, _) :: _ => idx < entries.size
+      case FrameKind.Obj(entries, idx) :: _ => idx < entries.size
       case _ => false
 
     def field(): String =
@@ -286,11 +289,10 @@ object SchemaConfig:
       lastKey
 
     def fieldParse(): Unit = stack match
-      case (f @ FrameKind.Obj(entries, idx, _)) :: _ if idx < entries.size =>
+      case (f @ FrameKind.Obj(entries, idx)) :: _ if idx < entries.size =>
         val (k, v) = entries(idx)
         f.idx = idx + 1
-        replaceTopStep(PathStep.Field(k), f.hasStep)
-        f.hasStep = true
+        replaceTopStep(PathStep.Field(k), idx)
         lastKey = k
         current = v
       case _ => failDecode("no next field")
@@ -311,24 +313,23 @@ object SchemaConfig:
         case Value.Elements(items) =>
           recordVisitedOrigin()
           val nodes = items.map(ConfigNode.fromRawWithOrigins(_, current.rankedOrigins))
-          stack = FrameKind.Arr(nodes, 0, false) :: stack
+          stack = FrameKind.Arr(nodes, 0) :: stack
           nodes.size
         case _ => failDecode("expected sequence")
 
     def arrayEnd(): Unit =
       decrementDepth()
       stack match
-        case FrameKind.Arr(_, _, hasStep) :: tail =>
-          popStep(hasStep)
+        case FrameKind.Arr(_, read) :: tail =>
+          popStep(read)
           stack = tail
         case _ => failDecode("unbalanced array")
 
     def hasNextElement(): Boolean = stack match
-      case (f @ FrameKind.Arr(items, idx, _)) :: _ if idx < items.size =>
+      case (f @ FrameKind.Arr(items, idx)) :: _ if idx < items.size =>
         val next = items(idx)
         f.idx = idx + 1
-        replaceTopStep(PathStep.Index(idx), f.hasStep)
-        f.hasStep = true
+        replaceTopStep(PathStep.Index(idx), idx)
         current = next
         true
       case _ => false

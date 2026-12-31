@@ -65,12 +65,15 @@ Two atomic flags are four states, and each fiber can see any of them.
   the resource one owner. Other paths ask the owner to end it and can wait for the end.
 - **A single flag is fine when two states are all there are** and no other field can contradict it.
   Say so in a comment: `// two-state: <reason>`.
+- **Name the failure type of `Sync.ensure`** when the guarded work can fail with a typed error:
+  `Sync.ensure[A, E, Async](_ => release)(work)`. The short form does not see that failure, so a fiber
+  answers its caller first and runs the release after that.
 - **Do not return `1`, `0` or `-1`, or a bare `Boolean`, for an outcome with more than two cases.**
 
 `SessionPhase` in `moon-lander-hubs` is an example. It replaced two flags and seven references that
 let a hub session lose its `onDisconnected`. `mise run lint:standards` refuses new boolean fields and
-atomic flags without a reason. `scripts/standards/known-flags.txt` lists the older ones, and that
-list only gets shorter.
+atomic flags without a reason. `scripts/standards/known-flags.txt` listed the older ones and is
+empty now. Do not add to it.
 
 ## 2. Compiler Hygiene
 

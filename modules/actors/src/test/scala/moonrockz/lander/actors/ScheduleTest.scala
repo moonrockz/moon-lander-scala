@@ -2,11 +2,12 @@ package moonrockz.lander.actors
 
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 import scala.compiletime.testing.typeChecks
 
 class ScheduleTest extends Test[Any]:
-  private def ms(n: Int) = TimeLimit.ofMillis(n).getOrElse(sys.error("duration"))
-  private def count(n: Int) = MessageCount.of(n).getOrElse(sys.error("count"))
+  private def ms(n: Int) = must(TimeLimit.ofMillis(n))
+  private def count(n: Int) = must(MessageCount.of(n))
 
   "R577 Exponential schedule" in {
     val rule = ActorSchedule.exponential(ms(1000), ms(5000)).upTo(count(5))

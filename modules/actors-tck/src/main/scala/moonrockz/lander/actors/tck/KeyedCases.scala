@@ -3,6 +3,7 @@ package moonrockz.lander.actors.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait KeyedCases:
   self: ActorPlatformContract =>
@@ -307,7 +308,7 @@ private[tck] trait KeyedCases:
 
   "R579 A key is released only after the last queued tick leaves" in ActorTestClock.run { time =>
     check {
-      val twice = ActorSchedule.fixed(ms(1000)).upTo(MessageCount.of(2).getOrElse(fail("count")))
+      val twice = ActorSchedule.fixed(ms(1000)).upTo(must(MessageCount.of(2)))
       for
         table <- Fiber.Promise.init[ActorTimers[Int, Int], Any]
         release <- gate

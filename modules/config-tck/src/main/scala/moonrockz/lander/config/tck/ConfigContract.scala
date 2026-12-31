@@ -4,15 +4,16 @@ import kyo.Result
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 import scala.collection.immutable.VectorMap
 
 /** Extend with a provider to run the text configuration contract on any target. */
 abstract class ConfigContract extends Test[Any]:
   def provider: ConfigProvider
 
-  private val app = AppName.parse("my-tool").getOrElse(sys.error("app"))
-  private val nameKey = KeyPath.parse("greeting.name").getOrElse(sys.error("name"))
-  private val title = KeyPath.parse("greeting.first_name").getOrElse(sys.error("title"))
+  private val app = must(AppName.parse("my-tool"))
+  private val nameKey = must(KeyPath.parse("greeting.name"))
+  private val title = must(KeyPath.parse("greeting.first_name"))
   private val defaults = Map(nameKey -> "world", title -> "Sam")
   private val file = Map("greeting" -> Value.Table(Map("name" -> Value.Text("Grace"))))
   private val variable = "MY_TOOL_GREETING__NAME"

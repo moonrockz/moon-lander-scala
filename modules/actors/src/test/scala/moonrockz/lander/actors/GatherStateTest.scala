@@ -6,18 +6,19 @@ import GatherEvent.*
 import GatherAction.*
 import CompletionPolicy.*
 import GatherStatus.*
+import moonrockz.lander.testkit.must
 
 class GatherStateTest extends Test[Any]:
-  private def id(s: String) = BranchId.parse(s).getOrElse(sys.error("id"))
+  private def id(s: String) = must(BranchId.parse(s))
   private val a = id("a")
   private val b = id("b")
   private val c = id("c")
   private val d = id("d")
   private def plan(policy: CompletionPolicy, limit: Int, ids: Vector[BranchId] = Vector(a, b, c)) =
     GatherState
-      .create[String, Int](ids, policy, FanOutLimit.of(limit).getOrElse(sys.error("limit")))
+      .create[String, Int](ids, policy, must(FanOutLimit.of(limit)))
       .getOrElse(sys.error("plan"))
-  private def quorum(k: Int) = Quorum(QuorumCount.of(k).getOrElse(sys.error("quorum")))
+  private def quorum(k: Int) = Quorum(must(QuorumCount.of(k)))
 
   "R554 BranchId::parse checks empty, length limit and control characters" in {
     import BranchIdRule.*
@@ -42,8 +43,8 @@ class GatherStateTest extends Test[Any]:
 
   "R554 GatherState rejects empty branches, duplicates, and oversized quorum" in {
     val ids = Vector(id("alpha"), id("beta"))
-    val k = QuorumCount.of(3).getOrElse(fail("count"))
-    val two = FanOutLimit.of(2).getOrElse(fail("limit"))
+    val k = must(QuorumCount.of(3))
+    val two = must(FanOutLimit.of(2))
     def create(input: Vector[BranchId], p: CompletionPolicy) =
       GatherState.create[String, Int](input, p, two)
     assert(create(Vector.empty, All).failure.contains(CoordinationError.EmptyBranches))
@@ -205,8 +206,8 @@ class GatherStateLaws extends PropertyTest[Any]:
     n =>
       val count = 1 + (n & 15)
       val width = 1 + ((n >>> 4) & 15)
-      val ids = Vector.tabulate(count)(i => BranchId.parse(i.toString).getOrElse(fail("id")))
-      val limit = FanOutLimit.of(width).getOrElse(fail("limit"))
+      val ids = Vector.tabulate(count)(i => must(BranchId.parse(i.toString)))
+      val limit = must(FanOutLimit.of(width))
       val initial = GatherState.create[String, Int](ids, All, limit).getOrElse(fail("plan"))
       val (state, actions) = initial.step(Start)
       assert(actions == ids.take(width).map(Launch(_)))

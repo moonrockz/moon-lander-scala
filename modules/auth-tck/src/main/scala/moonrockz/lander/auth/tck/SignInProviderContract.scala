@@ -3,6 +3,7 @@ package moonrockz.lander.auth.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.auth.*
+import moonrockz.lander.testkit.must
 
 /** Reusable black-box TCK for a single `SignInProvider[Async]` implementation (`R130`).
   *
@@ -29,9 +30,6 @@ abstract class SignInProviderContract extends Test[Async]:
     */
   def unavailableSignIn: SignInProvider[Async]
 
-  private def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
-
   "R130 SignInProvider distinguishes Verified, Missing, Rejected, and Unavailable" in {
     for
       vOk <- validSignIn.complete
@@ -46,21 +44,21 @@ abstract class SignInProviderContract extends Test[Async]:
   }
 
   "R130 successful sign-in alone does not authorize an API request" in {
-    val audience = ok(Audience.parse("reports"))
+    val audience = must(Audience.parse("reports"))
     val profile = Profile(expectedIdentity.principal.issuer, audience)
-    val read = ok(Entitlement.parse("reports.read"))
+    val read = must(Entitlement.parse("reports.read"))
     val atlas = Resource(
-      ok(Tenant.parse("North")),
-      ok(ResourceKind.parse("project")),
-      ok(ResourceId.parse("Atlas"))
+      must(Tenant.parse("North")),
+      must(ResourceKind.parse("project")),
+      must(ResourceId.parse("Atlas"))
     )
-    val policy = ok(
+    val policy = must(
       Policy.create(
         profile = profile,
-        revision = ok(Revision.parse("r1")),
+        revision = must(Revision.parse("r1")),
         entitlements = Vector(read),
         resources = Vector(atlas -> None),
-        grants = Vector(Grant(ok(GrantId.parse("g1")), expectedIdentity.principal, atlas, read))
+        grants = Vector(Grant(must(GrantId.parse("g1")), expectedIdentity.principal, atlas, read))
       )
     )
     val noAccessToken: AccessProvider[Async] = (_, _) => Verification.Missing

@@ -75,10 +75,13 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
         // acquisition and installation of the completion hook, so release also calls finish.
         Scope
           .acquireRelease(Sync.Unsafe.defer {
-            launch(Sync.ensure(inbox.finishReading)(Async.defer(program(inbox)))).ensureMap {
-              task =>
-                inbox.started()
-                task
+            launch(
+              Sync.ensure[Unit, Throwable, Async & E](_ => inbox.finishReading)(
+                Async.defer(program(inbox))
+              )
+            ).ensureMap { task =>
+              inbox.started()
+              task
             }
           }) { task =>
             inbox.cancel(task).andThen(task.worker.getResult).map(finish).andThen(inbox.join)

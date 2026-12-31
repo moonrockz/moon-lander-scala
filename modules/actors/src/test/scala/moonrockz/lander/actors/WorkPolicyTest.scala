@@ -2,6 +2,7 @@ package moonrockz.lander.actors
 
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 import scala.compiletime.testing.typeChecks
 
 class WorkPolicyTest extends Test[Any]:
@@ -25,16 +26,16 @@ class WorkPolicyTest extends Test[Any]:
       assert(MessageCount.of(n).isSuccess == (n > 0))
       assert(PoolSize.of(n).isSuccess == (n >= 1 && n <= 64))
     }
-    val three = PoolSize.of(3).getOrElse(fail("pool"))
+    val three = must(PoolSize.of(3))
     assert(three.slot(-1L) == 0 && three.slot(Long.MinValue) == 2)
     assert(typeChecks("""(t: ActorTimers[Int,String]) => t.cancel(1)"""))
     assert(!typeChecks("""(t: ActorTimers[Int,String]) => t.cancel("1")"""))
   }
 
   "R97 schedules are repeatable, bounded and lazy" in {
-    val one = TimeLimit.ofSeconds(1).getOrElse(fail("first"))
-    val max = TimeLimit.ofSeconds(5).getOrElse(fail("cap"))
-    val times = MessageCount.of(5).getOrElse(fail("count"))
+    val one = must(TimeLimit.ofSeconds(1))
+    val max = must(TimeLimit.ofSeconds(5))
+    val times = must(MessageCount.of(5))
     val delays = ActorSchedule.exponential(one, max).upTo(times)
     assert(delays.delays.map(_.millis).toList == List(1000, 2000, 4000, 5000, 5000))
     assert(delays.delays.toList == delays.delays.toList)

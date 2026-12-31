@@ -4,17 +4,18 @@ import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 final class ActorSchedulingSteps extends ScalaDsl with EN:
   private var received = Vector.empty[String]
-  private val second = TimeLimit.ofSeconds(1).getOrElse(sys.error("delay"))
-  private val ten = TimeLimit.ofSeconds(10).getOrElse(sys.error("advance"))
+  private val second = must(TimeLimit.ofSeconds(1))
+  private val ten = must(TimeLimit.ofSeconds(10))
   When("a session schedules three one-second polls and ten seconds pass") { () =>
     import kyo.AllowUnsafe.embrace.danger
     received = KyoApp.Unsafe
       .runAndBlock(10.seconds) {
         ActorTestClock.run { time =>
-          val three = MessageCount.of(3).getOrElse(sys.error("count"))
+          val three = must(MessageCount.of(3))
           for
             log <- AtomicRef.init(Vector.empty[String])
             actor <- Actors.start[Unit, String](())((_, m) =>

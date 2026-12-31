@@ -4,11 +4,12 @@ import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 final class ActorWorkSteps extends ScalaDsl with EN:
-  private val delay = TimeLimit.ofMillis(10).getOrElse(sys.error("delay"))
-  private val two = FanOutLimit.of(2).getOrElse(sys.error("limit"))
-  private val size = PoolSize.of(2).getOrElse(sys.error("pool"))
+  private val delay = must(TimeLimit.ofMillis(10))
+  private val two = must(FanOutLimit.of(2))
+  private val size = must(PoolSize.of(2))
   private var board = ""
   private var lifecycle = false
   private var partial = false
@@ -98,7 +99,7 @@ final class ActorWorkSteps extends ScalaDsl with EN:
     isolated = run {
       for
         events <- Actors.events
-        slow <- events.subscribe(MailboxCapacity.of(1).getOrElse(sys.error("capacity")))
+        slow <- events.subscribe(must(MailboxCapacity.of(1)))
         live <- events.subscribe()
         actor <- events.runtime.start[Unit, Unit](())((_, _) => Next.Stop)
         _ <- actor.ref.send(())

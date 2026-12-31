@@ -3,6 +3,7 @@ package moonrockz.lander.actors.tck
 import kyo.{Admission as _, *}
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait SchedulingCases:
   self: ActorPlatformContract =>
@@ -65,7 +66,7 @@ private[tck] trait SchedulingCases:
   "R97 R98 a repeated send rearms only after admission and obeys the count" in Clock
     .withTimeControl { time =>
       check {
-        val twice = MessageCount.of(2).getOrElse(sys.error("count"))
+        val twice = must(MessageCount.of(2))
         for
           busy <- gate
           release <- gate

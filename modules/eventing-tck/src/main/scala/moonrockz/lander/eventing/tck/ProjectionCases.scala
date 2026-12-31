@@ -5,10 +5,11 @@ import kyo.test.*
 import moonrockz.eventing.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.eventing.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait ProjectionCases:
   self: EventingContract =>
-  private[tck] def ms(n: Int) = TimeLimit.ofMillis(n).getOrElse(sys.error("delay"))
+  private[tck] def ms(n: Int) = must(TimeLimit.ofMillis(n))
   private[tck] def seeded(n: Int) = for
     store <- newStore
     run <- runner(store)
@@ -106,7 +107,7 @@ private[tck] trait ProjectionCases:
 
   "J2.4.project R108 successful retry resets the limit before the next timed poll" in check {
     Clock.withTimeControl { time =>
-      val limit = FailureLimit.of(2).getOrElse(fail("limit"))
+      val limit = must(FailureLimit.of(2))
       val options = ProjectionOptions(
         ms(100),
         CatchUpMode.SingleBatch,

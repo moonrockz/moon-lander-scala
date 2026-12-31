@@ -2,17 +2,18 @@ package moonrockz.lander.config
 
 import kyo.Result
 import kyo.test.*
+import moonrockz.lander.testkit.must
 
 class ConfigTest extends Test[Any]:
   "R1 Default origin" in {
-    val key = KeyPath.parse("greeting.name").getOrElse(fail("key"))
+    val key = must(KeyPath.parse("greeting.name"))
     val config = Config.defaults(Map(key -> "world"))
     assert(config.text(key) == Result.succeed(Located("world", Origin.Defaults)))
   }
 
   "R4 Bind after resolution and report only metadata for invalid winners" in {
-    val key = KeyPath.parse("name").getOrElse(fail("key"))
-    val app = moonrockz.lander.core.AppName.parse("hello").getOrElse(fail("app"))
+    val key = must(KeyPath.parse("name"))
+    val app = must(moonrockz.lander.core.AppName.parse("hello"))
     val base =
       Inputs(app, Map(key -> "sentinel"), file = Result.succeed(Map("name" -> Value.Integer)))
     val invalid = Config.resolve(base).flatMap(_.text(key))

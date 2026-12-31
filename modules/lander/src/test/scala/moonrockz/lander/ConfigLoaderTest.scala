@@ -6,12 +6,13 @@ import kyo.{Abort, Result, Sync, <}
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 import scala.util.Using
 
 class ConfigLoaderTest extends Test[Any]:
-  private val app = AppName.parse("acme").getOrElse(sys.error("app"))
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
-  private def ext(s: String) = FormatExtension.parse(s).getOrElse(sys.error("ext"))
+  private val app = must(AppName.parse("acme"))
+  private def key(s: String) = must(KeyPath.parse(s))
+  private def ext(s: String) = must(FormatExtension.parse(s))
 
   private def runSync[A](effect: A < (Sync & Abort[ConfigError])): Result[ConfigError, A] =
     import kyo.AllowUnsafe.embrace.danger
@@ -32,10 +33,10 @@ class ConfigLoaderTest extends Test[Any]:
         dir.resolve("acme.toml"),
         "[server]\nport = 8080\n"
       )
-      val gJson = FormatGroup.create(Vector(ext("json"), ext("json5"))).getOrElse(fail("json"))
-      val gYaml = FormatGroup.create(Vector(ext("yaml"), ext("yml"))).getOrElse(fail("yaml"))
-      val gToml = FormatGroup.create(Vector(ext("toml"))).getOrElse(fail("toml"))
-      val layers = FormatLayers.create(Vector(gJson, gYaml, gToml)).getOrElse(fail("layers"))
+      val gJson = must(FormatGroup.create(Vector(ext("json"), ext("json5"))))
+      val gYaml = must(FormatGroup.create(Vector(ext("yaml"), ext("yml"))))
+      val gToml = must(FormatGroup.create(Vector(ext("toml"))))
+      val layers = must(FormatLayers.create(Vector(gJson, gYaml, gToml)))
 
       val loaded =
         runSync(ConfigLoader.discover(dir, app, layers = Some(layers))).getOrElse(fail("discover"))
@@ -60,7 +61,7 @@ class ConfigLoaderTest extends Test[Any]:
 
       // Unregistered FormatLayers extension fails before issuing filesystem I/O (R84)
       val tomlOnly = FormatRegistry.create(Vector(Formats.toml))
-      val yamlOnlyLayers = FormatLayers.create(Vector(gYaml)).getOrElse(fail("yaml layers"))
+      val yamlOnlyLayers = must(FormatLayers.create(Vector(gYaml)))
       val closedFs = Jimfs.newFileSystem(Configuration.unix())
       val closedPath = closedFs.getPath("/never-touched")
       closedFs.close()

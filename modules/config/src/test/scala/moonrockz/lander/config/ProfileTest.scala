@@ -3,14 +3,14 @@ package moonrockz.lander.config
 import kyo.Result
 import kyo.test.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 class ProfileTest extends Test[Any]:
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
-  private def name(s: String) = ProfileName.parse(s).getOrElse(sys.error("name"))
+  private val app = must(AppName.parse("check"))
+  private def name(s: String) = must(ProfileName.parse(s))
   private val fallback = name("development")
   private val options = DiscoveryOptions(
-    environments =
-      Some(EnvironmentPolicy(Some(EnvironmentName.parse("Dev").getOrElse(sys.error("env"))))),
+    environments = Some(EnvironmentPolicy(Some(must(EnvironmentName.parse("Dev"))))),
     profiles = Some(ProfilePolicy(fallback = Vector(fallback)))
   )
   private def run(
@@ -78,7 +78,7 @@ class ProfileTest extends Test[Any]:
     )
   }
   "R22 and R23 Off preserves ordinary keys, disabled strips them, enabled rejects generic controls" in {
-    val field = KeyPath.parse("profiles").getOrElse(fail("key"))
+    val field = must(KeyPath.parse("profiles"))
     val base = Map("profiles" -> Value.Whole(42))
     val off = run(Map.empty, DiscoveryOptions(), base).getOrElse(fail("off"))
     assert(off.profiles.isEmpty && off.section(field).exists(_.value == Value.Whole(42)))
@@ -96,7 +96,7 @@ class ProfileTest extends Test[Any]:
     assert(s.profiles.exists(_.active == names))
   }
   "R23 Only the primary may contribute controls, including when defaults exist" in {
-    val key = KeyPath.parse("profiles.active").getOrElse(fail("key"))
+    val key = must(KeyPath.parse("profiles.active"))
     val input = RunSnapshot(complete = true, defaults = Map(key -> "metrics"))
     assert(
       Discovery.resolve(app, options, input) == Result.fail(

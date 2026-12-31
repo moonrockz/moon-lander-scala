@@ -61,7 +61,7 @@ final class KyoNetTransport private[client] (
   def open(
       url: HubUrl,
       bearer: Option[AccessToken]
-  ): ClientSocket < (Async & Abort[TransportFailure]) =
+  ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
     Sync.defer(NetPlatform.transport).map { transport =>
       checkBackend(transport.getClass.getName, sys.props.get(BackendProperty)) match
         case Present(refused) => Abort.fail(refused)

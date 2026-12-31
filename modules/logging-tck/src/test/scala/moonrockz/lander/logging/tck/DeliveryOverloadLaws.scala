@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 
 class DeliveryOverloadLaws extends PropertyTest[Async]:
   final private case class OverloadCase(
@@ -38,8 +39,8 @@ class DeliveryOverloadLaws extends PropertyTest[Async]:
       postClose
     )
 
-  private def sinkName(raw: String)(using AssertScope): SinkName =
-    SinkName.parse(raw).getOrElse(fail(s"invalid sink name: $raw"))
+  private def sinkName(raw: String)(using Frame): SinkName =
+    must(SinkName.parse(raw))
 
   "R76 multi-sink overload conservation, FIFO order and bounds" - forAll(caseGen) { scenario =>
     Scope.run {
@@ -64,14 +65,14 @@ class DeliveryOverloadLaws extends PropertyTest[Async]:
               }
             }
         )
-        limits = Limits
-          .create(
+        limits = must(
+          Limits.create(
             scenario.eventLimit,
             scenario.byteLimit.toLong,
             scenario.recordBytes.toLong,
             5.seconds
           )
-          .getOrElse(fail("valid generated limits"))
+        )
         session <- Session.open(Vector(healthy, second), limits = limits)
         _ <- Kyo.foreachDiscard(scenario.payloadLengths) { len =>
           val msg = "a" * len

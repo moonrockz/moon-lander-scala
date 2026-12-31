@@ -7,6 +7,7 @@ import kyo.test.*
 import moonrockz.lander.config.{ConfigError, ConfigNode, ConfigValue, DecodePath, Origin}
 import moonrockz.lander.config.ConfigValue.{Record, Text, Whole}
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 import scala.util.Using
 
 /** The JVM adapter of the logging binder: the two scenarios of R332 that need `java.nio.file`. The
@@ -80,9 +81,9 @@ class JvmLoggingBindTest extends Test[Any]:
     "JVM adapter takes the section path, the defaults and the policy (Scala only)" in {
       val base = Path.of(native)
       val path = DecodePath.field("services").field("worker").field("logging")
-      val limits = Limits
-        .create(16, Limits.standard.bytes, Limits.standard.record, Limits.standard.deadline)
-        .getOrElse(fail("limits"))
+      val limits = must(
+        Limits.create(16, Limits.standard.bytes, Limits.standard.record, Limits.standard.deadline)
+      )
       val defaults = LoggingSettings
         .standard[Path]
         .withRules(FilterRules.fromLevel(Level.Debug))

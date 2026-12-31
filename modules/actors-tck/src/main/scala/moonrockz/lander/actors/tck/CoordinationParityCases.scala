@@ -3,11 +3,12 @@ package moonrockz.lander.actors.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait CoordinationParityCases:
   self: ActorPlatformContract =>
 
-  private def id(s: String) = BranchId.parse(s).getOrElse(sys.error("id"))
+  private def id(s: String) = must(BranchId.parse(s))
   private def rows(names: String*) = names.toVector.zipWithIndex.map((s, i) => Branch(id(s), i + 1))
   private def ok(n: Int): Result[String, Int] = Result.succeed(n)
 
@@ -71,7 +72,7 @@ private[tck] trait CoordinationParityCases:
   }
 
   "R554 Invalid configuration" in check {
-    val q = QuorumCount.of(3).getOrElse(fail("three"))
+    val q = must(QuorumCount.of(3))
     for
       invoked <- AtomicInt.init(0)
       failures <- Kyo.foreach(
@@ -184,8 +185,7 @@ private[tck] trait CoordinationParityCases:
 
   private def failFast(quorum: Boolean) =
     val input = if quorum then rows("fail-1", "fail-2", "slow-3", "slow-4") else rows("a", "b", "c")
-    val policy = if quorum then
-      CompletionPolicy.Quorum(QuorumCount.of(3).getOrElse(sys.error("quorum")))
+    val policy = if quorum then CompletionPolicy.Quorum(must(QuorumCount.of(3)))
     else CompletionPolicy.All
     for
       starts <- AtomicInt.init(0)

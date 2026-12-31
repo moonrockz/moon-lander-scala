@@ -3,6 +3,7 @@ package moonrockz.lander.actors
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 class WorkLaws extends PropertyTest[Any]:
   "R90 R100 positive bounds and unsigned selection are exact" - forAll(Gen.int) { n =>
@@ -10,7 +11,7 @@ class WorkLaws extends PropertyTest[Any]:
     assert(QuorumCount.of(n).isSuccess == (n > 0))
     assert(PoolSize.of(n).isSuccess == (n >= 1 && n <= 64))
     val width = (n & 63) + 1
-    val size = PoolSize.of(width).getOrElse(fail("size"))
+    val size = must(PoolSize.of(width))
     val hash = n.toLong * 2147483647L
     val expected = ((BigInt(hash) & ((BigInt(1) << 64) - 1)) % width).toInt
     assert(size.slot(hash) == expected)
@@ -18,10 +19,10 @@ class WorkLaws extends PropertyTest[Any]:
 
   "R97 capped doubling is monotone and a second count only shortens a schedule" - forAll(Gen.int) {
     n =>
-      val first = TimeLimit.ofMillis((n & Int.MaxValue).max(1)).getOrElse(fail("first"))
-      val cap = TimeLimit.ofMillis(Int.MaxValue).getOrElse(fail("maximum"))
-      val a = MessageCount.of(5).getOrElse(fail("count"))
-      val b = MessageCount.of(9).getOrElse(fail("count"))
+      val first = must(TimeLimit.ofMillis((n & Int.MaxValue).max(1)))
+      val cap = must(TimeLimit.ofMillis(Int.MaxValue))
+      val a = must(MessageCount.of(5))
+      val b = must(MessageCount.of(9))
       val delays =
         ActorSchedule.exponential(first, cap).upTo(a).upTo(b).delays.map(_.millis).toVector
       assert(

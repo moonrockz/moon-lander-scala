@@ -73,6 +73,9 @@ final class ChatProbe private (
 
   private[tck] def greeting: Option[(String, String)] < Sync = greetingRef.get
 
+  private def countCancelled(failure: Maybe[Result.Error[Any]]): Unit < Sync =
+    if failure.isDefined then cancelledRef.updateAndGet(_ + 1).unit else ()
+
   /** Wait for the release. An interrupt before it is counted, and it leaves the gate closed for the
     * other handlers.
     */
@@ -82,11 +85,9 @@ final class ChatProbe private (
       _ <- heldRef.updateAndGet(_ + 1)
       previous <- heldSignal.getAndSet(fresh)
       _ <- previous.completeUnitDiscard
-      released <- AtomicBoolean.init(false)
-      _ <- Sync.ensure(released.get.map {
-        case true => ()
-        case false => cancelledRef.updateAndGet(_ + 1).unit
-      })(releasePromise.uninterruptible.map(_.get).andThen(released.set(true)))
+      _ <- Sync.ensure((failure: Maybe[Result.Error[Any]]) => countCancelled(failure))(
+        releasePromise.uninterruptible.map(_.get)
+      )
     yield ()
 end ChatProbe
 

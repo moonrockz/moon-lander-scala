@@ -3,6 +3,7 @@ package moonrockz.lander.logging
 import kyo.{Async, Result}
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 /** Laws of the pure logging types. Each expected value comes from a rule written apart from the
   * code under test.
@@ -40,7 +41,7 @@ class LoggingParityLaws extends PropertyTest[Any]:
                  else LevelFilter.AtLeast(levels(index % levels.size)))
       )
       val rules = filters.foldLeft(FilterRules.fromLevel(level)) { case (all, (text, filter)) =>
-        all.withRule(CategoryPrefix.parse(text).getOrElse(fail(text)), filter)
+        all.withRule(must(CategoryPrefix.parse(text)), filter)
       }
       val expected = filters
         .filter((text, _) => category == text || category.startsWith(text + "."))

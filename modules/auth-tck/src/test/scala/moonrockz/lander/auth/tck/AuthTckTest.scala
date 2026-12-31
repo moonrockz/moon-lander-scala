@@ -2,16 +2,15 @@ package moonrockz.lander.auth.tck
 
 import kyo.{Scope as _, *}
 import moonrockz.lander.auth.*
+import moonrockz.lander.testkit.must
 
 private object TckFixtures:
-  def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
 
-  val issuer: Issuer = ok(Issuer.parse("https://issuer.example"))
-  val audience: Audience = ok(Audience.parse("reports"))
+  val issuer: Issuer = must(Issuer.parse("https://issuer.example"))
+  val audience: Audience = must(Audience.parse("reports"))
   val profile: Profile = Profile(issuer, audience)
-  val ana: Principal = Principal(issuer, ok(Subject.parse("ana")), Kind.Person)
-  val scopeRead: Scope = ok(Scope.parse("reports.read"))
+  val ana: Principal = Principal(issuer, must(Subject.parse("ana")), Kind.Person)
+  val scopeRead: Scope = must(Scope.parse("reports.read"))
   val start: EpochSecond = EpochSecond.of(100L)
   val expiry: EpochSecond = EpochSecond.of(200L)
 

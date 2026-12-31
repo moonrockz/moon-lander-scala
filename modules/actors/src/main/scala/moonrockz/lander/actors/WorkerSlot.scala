@@ -25,39 +25,58 @@ final private class WorkerSlot[Q, A](
       phase = Phase.Done
       answer.unsafe.completeDiscard(Result.succeed(result))
 
-  private var interactive = Queue.empty[Job]
-  private var batch = Queue.empty[Job]
-  private var waiting = 0
+  /** The jobs that wait, in the order of their turn. `size` is kept, because a `Queue` counts its
+    * elements one by one.
+    */
+  final private case class Waiting(interactive: Queue[Job], batch: Queue[Job], size: Int):
+    def add(job: Job, priority: CallPriority): Waiting = priority match
+      case CallPriority.Interactive => Waiting(interactive.enqueue(job), batch, size + 1)
+      case CallPriority.Batch => Waiting(interactive, batch.enqueue(job), size + 1)
+    def without(job: Job): Waiting =
+      Waiting(interactive.filterNot(_ eq job), batch.filterNot(_ eq job), size - 1)
+    def next: Option[(Job, Waiting)] =
+      interactive.dequeueOption match
+        case Some((job, rest)) => Some((job, Waiting(rest, batch, size - 1)))
+        case None =>
+          batch.dequeueOption.map((job, rest) => (job, Waiting(interactive, rest, size - 1)))
+    def jobs: Iterator[Job] = interactive.iterator ++ batch.iterator
+
+  /** A slot that stopped has no place for a job that waits. */
+  private enum Intake:
+    case Open(waiting: Waiting)
+    case Stopped
+
+  private var intake: Intake = Intake.Open(Waiting(Queue.empty, Queue.empty, 0))
   private var active = Option.empty[Job]
-  private var stopping = false
   private var session = Option.empty[WorkerSession[Q, A]]
 
   private def atomic[B](op: AllowUnsafe ?=> B): B < Sync = Sync.Unsafe.defer(synchronized(op))
-  def pendingCount = atomic(waiting)
+  def pendingCount = atomic(intake match
+    case Intake.Open(waiting) => waiting.size
+    case Intake.Stopped => 0)
   private def signal()(using AllowUnsafe): Unit =
     val _ = wake.unsafe.offer(())
 
   private def abort(job: Job, error: WorkerError)(using AllowUnsafe): Unit =
     if job.phase != Phase.Done then
-      if job.phase == Phase.Queued then
-        interactive = interactive.filterNot(_ eq job)
-        batch = batch.filterNot(_ eq job)
-        waiting -= 1
+      intake match
+        case Intake.Open(waiting) if job.phase == Phase.Queued =>
+          intake = Intake.Open(waiting.without(job))
+        case _ => ()
       job.complete(Result.fail(error))
       job.task.foreach { task =>
         val _ = task.unsafe.interrupt()
       }
 
   private def enqueue(job: Job, priority: CallPriority): Unit < Sync = atomic {
-    if stopping then job.complete(Result.fail(WorkerError.Stopping))
-    else if job.expired then job.complete(Result.fail(WorkerError.Expired))
-    else if waiting >= capacity.value then job.complete(Result.fail(WorkerError.Busy))
-    else
-      priority match
-        case CallPriority.Interactive => interactive = interactive.enqueue(job)
-        case CallPriority.Batch => batch = batch.enqueue(job)
-      waiting += 1
-      signal()
+    intake match
+      case Intake.Stopped => job.complete(Result.fail(WorkerError.Stopping))
+      case Intake.Open(waiting) =>
+        if job.expired then job.complete(Result.fail(WorkerError.Expired))
+        else if waiting.size >= capacity.value then job.complete(Result.fail(WorkerError.Busy))
+        else
+          intake = Intake.Open(waiting.add(job, priority))
+          signal()
   }
 
   def submit(
@@ -68,7 +87,8 @@ final private class WorkerSlot[Q, A](
     Fiber.Promise.init[Result[WorkerError, A], Any].map { answer =>
       val job = new Job(request, deadline, answer)
       enqueue(job, priority).ensureMap { _ =>
-        Sync.ensure(atomic(abort(job, WorkerError.Stopping))) {
+        // The type is named, so the job is gone before the caller has a typed failure.
+        Sync.ensure[A, WorkerError, Async](_ => atomic(abort(job, WorkerError.Stopping))) {
           val wait = deadline match
             case None => answer.get
             case Some(d) =>
@@ -81,35 +101,26 @@ final private class WorkerSlot[Q, A](
     }
 
   def stop: Unit < Sync = atomic {
-    if !stopping then
-      stopping = true
-      active.foreach(abort(_, WorkerError.Stopping))
-      (interactive.iterator ++ batch.iterator).foreach(
-        _.complete(Result.fail(WorkerError.Stopping))
-      )
-      interactive = Queue.empty
-      batch = Queue.empty
-      waiting = 0
-      signal()
+    intake match
+      case Intake.Stopped => ()
+      case Intake.Open(waiting) =>
+        intake = Intake.Stopped
+        active.foreach(abort(_, WorkerError.Stopping))
+        waiting.jobs.foreach(_.complete(Result.fail(WorkerError.Stopping)))
+        signal()
   }
 
   private def next: Option[Job] < Async =
     atomic {
-      if stopping then Some(None)
-      else if waiting == 0 then None
-      else
-        val job = if interactive.nonEmpty then
-          val (head, rest) = interactive.dequeue
-          interactive = rest
-          head
-        else
-          val (head, rest) = batch.dequeue
-          batch = rest
-          head
-        waiting -= 1
-        job.phase = Phase.Starting
-        active = Some(job)
-        Some(Some(job))
+      intake match
+        case Intake.Stopped => Some(None)
+        case Intake.Open(waiting) =>
+          waiting.next.map { (job, rest) =>
+            intake = Intake.Open(rest)
+            job.phase = Phase.Starting
+            active = Some(job)
+            Some(job)
+          }
     }.map {
       case Some(selected) => selected
       case None => Abort.run[Closed](wake.take).map(r => if r.isSuccess then next else None)

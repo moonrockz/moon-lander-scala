@@ -23,11 +23,21 @@ object TomlFormat extends ConfigFormat:
     val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
     new Parser(normalized, path).parseDocument()
 
-  final private class MutableTable(
-      var explicitlyDefined: Boolean = false,
-      var dotted: Boolean = false,
-      var frozen: Boolean = false
-  ):
+  /** How the document made a table. It decides which later statement can add to the table. */
+  private enum Origin derives CanEqual:
+    /** Named only as a parent in a header. A later header can still define it. */
+    case Parent
+
+    /** Made by a dotted key. Other dotted keys can add to it, and no header can define it. */
+    case DottedKey
+
+    /** Defined by its own header, or the root. */
+    case Header
+
+    /** Written as an inline table, which is complete. */
+    case Inline
+
+  final private class MutableTable(var origin: Origin):
     val entries = scala.collection.mutable.LinkedHashMap.empty[String, Node]
 
   private enum Node:
@@ -41,7 +51,7 @@ object TomlFormat extends ConfigFormat:
     private var line = 1
     private var col = 1
 
-    private val root = new MutableTable(explicitlyDefined = true)
+    private val root = new MutableTable(Origin.Header)
     private var current: MutableTable = root
 
     private def position: ParsePosition = ParsePosition.unsafe(line, col)
@@ -161,14 +171,15 @@ object TomlFormat extends ConfigFormat:
           val seg = keys(i)
           table.entries.get(seg) match
             case Some(Node.Table(child)) =>
-              if child.frozen then return failParse("cannot reopen inline table", at)
+              if child.origin == Origin.Inline then
+                return failParse("cannot reopen inline table", at)
               table = child
             case Some(Node.TableArray(items)) =>
               table = items.last
             case Some(Node.Leaf(_)) =>
               return failParse("key already defined as value", at)
             case None =>
-              val child = new MutableTable(explicitlyDefined = false)
+              val child = new MutableTable(Origin.Parent)
               table.entries.update(seg, Node.Table(child))
               table = child
           i += 1
@@ -177,12 +188,12 @@ object TomlFormat extends ConfigFormat:
         if isArray then
           table.entries.get(last) match
             case Some(Node.TableArray(items)) =>
-              val next = new MutableTable(explicitlyDefined = true)
+              val next = new MutableTable(Origin.Header)
               items += next
               Result.succeed(next)
             case Some(_) => failParse(s"duplicate key $last", at)
             case None =>
-              val next = new MutableTable(explicitlyDefined = true)
+              val next = new MutableTable(Origin.Header)
               table.entries.update(
                 last,
                 Node.TableArray(scala.collection.mutable.ArrayBuffer(next))
@@ -191,14 +202,15 @@ object TomlFormat extends ConfigFormat:
         else
           table.entries.get(last) match
             case Some(Node.Table(existing)) =>
-              if existing.explicitlyDefined || existing.dotted || existing.frozen then
-                failParse(s"duplicate table $last", at)
-              else
-                existing.explicitlyDefined = true
-                Result.succeed(existing)
+              existing.origin match
+                case Origin.Parent =>
+                  existing.origin = Origin.Header
+                  Result.succeed(existing)
+                case Origin.DottedKey | Origin.Header | Origin.Inline =>
+                  failParse(s"duplicate table $last", at)
             case Some(_) => failParse(s"duplicate key $last", at)
             case None =>
-              val created = new MutableTable(explicitlyDefined = true)
+              val created = new MutableTable(Origin.Header)
               table.entries.update(last, Node.Table(created))
               Result.succeed(created)
         end if
@@ -230,12 +242,13 @@ object TomlFormat extends ConfigFormat:
           val seg = keys(i)
           table.entries.get(seg) match
             case Some(Node.Table(child)) =>
-              if child.frozen || child.explicitlyDefined then
-                return failParse(s"cannot extend defined table $seg", at)
-              table = child
+              child.origin match
+                case Origin.Parent | Origin.DottedKey => table = child
+                case Origin.Header | Origin.Inline =>
+                  return failParse(s"cannot extend defined table $seg", at)
             case Some(_) => return failParse(s"duplicate key $seg", at)
             case None =>
-              val child = new MutableTable(explicitlyDefined = false, dotted = true)
+              val child = new MutableTable(Origin.DottedKey)
               table.entries.update(seg, Node.Table(child))
               table = child
           i += 1
@@ -244,7 +257,7 @@ object TomlFormat extends ConfigFormat:
         else
           val node = value match
             case ParsedValue.Table(m) =>
-              val frozen = new MutableTable(explicitlyDefined = true, frozen = true)
+              val frozen = new MutableTable(Origin.Inline)
               m.foreach((k, v) => frozen.entries.update(k, toMutableNode(v)))
               Node.Table(frozen)
             case other => Node.Leaf(other)
@@ -253,7 +266,7 @@ object TomlFormat extends ConfigFormat:
 
     private def toMutableNode(v: ParsedValue): Node = v match
       case ParsedValue.Table(m) =>
-        val t = new MutableTable(explicitlyDefined = true, frozen = true)
+        val t = new MutableTable(Origin.Inline)
         m.foreach((k, child) => t.entries.update(k, toMutableNode(child)))
         Node.Table(t)
       case other => Node.Leaf(other)
@@ -360,7 +373,7 @@ object TomlFormat extends ConfigFormat:
 
     private def parseInlineTable(depth: Int): Result[ConfigError, ParsedValue] =
       val _ = advance() // '{'
-      val table = new MutableTable(explicitlyDefined = true, frozen = true)
+      val table = new MutableTable(Origin.Inline)
       var done = false
       var error: Option[ConfigError] = None
       skipSpaces()

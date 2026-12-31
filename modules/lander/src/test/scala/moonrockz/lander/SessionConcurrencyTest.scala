@@ -5,10 +5,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 
 class SessionConcurrencyTest extends Test[Async]:
-  private def name(raw: String)(using AssertScope): SinkName =
-    SinkName.parse(raw).getOrElse(fail(s"invalid sink name: $raw"))
+  private def name(raw: String)(using Frame): SinkName =
+    must(SinkName.parse(raw))
 
   "R77 observer running outside lock does not drop concurrent producer threads" in Scope.run {
     for

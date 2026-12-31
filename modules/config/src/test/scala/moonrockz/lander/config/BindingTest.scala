@@ -3,10 +3,11 @@ package moonrockz.lander.config
 import kyo.Result
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 class BindingTest extends Test[Any]:
   final private case class Http(timeout: Option[TimeLimit])
-  private val binding = Binding[Http](KeyPath.parse("http").getOrElse(sys.error("path")))
+  private val binding = Binding[Http](must(KeyPath.parse("http")))
   private def section(fields: Map[String, ConfigValue]) = Some(
     ConfigNode.fromValue(ConfigValue.Record(fields))
   )

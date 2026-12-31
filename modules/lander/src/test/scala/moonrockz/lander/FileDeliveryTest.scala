@@ -6,6 +6,7 @@ import kyo.test.*
 import moonrockz.lander.config.ConfigNode
 import moonrockz.lander.config.ConfigValue.*
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 import scala.util.Using
 import scala.jdk.CollectionConverters.*
 
@@ -109,7 +110,7 @@ class FileDeliveryTest extends Test[Async]:
         // written before the clock moves.
         _ <- session.logger.info("start")
         _ <- session.drain
-        _ <- time.set(Instant.parse("2026-12-16T00:00:00Z").getOrElse(fail("date")))
+        _ <- time.set(must(Instant.parse("2026-12-16T00:00:00Z")))
         _ <- session.logger.info("next")
         _ <- session.drain
         _ <- time.set(Instant.Epoch)

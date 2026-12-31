@@ -3,6 +3,7 @@ package moonrockz.lander.logging
 import kyo.{AtomicInt, Clock, Env, Async, Scope, Fiber}
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 class LoggerTest extends Test[Async]:
   "R33 preserve literal strings, large integers and null non-finite numbers in a nested property" in {
@@ -33,7 +34,7 @@ class LoggerTest extends Test[Async]:
     }
   }
   "R30 filters see the assigned category in either decorator order" in {
-    val db = CategoryPrefix.parse("app.db").getOrElse(fail("prefix"))
+    val db = must(CategoryPrefix.parse("app.db"))
     val on = FilterRules(LevelFilter.Off, Map(db -> LevelFilter.AtLeast(Level.Debug)))
     val off = FilterRules(categories = Map(db -> LevelFilter.Off))
     for
@@ -52,7 +53,7 @@ class LoggerTest extends Test[Async]:
   }
   "R30 live routing, lazy encoding and isolated scopes" in {
     assert(SinkName.parse("  ").isFailure && SinkName.parse("a\nb").isFailure)
-    val prefix = CategoryPrefix.parse("app.db").getOrElse(fail("prefix"))
+    val prefix = must(CategoryPrefix.parse("app.db"))
     val rules = FilterRules(LevelFilter.Off, Map(prefix -> LevelFilter.AtLeast(Level.Debug)))
     assert(!rules.allows(Some("app.db2"), Level.Critical))
     assert(rules.allows(Some("app.db.query"), Level.Debug))

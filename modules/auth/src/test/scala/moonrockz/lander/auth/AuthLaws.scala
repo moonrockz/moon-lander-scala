@@ -3,6 +3,7 @@ package moonrockz.lander.auth
 import kyo.Result
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 class AuthLaws extends PropertyTest[Any]:
   private val validScopeChars: Vector[Char] =
@@ -20,26 +21,23 @@ class AuthLaws extends PropertyTest[Any]:
       tail <- Gen.list(Gen.oneOf('a', 'b', 'Z', '0', '9', '.', '-', '_', ':', '/'))
     yield head.toString + tail.mkString
 
-  private def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
-
   "R131 opaque names round-trip losslessly" - forAll(nonEmptyTextGen) { raw =>
-    assert(ok(Issuer.parse(raw)).value == raw)
-    assert(ok(Subject.parse(raw)).value == raw)
-    assert(ok(Audience.parse(raw)).value == raw)
-    assert(ok(Role.parse(raw)).value == raw)
-    assert(ok(Group.parse(raw)).value == raw)
-    assert(ok(Entitlement.parse(raw)).value == raw)
-    assert(ok(Tenant.parse(raw)).value == raw)
-    assert(ok(ResourceKind.parse(raw)).value == raw)
-    assert(ok(ResourceId.parse(raw)).value == raw)
-    assert(ok(GrantId.parse(raw)).value == raw)
-    assert(ok(Revision.parse(raw)).value == raw)
+    assert(must(Issuer.parse(raw)).value == raw)
+    assert(must(Subject.parse(raw)).value == raw)
+    assert(must(Audience.parse(raw)).value == raw)
+    assert(must(Role.parse(raw)).value == raw)
+    assert(must(Group.parse(raw)).value == raw)
+    assert(must(Entitlement.parse(raw)).value == raw)
+    assert(must(Tenant.parse(raw)).value == raw)
+    assert(must(ResourceKind.parse(raw)).value == raw)
+    assert(must(ResourceId.parse(raw)).value == raw)
+    assert(must(GrantId.parse(raw)).value == raw)
+    assert(must(Revision.parse(raw)).value == raw)
   }
 
   "R131 Scope accepts all RFC 6749 scope-token strings and rejects forbidden chars" -
     forAll(validScopeGen) { raw =>
-      val parsed = ok(Scope.parse(raw))
+      val parsed = must(Scope.parse(raw))
       assert(parsed.value == raw)
       assert(Scope.parse(raw + " ") == Result.fail(NameError.InvalidScope))
       assert(Scope.parse(raw + "\"") == Result.fail(NameError.InvalidScope))
@@ -53,23 +51,23 @@ class AuthLaws extends PropertyTest[Any]:
         state = ((state.toLong * 1103515245L + 12345L) & 0x7fffffffL).toInt
         (state >>> 8) % bound
 
-      val issuer = ok(Issuer.parse("issuer"))
-      val audience = ok(Audience.parse("reports"))
+      val issuer = must(Issuer.parse("issuer"))
+      val audience = must(Audience.parse("reports"))
       val profile = Profile(issuer, audience)
-      val revision = ok(Revision.parse("r1"))
-      val actor = Principal(issuer, ok(Subject.parse("ana")), Kind.Person)
-      val north = ok(Tenant.parse("North"))
-      val south = ok(Tenant.parse("South"))
-      val kind = ok(ResourceKind.parse("project"))
+      val revision = must(Revision.parse("r1"))
+      val actor = Principal(issuer, must(Subject.parse("ana")), Kind.Person)
+      val north = must(Tenant.parse("North"))
+      val south = must(Tenant.parse("South"))
+      val kind = must(ResourceKind.parse("project"))
       val access = Verification.Verified(
-        ok(profile.fromVerifiedTyped(actor, audience, EpochSecond.of(0L), EpochSecond.of(100L)))
+        must(profile.fromVerifiedTyped(actor, audience, EpochSecond.of(0L), EpochSecond.of(100L)))
       )
 
       val n = 3 + draw(10)
-      val ops = Vector.tabulate(n)(i => ok(Entitlement.parse(s"op$i")))
-      val resources = Vector.tabulate(n)(i => Resource(north, kind, ok(ResourceId.parse(s"r$i"))))
+      val ops = Vector.tabulate(n)(i => must(Entitlement.parse(s"op$i")))
+      val resources = Vector.tabulate(n)(i => Resource(north, kind, must(ResourceId.parse(s"r$i"))))
       val edges = Vector.tabulate(n - 1)(i => ops(i) -> ops(i + 1))
-      val foreign = Resource(south, kind, ok(ResourceId.parse("r0")))
+      val foreign = Resource(south, kind, must(ResourceId.parse("r0")))
       val targetLinks =
         Vector.tabulate(n)(i =>
           resources(i) -> (if i == 0 then None else Some(resources(i - 1)))
@@ -84,7 +82,7 @@ class AuthLaws extends PropertyTest[Any]:
         val perm = draw(n)
         val res = draw(n)
         val extent = if draw(2) == 1 then Extent.Subtree else Extent.Exact
-        Grant(ok(GrantId.parse(s"g$i")), actor, resources(res), ops(perm), extent)
+        Grant(must(GrantId.parse(s"g$i")), actor, resources(res), ops(perm), extent)
       }
 
       val expectedWitness = grants
@@ -95,10 +93,10 @@ class AuthLaws extends PropertyTest[Any]:
         }
         .map(_.id)
 
-      val forward = ok(
+      val forward = must(
         Policy.create(profile, revision, ops, targetLinks, edges, grants)
       )
-      val reversed = ok(
+      val reversed = must(
         Policy.create(
           profile,
           revision,
@@ -126,13 +124,13 @@ class AuthLaws extends PropertyTest[Any]:
     Gen.oneOf(Reason.values.toSeq*)
   ) { reason =>
     val resource = Resource(
-      ok(Tenant.parse("North")),
-      ok(ResourceKind.parse("project")),
-      ok(ResourceId.parse("Atlas"))
+      must(Tenant.parse("North")),
+      must(ResourceKind.parse("project")),
+      must(ResourceId.parse("Atlas"))
     )
     val decision = Decision(
       reason = reason,
-      entitlement = ok(Entitlement.parse("reports.read")),
+      entitlement = must(Entitlement.parse("reports.read")),
       resource = resource,
       actor = None,
       grantor = None,

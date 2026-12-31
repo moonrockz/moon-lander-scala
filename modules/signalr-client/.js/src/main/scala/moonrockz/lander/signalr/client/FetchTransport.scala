@@ -42,17 +42,24 @@ final class FetchTransport(host: WebHost = WebHost.global) extends ClientTranspo
   def open(
       url: HubUrl,
       bearer: Option[AccessToken]
-  ): ClientSocket < (Async & Abort[TransportFailure]) =
+  ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
     AtomicRef.init[SocketLife[WebSocketHandle]](SocketLife.Unmade).map { life =>
       Mailbox.init[ClientSocketEvent].map { inbox =>
         Fiber.Promise.init[Unit, Any].map { opened =>
-          val socket = new WebSocketOf(life, inbox, opened)
-          // The finalizer covers each step of the wait: the making of the socket, the wait for
-          // the host, and the step in which this fiber takes the socket. A socket that nobody
-          // took when the wait ends, by a failure or by an interrupt, ends there.
-          Sync.ensure(socket.dispatch(SocketEvent.WaitEnded)) {
-            socket.make(host, url).andThen(opened.get).andThen(socket.take)
-          }
+          // The scope of the caller owns the socket before the host makes one. So a socket that
+          // was taken and then lost on its way to the caller ends with that scope.
+          Scope
+            .acquireRelease(Sync.defer(new WebSocketOf(life, inbox, opened)))(
+              _.dispatch(SocketEvent.CloseAsked)
+            )
+            .map { socket =>
+              // The finalizer covers each step of the wait: the making of the socket, the wait for
+              // the host, and the step in which this fiber takes the socket. A socket that nobody
+              // took when the wait ends, by a failure or by an interrupt, ends there.
+              Sync.ensure(socket.dispatch(SocketEvent.WaitEnded)) {
+                socket.make(host, url).andThen(opened.get).andThen(socket.take)
+              }
+            }
         }
       }
     }

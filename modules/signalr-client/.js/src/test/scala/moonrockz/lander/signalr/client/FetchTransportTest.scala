@@ -22,7 +22,7 @@ class FetchTransportTest extends Test[Async] with Assertions:
 
   private def opening(
       host: TestHost
-  ): (Fiber[Result[TransportFailure, ClientSocket], Any], TestSocket) < Async =
+  ): (Fiber[Result[TransportFailure, ClientSocket], Scope], TestSocket) < (Scope & Async) =
     for
       open <- Fiber.initUnscoped(
         Abort.run[TransportFailure](new FetchTransport(host).open(url, None))
@@ -30,7 +30,9 @@ class FetchTransportTest extends Test[Async] with Assertions:
       _ <- eventually(host.sockets.size)(_ == 1)
     yield (open, host.sockets.head)
 
-  private def opened(host: TestHost)(using AssertScope): (ClientSocket, TestSocket) < Async =
+  private def opened(
+      host: TestHost
+  )(using AssertScope): (ClientSocket, TestSocket) < (Scope & Async) =
     opening(host).map { (open, socket) =>
       socket.events.opened()
       open.get.map(result => (succeeded(result), socket))
@@ -134,6 +136,40 @@ class FetchTransportTest extends Test[Async] with Assertions:
     yield
       assert(result.isPanic)
       assert(socket.closes == 1)
+  }
+
+  "R157 a socket that its caller took and did not close ends with the scope of the caller" in {
+    val host = new TestHost
+    for
+      open <- Scope.run {
+        opened(host).map((_, hosted) => (hosted, hosted.closes))
+      }
+      (hosted, before) = open
+    yield assert(before == 0 && hosted.closes == 1)
+  }
+
+  "R157 an interrupt that comes after the caller took the socket, and before it kept it, closes the WebSocket" in {
+    val host = new TestHost
+    for
+      taken <- Fiber.Promise.init[Unit, Any]
+      losing <- Fiber.initUnscoped(
+        Scope.run(
+          Abort.run[TransportFailure](
+            new FetchTransport(host)
+              .open(url, None)
+              .map(_ => taken.completeUnitDiscard.andThen(Async.never[Unit]))
+          )
+        )
+      )
+      _ <- eventually(host.sockets.size)(_ == 1)
+      socket = host.sockets.head
+      _ = socket.events.opened()
+      _ <- taken.get
+      before = socket.closes
+      _ <- losing.interruptAwait
+      after <- eventually(socket.closes)(_ >= 1)
+    yield assert(before == 0 && after == 1)
+    end for
   }
 
   "R157 a host that makes no WebSocket fails the open, with nothing of what the host threw" in {

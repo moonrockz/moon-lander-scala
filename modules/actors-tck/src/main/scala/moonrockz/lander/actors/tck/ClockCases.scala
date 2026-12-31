@@ -3,6 +3,7 @@ package moonrockz.lander.actors.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait ClockCases:
   self: ActorPlatformContract =>
@@ -151,7 +152,7 @@ private[tck] trait ClockCases:
         _ <- platform.receive[Unit, Unit]()(
           _.within(ms(3000)).andThen(log.updateAndGet(_ :+ "other at 3")).unit
         )
-        _ <- time.awaitPending(MessageCount.of(2).getOrElse(fail("two alarms")))
+        _ <- time.awaitPending(must(MessageCount.of(2)))
         _ <- time.advanceAndAwait(ms(5000)) {
           time.now.map(t =>
             if t == 3.seconds then await(log.get.map(_.size == 2))
@@ -186,7 +187,7 @@ private[tck] trait ClockCases:
         later <- platform.receive[Unit, Unit]()(
           _.within(ms(1001)).andThen(log.updateAndGet(_ :+ "next wait")).unit
         )
-        _ <- time.awaitPending(MessageCount.of(2).getOrElse(fail("two alarms")))
+        _ <- time.awaitPending(must(MessageCount.of(2)))
         _ <- time.advanceAndAwait(ms(2000))(last.join.unit)
         _ <- later.join
         seen <- log.get
@@ -216,7 +217,7 @@ private[tck] trait ClockCases:
             for
               cancel <- Fiber.init(ask)
               keep <- Fiber.init(ask)
-              _ <- time.awaitPending(MessageCount.of(2).getOrElse(fail("two alarms")))
+              _ <- time.awaitPending(must(MessageCount.of(2)))
               _ <- cancel.interruptAwait
               _ <- await(time.pending.map(_.value == 1))
               _ <- time.advance(ms(60000))

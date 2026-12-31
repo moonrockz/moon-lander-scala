@@ -227,10 +227,13 @@ object MemoryLink:
     for
       up <- MemoryQueue.init[SocketEvent](capacity)
       down <- MemoryQueue.init[ClientSocketEvent](capacity)
+      // two-state: the link is open until one side ends it. `serverEnd` and `clientEnd` say what each
+      // side already read, which comes later than the end itself.
       ended <- AtomicBoolean.init(false)
       serverEnd <- AtomicRef.init(Maybe.empty[SocketEvent])
       clientEnd <- AtomicRef.init(Maybe.empty[ClientSocketEvent])
     yield new MemoryLink(up, down, ended, serverEnd, clientEnd)
+end MemoryLink
 
 /** Serves a hub with no socket: a request value goes straight to `HubEndpoint.handle`, and an
   * upgrade runs the hub session over a `MemoryLink`. It runs on JVM, Scala.js, and Scala Native.
@@ -325,13 +328,14 @@ object MemoryNetwork extends NetworkFixture:
       def open(
           url: HubUrl,
           bearer: Option[AccessToken]
-      ): ClientSocket < (Async & Abort[TransportFailure]) =
+      ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
         upgradeRequest(url, bearer) match
           case Result.Success(request) =>
             endpoint.handle(request).map {
               case Decision.Respond(response) =>
                 Abort.fail(TransportFailure.Rejected(Some(response.status)))
-              case Decision.Upgrade(session) => upgraded(session).map(_.client)
+              case Decision.Upgrade(session) =>
+                Scope.acquireRelease(upgraded(session).map(_.client))(_.close)
             }
           case _ => Abort.fail(TransportFailure.Malformed("The WebSocket URL makes no request."))
 

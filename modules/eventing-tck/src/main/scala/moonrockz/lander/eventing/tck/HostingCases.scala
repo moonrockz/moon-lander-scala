@@ -6,11 +6,12 @@ import moonrockz.eventing.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
 import moonrockz.lander.eventing.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait HostingCases:
   self: EventingContract =>
-  private val app = AppName.parse("shop").getOrElse(sys.error("name"))
-  private val service = ServiceName.parse("orders").getOrElse(sys.error("service"))
+  private val app = must(AppName.parse("shop"))
+  private val service = must(ServiceName.parse("orders"))
   private def plan(entry: Service[Unit]) =
     ServicePlan.empty[Unit].add(entry).getOrElse(sys.error("duplicate"))
 
@@ -19,7 +20,7 @@ private[tck] trait HostingCases:
       pair <- seeded(1)
       error = EventStoreError.StorageError("offline")
       trace <- AtomicRef.init(Vector.empty[StartupFailure])
-      ran <- AtomicRef.init(false)
+      runs <- AtomicInt.init(0)
       exits <- Kyo.foreach(Vector(true, false)) { build =>
         val entry = EventServices.projection[Unit, Int](
           service,
@@ -27,13 +28,13 @@ private[tck] trait HostingCases:
           startup = StartupMode.CatchUpBeforeReady,
           onStartupFailure = e => trace.updateAndGet(_ :+ e).unit
         )
-        plan(entry).run(app, ())(_ => ())(_ => ran.set(true))
+        plan(entry).run(app, ())(_ => ())(_ => runs.incrementAndGet.unit)
       }
       failures <- trace.get
-      invoked <- ran.get
+      invoked <- runs.get
     yield
       assert(
-        !invoked && exits.forall(
+        invoked == 0 && exits.forall(
           _.reason == StopReason.StartFailed(Fault.Hook(service, Phase.Start))
         )
       )
@@ -100,7 +101,7 @@ private[tck] trait HostingCases:
           )
           result <- plan(entry).run(app, ())(_ => ()) { ctx =>
             ctx
-              .exit(moonrockz.lander.hosting.ExitCode.from(0).getOrElse(sys.error("exit")))
+              .exit(must(moonrockz.lander.hosting.ExitCode.from(0)))
               .andThen(entered.get)
               .andThen(release.completeUnitDiscard)
               .andThen(stopped.get)

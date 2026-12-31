@@ -214,7 +214,7 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
         if entry(directory.value).exists(_.isSymbolicLink()) then
           throw new Refused("symbolic log directory")
         identity(directory.value) match
-          case Some(found) => known.set(Some(Known(directory, found, owned = false)))
+          case Some(found) => known.set(Some(Known(directory, found, Holding.Free)))
           case None => throw new Refused("logging directory changed")
   }
 
@@ -234,13 +234,12 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
         case NonFatal(error) =>
           fs.closeSync(created)
           throw error
-    known.set(Some(seen.copy(owned = true)))
+    val claim = new Claim(created)
+    known.set(Some(seen.copy(holding = Holding.Owned(claim))))
     new Ownership:
-      private val released = new AtomicBoolean(false)
-
       // A missing or foreign marker ends this ownership. A real unlink failure keeps it.
       def release: Result[String, Unit] < Async = attempt {
-        if !released.get() then
+        if known.get().exists(_.has(claim)) then
           val current = fs
             .lstatSync(marker, js.Dynamic.literal(throwIfNoEntry = false, bigint = true))
             .toOption
@@ -248,10 +247,9 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
           if ownedIdentity.nonEmpty && current == ownedIdentity then
             try fs.unlinkSync(marker)
             catch case js.JavaScriptException(error) if code(error) == "ENOENT" => ()
-          released.set(true)
-          val _ = known.getAndUpdate(_.map(_.copy(owned = false)))
+          val _ = known.getAndUpdate(_.map(_.without(claim)))
           // As the pinned exclusive create, a close error does not restore the marker.
-          try fs.closeSync(created)
+          try fs.closeSync(claim.descriptor)
           catch case NonFatal(_) => ()
       }
     end new
@@ -313,6 +311,7 @@ final private class NodeFileIo(load: () => NodeFs, windows: () => Boolean)
     * below a directory that was replaced.
     */
   final private class Appender(directory: LogDirectory, file: String, output: Int) extends OpenFile:
+    // two-state: the descriptor is open, or it was closed and must not be used again.
     private val open = new AtomicBoolean(true)
 
     private def usable(): Unit =
@@ -390,10 +389,29 @@ private object NodeFileIo:
     *   the directory that the writer gives to each step
     * @param identity
     *   the device and the file number of the directory when `makeDirectory` ran
-    * @param owned
-    *   true while the writer owns a file set in the directory
+    * @param holding
+    *   what the writer owns in the directory
     */
-  final case class Known(configured: LogDirectory, identity: String, owned: Boolean)
+  final case class Known(configured: LogDirectory, identity: String, holding: Holding):
+    def owned: Boolean = holding match
+      case Holding.Owned(_) => true
+      case Holding.Free => false
+
+    def has(claim: Claim): Boolean = holding match
+      case Holding.Owned(own) => own eq claim
+      case Holding.Free => false
+
+    /** The directory after the release of `claim`. A later claim of the same writer stays. */
+    def without(claim: Claim): Known = if has(claim) then copy(holding = Holding.Free) else this
+
+  /** One ownership, with the open descriptor of its marker. Two claims are the same only when they
+    * are one object.
+    */
+  final class Claim(val descriptor: Int)
+
+  enum Holding:
+    case Free
+    case Owned(claim: Claim)
 
   /** The code of an error of Node.js, such as `ELOOP`, or the empty text for a different value. */
   def code(error: Any): String =

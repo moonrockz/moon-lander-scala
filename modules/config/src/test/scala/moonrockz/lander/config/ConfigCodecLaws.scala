@@ -3,6 +3,7 @@ package moonrockz.lander.config
 import kyo.Result
 import kyo.test.prop.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.must
 
 object Ports:
   opaque type Port = Int
@@ -28,9 +29,9 @@ class ConfigCodecLaws extends PropertyTest[Any]:
 
   "R18 Scalar and validated record round trips" -
     forAll(Gen.int) { n =>
-      val port = Port.from((n & Int.MaxValue) % 65535 + 1).getOrElse(sys.error("port"))
+      val port = must(Port.from((n & Int.MaxValue) % 65535 + 1))
       val timeout =
-        TimeLimit.ofMillis(math.max(1, n & Int.MaxValue).toLong).getOrElse(sys.error("timeout"))
+        must(TimeLimit.ofMillis(math.max(1, n & Int.MaxValue).toLong))
       roundTrip(n)
       roundTrip(n > 0)
       roundTrip(s"input-$n")
@@ -42,7 +43,7 @@ class ConfigCodecLaws extends PropertyTest[Any]:
     }
   "R18 Preserve signed bounds and optional omission" -
     forAll(Gen.oneOf(Long.MinValue, Long.MaxValue, 9007199254740993L)) { count =>
-      val port = Port.from(8080).getOrElse(sys.error("port"))
+      val port = must(Port.from(8080))
       val record = Endpoint(port, None, count)
       val expected = ConfigValue.Record(
         Map("port" -> ConfigValue.Whole(8080), "counter" -> ConfigValue.Whole(count))

@@ -5,6 +5,7 @@ import kyo.test.*
 import moonrockz.eventing.*
 import moonrockz.lander.eventing.*
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait MediatorCases:
   self: EventingContract =>
@@ -22,7 +23,7 @@ private[tck] trait MediatorCases:
   }
 
   "J2.4.place R105 continue after a failed subscriber, preserve metadata and map only rejection" in check {
-    val trace = CorrelationId.parse("trace").getOrElse(fail("correlation"))
+    val trace = must(CorrelationId.parse("trace"))
     for
       store <- newStore
       run <- runner(store)
@@ -101,8 +102,10 @@ private[tck] trait MediatorCases:
           Abort.fail(error)
       run <- runner(offline)
       trace <- AtomicRef.init(Vector.empty[Telemetry])
-      published <- AtomicRef.init(false)
-      topic = Mediator.topic[Unit, StoredEvent[Int], Nothing]((_, _) => published.set(true))
+      published <- AtomicInt.init(0)
+      topic = Mediator.topic[Unit, StoredEvent[Int], Nothing]((_, _) =>
+        published.incrementAndGet.unit
+      )
       sender = EventBridge.sender[Unit, Int, Int, Int, String](
         run,
         EventPublisher.perEvent(topic),
@@ -112,13 +115,13 @@ private[tck] trait MediatorCases:
       sent <- published.get
       log <- trace.get
     yield
-      assert(answer == Result.fail(error) && !sent)
+      assert(answer == Result.fail(error) && sent == 0)
       assert(log == Vector(Telemetry.CommandFailed(stream, StoreErrorKind.InvalidStream)))
     end for
   }
 
   "J2.4.route R106 topic preserves causal lineage and emission order, excludes custom metadata" in check {
-    val correlation = CorrelationId.parse("buyer").getOrElse(fail("correlation"))
+    val correlation = must(CorrelationId.parse("buyer"))
     val data =
       EventMetadata(Present(correlation), CausationId.parse("old").toMaybe, Map("secret" -> "x"))
     for
@@ -163,7 +166,7 @@ private[tck] trait MediatorCases:
         pair._1,
         pair._2,
         projection,
-        BatchSize.parse(2).getOrElse(fail("size")),
+        must(BatchSize.parse(2)),
         handler
       )
       failure <- Abort.run[EventStoreError](run.catchUpOnce)

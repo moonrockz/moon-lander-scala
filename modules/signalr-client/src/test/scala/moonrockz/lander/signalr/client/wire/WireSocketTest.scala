@@ -53,13 +53,13 @@ class WireSocketTest extends Test[Async]:
       link: MemoryLink,
       bearer: Option[AccessToken] = None,
       maxMessage: SizeLimit = Big
-  ): Result[TransportFailure, ClientSocket] < Async =
+  ): Result[TransportFailure, ClientSocket] < (Scope & Async) =
     Abort.run[TransportFailure](
       WireSocket.open(link, url, bearer, Sevens, closeWait, maxMessage)
     )
 
   /** An open socket on a link whose server already answered the upgrade. */
-  private def opened(maxMessage: SizeLimit = Big): (MemoryLink, ClientSocket) < Async =
+  private def opened(maxMessage: SizeLimit = Big): (MemoryLink, ClientSocket) < (Scope & Async) =
     for
       link <- MemoryLink.init
       _ <- link.serverSends(switched)
@@ -420,6 +420,17 @@ class WireSocketTest extends Test[Async]:
       yield
         assert(event == ClientSocketEvent.Closed(None))
         assert(!sent)
+        assert(closed)
+    }
+
+  "R141 a scope that ends with an open socket frees the link at once, with no Close frame" in
+    Clock.withTimeControl { _ =>
+      for
+        link <- Scope.run(opened().map((link, _) => link))
+        frames <- clientFrames(link)
+        closed <- link.isClosed
+      yield
+        assert(frames.isEmpty)
         assert(closed)
     }
 

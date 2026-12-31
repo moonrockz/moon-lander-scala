@@ -3,11 +3,12 @@ package moonrockz.lander.logging.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 
 /** Supply the adapter around the probe to exercise a destination without inspecting its state. */
 abstract class DeliveryContract extends Test[Async]:
-  private def name(s: String)(using AssertScope): SinkName =
-    SinkName.parse(s).getOrElse(fail("name"))
+  private def name(s: String)(using Frame): SinkName =
+    must(SinkName.parse(s))
   def adapt(probe: Destination): Destination
 
   "R32 and R34 delivery" - {
@@ -66,7 +67,7 @@ abstract class DeliveryContract extends Test[Async]:
           )
         )
         mirror = Destination(name("mirror"), _.event.message, (_, _) => ())
-        limits = Limits.create(2, 10, 10, 5.seconds).getOrElse(fail("limits"))
+        limits = must(Limits.create(2, 10, 10, 5.seconds))
         session <- Session.open(Vector(gate, mirror), limits = limits)
         _ <- session.logger.info("界界")
         _ <- session.logger.info("hello")
@@ -91,7 +92,7 @@ abstract class DeliveryContract extends Test[Async]:
               (r, _) => if r.sequence == 1 then first.get else second.get
             )
           )
-          limits = Limits.create(2, 4096, 4096, 5.seconds).getOrElse(fail("limits"))
+          limits = must(Limits.create(2, 4096, 4096, 5.seconds))
           session <- Session.open(Vector(gate), limits = limits)
           _ <- session.logger.info("one")
           draining <- Fiber.init(session.drain)
@@ -156,7 +157,7 @@ abstract class DeliveryContract extends Test[Async]:
             _.event.message,
             (r, line) => healthyOut.updateAndGet(_ :+ (r.sequence, line)).unit
           )
-          limits = Limits.create(3, 64, 16, 5.seconds).getOrElse(fail("limits"))
+          limits = must(Limits.create(3, 64, 16, 5.seconds))
           session <- Session.open(Vector(stalled, healthy), limits = limits)
           _ <- session.logger.info("e1")
           _ <- entered.get
@@ -206,7 +207,7 @@ abstract class DeliveryContract extends Test[Async]:
                 (_, _) => entered.completeUnitDiscard.andThen(release.get)
               )
             )
-            limits = Limits.create(3, 4096, 1024, 50.millis).getOrElse(fail("limits"))
+            limits = must(Limits.create(3, 4096, 1024, 50.millis))
             session <- Session.open(Vector(healthy, stalled), limits = limits)
             _ <- session.logger.info("one")
             _ <- entered.get
@@ -251,7 +252,7 @@ abstract class DeliveryContract extends Test[Async]:
           )
           // 10-byte record limit holds "12345" (5 bytes) for both sinks (10 bytes total),
           // and once `failing` fails, healthy alone can accept an 8-byte record ("12345678").
-          limits = Limits.create(4, 10, 10, 5.seconds).getOrElse(fail("limits"))
+          limits = must(Limits.create(4, 10, 10, 5.seconds))
           session <- Session.open(Vector(healthy, failing), limits = limits)
           _ <- session.logger.info("12345")
           _ <- session.drain
@@ -329,7 +330,7 @@ abstract class DeliveryContract extends Test[Async]:
             _ => throw new RuntimeException("render-boom"),
             (_, _) => ()
           )
-          limits = Limits.create(2, 5, 5, 5.seconds).getOrElse(fail("limits"))
+          limits = must(Limits.create(2, 5, 5, 5.seconds))
           session <- Session.open(
             Vector(renderBad, healthy),
             limits = limits,
@@ -583,7 +584,7 @@ abstract class DeliveryContract extends Test[Async]:
                   (_, _) => entered.completeUnitDiscard.andThen(release.get)
                 )
               )
-              limits = Limits.create(4, 4096, 1024, 50.millis).getOrElse(fail("limits"))
+              limits = must(Limits.create(4, 4096, 1024, 50.millis))
               session <- Session.open(Vector(stalled), limits = limits)
               _ <- session.logger.info("in-flight")
               _ <- entered.get

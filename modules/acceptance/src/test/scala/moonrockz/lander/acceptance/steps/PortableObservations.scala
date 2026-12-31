@@ -4,6 +4,7 @@ import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.{Sync, Result, <}
 import moonrockz.lander.diagnostics.Code
 import moonrockz.lander.logging.{Logger, Arg, LogEvent}
+import moonrockz.lander.testkit.must
 
 final class PortableObservations extends ScalaDsl with EN:
   private var code = Option.empty[Result[moonrockz.lander.diagnostics.DiagnosticError, Code]]
@@ -23,8 +24,8 @@ final class PortableObservations extends ScalaDsl with EN:
   When("I parse diagnostic code {string}") { (s: String) => code = Some(Code.parse(s)) }
   Then("the code matches {string} but excludes {string}") { (yes: String, no: String) =>
     val c = code.get.getOrElse(sys.error("invalid code"))
-    assert(c.matchesPrefix(Code.parse(yes).getOrElse(sys.error("invalid prefix"))))
-    assert(!c.matchesPrefix(Code.parse(no).getOrElse(sys.error("invalid sibling"))))
+    assert(c.matchesPrefix(must(Code.parse(yes))))
+    assert(!c.matchesPrefix(must(Code.parse(no))))
   }
   Then("diagnostic code parsing fails")(() => assert(code.exists(_.isFailure)))
   When("I log a build for {string} in the {string} context") { (target: String, ctx: String) =>

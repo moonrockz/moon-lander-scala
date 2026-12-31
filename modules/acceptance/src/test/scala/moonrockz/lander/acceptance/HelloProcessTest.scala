@@ -7,12 +7,13 @@ import moonrockz.lander.Launcher
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.CommandError
+import moonrockz.lander.testkit.must
 
 /** Test-only application that exercises the same interpreter and exit mapping as hello. */
 object FailingCommand:
   def main(args: Array[String]): Unit =
-    val app = AppName.parse("test").getOrElse(sys.error("app"))
-    val key = KeyPath.parse("message").getOrElse(sys.error("key"))
+    val app = must(AppName.parse("test"))
+    val key = must(KeyPath.parse("message"))
     val status =
       Launcher.run[String](app, Vector.empty)(_ => Bound("sentinel", Map(key -> Origin.Defaults))) {
         value =>

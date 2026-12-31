@@ -5,6 +5,7 @@ import kyo.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.logging.Logger
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 final class MediatorSteps extends ScalaDsl with EN:
   final private case class Greet(name: String)
@@ -104,7 +105,7 @@ final class MediatorSteps extends ScalaDsl with EN:
   }
 
   When("the greeting service waits past a {int} millisecond limit") { (ms: Int) =>
-    val limit = TimeLimit.ofMillis(ms).getOrElse(sys.error("invalid fixture"))
+    val limit = must(TimeLimit.ofMillis(ms))
     expiry = Some(run {
       Clock.withTimeControl { time =>
         for

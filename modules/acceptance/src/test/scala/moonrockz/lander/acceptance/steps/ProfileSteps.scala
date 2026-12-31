@@ -5,10 +5,11 @@ import kyo.Result
 import moonrockz.lander.{Check, TomlConfig}
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 final class ProfileSteps extends ScalaDsl with EN:
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
+  import ConfigNames.key
+  private val app = must(AppName.parse("check"))
   private var result = Option.empty[Result[ConfigError, LoadStep]]
   When("the Production project uses {string} over {string}") { (option: String, variable: String) =>
     val selection = option match

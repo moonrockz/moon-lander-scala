@@ -3,12 +3,13 @@ package moonrockz.lander.acceptance.steps
 import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 final class CoordinationSteps extends ScalaDsl with EN:
   private def run[A](v: A < (Async & Scope & Abort[Any])): A =
     import kyo.AllowUnsafe.embrace.danger
     KyoApp.Unsafe.runAndBlock(10.seconds)(v).getOrThrow
-  private def id(name: String) = BranchId.parse(name).getOrElse(sys.error("id"))
+  private def id(name: String) = must(BranchId.parse(name))
   private var observed = false
   private var board = ""
 

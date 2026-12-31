@@ -235,11 +235,15 @@ trait ClientTransport:
       bearer: Option[AccessToken]
   ): NegotiateHttpResponse < (Async & Abort[TransportFailure])
 
-  /** Open a WebSocket at the URL, with the bearer token when there is one. The caller ends it with
-    * `ClientSocket.close`.
+  /** Open a WebSocket at the URL, with the bearer token when there is one.
+    *
+    * The socket belongs to the scope of the caller, which ends it at the latest. Register the
+    * release in the step that makes the socket, with `Scope.acquireRelease`, so that an interrupt
+    * cannot come between the two. The caller says goodbye with `ClientSocket.close` first, so the
+    * release only has to free what is left, and it must do nothing for a socket that already ended.
     */
   def open(
       url: HubUrl,
       bearer: Option[AccessToken]
-  ): ClientSocket < (Async & Abort[TransportFailure])
+  ): ClientSocket < (Scope & Async & Abort[TransportFailure])
 end ClientTransport

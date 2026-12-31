@@ -3,6 +3,7 @@ package moonrockz.lander.actors.tck
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 private[tck] trait SchedulingBoundaryCases:
   self: ActorPlatformContract =>
@@ -21,7 +22,7 @@ private[tck] trait SchedulingBoundaryCases:
               .map(d => result.completeDiscard(Result.succeed(d)))
           }
           keys <- table.get
-          _ <- time.awaitPending(MessageCount.of(2).getOrElse(fail("two alarms")))
+          _ <- time.awaitPending(must(MessageCount.of(2)))
           _ <- time.advanceAndAwait(ms(3))(keys.cancel(()))
           end <- actor.join
           seen <- result.get

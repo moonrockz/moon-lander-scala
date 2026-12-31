@@ -5,6 +5,7 @@ import kyo.test.*
 import moonrockz.lander.notebooks.*
 import moonrockz.lander.notebooks.dib as sourceDib
 import moonrockz.lander.notebooks.nbformat as nb
+import moonrockz.lander.testkit.must
 import scala.collection.mutable
 
 /** Black-box conformance contract for shared navigation, cursors, CellView, and MIME queries. */
@@ -12,11 +13,8 @@ abstract class NavigationContract extends Test[Any]:
   def dibCodec: sourceDib.Codec = sourceDib.Codec.lossless
   def parseJupyter(json: String): Result[nb.FormatError, nb.Notebook] = nb.NbFormat.parse(json)
 
-  protected def ok[E, A](r: Result[E, A]): A =
-    r.getOrElse(sys.error(s"Unexpected failure: $r"))
-
   "Shared Cursor, NodePath, Control (Continue/SkipChildren/Stop), and fold work identically on DIB and nbformat" in {
-    val dibNb = ok(
+    val dibNb = must(
       dibCodec.parse(
         "#!csharp\n#!import a.cs\n#!time\n1\n#!md\n# Heading\n"
       )
@@ -86,7 +84,7 @@ abstract class NavigationContract extends Test[Any]:
         |    }
         |  ]
         |}""".stripMargin
-    val jup = ok(parseJupyter(jupJson))
+    val jup = must(parseJupyter(jupJson))
     val attChildren = jup.root.at(NodePath.of(1)).get.children
     assert(
       attChildren.map(_.kind) == Vector(

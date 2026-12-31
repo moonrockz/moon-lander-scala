@@ -27,10 +27,10 @@ end NestedContractFixtures
 
 /** Black-box contract for nested product, collection, map, root, and Kyo Schema binding. */
 abstract class NestedBindingContract extends Test[Any]:
+  import Names.key
   import NestedContractFixtures.*
 
   def registry: FormatRegistry
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
 
   "R82 Root binding decodes nested products, collections, maps, and deep origins across formats" in {
     val cfg = MixedConfig

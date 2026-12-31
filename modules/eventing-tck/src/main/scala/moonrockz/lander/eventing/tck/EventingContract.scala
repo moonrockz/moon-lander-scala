@@ -5,6 +5,7 @@ import kyo.test.*
 import moonrockz.eventing.*
 import moonrockz.lander.eventing.*
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 /** Supply empty, isolated stores for each invocation. No implementation hooks are needed. */
 abstract class EventingContract
@@ -21,11 +22,11 @@ abstract class EventingContract
   ): Unit < Async =
     Scope.run(Abort.run[Any](body)).map(_.foldError(identity, e => fail(e.toString)))
   private[tck] def gate = Fiber.Promise.init[Unit, Any]
-  private[tck] val stream = StreamId.parse("order-99").getOrElse(sys.error("stream"))
-  private[tck] val projection = ProjectionName.parse("shipping").getOrElse(sys.error("projection"))
-  private[tck] val kind = EventType.parse("placed").getOrElse(sys.error("type"))
+  private[tck] val stream = must(StreamId.parse("order-99"))
+  private[tck] val projection = must(ProjectionName.parse("shipping"))
+  private[tck] val kind = must(EventType.parse("placed"))
   private val content =
-    ContentType.parse("application/octet-stream").getOrElse(sys.error("content"))
+    must(ContentType.parse("application/octet-stream"))
   private[tck] given codec: EventCodec[Int] = EventCodec.instance(
     n => Result.succeed(EncodedEvent(kind, payload = Payload.Binary(Chunk(n.toByte), content))),
     (t, p) =>
@@ -43,7 +44,7 @@ abstract class EventingContract
   )
   private[tck] def ids = AtomicRef.init(0).map { ref =>
     IdGenerator(
-      ref.updateAndGet(_ + 1).map(n => EventId.parse(s"event-$n").getOrElse(sys.error("id")))
+      ref.updateAndGet(_ + 1).map(n => must[IdentifierError, EventId](EventId.parse(s"event-$n")))
     )
   }
   private[tck] def runner(store: EventStore) = ids.map(gen => DeciderRunner(store, decide, gen))

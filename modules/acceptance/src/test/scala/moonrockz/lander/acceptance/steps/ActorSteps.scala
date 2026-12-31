@@ -3,6 +3,7 @@ package moonrockz.lander.acceptance.steps
 import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.{Admission as _, *}
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 final class ActorSteps extends ScalaDsl with EN:
   private enum Counter:
@@ -39,7 +40,7 @@ final class ActorSteps extends ScalaDsl with EN:
 
   When("I hold a counter busy and fill its one remaining mailbox slot") { () =>
     backlog = Some(run {
-      val one = MailboxCapacity.of(1).getOrElse(sys.error("capacity"))
+      val one = must(MailboxCapacity.of(1))
       for
         started <- Fiber.Promise.init[Unit, Any]
         release <- Fiber.Promise.init[Unit, Any]

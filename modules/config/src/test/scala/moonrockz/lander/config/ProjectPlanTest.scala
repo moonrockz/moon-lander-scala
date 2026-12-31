@@ -3,12 +3,13 @@ package moonrockz.lander.config
 import kyo.Result
 import kyo.test.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 class ProjectPlanTest extends Test[Any]:
-  private def path(name: String) = VirtualPath.parse(name).getOrElse(sys.error("path"))
-  private val app = AppName.parse("acme").getOrElse(sys.error("app"))
+  private def path(name: String) = must(VirtualPath.parse(name))
+  private val app = must(AppName.parse("acme"))
   private val primary = path("/workspace/acme.toml")
-  private val server = KeyPath.parse("server").getOrElse(sys.error("key"))
+  private val server = must(KeyPath.parse("server"))
   private def fields(port: Int) = Map(
     "server" -> Value.Table(Map("port" -> Value.Whole(port.toLong)))
   )
@@ -76,7 +77,7 @@ class ProjectPlanTest extends Test[Any]:
         )
   }
   "R51 profile controls cannot return through defaults on replay" in {
-    val controls = KeyPath.parse("profiles.active").getOrElse(fail("key"))
+    val controls = must(KeyPath.parse("profiles.active"))
     val request = ProjectPlan(
       app,
       primary,
@@ -97,7 +98,7 @@ class ProjectPlanTest extends Test[Any]:
   private val local = path("/workspace/acme.local.toml")
   private val user = path("/workspace/acme.user.toml")
   private val controls = Map("profiles" -> Value.Table(Map("active" -> Value.Whole(42))))
-  private val profilesKey = KeyPath.parse("profiles").getOrElse(sys.error("key"))
+  private val profilesKey = must(KeyPath.parse("profiles"))
   private val enabled = DiscoveryOptions(profiles = Some(ProfilePolicy()))
   private val layered = ProjectPlan(
     app,

@@ -9,21 +9,22 @@ import moonrockz.lander.core.AppName
 import moonrockz.lander.eventing.*
 import moonrockz.lander.hosting.*
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 final class EventingSteps extends ScalaDsl with EN:
   private def run[A](body: A < (Async & Scope & Abort[Any])): A =
     import kyo.AllowUnsafe.embrace.danger
     KyoApp.Unsafe.runAndBlock(10.seconds)(body).getOrThrow
 
-  private val order = StreamId.parse("order-99").getOrElse(sys.error("order"))
-  private val shipment = StreamId.parse("ship-99").getOrElse(sys.error("shipment"))
-  private val projection = ProjectionName.parse("fulfillment").getOrElse(sys.error("projection"))
-  private val correlation = CorrelationId.parse("buyer-99").getOrElse(sys.error("correlation"))
-  private val eventType = EventType.parse("quantity").getOrElse(sys.error("type"))
+  private val order = must(StreamId.parse("order-99"))
+  private val shipment = must(StreamId.parse("ship-99"))
+  private val projection = must(ProjectionName.parse("fulfillment"))
+  private val correlation = must(CorrelationId.parse("buyer-99"))
+  private val eventType = must(EventType.parse("quantity"))
   private val content =
-    ContentType.parse("application/octet-stream").getOrElse(sys.error("content"))
+    must(ContentType.parse("application/octet-stream"))
   private def ids(value: String) =
-    IdGenerator.fixed(EventId.parse(value).getOrElse(sys.error("id")))
+    IdGenerator.fixed(must(EventId.parse(value)))
   private given EventCodec[Int] = EventCodec.instance(
     n =>
       Result.succeed(EncodedEvent(eventType, payload = Payload.Binary(Chunk(n.toByte), content))),
@@ -68,7 +69,7 @@ final class EventingSteps extends ScalaDsl with EN:
         ready <- Fiber.Promise.init[RunningProjection, Any]
         done <- Fiber.Promise.init[Unit, Any]
         service = EventServices.reactor[Unit, Int, Int](
-          ServiceName.parse("shipper").getOrElse(sys.error("service")),
+          must(ServiceName.parse("shipper")),
           projection,
           orders,
           checkpoints,
@@ -90,7 +91,7 @@ final class EventingSteps extends ScalaDsl with EN:
         sender = EventBridge.sender[Unit, Int, Int, Int, String](
           DeciderRunner(orders, place, ids("placed"))
         )
-        outcome <- plan.run(AppName.parse("shop").getOrElse(sys.error("app")), ())(_ => ()) { _ =>
+        outcome <- plan.run(must(AppName.parse("shop")), ())(_ => ()) { _ =>
           Abort
             .run[SendError | MediatorError](
               sender.send((), StreamCommand(order, 7, EventMetadata(Present(correlation))))

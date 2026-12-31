@@ -3,10 +3,11 @@ package moonrockz.lander.acceptance.steps
 import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.*
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 
 final class LoggingOverloadSteps extends ScalaDsl with EN:
   private def sinkName(raw: String): SinkName =
-    SinkName.parse(raw).getOrElse(throw new IllegalArgumentException(s"Invalid sink name: $raw"))
+    must(SinkName.parse(raw))
 
   private def runKyo[A](effect: A < Async): A =
     import kyo.AllowUnsafe.embrace.danger
@@ -44,7 +45,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
             _.event.message,
             (r, line) => healthyOut.updateAndGet(_ :+ (r.sequence, line)).unit
           )
-          limits = Limits.create(3, 64, 16, 5.seconds).getOrElse(sys.error("limits"))
+          limits = must(Limits.create(3, 64, 16, 5.seconds))
           session <- Session.open(Vector(stalled, healthy), limits = limits)
           _ <- session.logger.info("e1")
           _ <- entered.get
@@ -100,7 +101,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
               _.event.message,
               (_, _) => entered.completeUnitDiscard.andThen(release.get)
             )
-            limits = Limits.create(3, 4096, 1024, 50.millis).getOrElse(sys.error("limits"))
+            limits = must(Limits.create(3, 4096, 1024, 50.millis))
             session <- Session.open(Vector(healthy, stalled), limits = limits)
             _ <- session.logger.info("one")
             _ <- entered.get
@@ -156,7 +157,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
             _.event.message,
             (_, _) => Sync.defer(sys.error("disk full"))
           )
-          limits = Limits.create(4, 10, 10, 5.seconds).getOrElse(sys.error("limits"))
+          limits = must(Limits.create(4, 10, 10, 5.seconds))
           session <- Session.open(Vector(healthy, failing), limits = limits)
           _ <- session.logger.info("12345")
           _ <- session.drain
@@ -261,7 +262,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
                 _.event.message,
                 (_, _) => entered.completeUnitDiscard.andThen(release.get)
               )
-              limits = Limits.create(4, 4096, 1024, 50.millis).getOrElse(sys.error("limits"))
+              limits = must(Limits.create(4, 4096, 1024, 50.millis))
               session <- Session.open(Vector(stalled), limits = limits)
               _ <- session.logger.info("in-flight")
               _ <- entered.get

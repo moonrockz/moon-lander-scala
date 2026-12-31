@@ -175,7 +175,9 @@ final private class WireSocket private (
   /** Write one frame as a whole, in slices that each must be taken within the time limit. A frame
     * that the client does not take ends the connection.
     */
-  private def write(frame: Chunk[Byte]): Boolean < Async =
+  private def write(frame: Chunk[Byte]): Boolean < Async = lock.run(put(frame))
+
+  private def put(frame: Chunk[Byte]): Boolean < Async =
     def loop(from: Int): Boolean < Async =
       if from >= frame.length then true
       else
@@ -184,7 +186,7 @@ final private class WireSocket private (
           case Present(true) => loop(until)
           case _ => link.close.andThen(false)
         }
-    lock.run(loop(0))
+    loop(0)
 
   private def sendClose(code: Int, reason: String): Unit < Async =
     closeSent.compareAndSet(false, true).map {
@@ -230,11 +232,16 @@ final private class WireSocket private (
       }
     }
 
+  /** The check is made under the lock. A check before it would let a message that waits for the
+    * lock go out after the Close frame, which RFC 6455 forbids.
+    */
   def send(text: String): Boolean < Async =
-    closeSent.get.map {
-      case true => false
-      case false => write(encode(Text, Utf8.encode(text)))
-    }
+    lock.run(
+      closeSent.get.map {
+        case true => false
+        case false => put(encode(Text, Utf8.encode(text)))
+      }
+    )
 
   def close(code: Int, reason: String): Unit < Async = sendClose(code, reason)
 
@@ -268,6 +275,8 @@ private object WireSocket:
       buffer <- AtomicRef.init(buffered)
       assembler <- AtomicRef.init(WebSocketWire.Assembler.empty(maxMessage))
       lock <- WriteLock.init
+      // two-state: this side has sent its last message, or it has not. Each side ends its own
+      // direction, so the end of the input in `ended` can come before this or after it.
       closeSent <- AtomicBoolean.init(!open)
       ended <- AtomicRef.init[Maybe[SocketEvent.Closed]](
         if open then Absent else Present(SocketEvent.Closed(WebSocketWire.Abnormal, ""))

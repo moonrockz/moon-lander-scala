@@ -3,18 +3,19 @@ package moonrockz.lander.diagnostics
 import kyo.Result
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 class DiagnosticLaws extends PropertyTest[Any]:
   private val base = Diagnostic(
-    Code.parse("server.worker-01").getOrElse(sys.error("code")),
+    must(Code.parse("server.worker-01")),
     Severity.Danger,
     "bad\nvalue\u001b"
   )
   "R27 namespace boundaries and R28 round trips" - forAll(Gen.int) { i =>
     val name = "runtime_" + (i & Int.MaxValue)
-    val code = Code.parse(name + ".bind-port").getOrElse(fail("valid"))
-    assert(code.matchesPrefix(Code.parse(name).getOrElse(fail("prefix"))))
-    assert(!code.matchesPrefix(Code.parse("runtime").getOrElse(fail("sibling"))))
+    val code = must(Code.parse(name + ".bind-port"))
+    assert(code.matchesPrefix(must(Code.parse(name))))
+    assert(!code.matchesPrefix(must(Code.parse("runtime"))))
     val d = base.copy(code = code, notes = Vector(name), help = Vector("fix me"))
     assert(Canonical.decode(Canonical.encode(d)) == Result.succeed(d))
   }
@@ -22,9 +23,7 @@ class DiagnosticLaws extends PropertyTest[Any]:
     "rejects malformed identifiers and bounds" in {
       assert(List("", ".a", "a.", "a..b", "-c", "a- b", "x-.", "é").forall(Code.parse(_).isFailure))
       assert(DiagnosticBag.limited(0).isFailure)
-      val bag = DiagnosticBag
-        .limited(1)
-        .getOrElse(fail("limit"))
+      val bag = must(DiagnosticBag.limited(1))
         .add(base.copy(severity = Severity.Info))
         .add(base)
       assert(!bag.complete && bag.droppedCount == 1 && bag.hasErrors && bag.items.size == 1)

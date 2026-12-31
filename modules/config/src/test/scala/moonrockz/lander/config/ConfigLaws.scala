@@ -3,11 +3,12 @@ package moonrockz.lander.config
 import kyo.Result
 import kyo.test.prop.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 import scala.collection.immutable.VectorMap
 
 class ConfigLaws extends PropertyTest[Any]:
-  private val app = AppName.parse("hello").getOrElse(sys.error("app"))
-  private val key = KeyPath.parse("greeting.name").getOrElse(sys.error("key"))
+  private val app = must(AppName.parse("hello"))
+  private val key = must(KeyPath.parse("greeting.name"))
 
   "KeyPath round-trips segments and rejects an empty or malformed one" -
     forAll(Gen.int) { n =>

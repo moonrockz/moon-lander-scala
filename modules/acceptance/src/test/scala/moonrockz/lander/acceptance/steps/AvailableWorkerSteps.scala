@@ -3,10 +3,11 @@ package moonrockz.lander.acceptance.steps
 import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.must
 
 final class AvailableWorkerSteps extends ScalaDsl with EN:
-  private val limits = QueueLimits.of(1, 1).getOrElse(sys.error("bounds"))
-  private def size(n: Int) = PoolSize.of(n).getOrElse(sys.error("size"))
+  private val limits = must(QueueLimits.of(1, 1))
+  private def size(n: Int) = must(PoolSize.of(n))
   private var observed = false
   private def run(body: Boolean < (Async & Scope & Abort[Any])): Unit =
     import kyo.AllowUnsafe.embrace.danger

@@ -7,6 +7,7 @@ import java.util.Comparator
 import kyo.{Async, Duration, Fiber, Result, Scope, Sync, <}
 import moonrockz.lander.JvmLogging
 import moonrockz.lander.logging.*
+import moonrockz.lander.testkit.must
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
@@ -68,13 +69,13 @@ final class FileWriterSteps extends ScalaDsl with EN:
         case "text" => FileFormat.Text
         case "jsonl" => FileFormat.JsonLines
         case other => sys.error(s"not a file format: $other")
-      val limit = FileByteLimit.bytes(bytes.toLong).getOrElse(sys.error(s"not a limit: $bytes"))
+      val limit = must(FileByteLimit.bytes(bytes.toLong))
       settings = Some(
         FileSettings(
-          SinkName.file(SinkName.parse(stem).getOrElse(sys.error(s"not a sink name: $stem"))),
+          SinkName.file(must(SinkName.parse(stem))),
           logs,
           FileSet(
-            Stem.parse(stem).getOrElse(sys.error(s"not a stem: $stem")),
+            must(Stem.parse(stem)),
             chosen,
             RollingPolicy.Size(limit)
           ),
@@ -85,7 +86,7 @@ final class FileWriterSteps extends ScalaDsl with EN:
       )
   }
   Given("the file writer keeps the newest {int} files") { (files: Int) =>
-    val count = RetainedFileCount.count(files).getOrElse(sys.error(s"not a file count: $files"))
+    val count = must(RetainedFileCount.count(files))
     settings = Some(current.copy(retention = Retention.KeepNewest(count)))
   }
   Given("the file writer log directory holds the file {string} with the text {string}") {

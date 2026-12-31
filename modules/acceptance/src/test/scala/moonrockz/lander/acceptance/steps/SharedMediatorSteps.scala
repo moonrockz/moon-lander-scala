@@ -4,6 +4,7 @@ import io.cucumber.scala.{EN, ScalaDsl}
 import kyo.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.mediator.*
+import moonrockz.lander.testkit.must
 
 /** An isolated world per scenario. Real time bounds the harness, never the observed dispatch. */
 final class SharedMediatorSteps extends ScalaDsl with EN:
@@ -11,7 +12,7 @@ final class SharedMediatorSteps extends ScalaDsl with EN:
     import kyo.AllowUnsafe.embrace.danger
     KyoApp.Unsafe.runAndBlock(10.seconds)(body).getOrThrow
 
-  private def limit(ms: Int) = TimeLimit.ofMillis(ms).getOrElse(sys.error("invalid deadline"))
+  private def limit(ms: Int) = must(TimeLimit.ofMillis(ms))
   private var trace = Vector.empty[String]
   private var response = Option.empty[String]
   private var reports = Vector.empty[PublishReport]

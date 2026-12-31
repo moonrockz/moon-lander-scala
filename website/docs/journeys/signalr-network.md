@@ -25,7 +25,9 @@ Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
 `HubEndpoint` and `HubConnection` hold the SignalR rules and do no network I/O.
 Where a row says no, you give them a transport of your own: a function from a
 request to `HubEndpoint.handle` on the server side, and a `ClientTransport` on
-the client side.
+the client side. `ClientTransport.open` gives a socket that belongs to the scope
+of its caller: make it with `Scope.acquireRelease`, so an interrupt or a timeout
+cannot leave it open.
 
 ## Serve a hub and call it
 

@@ -1,10 +1,11 @@
 package moonrockz.lander
 
 import java.nio.file.{Files, Path}
-import kyo.{Async, Result, Scope, Sync, <}
+import kyo.{Async, Kyo, Result, Scope, Sync, <}
 import kyo.test.*
 import moonrockz.lander.logging.*
 import moonrockz.lander.logging.tck.FileIoContract
+import moonrockz.lander.testkit.must
 
 /** The JVM file system adapter under the contract of the TCK, on a temporary directory of the
   * process, and the rules that only this adapter has.
@@ -14,12 +15,12 @@ class JvmFileIoTest extends FileIoContract[Path] with JvmRealFiles:
 
   private def textSettings(directory: Path): FileSettings[Path] =
     FileSettings(
-      SinkName.file(SinkName.parse("acme.log").getOrElse(sys.error("a sink name"))),
+      SinkName.file(must(SinkName.parse("acme.log"))),
       directory,
       FileSet(
-        Stem.parse("acme").getOrElse(sys.error("a stem")),
+        must(Stem.parse("acme")),
         FileFormat.Text,
-        RollingPolicy.Size(FileByteLimit.bytes(1024L).getOrElse(sys.error("a limit")))
+        RollingPolicy.Size(must(FileByteLimit.bytes(1024L)))
       ),
       Retention.KeepAll,
       JsonProperties.OrderedArray,
@@ -50,6 +51,29 @@ class JvmFileIoTest extends FileIoContract[Path] with JvmRealFiles:
   }
 
   "R348 the JVM adapter" - {
+    "takes and directory steps that run at the same time leave no marker locked" in {
+      val markers = Vector("a.lock", "b.lock", "c.lock", "d.lock")
+      val round = Scope.run {
+        for
+          root <- emptyDirectory
+          io = fileIo
+          _ <- io.makeDirectory(root)
+          taken <- Async.foreach(markers)(marker =>
+            io.makeDirectory(root).andThen(io.takeOwnership(root, marker))
+          )
+          _ <- Kyo.foreachDiscard(taken)(_.foldError(_.release.unit, _ => ()))
+          // Another adapter gets each marker, one after the other, when none is locked any more.
+          next <- Kyo.foreach(markers) { marker =>
+            val other = fileIo
+            other.makeDirectory(root).andThen(other.takeOwnership(root, marker)).map { owned =>
+              owned.foldError(_.release.andThen(owned.isSuccess), _ => false)
+            }
+          }
+        yield (taken.count(_.isSuccess), next.forall(identity))
+      }
+      Kyo.fill(200)(round).map(rounds => assert(rounds.forall(_ == (1, true)), rounds.toString))
+    }
+
     "a close retry leaves the next writer's local and operating system locks intact" in Scope.run {
       val closes = new java.util.concurrent.atomic.AtomicInteger()
       val failing = JvmLogging.fileIo { channel =>

@@ -4,6 +4,7 @@ import kyo.Result
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 object CodecFields:
   opaque type ReadPort = Int
@@ -30,8 +31,8 @@ abstract class CodecContract extends Test[Any]:
   import CodecFields.*
 
   def provider: TypedProvider
-  private val key = KeyPath.parse("server").getOrElse(sys.error("key"))
-  private val app = AppName.parse("check").getOrElse(sys.error("app"))
+  private val key = must(KeyPath.parse("server"))
+  private val app = must(AppName.parse("check"))
   "R16 No encoder needed for a checked opaque field or its default" in {
     val binding = Binding[ReadOnly](key)
     val standard = ReadOnly(ReadPort.standard)

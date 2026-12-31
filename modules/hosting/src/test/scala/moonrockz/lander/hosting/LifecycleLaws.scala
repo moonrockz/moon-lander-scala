@@ -4,9 +4,10 @@ import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.core.AppName
+import moonrockz.lander.testkit.must
 
 class LifecycleLaws extends PropertyTest[Async]:
-  private val app = AppName.parse("worker").getOrElse(sys.error("app"))
+  private val app = must(AppName.parse("worker"))
   private val forward = Vector(Phase.Starting, Phase.Start, Phase.Started)
   private val reverse = Vector(Phase.Stopping, Phase.Stop, Phase.Stopped)
 
@@ -17,7 +18,7 @@ class LifecycleLaws extends PropertyTest[Async]:
       val order = for phase <- forward; i <- 0 until size yield (phase, i)
       val target = (seed >>> 8) % order.size
       val interrupted = order(target)
-      val names = Vector.tabulate(size)(i => ServiceName.parse("s" + i).getOrElse(fail("name")))
+      val names = Vector.tabulate(size)(i => must(ServiceName.parse("s" + i)))
       val accepted =
         order.take(target + (if request then 1 else 0)).collect { case (Phase.Start, i) => i }
       val cleanup = for phase <- reverse; i <- accepted.reverse yield (phase, i)
@@ -50,13 +51,13 @@ class LifecycleLaws extends PropertyTest[Async]:
 end LifecycleLaws
 
 class OutcomeLaws extends PropertyTest[Async]:
-  private val app = AppName.parse("worker").getOrElse(sys.error("app"))
+  private val app = must(AppName.parse("worker"))
   "R39 R42 repeated requests and command return preserve first status and reason" - forAll(
     Gen.int
   ) { seed =>
     val code = seed & 255
-    val first = ExitCode.from(code).getOrElse(fail("code"))
-    val other = ExitCode.from(255 - code).getOrElse(fail("code"))
+    val first = must(ExitCode.from(code))
+    val other = must(ExitCode.from(255 - code))
     val request = (seed & 256) != 0
     ServicePlan
       .empty[Unit]

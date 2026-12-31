@@ -2,9 +2,10 @@ package moonrockz.lander.config
 
 import kyo.Result
 import kyo.test.*
+import moonrockz.lander.testkit.must
 
 class MixedFormatTest extends Test[Any]:
-  private def key(s: String) = KeyPath.parse(s).getOrElse(sys.error("key"))
+  import Names.key
 
   "R79 Equivalent TOML, YAML, JSON, and JSON5 documents yield identical value trees" in {
     val toml =
@@ -263,7 +264,7 @@ class MixedFormatTest extends Test[Any]:
   }
 
   "R80 List Append and MergeByKey preserve exact interleaved merge-order provenance" in {
-    val mergeKey = MergeKeyName.parse("name").getOrElse(fail("merge key"))
+    val mergeKey = must(MergeKeyName.parse("name"))
     val opts = MergeOptions(
       keyPolicies = Map(
         key("plugins") -> MergePolicy.Append,

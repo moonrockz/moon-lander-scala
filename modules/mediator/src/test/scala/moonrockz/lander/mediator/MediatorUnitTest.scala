@@ -4,6 +4,7 @@ import kyo.*
 import kyo.test.*
 import scala.compiletime.testing.typeChecks
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.{must, mustHave}
 
 class MediatorUnitTest extends Test[Async]:
   "R69 R71 R72 construction and request boundaries are static" in {
@@ -22,8 +23,8 @@ class MediatorUnitTest extends Test[Async]:
   }
 
   "R72 messages contain only public reason, positions or the validated limit" in {
-    val limit = TimeLimit.ofMillis(1).getOrElse(fail("limit"))
-    val report = PublishReport.from(Vector(Result.fail("secret"))).getOrElse(fail("failure"))
+    val limit = must(TimeLimit.ofMillis(1))
+    val report = mustHave(PublishReport.from(Vector(Result.fail("secret"))).toOption)
     assert(MediatorError.Rejected("closed").message == "Request rejected: closed")
     assert(MediatorError.TimedOut(limit).message == "Request timed out after 1 ms")
     assert(

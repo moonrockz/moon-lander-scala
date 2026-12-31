@@ -3,6 +3,7 @@ package moonrockz.lander.hosting
 import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
+import moonrockz.lander.testkit.must
 
 class StopDecisionLaws extends PropertyTest[Sync]:
   "R43 the first terminal event and signal are stable while ordinary writes stay chronological" - forAll(
@@ -21,7 +22,7 @@ class StopDecisionLaws extends PropertyTest[Sync]:
       case (1 | 3, i) if i == first => i
     }
     val actual = actions.zipWithIndex.foldLeft(Decision(true)) { case (d, (n, i)) =>
-      val code = ExitCode.from(i).getOrElse(fail("code"))
+      val code = must(ExitCode.from(i))
       if n == 7 then d.exit(code) else d.finish(cause(n), Option.when(n == 1 || n == 3)(code))
     }
     assert(actual.first == actions.lift(first).map(cause))

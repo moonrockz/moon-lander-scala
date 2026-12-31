@@ -5,6 +5,7 @@ import kyo.test.*
 import moonrockz.lander.logging.FileFormat.{JsonLines, Text}
 import moonrockz.lander.logging.MemoryKind.{Folder, Link, Regular}
 import moonrockz.lander.logging.RollingPolicy.{Daily, DailyAndSize, Size}
+import moonrockz.lander.testkit.must
 
 /** One group for each local requirement of the file writer, and one leaf for each scenario. A leaf
   * marked "(pinned test)" has the name, the fixture values and the expected values of one test of
@@ -88,7 +89,7 @@ class FileWriterParityTest extends Test[Async]:
               FilterRules
                 .fromLevel(Level.Warning)
                 .withRule(
-                  CategoryPrefix.parse("morphir.build").getOrElse(fail("a valid prefix")),
+                  must(CategoryPrefix.parse("morphir.build")),
                   LevelFilter.AtLeast(Level.Debug)
                 )
             )
@@ -1185,7 +1186,7 @@ object FileWriterParityTest:
     FileOutput.Written(Vector.empty, Some(FileFault(operation, subject, detail)))
 
   def sinkName(text: String): SinkName =
-    SinkName.parse(text).getOrElse(sys.error(s"not a sink name: $text"))
+    must(SinkName.parse(text))
 
   /** The settings of a file set in `/logs`, as `FileSink::new(logs(), acme())` of the pinned tests.
     * The sink name is `file.` and the stem and the extension, for example `file.acme.log`.
