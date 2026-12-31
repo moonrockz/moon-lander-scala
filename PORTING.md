@@ -1725,7 +1725,7 @@ The pinned tests and programs, and where their rows are asserted:
 | `pkgs/hosting/lifetime_wbtest.mbt`, the embedder test | 1 | R360 |
 | `pkgs/hosting/signals_wbtest.mbt`, the two `stop_requested` tests | 2 | R363 "A parent that publishes Quit", R368 "Task cancellation remains distinct" |
 | `pkgs/hosting/console/console_wbtest.mbt` | 13 | R365 (the latch), R366 (the finalizer), R370 (the callback), R48 (a signal during the finalizer, and the protection from cancellation), Scala Native `ProcessSignalsTest` (the numbers of the kinds) |
-| `pkgs/hosting/console/console.native_wbtest.mbt` | 3 | Scala Native `ProcessSignalsTest`: each signal has its kind and its code. The row for Windows console events has no Scala Native equivalent, see below |
+| `pkgs/hosting/console/console.native_wbtest.mbt` | 3 | Scala Native `ProcessSignalsTest`: each signal has its kind and its code. The row for Windows console events is in J1.21 |
 | `pkgs/hosting/console/console.js_wbtest.mbt` | 1 | Scala.js `ProcessSignalsTest`: the listeners come and go |
 | `tests/console-signal-acceptance/signal_wbtest.mbt` | 6 of 11 | R363 and R366 (the worker), R364 (a first signal, a second signal, a different second signal), "a command that only polls sees the signal" on Scala Native and the JVM. The native loop with no check is the forked child of Scala Native: it never waits, and the second signal ends it |
 | `tests/logging-sinks-scenarios/completion.mbt` | 14 cases | `CompletionTest`: the process code, the reason, the numbers of hooks and commands, and the code of the callback for each case |
@@ -1768,13 +1768,12 @@ Code changes:
   JVM and Scala.js. The C file has the same states in one atomic number.
 
 Differences (rule 4). None changes the result of a pinned scenario on a target that both
-have, with one exception that this table names:
+have:
 
 | Pinned source | Scala | Reason |
 | --- | --- | --- |
 | The console driver installs the signals when a program gives no probe | `SignalSource.Installed(ProcessSignals.platform)`. The default `SignalSource.Quiet` takes no signal | A library must not take the signals of its host without a word in the code. |
 | The JVM does not exist upstream | No Quit on the JVM | The JVM keeps SIGQUIT and Ctrl-Break for its thread dump and refuses a handler. |
-| **The native driver handles three console events on Windows** | Scala Native on Windows refuses the signals, and the run ends with `StartFailed(SignalOwnership)` | Open work, and the reason for the status `partial`. No Scala Native program of this repository has been linked on Windows yet, so no test of a handler has run there. `NativeFiles` has the same limit since J1.19. The row "each Windows console event maps to its kind and exit code" is asserted for Node.js only. |
 | Upstream leaves its handlers in place on native | The release puts the actions from before back | A Scala run ends inside its program, which can go on. |
 | `Signal(Unidentified)` | None | Only the Moonrun driver gives it, on Wasm. |
 | The embedded driver on Wasm and Wasm-GC | A command that never suspends, on each target | Scala has no driver of its own for it. R368 "An embedded caller uses the same check" has the same reads. |
@@ -1798,14 +1797,57 @@ The rules of "What `ported` means":
 | 1. Coverage | R360 to R371, one for each of the 12 pinned requirements, with the 27 source names. |
 | 2. Proof | The two tables above. |
 | 3. Every target has run | JVM, Scala.js on Node.js and Scala Native on Linux, see above. |
-| 4. No silent difference | The table of differences. Not met for Scala Native on Windows, which refuses the signals. The status is `partial` until it takes the console events. |
+| 4. No silent difference | The table of differences. The console events of Windows on Scala Native were open after J1.20 and are in J1.21. |
 | 5. Shared kit apart | No shared case counts for this status. |
+
+## J1.21 — Scala Native signals on Windows evidence
+
+J1.20 left one gap in `enclosing-host-controls`: Scala Native refused the signals on Windows. It
+now takes the three console events of the pinned driver. With that the capability is `ported`.
+
+| Pinned source | Scala evidence, in the `ProcessSignalsTest` of Scala Native |
+| --- | --- |
+| `console.native_wbtest.mbt`, "install succeeds and no signal is recorded before a signal" | "the signals have one owner, and a later run can take them" |
+| "each Windows console event maps to its kind and exit code", the three handled events | "a real signal of each kind reaches the lease of its process", and "a second signal ends the process with its own code" |
+| The same test, the events of a logoff and of a shutdown | "a hangup on POSIX, and a logoff or a shutdown on Windows, keeps its action" |
+| "each POSIX signal maps to its kind and exit code", with SIGHUP | The same three leaves on Linux |
+
+The pinned test calls the mapping only. The Scala test sends real events to a child process with a
+hidden console of its own: Ctrl+C, Ctrl+Break and the close of the console window.
+
+Where each suite ran, with no failure:
+
+| Suite | Windows 11 ARM64, as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `hostingNative` | 19 | 19 |
+| `hostingTckNative` | 62 | 62 in J1.20 |
+
+26 of the 28 Scala Native projects link and pass on Windows. `loggingNative` and
+`loggingTckNative` do not link there, because `NativeFiles` and its tests need POSIX file calls.
+The label `ci:windows-native` runs the 26 projects in CI on an x64 machine.
+
+Seeded faults: 9 faults were put one at a time into the Windows part of the C file. Each fails a
+test. One of them, a handler of the close that returns at once, passed at first. The child of the
+test now works for a moment after the close, as a stop hook does.
+
+Limits of Windows, which the pinned driver has too:
+
+- **After a close there is no second event.** Windows ended the process 5 seconds after the close,
+  and sent it no Ctrl+C or Ctrl+Break before. The rule "a second signal ends the process at once"
+  has no test for a close as the first signal.
+- **Ctrl+C stays on.** The installation turns Ctrl+C on for a process that started in a process
+  group of its own. Windows has no function that reads the earlier value, so the release cannot
+  put it back. This is the one exception to "the release gives back what was there before".
+
+| Pinned source | Scala | Reason |
+| --- | --- | --- |
+| The driver links as a program for the machine | An x64 program, also on Windows on ARM64 | The pinned Scala Native 0.5.12 has no support for Windows on ARM64. |
 
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
-J1.19 is the seventh and J1.20 is the eighth. The
+J1.19 is the seventh, J1.20 is the eighth and J1.21 is the ninth. The
 table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
@@ -1818,7 +1860,7 @@ one in its own slice.
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. | The console sinks of Scala.js and Scala Native, the text formats, and a fuller failure type. |
-| `enclosing-host-controls` | 27 | 27 after J1.20 | The console events of Windows on Scala Native. |
+| `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
 Decisions the owner must make before the slice that needs them:
@@ -1847,10 +1889,9 @@ Decisions the owner must make before the slice that needs them:
   runs on Node.js and Scala Native too, and `object-json-properties` is `ported`.
   The configured-file leaf now loads the pinned TOML and binds it on every target.
   `ObjectJsonFilesTest` keeps the JVM host path; the reusable contract proves the other targets.
-- **Scala Native on Windows (decided).** `ProcessSignals.platform` refuses the signals there, as
-  `NativeFiles` refuses each file step. The pinned native driver handles the console events of
-  Windows. On 2026-12-31 the owner chose to close the gap and not to accept it.
-  `enclosing-host-controls` stays `partial` until the tests of the console events pass on Windows.
+- **Scala Native on Windows (decided).** On 2026-12-31 the owner chose to close the gap of Scala
+  Native on Windows and not to accept it. J1.21 does this for the signals. `NativeFiles` still
+  refuses each file step there.
 - **Where the file system adapters live.** J1.19 puts the Node.js and the Scala Native
   adapter in the platform source directories of `moon-lander-logging`, with a C source for
   Scala Native. The JVM adapter stays in `moon-lander`. The owner confirms the place, or asks

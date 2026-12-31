@@ -22,6 +22,9 @@ object SignalTestGlue:
   def two(first: CInt, second: CInt): CInt = extern
   @name("moonrockz_lander_signals_test_late")
   def late(): CInt = extern
+  @name("moonrockz_lander_signals_test_others")
+  def others(): CInt = extern
+end SignalTestGlue
 
 class ProcessSignalsTest extends Test[Async]:
   // The signals of a process have one owner, so the leaves cannot run at the same time.
@@ -103,14 +106,16 @@ class ProcessSignalsTest extends Test[Async]:
 
   "R364 Existing default signal policy: a second signal ends the process with its own code" in {
     // Windows gives a process no other event after the close of its console.
-    val firsts = numbers.filterNot((_, kind) =>
-      LinktimeInfo.isWindows && kind.contains(SignalKind.Terminate)
-    )
+    val firsts =
+      numbers.filterNot((_, kind) => LinktimeInfo.isWindows && kind.contains(SignalKind.Terminate))
     for
       (first, _) <- firsts
       (second, kind) <- numbers
     do assert(SignalTestGlue.two(first, second) == kind.get.status, s"$first then $second")
   }
+
+  "R364 a hangup on POSIX, and a logoff or a shutdown on Windows, keeps its action" in
+    assert(SignalTestGlue.others() == 1)
 
   "R364 a handler of an earlier run does nothing to the next one" in
     assert(SignalTestGlue.late() == 0)

@@ -6,10 +6,10 @@ import scala.scalanative.unsafe.*
 /** The signals of this process, for a program that owns its process. */
 object ProcessSignals:
   /** The signals of a Scala Native program. On Linux and macOS, SIGINT asks for a stop as
-    * `Interrupt`, SIGTERM as `Terminate` and SIGQUIT as `Quit`. On Windows, Ctrl+C, the close of the
-    * console and Ctrl+Break do the same. A second one ends the process at once with its own status,
-    * also while the program runs code that never yields. The actions from before come back with the
-    * end of the scope.
+    * `Interrupt`, SIGTERM as `Terminate` and SIGQUIT as `Quit`. On Windows, Ctrl+C, the close of
+    * the console and Ctrl+Break do the same. A second one ends the process at once with its own
+    * status, also while the program runs code that never yields. The actions from before come back
+    * with the end of the scope.
     *
     * After the close of its console, Windows gives a process no other event, and ends it after its
     * own time limit, which is five seconds by default.

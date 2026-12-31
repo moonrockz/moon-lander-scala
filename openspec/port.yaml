@@ -164,12 +164,11 @@ capabilities:
       - moon-lander-hosting-tck
   - source: enclosing-host-controls
     target: enclosing-host-controls
-    status: partial
+    status: ported
     note: >-
       R360-R371 hold the 27 pinned scenarios on JVM, Scala.js and Scala Native, with real
-      process signals on each target. The console events of Windows on Scala Native remain
-      open: the adapter refuses the signals there. The JVM has no Quit signal. See PORTING.md
-      J1.20 for the differences.
+      process signals on each target, and the console events of Windows on Scala Native. The
+      JVM has no Quit signal. See PORTING.md J1.20 and J1.21 for the differences.
     wave: J1
     modules:
       - moon-lander-hosting

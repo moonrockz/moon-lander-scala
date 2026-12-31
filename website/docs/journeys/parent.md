@@ -84,13 +84,17 @@ end of the run gives back the handlers or listeners from before.
 | --- | --- | --- | --- |
 | Interrupt | 130 | SIGINT | Ctrl-C |
 | Terminate | 143 | SIGTERM | The close of the console |
-| Quit | 131 | SIGQUIT on Node.js, Bun and Scala Native | Ctrl-Break on Node.js and Bun |
+| Quit | 131 | SIGQUIT on Node.js, Bun and Scala Native | Ctrl-Break on Node.js, Bun and Scala Native |
 
 The JVM keeps SIGQUIT and Ctrl-Break for its thread dump. When the program
 cannot have the signals, the run starts no service and ends with
 `StartFailed(SignalOwnership)`. This happens while another run has them, in
-a browser, on Scala Native for Windows, and on the JVM for an inherited
-ignored signal or the option `-Xrs`.
+a browser, and on the JVM for an inherited ignored signal or the option
+`-Xrs`.
+
+After the close of its console, Windows ends a Scala Native program when its
+own time limit is over, which is 5 seconds by default. It sends no other
+signal in that time. Keep stop hooks shorter than that on Windows.
 
 A listener of Node.js runs only between two turns. A command that loops with
 no turn sees no signal there, not even the second one. Put such work into a
