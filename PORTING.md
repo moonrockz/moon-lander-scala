@@ -3057,7 +3057,9 @@ sends them to one server of its own and to two ASP.NET Core hubs, and expects 0 
 The client is `@microsoft/signalr` 11 in Node.js with automatic reconnect
 (`signalr-peers/js/hold.mjs`), as in the source. The source accepts a reconnect for any
 cause. This port names the cause, because the two servers differ there: our hub drains and
-sends a Close message that allows a reconnect, and ASP.NET Core ends the socket.
+sends a Close message that allows a reconnect, and ASP.NET Core ends the socket. The client
+reads the frames of its socket to tell the two apart. Its reconnect callback alone cannot:
+the package also reconnects with no error after a clean close of the socket.
 
 The first real run found a defect in the JVM adapter of J1.20. `ProcessSignals.platform`
 asked whether the handler from before equals `SIG_IGN`, and `equals` ran code of that
@@ -3066,12 +3068,22 @@ signal, so each `KyoApp` that took the signals of its process ended at once with
 Linux and macOS. The adapter now compares by identity (`ProcessSignalsTest` R41 "the
 handler from before is never called"). No test of J1.20 ran the adapter inside a `KyoApp`.
 
+The other two targets do not have this defect, by the sources of Kyo 1.0.0-RC7 and with no
+test of ours: a `KyoApp` of Scala.js installs no signal handler
+(`OSSignalPlatformSpecific.scala` of `js-wasm` is a no-op), and the one of Scala Native
+installs a handler with `signal`, which the `sigaction` of the adapter replaces and never
+calls. No test runs a Scala.js or Scala Native host inside a `KyoApp`.
+
 Differences from ASP.NET Core that stay:
 
 - The JVM keeps SIGQUIT for its thread dump, so a JVM host does not stop on it.
-- A host of this port that inherits an ignored signal refuses to start
-  (`StartFailed(SignalOwnership)`). ASP.NET Core starts and ignores that signal. The suite
-  starts each server of a signal run through `env --default-signal=INT,TERM`.
+- A JVM host of this port that inherits an ignored signal refuses to start
+  (`StartFailed(SignalOwnership)`, `WorkerProcessTest`). A Node.js or Scala Native host
+  installs its handler over the ignored signal and stops on it, as the source does (the
+  J1.20 table above); no test starts one with an ignored signal. ASP.NET Core starts and
+  ignores that signal. So the three targets differ here, and none does what ASP.NET Core
+  does. The suite starts each server of a signal run through
+  `env --default-signal=INT,TERM`.
 - A client of our hub reads a Close message, and a client of ASP.NET Core a lost
   connection.
 - A host of this port ends at once with 130, 131 or 143 on a second signal. The probe did

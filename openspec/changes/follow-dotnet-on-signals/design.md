@@ -93,7 +93,7 @@ private[lander] def finish(outcome: Outcome): RunResult < Async =
 
 The rule "a failed callback changes only a successful status to 1" stays.
 
-A reader of the parent can be one that hands each signal out one time. If the run kept reading after its outcome, it would take a signal that it can no longer show, and the parent would never see it. So the run gives the reader back when it makes its outcome. `RunState` already has the state for that: its reader is `Some(probe)` while the run reads and `None` after a signal was taken or the run was closed. `RunState.outcome` is the one step that makes the outcome, so it also sets the reader to `None` under the same lock, after its last read. No caller can make an outcome and keep the reader. The watch fiber ends at its next turn, as it does today after a signal.
+A reader of the parent can be one that hands each signal out one time. If the run kept reading after its outcome, it would take a signal that it can no longer show, and the parent would never see it. So the run gives the reader back when it makes its outcome. `RunState` already has the state for that: its reader is `Some(probe)` while the run reads and `None` after a signal was taken or the run was closed. `RunState.outcome` is the one step that makes the outcome, so it also sets the reader to `None` after its last read and before it reads the outcome. It takes the lock of the reader for that and then the lock of the decision; a signal that the last read took is accepted before the outcome is read. No caller can make an outcome and keep the reader. The watch fiber ends at its next turn, as it does today after a signal.
 
 | Reader of a run | Means | Next |
 | --- | --- | --- |
@@ -121,9 +121,9 @@ enum SignalServer derives CanEqual:
 enum SignalCheck(name: String) extends RunCheck derives CanEqual:
   /** An invocation completed. */
   case Connected extends SignalCheck("signal-connected")
-  /** The client reconnects after a close with no error. */
+  /** The client reconnects, and a Close message arrived on its socket before. */
   case ReconnectAfterClose extends SignalCheck("signal-reconnect-after-close")
-  /** The client reconnects after an error of its connection. */
+  /** The client reconnects, and no Close message arrived on its socket. */
   case ReconnectAfterLoss extends SignalCheck("signal-reconnect-after-loss")
 
 enum Run:
@@ -181,7 +181,7 @@ The fixture waits for the end of its standard input and then calls `StopAsync`. 
 
 ### RUN-5. The holding client (Call)
 
-`signalr-peers/js/hold.mjs <library> <hub URL>` loads `@microsoft/signalr` 11.x in Node.js, as `client.mjs` does, and builds a connection with `withAutomaticReconnect([60000])`. It writes `pass signal-connected` after `invoke('add', 1, 1)` gave 2, as the source does. `onreconnecting(error)` writes `pass signal-reconnect-after-close` when there is no error and `pass signal-reconnect-after-loss` when there is one, stops the connection and lets the process end with 0. `onclose` before that writes a `fail` line for both reconnect checks and sets the exit code 1. In the package, a `stop` inside `onreconnecting` ends the reconnect with no `onclose` (`HubConnection.js` lines 763 to 771 of 11.0.0). The delay of 60 seconds keeps the client from a second connect before it ends.
+`signalr-peers/js/hold.mjs <library> <hub URL>` loads `@microsoft/signalr` 11.x in Node.js, as `client.mjs` does, and builds a connection with `withAutomaticReconnect([60000])`. It writes `pass signal-connected` after `invoke('add', 1, 1)` gave 2, as the source does. `onreconnecting` writes `pass signal-reconnect-after-close` when a Close message arrived on the socket and `pass signal-reconnect-after-loss` when none did, stops the connection and lets the process end with 0. The error of the callback does not decide it: the package reconnects with no error after a clean close of the socket with the code 1000 too (`WebSocketTransport.js` line 140), so a hub that lost its Close message would still pass. The client therefore gives the builder a subclass of the `ws` socket that the package loads, and the subclass notes a record of type 7 in a text frame. `onclose` before that writes a `fail` line for both reconnect checks and sets the exit code 1. In the package, a `stop` inside `onreconnecting` ends the reconnect with no `onclose` (`HubConnection.js` lines 763 to 771 of 11.0.0). The delay of 60 seconds keeps the client from a second connect before it ends.
 
 ### RUN-6. A host that is not Linux (Call)
 
@@ -200,7 +200,7 @@ enum SignalRuns derives CanEqual:
   case WhereSupported, Required
 ```
 
-- The runner reads the system one time (`SignalHost.current`, from `os.name`) and makes `SignalNotRun` before it starts a process.
+- The runner reads the system one time (`SignalHost.named` of `os.name`) and `Runner.result` makes `SignalNotRun` before it starts a process.
 - The report writes `not run signal-term-ours: <reason>`, and the summary says `6 signal runs not run` where it would say `6 of 6 signal runs passed`.
 - The exit code is 0 only when at least one run ran and none failed. So a request for signal runs alone on Windows ends with 1.
 - `--require-signal-runs` (`SignalRuns.Required`) makes each `SignalNotRun` a failure. `mise-tasks/check/signalr` passes it when `uname -s` is `Linux`, which is a second reading of the system by another program: a runner that wrongly skips on Linux fails the CI job.
@@ -211,7 +211,7 @@ enum SignalRuns derives CanEqual:
 
 ### DOC-1. Parity records (Call)
 
-- `PORTING.md` gets a section for this change: the probe table, the evidence, the owner decision of SIG-1 with the list of the scenarios whose result differs from the source, and the differences from ASP.NET Core that stay (no SIGQUIT on the JVM, a hosted program that inherits an ignored signal refuses to start, a Close message where ASP.NET Core drops the socket). It also lists the scenario names of `signalr-client` and `signalr-compatibility` that differ from the source, with the source name of each.
+- `PORTING.md` gets a section for this change: the probe table, the evidence, the owner decision of SIG-1 with the list of the scenarios whose result differs from the source, and the differences from ASP.NET Core that stay (no SIGQUIT on the JVM, a hosted JVM program that inherits an ignored signal refuses to start, a Close message where ASP.NET Core drops the socket). It also lists the scenario names of `signalr-client` and `signalr-compatibility` that differ from the source, with the source name of each.
 - `openspec/port.yaml`: `signalr-compatibility` stays `partial`. Its note says what is left: sixteen pairs with one server where the source has 24 with two, the signal leg on Linux only, and one scenario name. The note of `signalr-client` drops "no automatic reconnect" (the source has none) and says that the silent runs prove the server timeout of R141 over sockets. `host-lifecycle` and `enclosing-host-controls` stay `partial` and name SIG-1.
 
 ## Evidence
@@ -222,10 +222,12 @@ enum SignalRuns derives CanEqual:
 | R41 exit code and escalation | `WorkerProcessTest` (real signals) | Linux: WSL locally, the JVM job of CI |
 | R43, R45 to R48, R362 to R370 | `EnclosingContract`, the tests of #74 for the pinned scenarios, `ConfiguredHostTest`, the signal children of the three targets | JVM, Scala.js, Scala Native |
 | R48 a consuming reader keeps a late signal | A new leaf of `EnclosingContract`: the reader gives Terminate during `complete`, and the next read of the owner still gets it | JVM, Scala.js, Scala Native |
-| R159 run model and report | `CompatLaws`, `ReportTest`, `RunnerTest` with small Java programs (a server that ends with 143, one that ignores the signal, a client that reports the other reconnect, a client that closes), the feature | JVM everywhere; the fixtures that need `kill` on Linux |
+| R159 run model and report | `CompatLaws`, `ReportTest`, `RunnerTest` with small Java programs (a server that ends with 143, one that ignores the signal, one that drops its client and does not end, a client that reports the other reconnect, a client that closes), the feature | JVM everywhere. The fixtures "send" the signal with a file, so no unit test runs `kill` or `env --default-signal`; only the six real runs do |
 | R159 real signals | The six signal runs | Linux: WSL locally, the `signalr` job of CI |
 
 Mutations to try: the signal first in `Outcome.status` again, a read of the probe after the outcome, `halt` with 0, a signal sent before `signal-connected`, a closed input before the exit code is read, `SignalNotRun` counted as passed, the reconnect checks swapped.
+
+Names that the code has and this design did not plan: `ProcessId` (the number of a `Child`), `SignalLimits`, `Held` (what the client did before the signal), `SendFault` (why `kill` did not send), `StartReason` (the one-line text of a program that did not start), `Step.ClientConnect` and `Runner.result`. The runner also checks the package line of the holding client against version 11.
 
 ## Performance and ergonomics
 

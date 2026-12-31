@@ -2,11 +2,11 @@
 
 ### Requirement: R159 Signal stop
 
-The suite SHALL send SIGINT and SIGTERM to a hosted hub program of this port and to each ASP.NET Core hub while an official JavaScript client is connected. The server SHALL end with the exit code 0. The client SHALL reconnect after a Close message with no error from our program, and after a lost connection from ASP.NET Core. If a check fails or the server does not end, then the suite SHALL fail and name the run. On a host that is not Linux the suite SHALL report each run as not run.
+The suite SHALL send SIGINT and SIGTERM to a hosted hub program of this port and to each ASP.NET Core hub while an official JavaScript client is connected. The server SHALL end with the exit code 0. The client SHALL reconnect after a Close message from our program, and after a lost connection from ASP.NET Core. If a check fails or the server does not end, then the suite SHALL fail and name the run. On a host that is not Linux the suite SHALL report each run as not run.
 
 #### Scenario: @j34.signal @R159 SIGTERM to our hub program
 - **WHEN** the suite sends SIGTERM to the hosted hub program of this port after the official JavaScript client completed an invocation
-- **THEN** the client reports a reconnect with no error, and the program ends with the exit code 0
+- **THEN** the client reports a reconnect after a Close message, and the program ends with the exit code 0
 
 #### Scenario: @j34.signal @R159 SIGINT to an ASP.NET Core hub
 - **WHEN** the suite sends SIGINT to the ASP.NET Core hub of .NET 10 after the official JavaScript client completed an invocation
