@@ -8,7 +8,7 @@ Let a parent application run and stop a child host, retain ownership of process 
 
 ### Requirement: R43 Give the enclosing owner a run control
 
-When a public hook or command exposes its run control, the owner SHALL be able to request shutdown synchronously with an optional checked exit code. The host SHALL preserve the first terminal reason, distinguish Embedder from Requested and Signal, and use the first stop request's optional code without allowing another request to supply or replace it. Signal and fault precedence from R42 SHALL still apply.
+When a public hook or command exposes its run control, the owner SHALL be able to request shutdown synchronously with an optional checked exit code. The host SHALL preserve the first terminal reason, distinguish Embedder from Requested and Signal, and use the first stop request's optional code without allowing another request to supply or replace it. Fault precedence from R42 SHALL still apply.
 
 #### Scenario: @j1.attach @R43 Close a suspended child
 
@@ -63,7 +63,7 @@ When a parent supplies a reader, it SHALL expose a cheap synchronous non-raising
 #### Scenario: @j1.poll @R45 Synchronous parent signal
 
 - **WHEN** a parent publishes Interrupt to a running Node worker whose synchronous command polls its token without yielding
-- **THEN** the poll observes the signal, stop hooks observe Signal(Interrupt) and the public runner selects 130
+- **THEN** the poll observes the signal, stop hooks observe Signal(Interrupt) and the public runner selects 0
 
 #### Scenario: @j1.poll @R45 Independent task cancellation
 
@@ -72,22 +72,22 @@ When a parent supplies a reader, it SHALL expose a cheap synchronous non-raising
 
 ### Requirement: R46 Retain signals under one owner
 
-When an external reader is supplied, the enclosing owner SHALL retain exclusive responsibility for OS listeners and escalation. The host SHALL observe the reader before first admission, at cooperative checks, while work is suspended and through final reporting. It SHALL retain the first observed signal per run across empty, repeated or changed reads. In standalone mode the worker SHALL preserve R41, including second-signal escalation.
+When an external reader is supplied, the enclosing owner SHALL retain exclusive responsibility for OS listeners and escalation. The host SHALL observe the reader before first admission, at cooperative checks, while work is suspended and until the outcome of the run is made. It SHALL retain the first observed signal per run across empty, repeated or changed reads, and a signal SHALL NOT change the selected code. In standalone mode the worker SHALL preserve R41, including second-signal escalation.
 
 #### Scenario: @j1.probe @R46 Pending signal
 
 - **WHEN** the first read returns Terminate and all later reads return absence
-- **THEN** no service hook or command runs, no Started event occurs, and the outcome records Signal(Terminate) with code 143
+- **THEN** no service hook or command runs, no Started event occurs, and the outcome records Signal(Terminate) with code 0
 
 #### Scenario: @j1.probe @R46 No competing listeners
 
 - **WHEN** a suspended command's external reader changes from absence to Interrupt, repeats Interrupt and then returns Terminate
-- **THEN** the command is woken, the host performs one graceful shutdown with code 130 and it installs or removes no OS handler
+- **THEN** the command is woken, the host performs one graceful shutdown with code 0 and it installs or removes no OS handler
 
 #### Scenario: @j1.close @R46 A late signal changes only status
 
 - **WHEN** an owner stop precedes the first observed Terminate during cleanup
-- **THEN** Embedder remains the reason and the selected code is 143
+- **THEN** Embedder remains the reason, the outcome records Terminate and the selected code is 0
 
 #### Scenario: @j1.reuse @R46 Independent runs
 
@@ -118,7 +118,7 @@ When a run returns an outcome, the launcher SHALL invoke any supplied completion
 
 - **WHEN** the configured entry returns help, rejects invalid arguments or cannot bind its configuration
 - **THEN** help produces Requested with code 0, usage and configuration errors produce StartFailed with code 2, and each reaches finalization and completion once without opening logs, invoking a service or forcing a command
-- **AND** a pending external signal overrides the code without rewriting the preflight reason
+- **AND** a pending external signal changes neither the code nor the preflight reason
 
 #### Scenario: @j1.complete @R47 No hosted outcome
 
@@ -127,28 +127,28 @@ When a run returns an outcome, the launcher SHALL invoke any supplied completion
 
 ### Requirement: R48 Protect final reporting and select the final code
 
-While finalizing and reporting a returned outcome, the launcher SHALL protect both operations from enclosing cancellation and await them in order. If the callback fails, the launcher SHALL change only a successful status to 1 and SHALL NOT retry. A signal first observed during either operation SHALL take precedence at return without modifying a snapshot already supplied to a callback. Omitted callbacks SHALL preserve existing output and status.
+While finalizing and reporting a returned outcome, the launcher SHALL protect both operations from enclosing cancellation and await them in order. If the callback fails, the launcher SHALL change only a successful status to 1 and SHALL NOT retry. A signal that becomes visible during either operation SHALL NOT be read, and SHALL NOT change the selected code, the returned outcome or a snapshot already supplied to a callback. Omitted callbacks SHALL preserve existing output and status.
 
 #### Scenario: @j1.complete @R48 Custom finalizer
 
 - **WHEN** a successful finalizer returns 7 after a successful run or an Interrupt
-- **THEN** completion observes 7 or 130 respectively and the original outcome remains unchanged
-- **AND** if the finalizer raises instead, completion still runs and observes 1 or 130 respectively
+- **THEN** completion observes 7 in both cases and the original outcome remains unchanged
+- **AND** if the finalizer raises instead, completion still runs and observes 1 in both cases
 
 #### Scenario: @j1.complete @R48 Reporter failure
 
-- **WHEN** the reporter fails with entry code 0, 2, 7 or 130
-- **THEN** the respective final codes are 1, 2, 7 and 130 and each reporter runs once
+- **WHEN** the reporter fails with entry code 0, 2 or 7, or with entry code 0 after an Interrupt
+- **THEN** the respective final codes are 1, 2, 7 and 1 and each reporter runs once
 
 #### Scenario: @j1.complete @R48 Signal during finalization
 
 - **WHEN** the owner cancels its wait during a gated drain on a successful run and Terminate becomes visible before completion begins
-- **THEN** the drain and callback finish once, the callback receives 143 and the final code is 143
+- **THEN** the drain and callback finish once, the callback receives 0, the final code is 0 and the next read of the owner still gives Terminate
 
 #### Scenario: @j1.complete @R48 Signal during completion
 
 - **WHEN** completion begins with 0, the owner cancels its wait and Terminate first becomes visible inside the gated callback
-- **THEN** the callback finishes once with its original snapshot of 0 and the final code is 143
+- **THEN** the callback finishes once with its original snapshot of 0 and the final code is 0
 
 #### Scenario: @j1.reuse @R48 Unchanged consumers
 
@@ -185,7 +185,7 @@ A stop request of the owner SHALL use the ordered stop phases, their protection 
 
 ### Requirement: R362 Public typed signal read
 
-A signal probe SHALL give a `SignalKind` or no value in one synchronous read. A `SignalKind` SHALL be Interrupt (130), Terminate (143) or Quit (131). The read SHALL be cheap and SHALL NOT raise.
+A signal probe SHALL give a `SignalKind` or no value in one synchronous read. A `SignalKind` SHALL be Interrupt, Terminate or Quit, and SHALL name the status of a process that a second signal ends at once: 130, 143 or 131. The read SHALL be cheap and SHALL NOT raise.
 
 #### Scenario: @j1.probe @R362 Read an enclosing flag
 
@@ -194,17 +194,17 @@ A signal probe SHALL give a `SignalKind` or no value in one synchronous read. A 
 
 ### Requirement: R363 External console reader
 
-A run SHALL accept a typed probe of its owner. It SHALL use the probe for its cancellation checks, for a late signal and for the code after finalization, and SHALL NOT install a listener or a handler of its own.
+A run SHALL accept a typed probe of its owner. It SHALL use the probe for its cancellation checks and for a late signal until its outcome is made, and SHALL NOT install a listener or a handler of its own.
 
 #### Scenario: @j1.poll @R363 Synchronous worker cancellation
 
 - **WHEN** a Node.js worker runs a command that only polls, and its parent gets SIGINT and publishes Interrupt through shared memory
-- **THEN** the command stops, each stopping hook reads Signal(Interrupt) and the selected code is 130
+- **THEN** the command stops, each stopping hook reads Signal(Interrupt) and the selected code is 0
 
 #### Scenario: @j1.poll @R363 Parent termination signal
 
 - **WHEN** the parent of the same worker gets SIGTERM and publishes Terminate
-- **THEN** each stopping hook reads Signal(Terminate) and the selected code is 143
+- **THEN** each stopping hook reads Signal(Terminate) and the selected code is 0
 
 #### Scenario: @j1.probe @R363 External ownership is retained
 
@@ -214,7 +214,7 @@ A run SHALL accept a typed probe of its owner. It SHALL use the probe for its ca
 #### Scenario: @j1.poll @R363 A parent that publishes Quit (pinned test)
 
 - **WHEN** the probe gives Quit to a command that only polls
-- **THEN** the reason is Signal(Quit) and the selected code is 131
+- **THEN** the reason is Signal(Quit) and the selected code is 0
 
 ### Requirement: R364 Explicit signal ownership
 
@@ -223,7 +223,7 @@ A run SHALL accept a typed probe of its owner. It SHALL use the probe for its ca
 #### Scenario: @j1.probe @R364 Repeated external reads
 
 - **WHEN** a command and three stop hooks each read the same external Interrupt 100 times
-- **THEN** there is one graceful stop, each stop hook runs once and the selected code is 130
+- **THEN** there is one graceful stop, each stop hook runs once and the selected code is 0
 
 #### Scenario: @j1.stop @R364 Existing default signal policy
 
@@ -233,7 +233,7 @@ A run SHALL accept a typed probe of its owner. It SHALL use the probe for its ca
 #### Scenario: @j1.stop @R364 A first signal of the process (pinned test)
 
 - **WHEN** a process with the services `a` and `b` gets one signal while its command waits
-- **THEN** each stop hook runs once in reverse order with the reason of that signal, and the process ends with 130, 143 or 131
+- **THEN** each stop hook runs once in reverse order with the reason of that signal, and the process ends with 0
 
 #### Scenario: @j1.stop @R364 The signals of each platform (pinned test)
 
@@ -274,21 +274,21 @@ A run SHALL keep the first signal that it observed until its end, through shutdo
 #### Scenario: @j1.probe @R365 Consumed signal stays authoritative
 
 - **WHEN** the reader of the owner gives Interrupt once and then nothing
-- **THEN** the reason is Signal(Interrupt), the finalizer gets 130 and the selected code is 130
+- **THEN** the reason is Signal(Interrupt), the outcome records Interrupt, the finalizer gets 0 and the selected code is 0
 
 #### Scenario: @j1.reuse @R365 Each run keeps its own first signal (pinned test)
 
 - **WHEN** a run observes Interrupt, the flag becomes empty, a second run starts and the flag becomes Terminate
-- **THEN** the second run starts with no signal and ends with 143, and the first keeps Interrupt
+- **THEN** the second run starts with no signal and ends with the reason Signal(Terminate) and the code 0, and the first keeps Interrupt
 
 ### Requirement: R366 Console finalization with external signals
 
-A stop by an external signal SHALL keep the fault reports, the shutdown limit, the single finalizer, its protection from cancellation and the order of the exit codes. A signal that is visible during finalization SHALL take precedence over the code of the finalizer.
+A stop by an external signal SHALL keep the fault reports, the shutdown limit, the single finalizer, its protection from cancellation and the order of the exit codes. A signal SHALL NOT change the code that the finalizer gets or the code that it gives.
 
 #### Scenario: @j1.complete @R366 Finalizer after worker stop
 
 - **WHEN** an external Interrupt or Terminate stops a command, and the finalizer drains asynchronously and returns 7
-- **THEN** the drain ends once after the cleanup of the services, the finalizer gets 130 or 143, and this code is selected
+- **THEN** the drain ends once after the cleanup of the services, the finalizer gets 0, and 7 is selected
 
 #### Scenario: @j1.complete @R366 A finalizer gets the selected code and gives the final one (pinned test)
 
@@ -302,11 +302,11 @@ The owner's stop request and the read of the probe SHALL work on the JVM, Scala.
 #### Scenario: @j1.reuse @R367 Public consumer evidence
 
 - **WHEN** a package outside the framework closes a waiting child with 7, and then runs a polling child whose probe publishes Interrupt
-- **THEN** the hooks and the outcomes have Embedder with 7 and Signal(Interrupt) with 130
+- **THEN** the hooks and the outcomes have Embedder with 7 and Signal(Interrupt) with 0
 
 ### Requirement: R368 Foreign callbacks poll the shared stop request
 
-The run context, its control and the token SHALL each have a synchronous `stopRequestedNow()`. It SHALL read the probe and the retained request with no current Kyo task, keep the first reason and keep the exit code rules of signals. The cancellation of one task SHALL NOT make a stop request.
+The run context, its control and the token SHALL each have a synchronous `stopRequestedNow()`. It SHALL read the probe and the retained request with no current Kyo task, keep the first reason and SHALL NOT let a signal change the exit code. The cancellation of one task SHALL NOT make a stop request.
 
 #### Scenario: @j1.poll @R368 A real JS callback reads an idle lifetime
 
@@ -321,12 +321,12 @@ The run context, its control and the token SHALL each have a synchronous `stopRe
 #### Scenario: @j1.poll @R368 A callback polls a parent signal without yielding
 
 - **WHEN** the callback publishes Terminate to the probe and polls the three views in the same step
-- **THEN** each view gives true, the reason is Signal(Terminate) and the selected code is 143
+- **THEN** each view gives true, the reason is Signal(Terminate) and the selected code is 0
 
 #### Scenario: @j1.poll @R368 A later signal preserves the first reason
 
 - **WHEN** the callback requests a stop with 7, publishes Interrupt and polls again
-- **THEN** the reason stays Requested, the application code stays 7 and the selected code is 130
+- **THEN** the reason stays Requested, the application code stays 7 and the selected code is 7
 
 #### Scenario: @j1.poll @R368 An embedded caller uses the same check
 
@@ -345,12 +345,12 @@ A run SHALL accept an optional asynchronous completion callback. For each return
 #### Scenario: @j1.complete @R369 Pending enclosing signal
 
 - **WHEN** Interrupt or Terminate is pending before the first hook, and a log session has accepted `factory.accepted`
-- **THEN** no service hook and no command runs, the session has written its one record and is closed, and the callback gets 130 or 143
+- **THEN** no service hook and no command runs, the session has written its one record and is closed, and the callback gets 0 with the reason Signal(Interrupt) or Signal(Terminate)
 
 #### Scenario: @j1.complete @R369 Completed or failed run
 
 - **WHEN** a run with the services `telemetry` and `diagnostic` completes, has a command failure, has a usage failure, gets Terminate in the first start hook, or gets Interrupt in the command
-- **THEN** the callback runs once after the cleanup with 0, 1, 2, 143 and 130, the numbers of start hooks are 2, 2, 2, 1 and 2, and the session is closed with each accepted record written
+- **THEN** the callback runs once after the cleanup with 0, 1, 2, 0 and 0, the numbers of start hooks are 2, 2, 2, 1 and 2, and the session is closed with each accepted record written
 
 #### Scenario: @j1.complete @R369 Shutdown deadline
 
@@ -359,12 +359,12 @@ A run SHALL accept an optional asynchronous completion callback. For each return
 
 ### Requirement: R370 Completion preserves finalization and exit precedence
 
-The callback SHALL run protected from cancellation after the finalization, and SHALL see a closed log session, also when a service closed it before. A callback that fails SHALL change only the code 0, to 1, and SHALL NOT run again. A signal during the callback SHALL take precedence at the end. The code that the callback gets SHALL be the one at its entry.
+The callback SHALL run protected from cancellation after the finalization, and SHALL see a closed log session, also when a service closed it before. A callback that fails SHALL change only the code 0, to 1, and SHALL NOT run again. A signal during the callback SHALL NOT change the final code. The code that the callback gets SHALL be the one at its entry.
 
 #### Scenario: @j1.complete @R370 Reporter raises
 
 - **WHEN** the callback fails after a successful run or after a pending Interrupt or Terminate
-- **THEN** the finalization has ended once, the callback ran once, and the final codes are 1, 130 and 143
+- **THEN** the finalization has ended once, the callback ran once, and the final code is 1 in each case
 
 #### Scenario: @j1.complete @R370 A callback that fails keeps each nonzero code (pinned test)
 
@@ -379,12 +379,12 @@ The callback SHALL run protected from cancellation after the finalization, and S
 #### Scenario: @j1.complete @R370 Late signal and cancellation
 
 - **WHEN** the callback has started with 0, the task that waits for the run is cancelled and Terminate becomes visible
-- **THEN** the callback ends once with its snapshot 0, the reason stays Completed and the final code is 143
+- **THEN** the callback ends once with its snapshot 0, the reason stays Completed and the final code is 0
 
 #### Scenario: @j1.reuse @R370 Default and embedded consumers
 
 - **WHEN** a run has no callback, with no signal, a pending Interrupt or a pending Terminate, and a plain run uses none of the new controls
-- **THEN** the log records, the cleanup and the codes 0, 130 and 143 are as before, and the plain run completes with no fault
+- **THEN** the log records and the cleanup are as before, each code is 0, and the plain run completes with no fault
 
 ### Requirement: R371 Completion preserves pre-run and embedded contracts
 
