@@ -213,7 +213,11 @@ trait ClientSocket:
   /** Write one text message. Returns `false` once the socket is closed. */
   def send(text: String): Boolean < Async
 
-  /** End the socket and free what it holds. Safe to call more than once. */
+  /** End the socket and free what it holds. Safe to call more than once.
+    *
+    * A close can wait for the Close frame of the peer, which only `receive` reads. So the
+    * connection keeps a fiber in `receive` until it gives `Closed`.
+    */
   def close: Unit < Async
 
 /** Port to the network of a client: one HTTP request for negotiate and one WebSocket.
