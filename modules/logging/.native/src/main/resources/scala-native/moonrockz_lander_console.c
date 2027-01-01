@@ -118,9 +118,11 @@ int moonrockz_lander_console_terminal(int stream) {
     return isatty(stream) ? COLOR : errno == EBADF ? UNKNOWN : REDIRECTED;
 }
 
-static int write_all(int stream, const char *bytes, int length, int *written) {
+typedef ssize_t (*write_part)(int, const void *, size_t);
+
+static int write_all(int stream, const char *bytes, int length, int *written, write_part part) {
     while (*written < length) {
-        ssize_t took = write(stream, bytes + *written, (size_t)(length - *written));
+        ssize_t took = part(stream, bytes + *written, (size_t)(length - *written));
         if (took > 0)
             *written += (int)took;
         else if (took == 0)
@@ -136,6 +138,57 @@ static int write_all(int stream, const char *bytes, int length, int *written) {
     return 0;
 }
 
+#ifdef __APPLE__
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/socket.h>
+
+// A disconnected socket can reject F_SETNOSIGPIPE. Suppress the signal on each send.
+static ssize_t send_part(int stream, const void *bytes, size_t size) {
+    return send(stream, bytes, size, MSG_NOSIGNAL);
+}
+
+// Darwin can deliver SIGPIPE to a different thread. Suppress it at the descriptor instead.
+// Duplicates share the flag, so guard the whole change when stdout and stderr share a pipe.
+// Independent streams must still be able to drain while a writer blocks on the other stream.
+static pthread_mutex_t shared_stream = PTHREAD_MUTEX_INITIALIZER;
+
+static int write_protected(int stream, const char *bytes, int length, int *written) {
+    int previous = fcntl(stream, F_GETNOSIGPIPE);
+    if (previous < 0)
+        return errno;
+    if (previous)
+        return write_all(stream, bytes, length, written, write);
+    if (fcntl(stream, F_SETNOSIGPIPE, 1) < 0)
+        return errno;
+    int result = write_all(stream, bytes, length, written, write);
+    if (fcntl(stream, F_SETNOSIGPIPE, 0) < 0 && result == 0)
+        return errno;
+    return result;
+}
+
+int moonrockz_lander_console_write(int stream, const char *bytes, int length, int *written) {
+    *written = 0;
+    struct stat dest, other;
+    if (fstat(stream, &dest) < 0)
+        return errno;
+    if (S_ISSOCK(dest.st_mode))
+        return write_all(stream, bytes, length, written, send_part);
+    if (!S_ISFIFO(dest.st_mode))
+        return write_all(stream, bytes, length, written, write);
+
+    int peer = stream == STDOUT_FILENO ? STDERR_FILENO : STDOUT_FILENO;
+    if (fstat(peer, &other) < 0 || other.st_dev != dest.st_dev || other.st_ino != dest.st_ino)
+        return write_protected(stream, bytes, length, written);
+
+    int failed = pthread_mutex_lock(&shared_stream);
+    if (failed)
+        return failed;
+    int result = write_protected(stream, bytes, length, written);
+    pthread_mutex_unlock(&shared_stream);
+    return result;
+}
+#else
 // A write to a pipe without a reader sends SIGPIPE to the thread, which ends the process by
 // default. The thread blocks the signal for the write and takes the one that the write made. A
 // signal that waited before stays, and so does the action that the program has for SIGPIPE.
@@ -150,7 +203,7 @@ int moonrockz_lander_console_write(int stream, const char *bytes, int length, in
     int failed = pthread_sigmask(SIG_BLOCK, &pipe_signal, &before);
     if (failed != 0)
         return failed;
-    int result = write_all(stream, bytes, length, written);
+    int result = write_all(stream, bytes, length, written, write);
     if (result == EPIPE && !waited) {
         sigemptyset(&pending);
         sigpending(&pending);
@@ -161,4 +214,5 @@ int moonrockz_lander_console_write(int stream, const char *bytes, int length, in
     pthread_sigmask(SIG_SETMASK, &before, NULL);
     return result;
 }
+#endif
 #endif

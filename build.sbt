@@ -181,6 +181,22 @@ lazy val checkTestCounts =
 
 lazy val apiDestination = file("website/target/reference/api")
 
+// Scaladoc 3.9.0 cancels same-origin clicks and calls $.get without shipping jQuery.
+// Keep the browser's default action and stop the enclosing sidebar row from clicking
+// the link a second time. Only edit the staged copy, never the documentation JARs.
+def stageReference(source: File, destination: File): Unit =
+  IO.copyDirectory(source, destination)
+  val script = destination / "scripts" / "ux.js"
+  val ux = IO.read(script)
+  if ux.contains("$.get(href,") then
+    val fileCheck = """if (window.location.protocol.startsWith("file"))"""
+    val fallback = """if (typeof window.$?.get !== "function") return e.stopPropagation();"""
+    require(
+      ux.contains(fileCheck),
+      "Review the Scaladoc navigation fallback for this Scala version"
+    )
+    IO.write(script, ux.replace(fileCheck, fallback + "\n      " + fileCheck))
+
 // A cold build can exhaust the heap compiling the same large TCK for all platforms at once.
 // Keep parallelism within each platform. Standalone projects have no crossProjectPlatform.
 def stageApi(platform: Option[sbtcrossproject.Platform]) =
@@ -192,7 +208,7 @@ def stageApi(platform: Option[sbtcrossproject.Platform]) =
   Def.task {
     Def.uncached {
       val docs = published.all(ScopeFilter(inAnyProject)).value.flatten
-      docs.foreach { case (id, source) => IO.copyDirectory(source, apiDestination / id) }
+      docs.foreach { case (id, source) => stageReference(source, apiDestination / id) }
     }
   }
 
