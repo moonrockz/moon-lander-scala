@@ -43,12 +43,15 @@ abstract class SignalRHubContract extends Test[Async]:
       reply <- pipe.receiveFrame
     yield assert(reply.contains(HandshakeResponse.Accepted.toFrame))
 
-  /** Wait until the hub can address `count` connections. As in ASP.NET Core, a client can read the
-    * answer to its handshake a moment before the hub adds its connection, so the answer alone does
-    * not say that a message to all or to a user reaches the client.
+  /** Wait until the hub can address `pipes`, which are all its connections. As in ASP.NET Core, a
+    * client can read the answer to its handshake a moment before the hub adds its connection, so
+    * the answer alone does not say that a message to all or to a user reaches the client.
     */
-  private def addressable(runtime: HubRuntime, count: Int)(using AssertScope): Unit < Async =
-    eventually(runtime.connectionCount)(_ == count).map(known => assert(known == count))
+  private def addressable(runtime: HubRuntime, pipes: FramePipe*)(using
+      AssertScope
+  ): Unit < Async =
+    eventually(runtime.connectionCount)(_ == pipes.length)
+      .map(known => assert(known == pipes.length))
 
   private def nextMessage(pipe: FramePipe)(using AssertScope): HubMessage < Async =
     pipe.receiveFrame.map {
@@ -202,7 +205,7 @@ abstract class SignalRHubContract extends Test[Async]:
         _ <- handshake(ana1)
         _ <- handshake(ana2)
         _ <- handshake(bob)
-        _ <- addressable(rt, 3)
+        _ <- addressable(rt, ana1, ana2, bob)
         _ <- Abort.run[HubFailure](rt.clients.user(user("ana")).send(recv, "for-ana")).unit
         ana1Msg <- nextMessage(ana1)
         ana2Msg <- nextMessage(ana2)
@@ -397,7 +400,7 @@ abstract class SignalRHubContract extends Test[Async]:
         // SlowClient and delivers Close frame while healthy A receives all broadcasts in FIFO order!
         pipeB <- rt.connect(connection("b"))
         _ <- handshake(pipeB)
-        _ <- addressable(rt, 2)
+        _ <- addressable(rt, pipeA, pipeB)
         b1 <- Abort.run[HubFailure](rt.clients.all.send(notify, 1)).andThen(nextMessage(pipeA))
         b2 <- Abort.run[HubFailure](rt.clients.all.send(notify, 2)).andThen(nextMessage(pipeA))
         countAfter2 <- rt.connectionCount
