@@ -22,7 +22,7 @@ Where the hub URL has the scheme `https` or `wss`, the JVM client and the Scala 
 - **THEN** the open fails as an unreachable server, and the server gets no request
 
 #### Scenario: @j36.secure @R154 Trusted certificate on Scala Native
-- **WHEN** a Scala Native client opens a WebSocket at a `wss` URL, and the trust store of OpenSSL holds the certificate of the server for that host
+- **WHEN** a Scala Native client opens a WebSocket at a `wss` URL, and `SSL_CERT_FILE` names the certificate of the server for that host
 - **THEN** the upgrade request reaches the server with the bearer token, and the client reads a message
 
 #### Scenario: @j36.secure @R154 Certificates that Scala Native refuses
@@ -53,12 +53,20 @@ The client SHALL run on the JVM, on Scala.js, and on Scala Native for Linux and 
 
 ### Requirement: R613 Network backend of the Scala Native client
 
-The Scala Native client SHALL open its WebSocket on `epoll` on Linux and on `kqueue` on macOS. Where the program chose no backend of `kyo-net`, the client SHALL choose `epoll` on Linux before the first use of `kyo-net`. If `kyo-net` runs on another backend, then the open of the WebSocket SHALL fail before it connects, and the failure SHALL name the cause.
+The Scala Native client SHALL run its connections on `epoll` on Linux and on `kqueue` on macOS. Where the program chose no backend of `kyo-net` and did not use `kyo-net` before, the client SHALL choose `epoll` on Linux. If `kyo-net` runs or would run on another backend, then negotiate and the open of the WebSocket SHALL fail before they connect, and the failure SHALL name the cause.
 
 #### Scenario: @j36.native @R613 No choice of the program
-- **WHEN** a Scala Native program on Linux names no backend and opens a WebSocket
-- **THEN** the WebSocket runs on `epoll`, also when the program was linked with liburing
+- **WHEN** a Scala Native program on Linux names no backend and starts a connection, on a machine where `io_uring` can run
+- **THEN** the connection runs on `epoll`
+
+#### Scenario: @j36.native @R613 HTTP call before the connection
+- **WHEN** a Scala Native program without liburing calls `HttpClient` on Linux, names no backend, and then starts a connection
+- **THEN** the connection runs on `epoll`
+
+#### Scenario: @j36.native @R613 HTTP call before the connection where io_uring runs
+- **WHEN** a Scala Native program with liburing calls `HttpClient` on a Linux machine where `io_uring` can run, names no backend, and then starts a connection
+- **THEN** the start fails as an unreachable server with the cause `UnsupportedNetBackend`
 
 #### Scenario: @j36.native @R613 Another backend by name
-- **WHEN** the variable `KYO_NET_BACKEND` names `io_uring` and a Scala Native program opens a WebSocket
-- **THEN** the open fails as an unreachable server with the cause `UnsupportedNetBackend`, and no connection is made
+- **WHEN** the variable `KYO_NET_BACKEND` names `io_uring` and a Scala Native program starts a connection, with or without liburing
+- **THEN** the start fails as an unreachable server with the cause `UnsupportedNetBackend`, and no connection is made

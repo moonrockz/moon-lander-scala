@@ -29,12 +29,12 @@ journey
       j36.report Read in the report why Windows runs no native pair: 3: Operator
 ```
 
-- New module `moon-lander-signalr-client-net` (Scala Native only): `KyoNetTransport` for Linux and macOS, on `kyo-http` and `kyo-net`. It has the name, the package and the rules of the JVM transport.
+- New module `moon-lander-signalr-client-net` (Scala Native only): `KyoNetTransport` for Linux and macOS, on `kyo-http` and `kyo-net`. It has the name, the package and the rules of the JVM transport. On Linux it runs on `epoll`.
 - `moon-lander-signalr-client`: the parts of `KyoNetTransport` that both targets share move to a source directory that the JVM and the new module compile. The JVM artifact and its API stay as they are.
 - `moon-lander-signalr-compat` gets a Scala Native client program, three pairs (`ours-native`, `aspnet10-native`, `aspnet11-native`) and the silent run `silent-native`. The suite then has nineteen pairs and four silent runs.
-- On Windows the suite reports the three native pairs and `silent-native` as not run, with the reason. They do not fail the task there. The task names the systems that must run them, as it does for the signal runs.
+- On Windows the suite reports the three native pairs and `silent-native` as not run, with the reason. They do not fail the task there. The task names the system that must run them, as it does for the signal runs, so its option `--require-signal-runs` becomes `--require-runs`.
 - `mise run check:signalr` links the native client on Linux and macOS.
-- CI: the new module joins one half of `Scala Native` on Linux. The Windows halves leave it out, and the CI contract names that exception.
+- CI: the new module and the native tests of the suite join one half of `Scala Native` on Linux. The Windows half and a local `mise run test:native` on Windows leave both out, and the CI contract names that exception.
 - `PORTING.md`, `openspec/port.yaml` and the guides: what runs where, what a program has to install and link, and the open points.
 
 ### Out of Scope
@@ -54,7 +54,7 @@ None.
 ### Modified Capabilities
 
 - `signalr-client`: R151 names Scala Native, R154 covers the native transport, and R613 (network backend of the native transport) is new.
-- `signalr-compatibility`: R146 lists nineteen pairs, R158 adds the native client, and R614 (systems of the native client) is new.
+- `signalr-compatibility`: R146 lists nineteen pairs, R158 adds the native client, R159 and R169 have the new name of the option, and R614 (systems of the native client) is new.
 
 ## Tracking
 
@@ -66,5 +66,5 @@ Wave J3, after J3.5 (#87). The source is the requirements "Native WebSocket" and
 - `modules/signalr-client-net` (new, Scala Native, published): depends on `signalr-client`, `kyo("kyo-http")` and `kyo("kyo-net")`.
 - `modules/signalr-compat` (JVM, Scala.js, and now Scala Native; not published).
 - `build.sbt`, `mise-tasks/check/signalr`, `.config/mise/config.toml`, `.github/workflows/ci.yml`, `.github/actions/signalr-peers`, `scripts/ci`.
-- A program that uses the new module needs the OpenSSL headers and libraries to build, and the OpenSSL libraries to run. A program that uses only the connection core does not.
+- A program that uses the new module needs the OpenSSL headers and libraries to build, and the OpenSSL libraries to run. Where the liburing headers are installed, it links liburing too. A program that uses only the connection core does not.
 - `conformance/lock.json`, `conformance/reference.json`, the TCK features and `scripts/qualification/` stay untouched.

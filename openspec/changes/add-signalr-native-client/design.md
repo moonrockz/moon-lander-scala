@@ -8,16 +8,22 @@
 
 | Fact | Evidence |
 | --- | --- |
-| The JVM transport compiles for Scala Native when its random source and its backend check change | The trial copy, linked on Linux ARM64 in 80 seconds |
+| The JVM transport compiles for Scala Native when its random source and its backend check change. Nothing else of it changed | The trial copy, linked on Linux ARM64 in 80 seconds. It kept everything in one module, so it did not try the split of NATIVE-2 |
 | The native client passes the 19 scenarios against the JVM hub | `exit 0`, 19 `pass` lines |
 | TLS works, and fails closed | Trusted by `SSL_CERT_FILE`: status 200 and an open socket. Unknown certificate and wrong host: `HttpConnectException` and `NetTlsHandshakeException`, and the server reported the alert `unknown ca` |
 | `kyo-net` has no Scala Native backend for Windows | `IoBackendPlatform.registered` holds `io_uring`, `epoll` and `kqueue` |
 | `kyo-http` and `kyo-net` in `signalr-client` break its Scala Native tests on Windows | `signalrClientNative/Test/nativeLink` on Windows 11: `sys/socket.h` and `openssl/ssl.h` not found |
 | `kyo-net` always compiles a shim that includes `openssl/ssl.h` | `kyo_net_boringssl.c` has no header gate; `kyo_net_openssl.c` has one |
 | `java.security.SecureRandom` is not in the library of Scala Native 0.5.12 | The trial read `/dev/urandom` in its place |
-| `kyo.Flag.get("kyo.net.backend")` is public and gives the value that `kyo-net` uses | Source of `kyo-config` 1.0.0-RC7 |
+| `Flag("kyo.net.backend", "")` reads the name that the program chose before `kyo-net` loads. `Flag.get` gives the name that `kyo-net` read, and nothing before it loads. Neither gives the backend: an empty or unknown name lets `kyo-net` choose | Probe program of 2027-01-01, linked with and without liburing |
+| A name that `kyo-net` read stays for the process. Setting the property after an HTTP call changes nothing | Same probe |
+| `io_uring` holds the descriptor of a closed connection whose peer never reads, and `epoll` frees it at once | Same probe, 8 MiB queued, 3 of 3 runs each: still open after 3 seconds, and released within 300 ms |
+| `getentropy` is in glibc and takes at most 256 bytes | 4, 16 and 256 bytes give 0, 257 gives -1; about 0.3 microseconds for each call |
+| `SSL_CERT_FILE` and `SSL_CERT_DIR` add to the trusted certificates and take none away | `ctx_load_system_ca` in `kyo_ssl_common.h`; 112 certificates by default and 113 with one file |
+| With the liburing headers on the machine, a link without `-luring` fails | `undefined reference to io_uring_queue_init` |
+| `java.security.MessageDigest` is not in the library of Scala Native 0.5.12 | Link error `Unknown type` |
 
-Not proven by the trial: macOS, Linux x64, an ASP.NET Core hub as the server, a silent server, and `io_uring` on Scala Native.
+Not proven yet: macOS, Linux x64, musl, an ASP.NET Core hub as the server, a silent server, and the shared tests of `signalr-compat` on Scala Native.
 
 ## Goals / Non-Goals
 
@@ -35,7 +41,7 @@ The source runs its native pairs on Linux and macOS. `kyo-net` has no backend fo
 
 `kyo-http` and `kyo-net` bring C sources that each program with them on its class path compiles, also when it calls nothing of them. In `signalr-client` they would stop the Windows link of the tests that run there today, and each Linux or macOS program with the core only would need OpenSSL.
 
-So the transport goes to `modules/signalr-client-net`, artifact `moon-lander-signalr-client-net`, for Scala Native only. The package stays `moonrockz.lander.signalr.client`, so a program reads the same on both targets.
+So the transport goes to `modules/signalr-client-net`, artifact `moon-lander-signalr-client-net`, for Scala Native only. The build declares it as `crossProject(NativePlatform)`, so its project is `signalrClientNetNative` and the CI contract, which looks for that form, finds it. The package stays `moonrockz.lander.signalr.client`, so a program reads the same on both targets.
 
 Alternatives: the dependencies for Scala Native only when the build runs on Linux or macOS (the published artifact would still carry them, because a release is built on Linux), and the JVM transport in the new module too (it moves a published class for no gain).
 
@@ -51,11 +57,16 @@ Alternatives: the dependencies for Scala Native only when the build runs on Linu
 private[client] object NetHost:
   /** Random bytes of the operating system, for masking keys and handshake keys. */
   val entropy: WireEntropy
-  /** The reason why the WebSocket does not run on the backend that `kyo-net` chose. */
-  def refused(transport: Transport): Maybe[TransportFailure] < Sync
+
+  /** The transport of `kyo-net`, or the reason why this client does not run on it. Each negotiate
+    * and each open asks for it first, because both of them load `kyo-net`.
+    */
+  def transport: Transport < (Sync & Abort[TransportFailure])
 ```
 
-The JVM project and the new module add that directory to their sources. `signalrClientNative` and `signalrClientJS` do not.
+On the JVM `transport` is the check that the class has today, and negotiate does not ask for it, so nothing changes there.
+
+The JVM project and the new module add that directory to their sources. sbt does not add it by itself, and `signalrClientNative` and `signalrClientJS` do not get it.
 
 ### NATIVE-4. The random source (Call)
 
@@ -66,31 +77,55 @@ Scala Native calls `getentropy`, which glibc 2.25, musl 1.1.20 and macOS 10.12 h
 The close of a connection has to free its descriptor at once. On the JVM `epoll` does that and `io_uring` did not. On Scala Native `kyo-net` prefers `io_uring` to `epoll` when the program was linked with liburing and the kernel permits it.
 
 - macOS: `kqueue` is the only backend. Nothing to check but the system.
-- Linux: before the first use of `kyo-net` the transport sets the system property `kyo.net.backend` to `epoll` when neither the property nor the variable `KYO_NET_BACKEND` is set. It then reads `Flag.get("kyo.net.backend")`. When the value is not `epoll`, because the program chose another one or used `kyo-net` before, the open fails with `TransportFailure.Unreachable("UnsupportedNetBackend")`.
-- Each other system: the same failure.
+- Linux: `NetHost.transport` runs these steps, before negotiate and before open.
+  1. If `kyo-net` did not load yet and the program chose no name, set the system property to `epoll`. An empty variable counts as no name.
+  2. Judge the name. If the result is a refusal, fail. This comes before `kyo-net` loads, so a name that `kyo-net` itself rejects also ends as a `TransportFailure`.
+  3. Build the transport, and judge the name that `kyo-net` read. Another fiber can have loaded it between the first two steps.
+- Each other system: a refusal.
 
-`kyo-net` has one transport for a process, so the choice also holds for other code of the program that uses `kyo-net` or `kyo-http`. The guide says so, and says how to choose the backend by name.
+The judgement is a pure function of the name and of whether `io_uring` can run here:
+
+```scala
+enum Ring:
+  case Ready, Missing
+
+def judge(name: String, ring: Ring): Maybe[TransportFailure] = name match
+  case "epoll" => Absent
+  case "io_uring" | "kqueue" => Present(refused)
+  // No name, or one that `kyo-net` does not know: it takes the best backend that it finds.
+  case _ => if ring == Ring.Missing then Absent else Present(refused)
+```
+
+`refused` is `TransportFailure.Unreachable("UnsupportedNetBackend")`. `Ring` comes from `kyo_uring_probe_available`, the C function of `kyo-net` that its own choice asks. The client declares it as an external function. A program linked without liburing has it too, and it says no there. It is not a public API of Kyo: when a later version drops it, the link fails and no check goes missing.
+
+So a program that used `kyo-http` first, for example in its access token function, still connects where `epoll` is the only choice. Where `io_uring` is there too, such a program has to name `epoll` itself, and the failure and the guide say so. `kyo-net` has one transport for a process, so the choice also holds for other code of the program that uses `kyo-net` or `kyo-http`.
+
+Alternative: accept `io_uring`. It keeps the descriptor of a closed connection whose peer never reads, on Scala Native as on the JVM, so a client that reconnects to a stuck server would run out of them.
 
 ### NATIVE-6. TLS (Call)
 
-The rules of R154 hold: the trust store of the platform decides, and the host name must match. On Scala Native the library is the OpenSSL that the program links. Its default paths are the trust store, and `SSL_CERT_FILE` and `SSL_CERT_DIR` change them. A store that cannot be loaded fails the open; it never turns the check off.
+The rules of R154 hold: an unknown certificate and a wrong host name fail the open. On Scala Native the library is the OpenSSL that the program links. The trusted certificates are the files that this OpenSSL uses by default and the bundle files of the system. `SSL_CERT_FILE` and `SSL_CERT_DIR` add to them. They cannot take any away, so a program cannot limit its trust to a private authority with them. On macOS the Keychain is not read. The guide says each of these. Where no certificate can be loaded, each open fails; the check is never turned off.
 
 ### NATIVE-7. Link settings (Call)
 
-The artifact cannot carry link settings to a program, so the guide gives them: `-lssl -lcrypto`, and on macOS the directories of Homebrew `openssl@3`. In this repository one sbt setting finds them: the variable `OPENSSL_PREFIX` when it is set, Homebrew on macOS, and the system directories on Linux. It applies to the new module and to the native client program only, so no other project needs OpenSSL.
+The artifact cannot carry link settings to a program, so the guide gives them:
+
+- `-lssl -lcrypto`, and on macOS the directories of Homebrew `openssl@3`.
+- `-luring` as well on a Linux machine that has the liburing headers. `kyo-net` compiles its `io_uring` code when it finds them.
+
+In this repository one sbt setting finds them: the variable `OPENSSL_PREFIX` when it is set, Homebrew on macOS, and the system directories on Linux, with `-luring` when `/usr/include/liburing.h` is there. It applies to the new module and to `signalrCompatNative` only, so no other project needs OpenSSL.
 
 ### NATIVE-8. The suite (Call)
 
-`OurClient` gets the case `Native`. The matrix follows from it, and a law pins nineteen pairs. Where a run can start is a fact of the run and the system, so it is one pure function and not a filter in the runner:
+`OurClient` gets the case `Native`. The matrix follows from it, and a law pins nineteen pairs. Where a run can start is a fact of the run and the system, so the plan decides it, as `SignalPlan.of` does today, and not a filter in the runner:
 
-```scala
-/** Whether a run can start on a system. */
-enum Runs:
-  case Here
-  case NotHere(reason: NotRun)
-```
+- `NativeRun` is a pair or the silent run of the native client. Only a parser of `Asked` makes one, so no other run can have that type.
+- `NativePlan.of(host, rule, run): Either[NotRun, NativePlan]` is the only way to a plan, and the runner starts a native program from a plan only.
+- `NotRun` gets the case `NoNativeClient(run: NativeRun)`. `NotRun.OtherSystem` holds a `SystemRun`, which is a signal run or a `NativeRun`. The other cases stay as they are, so a terminate run cannot get the reason of a native run.
+- `SuiteResult.SignalNotRun(notRun)` becomes `SuiteResult.DidNotRun(notRun)`. The matches on it are exhaustive, so the report, the summary and the exit code each have to decide the new case.
+- `SignalSystem`, `SignalHost` and `SignalRuns` become `SuiteSystem`, `SuiteHost` and `RequiredRuns`, because they are no longer about signals only.
 
-The runner already has this for signal runs. This change extends `NotRun` with the native client and uses the same path in the report, the summary and the exit code. `--require-signal-runs <system>` becomes `--require-runs <system>`: on that system each run that it supports must run. So a wrong reading of the system in CI fails and cannot skip a native pair.
+`--require-signal-runs <system>` becomes `--require-runs <system>`: on that system each run that it supports must run. So a wrong reading of the system in CI fails and cannot skip a native pair. The option is a part of this repository only, so the old name goes away.
 
 The native program reads the same arguments as the others through `ClientArguments`, writes its lines through `ReportLine`, and waits half a second for a Close frame in the silent run, as the JVM program does.
 
@@ -99,15 +134,27 @@ The native program reads the same arguments as the others through `ClientArgumen
 | Claim | Evidence |
 | --- | --- |
 | The core and the WebSocket on Scala Native | The shared tests of `signalr-client` and `signalr-tck`, as before |
-| The transport over a real socket | `KyoNetTransportContract` in the new module: fragments and the close handshake, a refused upgrade, no listener, an interrupt of an open, a close with no answer, and the end of a connection right after a Close frame. The server of the test is a plain `ServerSocket` and shares no code with the client |
-| TLS | A certificate that the `openssl` program makes, served by the TLS listener of `kyo-net`: trusted, unknown, and for another host |
-| The backend rule | A table test of the pure decision, and one leaf that reads the real choice |
+| The transport over a real socket | `KyoNetTransportContract` in the new module: fragments and the close handshake, a refused upgrade, no listener, an interrupt of an open, a close with no answer, and the end of a connection right after a Close frame. The server of the test is a plain `ServerSocket` and shares no code with the client. It takes its SHA-1 from the `openssl` program, because Scala Native has no `MessageDigest` and the one of the client is the code under test |
+| TLS | A certificate that the `openssl` program makes, served by the TLS listener of `kyo-net`: trusted, unknown, and for another host. The client trusts it through `SSL_CERT_FILE`, as a program does, and not through a setting of `NetTlsConfig`, which would go around the trust files |
+| The backend rule | A table test of `judge`, and the self-check of the native client program |
 | Real peers | Three pairs and the silent run on Linux in CI for each change of a SignalR module, and on macOS by label and each night |
 
+`kyo-net` reads its backend once for a process, so one test program cannot show the cases of R613. The native client program has a mode `backend-check`, which `check:signalr` starts on Linux before the suite, once for each case: no name, no name after an HTTP call, and `io_uring` by name. It opens a socket to a listener of its own and ends with a nonzero exit code when the outcome is another one than `judge` says. The Linux job of the SignalR peers installs `liburing-dev`, and the program has to report that `io_uring` is ready there, so the case cannot pass by its absence. The Linux job of the Scala Native tests has no liburing and covers the other half.
+
+A test that blocks in `java.net` runs on `OwnThread`, which is JVM-only today. It moves to sources that the JVM and Scala Native share.
+
 The JVM keeps its own test class. The cases that both targets can run move to shared test sources with the sources that they test.
+
+### NATIVE-10. Lists of projects (Call)
+
+- `signalrClientNetNative` and `signalrCompatNative` join the root aggregate, `checkTestCounts` and `test:native:protocols`.
+- Neither links on Windows. So `test:windows-native:protocols` leaves both out, and `test:native:protocols` gets a `run_windows` without them, so that `mise run check` still passes on a Windows machine and says what it left out.
+- The CI contract compares the lists. It names these two projects as the only exceptions and fails for any other difference.
+- Both still compile on Windows with `mise run build`, because the C sources compile at the link.
+- The new artifact gets a module guide, an entry in `website/modules.ts` and a place in `scripts/release/verify.sh`.
 
 ## Risks
 
 - `kyo-http` 1.0.0-RC7 leaves the TCP connection open when the client refuses a certificate. This is known on the JVM and reported upstream. It holds on Scala Native too until a test shows otherwise, and the guide says so.
-- macOS is not tried. The first task group runs the pair `ours-native` there in CI. If it fails, the change stops and the owner decides.
+- macOS is not tried. The first task group runs the pair `ours-native` there in CI. If it fails, the change stops and the owner decides. The Homebrew link of OpenSSL is a part of that first step.
 - The Linux job of the SignalR peers gets longer by the link of one program: 80 to 100 seconds on the development machine.
