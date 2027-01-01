@@ -1,6 +1,6 @@
 # Explore the component gallery
 
-Try nine interactive examples in a single terminal. Each preview uses the
+Try ten interactive examples in a single terminal. Each preview uses the
 same controls you can compose in your own application. The station readings,
 transfer and edits are all simulated.
 
@@ -35,6 +35,7 @@ straight to a preview, or press **/**, type part of its name and press **Enter**
 | **7** | [Menu](terminal-menus.md) | Press **Enter**, move **Right** to Jump, then choose a preview. |
 | **8** | [Layout](terminal-layout.md) | Cycle justification with **a** and Unicode wrapping with **w**. Resize to see cards reflow. |
 | **9** | [Scroll](terminal-layout.md) | Scroll with arrows or **PgUp**/**PgDn**, switch axes with **a**, and cycle scrollbars with **b**. |
+| **0** | [Interact](terminal-interaction.md) | Tab across scrolled controls for auto-scroll, click buttons or drag the scrollbar, try **F5** / **Alt+R**, and edit the note with paste or emoji. |
 
 Changing examples resets the previous fixture. Switching focus or themes
 keeps its state. Press **q** to quit. While a dialog, menu, search or editor

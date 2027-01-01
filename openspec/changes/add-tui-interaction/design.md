@@ -19,7 +19,7 @@ See `proposal.md` for scope and `specs/terminal-interaction/spec.md` for normati
 **Goals:**
 - Keep `modules/tui` 100% pure Scala 3 with zero I/O and zero Kyo runtime dependencies, cross-compiled on JVM, Scala.js and Scala Native.
 - Preserve full source compatibility for existing `Key`, `Id("...")` / `case Id(name)`, `View`, `Kit`, `TestApp` and `Tui.runApp` callers.
-- Enforce "make invalid states impossible to express" and "parse, don't validate" across every new ADT (`ChordModifiers`, `KeyChord`, `KeyCluster`, `KeySymbol`, `PasteText`, `Point`, `Rect`, `MouseAction`, `PointerState`, `PointerCapture`, `Id`, `MouseTracking`, `ScreenState`, `TerminalInput.Read`).
+- Enforce "make invalid states impossible to express" and "parse, don't validate" across every new ADT (`ChordModifiers`, `ChordModifiers.SgrCode`, `KeyChord`, `KeyCluster`, `KeySymbol`, `PasteText`, `Point`, `Rect`, `MouseAction`, `HitTarget`, `PressFocus`, `PointerState`, `PointerCapture`, `Id`, `MouseTracking`, `ScreenState`, `Screen.ModeFrames`, `TerminalInput.Read`).
 - Share one pure event/hit-test/focus interpreter (`TestApp`) between headless deterministic tests and the live JVM terminal driver.
 
 **Non-Goals:**
@@ -217,13 +217,13 @@ stateDiagram-v2
 #### Hit-Region Composition, Signed Local Offsets & Wheel Bubbling
 
 `HitRegion[+M]` carries:
-- `id: Option[Id]`
+- `target: HitTarget` (`HitTarget.Anonymous` or `HitTarget.Control(id, pressFocus, capture)`, making focusing or dragging without an `Id` unrepresentable)
 - `rect: Rect` (visible clipped viewport hit box for `contains` tests)
 - `referenceRect: Rect` (unclipped or static reference rect — equals `rect` for normal widgets, equals the full static scrollbar track rect for `vthumb`/`hthumb`, and shifts identically under `translate(dx, dy)`)
 - `clipOffset: Point` (how many columns/rows were clipped from the top-left of this region when clipped inside `Kit.scroll`, so `localPt = Point(Columns(pos.col - rect.x + clipOffset.col), Rows(pos.row - rect.y + clipOffset.row))` always yields the exact unclipped child row/col!)
 - `onMouse: (MouseEvent, Point, Rect, Focus) => Option[M]` (receives original screen `MouseEvent`, clip-corrected `localPt`, `referenceRect`, and prior `Focus`)
-- `focusOnPress: Boolean`
-- `capture: PointerCapture`
+
+`View.overlayAt` emits an anonymous non-focusing shield `HitRegion` covering `Rect(Point(x, y), aboveArea)` behind `shifted.regionsFor(drawing)` so clicks on borders, titles, labels or padding inside an overlay are absorbed rather than firing `layout.backdrop`.
 
 Routing rules in `TestApp`:
 1. Filter `regions = layout.regionsFor(drawing)` to exclude any region whose `id` is in `layout.conflicts` or appears more than once with `id.isDefined` (duplicate IDs are disabled for both keyboard and mouse!).
@@ -309,7 +309,7 @@ Mouse behavior & shared geometry helpers across built-in `Kit` controls:
 4. **Prefix-aware `FocusPath.resolve`:** Checks exact `b.id == req` first, then first descendant `b.id.stripPrefix(req).isDefined`, before falling back to `layout.targets.headOption`. Thus `Action.Focus(state, Id("preview"))` focuses an interactive `Kit.scroll` scoped under `Id("preview")`, and `Action.Focus(state, Id(side.title))` focuses a scoped pane.
 5. **Interactive `Kit.scroll[M]`:** Widen `content: View[Nothing]` to `content: View[M]`:
    - If `area.columns.count == 0 || area.rows.count == 0`: return empty `Layout(Vector.empty, _ => Block.empty)` immediately (no leaked bindings at `0x0` under `ScrollAxes.Both`).
-   - Every `Binding[+M]` carries its unclipped `rect: Rect` (translated by every container during `layout()`), optional `onFocus: Option[M]`, and optional `fallback: Key => Option[M]` (evaluated strictly AFTER `local` and `keys` shortcuts).
+   - Every `Binding[+M]` carries its rect (`rect: Rect`, translated by every container during `layout()` and projected into viewport coordinates by `Kit.scroll`), `onFocus: Vector[M]` (so nested `Kit.scroll` containers compose outer-then-inner ensure-visible updates), and optional `fallback: Key => Option[M]` (evaluated strictly AFTER `local` and `keys` shortcuts).
    - If `content` lays out zero focusable bindings: `Kit.scroll` registers `id` itself (unchanged behavior).
    - If `content` lays out focusable child bindings:
      - Compute each child's `onFocus` directly from `childBinding.rect` (no `Drawing` needed!): apply `state.ensureVisible(rect.y, rect.height, ...)` / `ensureVisibleColumn(rect.x, rect.width, ...)` and emit `Some(onScroll(next))` only when `next != state`. `TestApp` dispatches `onFocus` at most once per explicit focus move (`Tab`/`BackTab`/`Action.Focus`), keeping `ScrollState` as single source of truth without fighting subsequent wheel/scrollbar scrolling.
@@ -341,23 +341,23 @@ Mouse behavior & shared geometry helpers across built-in `Kit` controls:
      - `Closed` -> no-op.
    - `Tui.runApp` accepts `mouse: MouseTracking = MouseTracking.All`; `Tui.run` defaults to `MouseTracking.Off`.
 2. **Buffered per-tick draining with motion coalescing:**
-   `Tui.drive`'s interactive loop reads up to `maxBatchEvents = 64` already-buffered events per frame (`read(1L)` for the first, then `peek(0L)` for subsequent queued events), coalescing consecutive `MouseAction.Move`/`Drag` events (keeping the latest coordinate), calling `current.step(event)`, and stopping immediately when `stopped` becomes `true` (so `Ctrl+C` behind 100 queued mouse moves exits immediately!).
+   `Tui.drive`'s interactive loop reads up to `maxRawReadsPerBatch = 512` raw buffered reads per turn (`read(ReadWait.Short)` for the first, then `peek(ReadWait.Poll)` for subsequent queued events), coalescing consecutive `MouseAction.Move`/`Drag` bursts (keeping the latest coordinate) and stopping after at most one non-motion event so discrete keystrokes still paint intermediate frames while `Tui.drive` skips the 40 ms idle sleep whenever buffered input remains (`Ctrl+C` behind 100 queued mouse moves exits immediately!).
 3. **Pure bounded `TerminalInput` decoder (`modules/tui-terminal`):**
    ```scala
    private[tui] enum Read:
-     case Unit(codeUnit: Int)
+     case CodeUnit(value: Char)
      case Expired
      case Eof
 
    private[tui] trait CharSource:
-     def read(timeoutMs: Long): Read
-     def peek(timeoutMs: Long): Read
+     def read(wait: ReadWait): Read
+     def peek(wait: ReadWait): Read
    ```
    Wire rules:
    - Bounds: `maxCsiBytes = 64`, `maxPasteChars = 65536`, `maxPasteDrainChars = 262144`.
-   - **UTF-16 surrogate pairs:** On high surrogate (`0xD800..0xDBFF`), call `peek(30L)` (never `read` blindly!). Consume only if `Read.Unit(low)` with `Character.isLowSurrogate(low.toChar)`; check `Unicode.isKeyCodePoint(cp)` and emit `Key.Cluster`. Unpaired high/low surrogates are dropped without swallowing a following `Ctrl+C` or key.
-   - **Bracketed paste (`CSI 200 ~`):** 6-state KMP-style matcher for `\u001b[201~` (handles overlapping `\u001b\u001b[201~`), captures up to `maxPasteChars`, drains up to `maxPasteDrainChars`, and terminates cleanly on `Read.Expired` (`200L` timeout) or `Read.Eof` so unclosed paste never hangs a live TTY.
-   - **SGR 1006 mouse (`CSI < Cb ; Cx ; Cy M/m`):** Strict overflow-checked integer parse requiring `Cx >= 1`, `Cy >= 1`, `(Cb & 128) == 0`, rejecting `Wheel`/`Move` with `'m'`, translating 1-based `(Cx, Cy)` to 0-based `Point(Columns(Cx - 1), Rows(Cy - 1))`.
+   - **UTF-16 surrogate pairs:** On high surrogate (`0xD800..0xDBFF`), call `peek(ReadWait.Escape)` (never `read` blindly!). Consume only if `Read.CodeUnit(low)` with `Character.isLowSurrogate(low)`; check `Unicode.isKeyCodePoint(cp)` and emit `Key.Cluster`. Unpaired high/low surrogates are dropped without swallowing a following `Ctrl+C` or key.
+   - **Bracketed paste (`CSI 200 ~`):** 6-state KMP-style matcher for `\u001b[201~` (handles overlapping `\u001b\u001b[201~`), captures up to `maxPasteChars`, drains up to `maxPasteDrainChars`, and terminates cleanly on `Read.Expired` (`ReadWait.Paste`) or `Read.Eof` so unclosed paste never hangs a live TTY.
+   - **SGR 1006 mouse (`CSI < Cb ; Cx ; Cy M/m`):** Strict overflow-checked integer parse requiring `Cx >= 1`, `Cy >= 1`, `ChordModifiers.SgrCode.parse(Cb)` (`0 <= Cb < 128` and never both wheel bit 64 and motion bit 32 set), typed `SgrTerminator` rejecting `Wheel`/`Move` with `Release`, translating 1-based `(Cx, Cy)` to 0-based `Point(Columns(Cx - 1), Rows(Cy - 1))`.
    - **CSI / SS3 / Alt / CSI-u:** Accepts modifier `1` (or omitted) as unmodified and `2..8` via `ChordModifiers.fromXterm`; ignores Kitty `:3` key-release subparameters; drains SS3 parameter/intermediate bytes `0x20..0x3f` up to final byte `0x40..0x7E` (so `\u001bO20~z` drains cleanly and yields `'z'`).
 
 ### Performance & Ergonomics

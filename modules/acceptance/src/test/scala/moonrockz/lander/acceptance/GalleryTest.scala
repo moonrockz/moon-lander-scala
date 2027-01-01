@@ -113,16 +113,52 @@ class GalleryTest extends Test[Any]:
     assert(!barsOff.text.contains("┃") && !barsOff.text.contains("━"))
   }
 
-  "R28 R36 JGallery.browse each example stays reachable and bounded on resize" in {
+  "R28 R36 R42 JGallery.browse each example stays reachable and bounded on resize" in {
     Gallery.Sample.values.foreach { sample =>
-      val app = open(('1' + sample.ordinal).toChar)
+      val app = open(sample.hotkey)
       for size <- Seq(wide, narrow, Viewport(Columns(6), Rows(2)), Viewport(Columns(1), Rows(1))) do
         val small = app.resize(size)
-        assert(small.focus.contains(Id("preview")) && small.conflicts.isEmpty, sample.toString)
+        val inPreview =
+          small.focus.exists(id => id == Id("preview") || id.stripPrefix(Id("preview")).isDefined)
+        assert(inPreview && small.conflicts.isEmpty, sample.toString)
         assert(small.snapshot.frame.lines.size <= size.rows.count)
         assert(small.snapshot.frame.lines.forall(_.width.count <= size.columns.count))
-        assert(small.press(Key.Tab).focus.contains(Id("catalog")))
+        var cur = small
+        var reachedCatalog = false
+        var steps = 0
+        while !reachedCatalog && steps < 12 do
+          cur = cur.press(Key.Tab)
+          steps += 1
+          if cur.focus.contains(Id("catalog")) then reachedCatalog = true
+        assert(reachedCatalog, s"Tab did not return to catalog for $sample")
+      end for
     }
     succeed
+  }
+
+  "R42 JInteract.workspace gallery Interact example supports chords, paste, interactive scroll and backdrop dismiss" in {
+    val inter = open('0')
+    assert(inter.focus.contains(Id("preview") / Id("pulse")))
+    val pulsed = inter.press(Key.F5)
+    assert(pulsed.text.contains("Hits: 1") && pulsed.text.contains("F5 pulse"))
+    val reset = pulsed.press(Key.alt(ChordKey.Alpha(Letter.R)))
+    assert(reset.text.contains("Hits: 0") && reset.text.contains("Alt+R reset"))
+
+    // Tab to Edit note, open modal input, paste hostile text + emoji, save
+    val noteBtn = reset.press(Key.Tab)
+    assert(noteBtn.focus.contains(Id("preview") / Id("note")))
+    val saved = noteBtn.press(Key.Enter).paste("q\u001b[31m 東京\n").press(Key.Enter)
+    assert(!saved.stopped && saved.text.contains("Ready 🚀q?[31m 東京"))
+
+    // Open backdrop dialog and dismiss by clicking outside its centered rectangle
+    val modal = saved.press(Key.Tab).press(Key.Enter)
+    assert(modal.focus.contains(Id("detail")) && modal.text.contains("Downlink"))
+    val dismissed = modal.click(Columns(0), Rows(0))
+    assert(dismissed.focus.contains(Id("preview") / Id("modal")))
+
+    // Tab down to off-screen bottom button triggers focus-driven scroll so Bottom command becomes visible
+    val atBottom = dismissed.press(Key.Tab).press(Key.Tab).press(Key.Tab)
+    assert(atBottom.focus.contains(Id("preview") / Id("bottom")))
+    assert(atBottom.text.contains("Bottom command"))
   }
 end GalleryTest

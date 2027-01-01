@@ -509,3 +509,102 @@ final class LayoutScrollSteps extends ScalaDsl with EN:
     assert(galleryChecks.nonEmpty && galleryChecks.forall(identity), galleryChecks)
   }
 end LayoutScrollSteps
+
+final class InteractionSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{View as Block, *}
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.{Gallery, Panes}
+
+  private var chordChecks = Vector.empty[Boolean]
+  private var scrollInteractChecks = Vector.empty[Boolean]
+  private var workspaceChecks = Vector.empty[Boolean]
+
+  When("I apply modifier chords, emoji input and hostile multiline paste in a single-line field") {
+    () =>
+      val rocket = Key.text("🚀").getOrElse(sys.error("rocket"))
+      val space = KeySymbol.parse(' ').getOrElse(sys.error("space"))
+      val app = App[Input, Either[Input, String]](
+        Input("ok "),
+        (_, m) =>
+          m match
+            case Left(next) => Action.Continue(next)
+            case Right(tag) => Action.Exit(Input(tag))
+        ,
+        draft => Kit.input(Id("f"), draft)(Left.apply, v => Right(s"SUB:$v"), Right("ESC")),
+        _ => true,
+        _ => Block.empty,
+        (_, k) => Option.when(k == Key.Text('q'))(Right("QUIT"))
+      )
+      val after = TestApp(app, Viewport(Columns(40), Rows(3)))
+        .paste("q\u001b[31m\r\n東京\n")
+        .press(rocket)
+      chordChecks = Vector(
+        Key.chord(ChordKey.Tab, ChordModifiers.Shift) == Key.BackTab,
+        Key.chord(ChordKey.Alpha(Letter.A), ChordModifiers.Ctrl) == Key.Ctrl(Control.A),
+        Key.shift(ChordKey.Symbol(space)) != Key.Text(' '),
+        !after.stopped && after.state.text == "ok q?[31m 東京🚀",
+        !after.state.text.contains('\u001b')
+      )
+  }
+
+  Then("redundant chords normalize cleanly and pasted escapes or newlines never trigger shortcuts") {
+    () =>
+      assert(chordChecks.nonEmpty && chordChecks.forall(identity), chordChecks)
+  }
+
+  When(
+    "I navigate scoped interactive controls inside a scroll container by Tab, click and mouse wheel"
+  ) { () =>
+    val start = TestApp(Gallery.app, Viewport(Columns(86), Rows(18))).press(Key.Text('0'))
+    val pulsed = start.press(Key.F5)
+    val modal = pulsed.press(Key.Tab).press(Key.Tab).press(Key.Enter)
+    val dismissed = modal.click(Columns(0), Rows(0))
+    val bottom = dismissed.press(Key.Tab).press(Key.Tab).press(Key.Tab)
+    val bottomRect = bottom.regionOf(Id("preview") / Id("bottom"))
+    val wheeled = bottomRect.fold(bottom)(r => bottom.wheel(WheelDirection.Up, r.origin))
+    scrollInteractChecks = Vector(
+      start.conflicts.isEmpty && start.focus.contains(Id("preview") / Id("pulse")),
+      pulsed.text.contains("Hits: 1"),
+      modal.focus.contains(Id("detail")) && dismissed.focus.contains(Id("preview") / Id("modal")),
+      bottom.focus.contains(Id("preview") / Id("bottom")) && bottom.text.contains("Bottom command"),
+      wheeled.focus.contains(Id("preview") / Id("bottom")) && wheeled.text.contains("scroll y=")
+    )
+  }
+
+  Then(
+    "tabbing reveals off-screen controls, wheel scrolls freely and backdrop clicks restore focus"
+  ) { () =>
+    assert(
+      scrollInteractChecks.nonEmpty && scrollInteractChecks.forall(identity),
+      scrollInteractChecks
+    )
+  }
+
+  When("I drive the dual-pane workspace with function keys, Alt chords, paste and pointer clicks") {
+    () =>
+      val start = TestApp(Panes.app, Viewport(Columns(84), Rows(16)))
+      val helpClosed = start.press(Key.F1).click(Columns(1), Rows(1))
+      val renamed = helpClosed.press(Key.F6).paste(" 🚀\n").press(Key.Enter)
+      val filtered = renamed.press(Key.F7).paste("README\n").press(Key.Enter)
+      val cleared = filtered.press(Key.Ctrl(Control.R))
+      val switched = cleared.press(Key.alt(ChordKey.Alpha(Letter.P))).click(Columns(2), Rows(0))
+      val closedMenu = switched.click(Columns(72), Rows(10))
+      val rightRect = closedMenu.regionOf(Id("/artifacts") / Id("list")).get
+      val clickedRight = closedMenu.click(Point(rightRect.x, Rows(rightRect.y.count + 1)))
+      val tiny = clickedRight.resize(Viewport(Columns(1), Rows(1)))
+      workspaceChecks = Vector(
+        helpClosed.focus.contains(Id("/project") / Id("list")),
+        renamed.text.contains("/src 🚀"),
+        filtered.text.contains("/project [README]"),
+        !cleared.text.contains("[README]"),
+        switched.text.contains("[File]") && closedMenu.focus.contains(Id("/project") / Id("list")),
+        clickedRight.focus.contains(Id("/artifacts") / Id("list")),
+        tiny.snapshot.frame.lines.forall(_.width.count <= 1),
+        clickedRight.press(Key.F10).stopped
+      )
+  }
+
+  Then("every modal, menu, filter and rename stays bounded and F10 exits cleanly") { () =>
+    assert(workspaceChecks.nonEmpty && workspaceChecks.forall(identity), workspaceChecks)
+  }
+end InteractionSteps
