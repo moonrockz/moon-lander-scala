@@ -222,6 +222,10 @@ the local reference. When adding a module, register it in
 The production build checks the directory and guides against the generated packages
 and search indexes.
 
+Use `scala` as the language on fenced examples. The site's [Prism rules](website/src/prism/scala.mjs)
+use syntax and naming conventions to distinguish types, calls and bindings. Run
+`npm --prefix website test` to check the highlighting and color contrast in both themes.
+
 On a push to `main`, CI publishes the checked `website/build` to GitHub Pages
 after `ci-ok` passes. Pull requests only build and check the site. A run skips
 publication if its commit is no longer the tip of `main`.
