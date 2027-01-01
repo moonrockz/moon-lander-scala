@@ -82,8 +82,8 @@ final class LogPrograms[P](machine: Machine[P]):
     session(
       Vector(
         plainConsole,
-        file(directory, set("acme", FileFormat.Text)),
-        file(directory, set("acme", FileFormat.JsonLines))
+        file(directory, set(Names.acme, FileFormat.Text)),
+        file(directory, set(Names.acme, FileFormat.JsonLines))
       )
     ) { open =>
       val logger = open.logger
@@ -101,19 +101,19 @@ final class LogPrograms[P](machine: Machine[P]):
         plainConsole,
         file(
           never,
-          set("acme", FileFormat.Text),
+          set(Names.acme, FileFormat.Text),
           filter = Some(FilterRules.fromLevel(Level.Error))
         )
       )
     )(_.logger.info("only on the console"))
 
   private def volume(directory: LogDirectory): Unit < Async =
-    session(Vector(plainConsole, file(directory, set("volume", FileFormat.Text)))) { open =>
-      Kyo.foreachDiscard(0 until VolumeEvents) { index =>
-        open.logger.info("{Line}", Arg(volumeLine(index))).andThen {
-          // A batch is smaller than the queue, so the session drops no event.
-          if (index + 1) % VolumeBatch == 0 then open.drain.unit else ()
-        }
+    session(Vector(plainConsole, file(directory, set(Names.volume, FileFormat.Text)))) { open =>
+      // A batch is smaller than the queue, so the session drops no event.
+      Kyo.foreachDiscard(volumeLines.grouped(VolumeBatch).toVector) { batch =>
+        Kyo
+          .foreachDiscard(batch)(line => open.logger.info("{Line}", Arg(line)))
+          .andThen(open.drain.unit)
       }
     }
 
@@ -131,14 +131,14 @@ final class LogPrograms[P](machine: Machine[P]):
             file(
               directory,
               FileSet(
-                stem("acme"),
+                Names.acme,
                 FileFormat.Text,
                 RollingPolicy.Size(must(FileByteLimit.bytes(400L)))
               ),
               Retention.KeepNewest(must(RetainedFileCount.count(3))),
               filter = Some(FilterRules.fromLevel(Level.Debug))
             ),
-            file(directory, set("acme", FileFormat.JsonLines), filter = None)
+            file(directory, set(Names.acme, FileFormat.JsonLines), filter = None)
           ),
           limits = burstLimits
         ) { open =>
@@ -177,7 +177,7 @@ final class LogPrograms[P](machine: Machine[P]):
             ConsoleOutput.destination(ConsoleSettings(color = Color.Never), machine.console),
             file(
               directory,
-              set("diag", FileFormat.Text),
+              set(Names.diag, FileFormat.Text),
               filter = Some(
                 FilterRules
                   .fromLevel(Level.Information)
@@ -210,11 +210,11 @@ final class LogPrograms[P](machine: Machine[P]):
               ConsoleSettings(color = Color.Never, context = true),
               machine.console
             ),
-            file(directory, set("plain", FileFormat.Text)),
-            file(directory, set("textctx", FileFormat.Text), context = true),
+            file(directory, set(Names.plain, FileFormat.Text)),
+            file(directory, set(Names.textctx, FileFormat.Text), context = true),
             file(
               directory,
-              set("jsonctx", FileFormat.JsonLines),
+              set(Names.jsonctx, FileFormat.JsonLines),
               properties = JsonProperties.NamedObject
             )
           )
@@ -246,7 +246,7 @@ final class LogPrograms[P](machine: Machine[P]):
   ): Unit < Async =
     Scope.run {
       for
-        open <- Session.open(Vector(file(directory, set("acme", FileFormat.Text))))
+        open <- Session.open(Vector(file(directory, set(Names.acme, FileFormat.Text))))
         _ <- open.logger.info(message)
         first <- open.drain
         answer =
@@ -270,14 +270,10 @@ object LogPrograms:
   /** The queue limit of `Scenario.Fanout`, in events. */
   val BurstLimit: Int = 64
 
-  /** The events of `Scenario.Volume`. */
-  val VolumeEvents: Int = 4000
+  /** The messages of `Scenario.Volume` in their order: 4000 lines of 72 characters. */
+  val volumeLines: Vector[String] =
+    Vector.tabulate(4000)(index => f"line=$index%06d ${"x" * 60}")
   private val VolumeBatch = 500
-
-  /** The message of event `index` of `Scenario.Volume`: 72 characters. */
-  def volumeLine(index: Int): String =
-    val number = index.toString
-    s"line=${"0" * (6 - number.length)}$number ${"x" * 60}"
 
   private val DayOne = Instant.parse("2026-10-27T23:59:58Z").getOrThrow
   private val DayTwo = Instant.parse("2026-10-28T00:00:01Z").getOrThrow
@@ -286,9 +282,18 @@ object LogPrograms:
     val standard = Limits.standard
     must(Limits.create(BurstLimit, standard.bytes, standard.record, standard.deadline))
 
-  private def stem(text: String): Stem = must(Stem.parse(text))
-  private def set(text: String, format: FileFormat): FileSet =
-    FileSet(stem(text), format, RollingPolicy.default)
+  /** The names of the file sets. */
+  private object Names:
+    private def stem(text: String): Stem = must(Stem.parse(text))
+    val acme: Stem = stem("acme")
+    val volume: Stem = stem("volume")
+    val diag: Stem = stem("diag")
+    val plain: Stem = stem("plain")
+    val textctx: Stem = stem("textctx")
+    val jsonctx: Stem = stem("jsonctx")
+
+  private def set(stem: Stem, format: FileFormat): FileSet =
+    FileSet(stem, format, RollingPolicy.default)
 
   private object CompilerError extends Exception with NoStackTrace:
     override def toString: String =

@@ -2,7 +2,7 @@
 # foreground so the shell drains their output for the whole run.
 param(
     [Parameter(Mandatory)]
-    [ValidatePattern('^\w+Native/testFull(; \w+Native/testFull)*$')]
+    [ValidatePattern('^(\w+Native|native\w+)/testFull(; (\w+Native|native\w+)/testFull)*$')]
     [string]$Commands
 )
 

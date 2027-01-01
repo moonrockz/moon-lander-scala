@@ -100,9 +100,10 @@ abstract class LogProgramsContract extends Test[Async]:
   "R613 a large volume reaches the pipe and the file completely and in order" in
     inDirectory { directory =>
       show(Scenario.Volume, directory).map { ran =>
-        val count = LogPrograms.VolumeEvents
-        val expected = Vector.tabulate(count)(i => s"INF] ${LogPrograms.volumeLine(i)}")
+        val count = 4000
+        val expected = LogPrograms.volumeLines.map(line => s"INF] $line")
         val shown = lines(ran.out)
+        assert(expected.size == count)
         assert(shown.size == count + 1)
         assertSuffixes(ran.out, expected)
         assert(
