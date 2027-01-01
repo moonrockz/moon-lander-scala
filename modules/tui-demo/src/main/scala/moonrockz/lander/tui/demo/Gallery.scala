@@ -1,5 +1,6 @@
 package moonrockz.lander.tui.demo
 
+import kyo.Result
 import moonrockz.lander.tui.{View as Block, *}
 import moonrockz.lander.tui.app.{View, *}
 
@@ -53,12 +54,10 @@ object Gallery:
     case Weak extends Link(Ink.Yellow)
     case Offline extends Link(Ink.Red)
 
-  final case class Pass private (station: Station, name: String):
-    def rename(text: String): Either[String, Pass] =
-      Either.cond(text.trim.nonEmpty, copy(name = text), "Name required")
+  final case class Pass(station: Station, name: PassName)
 
   object Pass:
-    def initial(station: Station): Pass = Pass(station, station.toString)
+    def initial(station: Station): Pass = Pass(station, PassName.fromStation(station))
 
   enum SystemNode:
     case Lander, Power, Solar, Battery, Navigation, Camera, Radar, Radio
@@ -225,7 +224,12 @@ object Gallery:
   )
   private val schedule =
     Grid(stations.map(Pass.initial), (pass: Pass) => pass.station)(
-      Grid.Field[Pass]("Name", _.name, Columns(14)).editable(_.rename(_)),
+      Grid.Field[Pass]("Name", _.name.value, Columns(14)).editable { (pass, text) =>
+        PassName.parse(text) match
+          case Result.Success(name) => Right(pass.copy(name = name))
+          case Result.Failure(PassName.Blank) => Left("Name required")
+          case Result.Panic(error) => throw error
+      },
       Grid.Field[Pass]("Band", _.station.band.toString, Columns(6)),
       Grid.Field[Pass]("Signal", _.station.signal, Columns(9)),
       Grid.Field[Pass]("Link", _.station.link.toString, Columns(9))
@@ -263,7 +267,7 @@ object Gallery:
     case Example.Sheet(grid) =>
       Kit.grid[Pass, Station, Msg](preview, grid)(
         next => Change(Example.Sheet(next)),
-        pass => Details(s"${pass.name}   ${pass.station.band} band   ${pass.station.signal}")
+        pass => Details(s"${pass.name.value}   ${pass.station.band} band   ${pass.station.signal}")
       )
     case Example.Nodes(cursor, expanded) =>
       Kit.tree[SystemNode, Msg](preview, systems, expanded, cursor)(
