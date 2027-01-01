@@ -398,4 +398,90 @@ class TuiTest extends Test[Async]:
         assert(!typeChecks("""val d: Tui.Screen.ModeFrames.DisableModes = "raw""""))
       }
   }
+
+  "JInteract.workspace R42 open input stream with no buffered characters never blocks background polling or mouse motion" in {
+    import moonrockz.lander.tui.app.{Action, App, Id, Key, Kit}
+    val out = new ByteArrayOutputStream()
+    val pump = NonBlocking.nonBlockingPumpInputStream(1024)
+    val terminal = new DumbTerminal(pump, out)
+    terminal.setSize(new Size(40, 8))
+    var restores = 0
+    var polls = 0
+
+    enum Msg:
+      case Tick
+      case Quit
+
+    final case class State(ticks: Int = 0)
+
+    val program = App[State, Msg](
+      State(),
+      (s, m) =>
+        m match
+          case Msg.Tick =>
+            val next = s.copy(ticks = s.ticks + 1)
+            if next.ticks >= 4 then Action.Exit(next) else Action.Continue(next)
+          case Msg.Quit => Action.Exit(s)
+      ,
+      s => Kit.button(Id("btn"), s"Ticks: ${s.ticks}", Msg.Quit),
+      s => s.ticks >= 4,
+      _ => View.empty,
+      (_, k) => Option.when(k == Key.Text('q'))(Msg.Quit)
+    )
+
+    Sync.acquireReleaseWith(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close())) { writer =>
+      drive(
+        program,
+        Interactive(Mono),
+        Some(new Device(terminal, () => restores += 1)),
+        _ => fail("summary"),
+        MouseTracking.All
+      )(Sync.defer {
+        polls += 1
+        if polls == 2 then
+          // Write a single mouse Move while keeping the input stream OPEN with no trailing byte.
+          writer.write("\u001b[<35;3;1M".getBytes(UTF_8))
+          writer.flush()
+        Some(Msg.Tick)
+      }).map { end =>
+        assert(end.ticks == 4)
+        assert(polls == 4)
+        assert(restores == 1)
+        assert(out.toString(UTF_8).contains("Ticks: 3"))
+      }
+    }
+  }
+
+  "JInteract.paste R38 R42 oversized paste over maxPasteDrainChars retains framing through Tui.drive without firing quit" in {
+    import moonrockz.lander.tui.app.{Action, App, Id, Input, Key, Kit}
+    val over = "a" * TerminalInput.maxPasteDrainChars
+    val seq = s"\u001b[200~${over}q\u001b[201~x\u0003"
+    val fixture = new Fixture(seq)
+    enum Msg:
+      case Edit(draft: Input)
+      case Quit
+    val program = App[(Input, Boolean), Msg](
+      (Input(""), false),
+      (s, m) =>
+        m match
+          case Msg.Edit(d) => Action.Continue((d, s._2))
+          case Msg.Quit => Action.Exit((s._1, true))
+      ,
+      s => Kit.input(Id("draft"), s._1)(Msg.Edit.apply, _ => Msg.Quit, Msg.Quit),
+      _ => true,
+      _ => View.empty,
+      (_, k) => Option.when(k == Key.Text('q'))(Msg.Quit)
+    )
+    drive(
+      program,
+      Interactive(Mono),
+      Some(new Device(fixture.terminal, () => ())),
+      _ => fail("summary"),
+      MouseTracking.All
+    )(fail("poll")).map { case (draft, quitTriggered) =>
+      assert(!quitTriggered)
+      assert(draft.text.length == TerminalInput.maxPasteChars + 1)
+      assert(draft.text.endsWith("ax"))
+    }
+  }
 end TuiTest

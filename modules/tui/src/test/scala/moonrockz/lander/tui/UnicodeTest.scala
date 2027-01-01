@@ -216,10 +216,30 @@ class UnicodeTest extends Test[Any]:
     // width=1 centered in 6 -> x=2 -> "界" (0..1) + "X" (2) + " " (right half of col 2..3) + "界" (4..5)
     assert(oddOv.lines(1).text == "界X 界" && oddOv.lines(1).width == Columns(6))
 
-    // 4. Document case-insensitive search handles wide CJK and length-changing 'İ' folding
-    val doc = Document(Vector(Line.plain("a東京b"), Line.plain("İabc")))
+    // 4. Document case-insensitive search handles wide CJK, length-changing 'İ' and Greek final sigma
+    val doc = Document(
+      Vector(Line.plain("a東京b"), Line.plain("İabc"), Line.plain("ΟΣ"), Line.plain("İstanbul ΟΣ"))
+    )
     val foundCjk = doc.find("京")
     assert(foundCjk.cursor == Rows(0) && foundCjk.offset == Columns(3))
+    val foundSigma = Document(Vector(Line.plain("ΟΣ"))).find("ΟΣ")
+    assert(foundSigma.hasMatch && foundSigma.cursor == Rows(0) && foundSigma.offset == Columns(0))
+    val foundMixed = Document(Vector(Line.plain("İstanbul ΟΣ"))).find("ΟΣ")
+    assert(foundMixed.hasMatch && foundMixed.offset == Columns(9))
+    val mixedApp = App[Document, Document](
+      foundMixed,
+      (_, d) => Action.Continue(d),
+      d => Kit.viewer(Id("doc"), d)(identity),
+      _ => true,
+      _ => View.empty
+    )
+    val mixedFrame = TestApp(mixedApp, Viewport(Columns(16), Rows(2))).snapshot.frame
+    assert(
+      mixedFrame
+        .lines(0)
+        .spans
+        .exists(s => s.text.value == "ΟΣ" && s.style.attributes(Attribute.Underline))
+    )
     val docApp = App[Document, Document](
       doc.find("abc"),
       (_, d) => Action.Continue(d),

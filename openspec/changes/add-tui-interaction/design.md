@@ -341,7 +341,7 @@ Mouse behavior & shared geometry helpers across built-in `Kit` controls:
      - `Closed` -> no-op.
    - `Tui.runApp` accepts `mouse: MouseTracking = MouseTracking.All`; `Tui.run` defaults to `MouseTracking.Off`.
 2. **Buffered per-tick draining with motion coalescing:**
-   `Tui.drive`'s interactive loop reads up to `maxRawReadsPerBatch = 512` raw buffered reads per turn (`read(ReadWait.Short)` for the first, then `peek(ReadWait.Poll)` for subsequent queued events), coalescing consecutive `MouseAction.Move`/`Drag` bursts (keeping the latest coordinate) and stopping after at most one non-motion event so discrete keystrokes still paint intermediate frames while `Tui.drive` skips the 40 ms idle sleep whenever buffered input remains (`Ctrl+C` behind 100 queued mouse moves exits immediately!).
+   `Tui.drive`'s interactive loop reads up to `maxRawReadsPerBatch = 512` raw buffered reads per turn using strictly positive bounded `ReadWait` values (`ReadWait.Poll = 1L` ms, never `0L` which blocks indefinitely in JLine), coalescing consecutive `MouseAction.Move`/`Drag` bursts (keeping the latest coordinate) and stopping after at most one non-motion event so discrete keystrokes still paint intermediate frames while `Tui.drive` skips the 40 ms idle sleep whenever buffered input or paste draining remains (`Ctrl+C` behind 100 queued mouse moves exits immediately!).
 3. **Pure bounded `TerminalInput` decoder (`modules/tui-terminal`):**
    ```scala
    private[tui] enum Read:
@@ -356,7 +356,7 @@ Mouse behavior & shared geometry helpers across built-in `Kit` controls:
    Wire rules:
    - Bounds: `maxCsiBytes = 64`, `maxPasteChars = 65536`, `maxPasteDrainChars = 262144`.
    - **UTF-16 surrogate pairs:** On high surrogate (`0xD800..0xDBFF`), call `peek(ReadWait.Escape)` (never `read` blindly!). Consume only if `Read.CodeUnit(low)` with `Character.isLowSurrogate(low)`; check `Unicode.isKeyCodePoint(cp)` and emit `Key.Cluster`. Unpaired high/low surrogates are dropped without swallowing a following `Ctrl+C` or key.
-   - **Bracketed paste (`CSI 200 ~`):** 6-state KMP-style matcher for `\u001b[201~` (handles overlapping `\u001b\u001b[201~`), captures up to `maxPasteChars`, drains up to `maxPasteDrainChars`, and terminates cleanly on `Read.Expired` (`ReadWait.Paste`) or `Read.Eof` so unclosed paste never hangs a live TTY.
+   - **Bracketed paste (`CSI 200 ~`):** 6-state KMP-style matcher for `\u001b[201~` (handles overlapping `\u001b\u001b[201~`), captures up to `maxPasteChars`, drains up to `maxPasteDrainChars` per tick, retains `DecodeMode.DrainingPaste(matched)` across ticks when a paste exceeds `maxPasteDrainChars` so trailing pasted content can never leak as commands, and terminates cleanly on `Read.Expired` (`ReadWait.Paste`) or `Read.Eof` so unclosed paste never hangs a live TTY.
    - **SGR 1006 mouse (`CSI < Cb ; Cx ; Cy M/m`):** Strict overflow-checked integer parse requiring `Cx >= 1`, `Cy >= 1`, `ChordModifiers.SgrCode.parse(Cb)` (`0 <= Cb < 128` and never both wheel bit 64 and motion bit 32 set), typed `SgrTerminator` rejecting `Wheel`/`Move` with `Release`, translating 1-based `(Cx, Cy)` to 0-based `Point(Columns(Cx - 1), Rows(Cy - 1))`.
    - **CSI / SS3 / Alt / CSI-u:** Accepts modifier `1` (or omitted) as unmodified and `2..8` via `ChordModifiers.fromXterm`; ignores Kitty `:3` key-release subparameters; drains SS3 parameter/intermediate bytes `0x20..0x3f` up to final byte `0x40..0x7E` (so `\u001bO20~z` drains cleanly and yields `'z'`).
 

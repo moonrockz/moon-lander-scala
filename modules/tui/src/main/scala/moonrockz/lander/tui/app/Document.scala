@@ -22,27 +22,45 @@ final case class Document private (
       val clusters = line.spans.flatMap(_.text.clusters)
       if clusters.isEmpty then None
       else
-        val lowered = new StringBuilder(line.text.length)
-        val charToCluster = Vector.newBuilder[Int]
-        var idx = 0
-        while idx < clusters.size do
-          val part = clusters(idx).value.toLowerCase(java.util.Locale.ROOT)
-          val _ = lowered.append(part)
-          var k = 0
-          while k < part.length do
-            charToCluster += idx
-            k += 1
-          idx += 1
-        val pos = lowered.toString.indexOf(needle)
+        val fullText = line.text
+        val lowered = fullText.toLowerCase(java.util.Locale.ROOT)
+        val pos = lowered.indexOf(needle)
         if pos < 0 then None
         else
-          val map = charToCluster.result()
-          val startCluster = map(pos)
-          val endCluster = map((pos + needle.length - 1).min(map.size - 1))
+          val charToCluster = new Array[Int](lowered.length)
+          if lowered.length == fullText.length then
+            var c = 0
+            var offset = 0
+            while c < clusters.size do
+              val len = clusters(c).value.length
+              var k = 0
+              while k < len do
+                charToCluster(offset + k) = c
+                k += 1
+              offset += len
+              c += 1
+          else
+            var c = 0
+            var offset = 0
+            while c < clusters.size && offset < lowered.length do
+              val partLen = clusters(c).value.toLowerCase(java.util.Locale.ROOT).length
+              var k = 0
+              while k < partLen && offset + k < lowered.length do
+                charToCluster(offset + k) = c
+                k += 1
+              offset += partLen
+              c += 1
+            while offset < lowered.length do
+              charToCluster(offset) = clusters.size - 1
+              offset += 1
+          end if
+          val startCluster = charToCluster(pos)
+          val endCluster = charToCluster((pos + needle.length - 1).min(charToCluster.length - 1))
           val startCol = Columns(clusters.iterator.take(startCluster).map(_.width.count).sum)
           val matchCols =
             Columns(clusters.iterator.slice(startCluster, endCluster + 1).map(_.width.count).sum)
           Some(MatchSpan(startCol, matchCols))
+        end if
       end if
 
   lazy val hasMatch: Boolean = query.nonEmpty && lines.exists(line => locate(line).isDefined)

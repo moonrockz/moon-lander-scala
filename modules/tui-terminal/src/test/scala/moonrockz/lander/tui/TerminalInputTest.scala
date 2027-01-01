@@ -29,12 +29,13 @@ class TerminalInputTest extends Test[Any]:
 
   private def decodeAll(raw: String, expireAt: Set[Int] = Set.empty): Vector[Event[Nothing]] =
     val src = new ScriptSource(raw, expireAt)
+    val decoder = new TerminalInput.Decoder(src)
     val out = Vector.newBuilder[Event[Nothing]]
     var stop = false
     var guard = 0
     while !stop && guard < 1000 do
       guard += 1
-      TerminalInput.decodeOne(src) match
+      decoder.decodeOne() match
         case Some(Event.Press(Key.Eof)) => stop = true
         case Some(ev) => out += ev
         case None => ()
@@ -124,6 +125,41 @@ class TerminalInputTest extends Test[Any]:
       case Vector(Event.Paste(pt), Event.Press(Key.Text('z'))) =>
         assert(pt.singleLine.value.length == TerminalInput.maxPasteChars)
       case other => fail(s"unexpected bounded paste result: ${other.size}")
+
+    // Payload exceeding maxPasteDrainChars retains paste framing across batches so trailing 'q' stays discarded
+    val overDrain = "a" * TerminalInput.maxPasteDrainChars
+    val overEvents = decodeAll(s"\u001b[200~${overDrain}q\u001b[201~z")
+    overEvents match
+      case Vector(Event.Paste(pt), Event.Press(Key.Text('z'))) =>
+        assert(pt.singleLine.value.length == TerminalInput.maxPasteChars)
+      case other => fail(s"oversized paste leaked keystrokes: $other")
+
+    // Closing marker split right across the maxPasteDrainChars boundary is still matched cleanly
+    val splitPrefix = "a" * (TerminalInput.maxPasteDrainChars - 3)
+    val splitEvents = decodeAll(s"\u001b[200~$splitPrefix\u001b[201~k")
+    splitEvents match
+      case Vector(Event.Paste(pt), Event.Press(Key.Text('k'))) =>
+        assert(pt.singleLine.value.length == TerminalInput.maxPasteChars)
+      case other => fail(s"split closing marker failed: $other")
+
+    // Multi-slice overflow paste (> 2 * maxPasteDrainChars) discards all interior commands until ESC[201~
+    val multiSlice = "a" * (TerminalInput.maxPasteDrainChars * 2 + 17)
+    val multiEvents = decodeAll(s"\u001b[200~${multiSlice}qqq\u001b[201~x")
+    multiEvents match
+      case Vector(Event.Paste(pt), Event.Press(Key.Text('x'))) =>
+        assert(pt.singleLine.value.length == TerminalInput.maxPasteChars)
+      case other => fail(s"multi-slice paste leaked keystrokes: $other")
+
+    // Unclosed overflow paste exits DrainingPaste on Read.Expired and leaves subsequent Ctrl+C intact
+    val unclosedOverRaw = s"\u001b[200~${overDrain}q\u0003"
+    val unclosedOver = decodeAll(unclosedOverRaw, expireAt = Set(unclosedOverRaw.length - 1))
+    unclosedOver match
+      case Vector(Event.Paste(pt), Event.Press(Key.Interrupt)) =>
+        assert(pt.singleLine.value.length == TerminalInput.maxPasteChars)
+      case other => fail(s"unclosed overflow paste failed: $other")
+
+    // ReadWait exposes only strictly positive bounded waits (0L blocks indefinitely in JLine)
+    assert(ReadWait.values.forall(_.millis > 0L))
   }
 
   "JInteract.mouse R39 R42 SGR 1006 decodes buttons, modifiers, drag, move, wheel and rejects malformed inputs" in {

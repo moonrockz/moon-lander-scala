@@ -2,9 +2,8 @@ package moonrockz.lander.tui
 
 import moonrockz.lander.tui.app.*
 
-/** Bounded wait policy for terminal character reads (no sentinel millisecond values). */
+/** Strictly positive bounded wait policy for JLine `NonBlockingReader` (`0L` blocks forever). */
 private[tui] enum ReadWait(val millis: Long):
-  case Immediate extends ReadWait(0L)
   case Poll extends ReadWait(1L)
   case Escape extends ReadWait(30L)
   case Paste extends ReadWait(200L)
@@ -44,121 +43,241 @@ private[tui] object TerminalInput:
   private enum SgrTerminator:
     case Action, Release
 
-  private enum PasteMatch:
+  private[tui] enum PasteMatch:
     case M0, M1, M2, M3, M4, M5
     def count: Int = ordinal
     def expectedChar: Char = pasteEndMarker.charAt(ordinal)
 
-  /** Drain buffered motion/drag bursts in one tick, stopping after at most one non-motion event so
-    * every discrete key press, click or paste renders its resulting frame.
+  /** Single-owner framing mode retained across bounded batches so oversized pastes never leak keys.
     */
-  def decodeBatch(source: CharSource): Vector[Event[Nothing]] =
-    val out = Vector.newBuilder[Event[Nothing]]
-    var pendingMotion: Option[Event[Nothing]] = None
-    var rawReads = 0
-    var done = false
+  private[tui] enum DecodeMode:
+    case Normal
+    case DrainingPaste(matched: PasteMatch)
 
-    def flushMotion(): Unit =
-      pendingMotion.foreach { m =>
-        out += m
-        pendingMotion = None
-      }
+  /** Stateful bounded decoder retaining bracketed-paste framing across ticks. */
+  final private[tui] class Decoder(source: CharSource):
+    private var mode: DecodeMode = DecodeMode.Normal
 
-    def push(event: Event[Nothing]): Unit = event match
-      case Event.Mouse(MouseEvent(MouseAction.Move, _, _)) =>
-        pendingMotion match
-          case Some(Event.Mouse(MouseEvent(MouseAction.Move, _, _))) =>
-            pendingMotion = Some(event)
-          case _ =>
-            flushMotion()
-            pendingMotion = Some(event)
-      case Event.Mouse(MouseEvent(MouseAction.Drag(btn), _, _)) =>
-        pendingMotion match
-          case Some(Event.Mouse(MouseEvent(MouseAction.Drag(prev), _, _))) if prev == btn =>
-            pendingMotion = Some(event)
-          case _ =>
-            flushMotion()
-            pendingMotion = Some(event)
-      case other =>
-        flushMotion()
-        out += other
-        done = true
+    def state: DecodeMode = mode
+    def isDrainingPaste: Boolean = mode != DecodeMode.Normal
 
-    decodeOne(source, ReadWait.Poll) match
-      case None => Vector.empty
-      case Some(first) =>
-        rawReads += 1
-        push(first)
-        while !done && rawReads < maxRawReadsPerBatch &&
-          source.peek(ReadWait.Immediate).isInstanceOf[Read.CodeUnit]
-        do
+    /** Drain buffered motion/drag bursts in one tick, stopping after at most one non-motion event
+      * so every discrete key press, click or paste renders its resulting frame.
+      */
+    def decodeBatch(): Vector[Event[Nothing]] =
+      val out = Vector.newBuilder[Event[Nothing]]
+      var pendingMotion: Option[Event[Nothing]] = None
+      var rawReads = 0
+      var done = false
+
+      def flushMotion(): Unit =
+        pendingMotion.foreach { m =>
+          out += m
+          pendingMotion = None
+        }
+
+      def push(event: Event[Nothing]): Unit = event match
+        case Event.Mouse(MouseEvent(MouseAction.Move, _, _)) =>
+          pendingMotion match
+            case Some(Event.Mouse(MouseEvent(MouseAction.Move, _, _))) =>
+              pendingMotion = Some(event)
+            case _ =>
+              flushMotion()
+              pendingMotion = Some(event)
+        case Event.Mouse(MouseEvent(MouseAction.Drag(btn), _, _)) =>
+          pendingMotion match
+            case Some(Event.Mouse(MouseEvent(MouseAction.Drag(prev), _, _))) if prev == btn =>
+              pendingMotion = Some(event)
+            case _ =>
+              flushMotion()
+              pendingMotion = Some(event)
+        case other =>
+          flushMotion()
+          out += other
+          done = true
+
+      decodeOne(ReadWait.Poll) match
+        case None => Vector.empty
+        case Some(first) =>
           rawReads += 1
-          decodeOne(source, ReadWait.Immediate).foreach(push)
-        flushMotion()
-        out.result()
-  end decodeBatch
+          push(first)
+          while !done && rawReads < maxRawReadsPerBatch &&
+            source.peek(ReadWait.Poll).isInstanceOf[Read.CodeUnit]
+          do
+            rawReads += 1
+            decodeOne(ReadWait.Poll).foreach(push)
+          flushMotion()
+          out.result()
+    end decodeBatch
 
-  /** Decode at most one logical event from `source`. */
+    /** Decode at most one logical event (or discard one bounded slice of an oversized paste). */
+    def decodeOne(firstWait: ReadWait = ReadWait.Poll): Option[Event[Nothing]] =
+      mode match
+        case DecodeMode.DrainingPaste(matched) =>
+          drainPasteRemainder(matched)
+        case DecodeMode.Normal =>
+          source.read(firstWait) match
+            case Read.Expired => None
+            case Read.Eof => Some(Event.Press(Key.Eof))
+            case Read.CodeUnit('\u0004') => Some(Event.Press(Key.Eof))
+            case Read.CodeUnit('\u0003') => Some(Event.Press(Key.Interrupt))
+            case Read.CodeUnit('\n' | '\r') => Some(Event.Press(Key.Enter))
+            case Read.CodeUnit('\t') => Some(Event.Press(Key.Tab))
+            case Read.CodeUnit('\u0008' | '\u007f') => Some(Event.Press(Key.Backspace))
+            case Read.CodeUnit(c) if c >= 1 && c <= 26 =>
+              Control.values
+                .find(_.toString.head == 'A' + c.toInt - 1)
+                .map(k => Event.Press(Key.Ctrl(k)))
+            case Read.CodeUnit('\u001b') => decodeEscape()
+            case Read.CodeUnit(high) if Character.isHighSurrogate(high) =>
+              // Peek before consuming so an unpaired high surrogate never swallows a following Ctrl+C.
+              source.peek(ReadWait.Escape) match
+                case Read.CodeUnit(low) if Character.isLowSurrogate(low) =>
+                  val _ = source.read(ReadWait.Poll)
+                  val cp = Character.toCodePoint(high, low)
+                  if Unicode.isKeyCodePoint(cp) then
+                    Key.text(new String(Character.toChars(cp))).map(Event.Press.apply)
+                  else None
+                case _ => None
+            case Read.CodeUnit(low) if Character.isLowSurrogate(low) => None
+            case Read.CodeUnit(c) if Unicode.isKeyChar(c) =>
+              Some(Event.Press(Key.Text(c)))
+            case _ => None
+
+    private def decodeEscape(): Option[Event[Nothing]] =
+      source.peek(ReadWait.Escape) match
+        case Read.Expired | Read.Eof => Some(Event.Press(Key.Escape))
+        case Read.CodeUnit('[') =>
+          val _ = source.read(ReadWait.Poll)
+          decodeCsi()
+        case Read.CodeUnit('O') =>
+          val _ = source.read(ReadWait.Poll)
+          decodeSs3(source)
+        case Read.CodeUnit(c) =>
+          val _ = source.read(ReadWait.Poll)
+          c match
+            case '\u0003' => Some(Event.Press(Key.Interrupt))
+            case '\u0004' => Some(Event.Press(Key.Eof))
+            case '\u001b' => Some(Event.Press(Key.alt(ChordKey.Escape)))
+            case '\n' | '\r' => Some(Event.Press(Key.alt(ChordKey.Enter)))
+            case '\t' => Some(Event.Press(Key.alt(ChordKey.Tab)))
+            case '\u0008' | '\u007f' => Some(Event.Press(Key.alt(ChordKey.Backspace)))
+            case n if n >= 1 && n <= 26 =>
+              Letter
+                .fromChar(('a' + n.toInt - 1).toChar)
+                .map(l => Event.Press(Key.chord(ChordKey.Alpha(l), ChordModifiers.AltCtrl)))
+            case ch if ch >= 'a' && ch <= 'z' =>
+              Letter.fromChar(ch).map(l => Event.Press(Key.alt(ChordKey.Alpha(l))))
+            case ch if ch >= 'A' && ch <= 'Z' =>
+              Letter
+                .fromChar(ch)
+                .map(l => Event.Press(Key.chord(ChordKey.Alpha(l), ChordModifiers.ShiftAlt)))
+            case ch =>
+              KeySymbol.parse(ch).map(s => Event.Press(Key.alt(ChordKey.Symbol(s))))
+          end match
+    end decodeEscape
+
+    private def decodeCsi(): Option[Event[Nothing]] =
+      readSequenceBody(source) match
+        case SequenceBody.Eof => Some(Event.Press(Key.Eof))
+        case SequenceBody.Interrupt => Some(Event.Press(Key.Interrupt))
+        case SequenceBody.Invalid => None
+        case SequenceBody.Complete(params, finalChar) =>
+          if params.startsWith("<") && (finalChar == 'M' || finalChar == 'm') then
+            val terminator =
+              if finalChar == 'm' then SgrTerminator.Release else SgrTerminator.Action
+            decodeSgrMouse(params.substring(1), terminator)
+          else if params == "200" && finalChar == '~' then Some(decodePaste())
+          else if finalChar == '~' then decodeTilde(params)
+          else if finalChar == 'u' then decodeCsiU(params)
+          else decodeCsiLetter(params, finalChar)
+
+    private def decodePaste(): Event[Nothing] =
+      val captured = new StringBuilder()
+      var matched = PasteMatch.M0
+      var drained = 0
+      var done = false
+
+      def appendChar(c: Char): Unit =
+        if captured.length < maxPasteChars then
+          val _ = captured.append(c)
+
+      def flushPrefix(current: PasteMatch): Unit =
+        var k = 0
+        val count = current.count
+        while k < count do
+          appendChar(pasteEndMarker.charAt(k))
+          k += 1
+
+      while !done && drained < maxPasteDrainChars do
+        source.read(ReadWait.Paste) match
+          case Read.Expired | Read.Eof =>
+            flushPrefix(matched)
+            matched = PasteMatch.M0
+            mode = DecodeMode.Normal
+            done = true
+          case Read.CodeUnit(c) =>
+            drained += 1
+            if c == matched.expectedChar then
+              matched match
+                case PasteMatch.M5 =>
+                  matched = PasteMatch.M0
+                  mode = DecodeMode.Normal
+                  done = true
+                case other =>
+                  matched = PasteMatch.fromOrdinal(other.ordinal + 1)
+            else if c == '\u001b' then
+              flushPrefix(matched)
+              matched = PasteMatch.M1
+            else
+              flushPrefix(matched)
+              appendChar(c)
+              matched = PasteMatch.M0
+            end if
+      end while
+      if !done then mode = DecodeMode.DrainingPaste(matched)
+      Event.Paste(PasteText.fromRaw(captured.toString))
+    end decodePaste
+
+    private def drainPasteRemainder(initial: PasteMatch): Option[Event[Nothing]] =
+      var matched = initial
+      var drained = 0
+      var exited: Option[Option[Event[Nothing]]] = None
+      while exited.isEmpty && drained < maxPasteDrainChars do
+        source.read(ReadWait.Paste) match
+          case Read.Eof =>
+            mode = DecodeMode.Normal
+            exited = Some(Some(Event.Press(Key.Eof)))
+          case Read.Expired =>
+            mode = DecodeMode.Normal
+            exited = Some(None)
+          case Read.CodeUnit(c) =>
+            drained += 1
+            if c == matched.expectedChar then
+              matched match
+                case PasteMatch.M5 =>
+                  mode = DecodeMode.Normal
+                  exited = Some(None)
+                case other =>
+                  matched = PasteMatch.fromOrdinal(other.ordinal + 1)
+            else if c == '\u001b' then matched = PasteMatch.M1
+            else matched = PasteMatch.M0
+      end while
+      exited match
+        case Some(ev) => ev
+        case None =>
+          mode = DecodeMode.DrainingPaste(matched)
+          None
+    end drainPasteRemainder
+  end Decoder
+
+  /** Convenience single-batch decode for stateless callers and tests. */
+  def decodeBatch(source: CharSource): Vector[Event[Nothing]] =
+    new Decoder(source).decodeBatch()
+
+  /** Convenience single-event decode for stateless callers and tests. */
   def decodeOne(source: CharSource, firstWait: ReadWait = ReadWait.Poll): Option[Event[Nothing]] =
-    source.read(firstWait) match
-      case Read.Expired => None
-      case Read.Eof => Some(Event.Press(Key.Eof))
-      case Read.CodeUnit('\u0004') => Some(Event.Press(Key.Eof))
-      case Read.CodeUnit('\u0003') => Some(Event.Press(Key.Interrupt))
-      case Read.CodeUnit('\n' | '\r') => Some(Event.Press(Key.Enter))
-      case Read.CodeUnit('\t') => Some(Event.Press(Key.Tab))
-      case Read.CodeUnit('\u0008' | '\u007f') => Some(Event.Press(Key.Backspace))
-      case Read.CodeUnit(c) if c >= 1 && c <= 26 =>
-        Control.values.find(_.toString.head == 'A' + c.toInt - 1).map(k => Event.Press(Key.Ctrl(k)))
-      case Read.CodeUnit('\u001b') => decodeEscape(source)
-      case Read.CodeUnit(high) if Character.isHighSurrogate(high) =>
-        // Peek before consuming so an unpaired high surrogate never swallows a following Ctrl+C.
-        source.peek(ReadWait.Escape) match
-          case Read.CodeUnit(low) if Character.isLowSurrogate(low) =>
-            val _ = source.read(ReadWait.Immediate)
-            val cp = Character.toCodePoint(high, low)
-            if Unicode.isKeyCodePoint(cp) then
-              Key.text(new String(Character.toChars(cp))).map(Event.Press.apply)
-            else None
-          case _ => None
-      case Read.CodeUnit(low) if Character.isLowSurrogate(low) => None
-      case Read.CodeUnit(c) if Unicode.isKeyChar(c) =>
-        Some(Event.Press(Key.Text(c)))
-      case _ => None
-  end decodeOne
-
-  private def decodeEscape(source: CharSource): Option[Event[Nothing]] =
-    source.peek(ReadWait.Escape) match
-      case Read.Expired | Read.Eof => Some(Event.Press(Key.Escape))
-      case Read.CodeUnit('[') =>
-        val _ = source.read(ReadWait.Immediate)
-        decodeCsi(source)
-      case Read.CodeUnit('O') =>
-        val _ = source.read(ReadWait.Immediate)
-        decodeSs3(source)
-      case Read.CodeUnit(c) =>
-        val _ = source.read(ReadWait.Immediate)
-        c match
-          case '\u0003' => Some(Event.Press(Key.Interrupt))
-          case '\u0004' => Some(Event.Press(Key.Eof))
-          case '\u001b' => Some(Event.Press(Key.alt(ChordKey.Escape)))
-          case '\n' | '\r' => Some(Event.Press(Key.alt(ChordKey.Enter)))
-          case '\t' => Some(Event.Press(Key.alt(ChordKey.Tab)))
-          case '\u0008' | '\u007f' => Some(Event.Press(Key.alt(ChordKey.Backspace)))
-          case n if n >= 1 && n <= 26 =>
-            Letter
-              .fromChar(('a' + n.toInt - 1).toChar)
-              .map(l => Event.Press(Key.chord(ChordKey.Alpha(l), ChordModifiers.AltCtrl)))
-          case ch if ch >= 'a' && ch <= 'z' =>
-            Letter.fromChar(ch).map(l => Event.Press(Key.alt(ChordKey.Alpha(l))))
-          case ch if ch >= 'A' && ch <= 'Z' =>
-            Letter
-              .fromChar(ch)
-              .map(l => Event.Press(Key.chord(ChordKey.Alpha(l), ChordModifiers.ShiftAlt)))
-          case ch =>
-            KeySymbol.parse(ch).map(s => Event.Press(Key.alt(ChordKey.Symbol(s))))
-        end match
-  end decodeEscape
+    new Decoder(source).decodeOne(firstWait)
 
   private def readSequenceBody(source: CharSource): SequenceBody =
     val params = new StringBuilder()
@@ -203,20 +322,6 @@ private[tui] object TerminalInput:
             case ModResult.Release | ModResult.Invalid => None
         }
   end decodeSs3
-
-  private def decodeCsi(source: CharSource): Option[Event[Nothing]] =
-    readSequenceBody(source) match
-      case SequenceBody.Eof => Some(Event.Press(Key.Eof))
-      case SequenceBody.Interrupt => Some(Event.Press(Key.Interrupt))
-      case SequenceBody.Invalid => None
-      case SequenceBody.Complete(params, finalChar) =>
-        if params.startsWith("<") && (finalChar == 'M' || finalChar == 'm') then
-          val terminator = if finalChar == 'm' then SgrTerminator.Release else SgrTerminator.Action
-          decodeSgrMouse(params.substring(1), terminator)
-        else if params == "200" && finalChar == '~' then Some(decodePaste(source))
-        else if finalChar == '~' then decodeTilde(params)
-        else if finalChar == 'u' then decodeCsiU(params)
-        else decodeCsiLetter(params, finalChar)
 
   private def parseNonNegInt(raw: String): Option[Int] =
     if raw.isEmpty || raw.length > 10 then None
@@ -408,48 +513,4 @@ private[tui] object TerminalInput:
       )
     end if
   end decodeSgrMouse
-
-  private def decodePaste(source: CharSource): Event[Nothing] =
-    val captured = new StringBuilder()
-    var state = PasteMatch.M0
-    var drained = 0
-    var done = false
-
-    def appendChar(c: Char): Unit =
-      if captured.length < maxPasteChars then
-        val _ = captured.append(c)
-
-    def flushPrefix(current: PasteMatch): Unit =
-      var k = 0
-      val count = current.count
-      while k < count do
-        appendChar(pasteEndMarker.charAt(k))
-        k += 1
-
-    while !done && drained < maxPasteDrainChars do
-      source.read(ReadWait.Paste) match
-        case Read.Expired | Read.Eof =>
-          flushPrefix(state)
-          state = PasteMatch.M0
-          done = true
-        case Read.CodeUnit(c) =>
-          drained += 1
-          if c == state.expectedChar then
-            state match
-              case PasteMatch.M5 =>
-                state = PasteMatch.M0
-                done = true
-              case other =>
-                state = PasteMatch.fromOrdinal(other.ordinal + 1)
-          else if c == '\u001b' then
-            flushPrefix(state)
-            state = PasteMatch.M1
-          else
-            flushPrefix(state)
-            appendChar(c)
-            state = PasteMatch.M0
-    end while
-    if !done then flushPrefix(state)
-    Event.Paste(PasteText.fromRaw(captured.toString))
-  end decodePaste
 end TerminalInput

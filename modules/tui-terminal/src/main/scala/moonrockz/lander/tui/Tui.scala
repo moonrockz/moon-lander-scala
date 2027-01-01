@@ -275,6 +275,7 @@ object Tui:
   final private[tui] class Screen(device: Device, palette: Palette, mouse: MouseTracking):
     private val terminal = device.terminal
     private val source = Screen.charSource(terminal.reader())
+    private val decoder = new TerminalInput.Decoder(source)
     private var lifecycle: ScreenState = ScreenState.Acquired
 
     def state: ScreenState = lifecycle
@@ -307,8 +308,9 @@ object Tui:
       // Leave the last column unused to prevent auto-wrap on the bottom row.
       Viewport(Columns(current.getColumns.max(1) - 1), Rows(current.getRows))
 
-    def readBatch(): Vector[Event[Nothing]] = TerminalInput.decodeBatch(source)
-    def hasBufferedInput: Boolean = source.peek(ReadWait.Immediate).isInstanceOf[Read.CodeUnit]
+    def readBatch(): Vector[Event[Nothing]] = decoder.decodeBatch()
+    def hasBufferedInput: Boolean =
+      decoder.isDrainingPaste || source.peek(ReadWait.Poll).isInstanceOf[Read.CodeUnit]
 
     private lazy val charset = terminal.encoding()
 
