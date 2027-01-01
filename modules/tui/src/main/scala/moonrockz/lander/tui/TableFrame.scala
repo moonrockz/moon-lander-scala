@@ -49,6 +49,25 @@ final private[tui] class TableFrame(
   def start(cursor: Rows): Rows =
     Rows((cursor.count - capacity.count / 2).min(total.count - capacity.count))
 
+  /** Map a 0-based local row inside this rendered frame to a data-row index, if any. */
+  def rowAt(localRow: Rows, cursor: Rows): Option[Rows] =
+    val topRows = borders.size
+    val headerRows = if heading || total.count == 0 then 1 else 0
+    val first = start(cursor).count
+    val visibleCount = (total.count - first).max(0).min(capacity.count)
+    val separatorRows = if borders.isDefined && rule && visibleCount > 0 then 1 else 0
+    val bodyTop = topRows + headerRows + separatorRows
+    if localRow.count < bodyTop || localRow.count >= height || visibleCount == 0 then None
+    else
+      val offset = localRow.count - bodyTop
+      if between then
+        if (offset & 1) == 1 then None
+        else
+          val rel = offset / 2
+          Option.when(rel < visibleCount)(Rows(first + rel))
+      else Option.when(offset < visibleCount)(Rows(first + offset))
+  end rowAt
+
   private val edge = theme.normal ++ table.borderStyle
   private val blank = " " * pad
 

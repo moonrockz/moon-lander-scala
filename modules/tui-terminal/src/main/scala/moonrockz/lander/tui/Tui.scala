@@ -2,7 +2,7 @@ package moonrockz.lander.tui
 
 import java.io.IOException
 import kyo.*
-import moonrockz.lander.tui.app.{Action, App, Control, Damage, Key, Snapshot, TestApp}
+import moonrockz.lander.tui.app.{Action, App, Damage, Event, Snapshot, TestApp}
 import org.jline.nativ.CLibrary
 import org.jline.terminal.{Attributes, Terminal, TerminalBuilder}
 import org.jline.terminal.spi.{SystemStream, TerminalProvider}
@@ -17,6 +17,10 @@ enum Output:
 enum Color:
   case Auto, Always, Never
 
+/** SGR 1006 pointer tracking policy for interactive JVM terminal sessions. */
+enum MouseTracking:
+  case Off, Buttons, All
+
 /** Scoped JVM terminal driver. The caller owns the underlying work. */
 object Tui:
   /** Poll must return promptly. None means idle. Stop polling once all entries finish. An
@@ -28,16 +32,22 @@ object Tui:
       output: Output = Output.Auto,
       color: Color = Color.Auto
   )(poll: => Option[Update[A]] < Async): Board[A] < Async =
-    runApp(ProgressView.application(initial, view), output, color)(
+    runApp(ProgressView.application(initial, view), output, color, MouseTracking.Off)(
       poll.map(_.map(ProgressEvent.Report.apply))
     )
 
-  /** Background messages and key presses share one owner. The poll effect must return promptly. */
-  def runApp[S, M](app: App[S, M], output: Output = Output.Auto, color: Color = Color.Auto)(
+  /** Background messages and terminal input share one owner. The poll effect must return promptly.
+    */
+  def runApp[S, M](
+      app: App[S, M],
+      output: Output = Output.Auto,
+      color: Color = Color.Auto,
+      mouse: MouseTracking = MouseTracking.All
+  )(
       poll: => Option[M] < Async
   ): S < Async = Sync.defer {
     val mode = policy(output, color, sys.env)
-    drive(app, mode, open(), summary => printLines(summary, Palette.Mono))(poll)
+    drive(app, mode, open(), summary => printLines(summary, Palette.Mono), mouse)(poll)
   }
 
   /** One report on stderr. Probe dimensions without acquiring a raw terminal. */
@@ -82,6 +92,12 @@ object Tui:
 
   private[tui] enum Palette:
     case Mono, Colorful
+
+  /** Single-owner lifecycle of acquired terminal modes so close restores only enabled modes. */
+  private[tui] enum ScreenState:
+    case Acquired
+    case Entered(mouse: MouseTracking)
+    case Closed
 
   private[tui] def policy(output: Output, color: Color, env: Map[String, String]): Mode =
     val supported = env
@@ -144,7 +160,7 @@ object Tui:
   )(
       poll: => Option[Update[A]] < Async
   ): Board[A] < Async =
-    drive(ProgressView.application(initial, view), mode, acquire, printSummary)(
+    drive(ProgressView.application(initial, view), mode, acquire, printSummary, MouseTracking.Off)(
       poll.map(_.map(ProgressEvent.Report.apply))
     )
 
@@ -152,7 +168,8 @@ object Tui:
       app: App[S, M],
       mode: Mode,
       acquire: => Option[Device],
-      printSummary: View => Unit
+      printSummary: View => Unit,
+      mouse: MouseTracking = MouseTracking.Off
   )(poll: => Option[M] < Async): S < Async =
     def finish(state: S): S < Sync = Sync.defer {
       if mode != Mode.Silent then printSummary(app.summary(state))
@@ -175,14 +192,17 @@ object Tui:
       Async.defer {
         val current = runtime.resize(screen.size)
         screen.draw(current.snapshot.diff(last))
-        val keyed = screen.read().fold(current)(current.press)
-        if keyed.stopped then keyed.state
+        val events = screen.readBatch()
+        val stepped =
+          events.foldLeft(current)((acc, ev) => if acc.stopped then acc else acc.step(ev))
+        if stepped.stopped then stepped.state
         else
           val advance: TestApp[S, M] < Async =
-            if app.finished(keyed.state) then keyed
-            else poll.map(_.fold(keyed)(keyed.send))
+            if app.finished(stepped.state) then stepped
+            else poll.map(_.fold(stepped)(stepped.send))
           advance.map { next =>
             if next.stopped then next.state
+            else if screen.hasBufferedInput then loop(screen, next, Some(current.snapshot))
             else Async.sleep(40.millis).andThen(loop(screen, next, Some(current.snapshot)))
           }
       }
@@ -190,97 +210,105 @@ object Tui:
     mode match
       case Mode.Silent | Mode.Plain => batch(app.initial)
       case Mode.Interactive(palette) =>
-        // Release synchronously on the owning fiber. A Scope finalizer may still be
-        // restoring the device when a caller returns from interruptAwait.
-        Sync.acquireReleaseWith(Sync.defer(acquire.map(new Screen(_, palette))))(screen =>
-          Sync.defer(screen.foreach(_.close()))
-        ) {
-          case Some(screen) =>
-            Sync.defer { screen.enter(); loop(screen, TestApp(app, screen.size), None) }
+        // Enter modes inside acquire and release synchronously on the owning fiber so partial
+        // entry never emits disable sequences for unentered modes and interruptAwait sees cleanup.
+        Sync.acquireReleaseWith(
+          Sync.defer(
+            acquire.map { dev =>
+              val screen = new Screen(dev, palette, mouse)
+              try
+                screen.enter()
+                screen
+              catch
+                case NonFatal(e) =>
+                  try screen.close()
+                  catch case NonFatal(suppressed) => e.addSuppressed(suppressed)
+                  throw e
+            }
+          )
+        )(screen => Sync.defer(screen.foreach(_.close()))) {
+          case Some(screen) => loop(screen, TestApp(app, screen.size), None)
           case None => batch(app.initial)
         }
+    end match
   end drive
 
-  final private class Screen(device: Device, palette: Palette):
-    private val terminal = device.terminal
-    def enter(): Unit =
-      val _ = terminal.enterRawMode()
-      val raw = terminal.getAttributes
-      raw.setLocalFlag(Attributes.LocalFlag.ISIG, false)
-      terminal.setAttributes(raw)
-      terminal.writer().print("\u001b[?1049h")
-      terminal.flush()
+  private[tui] object Screen:
+    private[tui] object ModeFrames:
+      opaque type EnableModes = String
+      object EnableModes:
+        def forMouse(mouse: MouseTracking): EnableModes =
+          val mouseSeq = mouse match
+            case MouseTracking.Off => ""
+            case MouseTracking.Buttons => "\u001b[?1000h\u001b[?1002h\u001b[?1006h"
+            case MouseTracking.All => "\u001b[?1000h\u001b[?1002h\u001b[?1003h\u001b[?1006h"
+          "\u001b[?1049h\u001b[?2004h" + mouseSeq
+        extension (modes: EnableModes) def raw: String = modes
 
-    def close(): Unit =
-      try
-        terminal.writer().print("\u001b[?1049l")
+      opaque type DisableModes = String
+      object DisableModes:
+        def forMouse(mouse: MouseTracking): DisableModes =
+          val mouseSeq = mouse match
+            case MouseTracking.Off => ""
+            case MouseTracking.Buttons => "\u001b[?1006l\u001b[?1002l\u001b[?1000l"
+            case MouseTracking.All => "\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l"
+          mouseSeq + "\u001b[?2004l\u001b[?1049l"
+        extension (modes: DisableModes) def raw: String = modes
+    end ModeFrames
+
+    export ModeFrames.{EnableModes, DisableModes}
+
+    private def decodeRead(code: Int): Read = code match
+      case NonBlockingReader.EOF => Read.Eof
+      case NonBlockingReader.READ_EXPIRED => Read.Expired
+      case value if value >= 0 && value <= 0xffff => Read.CodeUnit(value.toChar)
+      case _ => Read.Expired
+
+    def charSource(reader: NonBlockingReader): CharSource = new CharSource:
+      def read(wait: ReadWait): Read = decodeRead(reader.read(wait.millis))
+      def peek(wait: ReadWait): Read = decodeRead(reader.peek(wait.millis))
+
+    def enableSequences(mouse: MouseTracking): EnableModes = EnableModes.forMouse(mouse)
+    def disableSequences(mouse: MouseTracking): DisableModes = DisableModes.forMouse(mouse)
+  end Screen
+
+  final private[tui] class Screen(device: Device, palette: Palette, mouse: MouseTracking):
+    private val terminal = device.terminal
+    private val source = Screen.charSource(terminal.reader())
+    private var lifecycle: ScreenState = ScreenState.Acquired
+
+    def state: ScreenState = lifecycle
+
+    def enter(): Unit = lifecycle match
+      case ScreenState.Acquired =>
+        val _ = terminal.enterRawMode()
+        val raw = terminal.getAttributes
+        raw.setLocalFlag(Attributes.LocalFlag.ISIG, false)
+        terminal.setAttributes(raw)
+        terminal.writer().print(Screen.enableSequences(mouse).raw)
         terminal.flush()
-      finally device.close()
+        lifecycle = ScreenState.Entered(mouse)
+      case _ => ()
+
+    def close(): Unit = lifecycle match
+      case ScreenState.Closed => ()
+      case ScreenState.Acquired =>
+        lifecycle = ScreenState.Closed
+        device.close()
+      case ScreenState.Entered(activeMouse) =>
+        lifecycle = ScreenState.Closed
+        try
+          terminal.writer().print(Screen.disableSequences(activeMouse).raw)
+          terminal.flush()
+        finally device.close()
 
     def size: Viewport =
       val current = terminal.getSize
       // Leave the last column unused to prevent auto-wrap on the bottom row.
       Viewport(Columns(current.getColumns.max(1) - 1), Rows(current.getRows))
 
-    def read(): Option[Key] = terminal.reader().read(1L) match
-      case NonBlockingReader.EOF | 4 => Some(Key.Eof)
-      case 3 => Some(Key.Interrupt)
-      case 10 | 13 => Some(Key.Enter)
-      case 9 => Some(Key.Tab)
-      case 8 | 127 => Some(Key.Backspace)
-      case value if value >= 1 && value <= 26 =>
-        Control.values.find(_.toString.head == 'A' + value - 1).map(Key.Ctrl.apply)
-      case 27 => escape()
-      case value if value >= 32 && value <= 0xffff && Unicode.isKeyChar(value.toChar) =>
-        Some(Key.Text(value.toChar))
-      case _ => None
-
-    private enum Sequence:
-      case Bare, Csi, Two, Unsupported
-      case Tilde(key: Key)
-
-    private def escape(): Option[Key] =
-      val reader = terminal.reader()
-      // Consume the full CSI parameter sequence, including modifiers we don't map.
-      // No input-sized buffer, and no suffix such as "~" left for a prompt to insert.
-      @scala.annotation.tailrec
-      def decode(sequence: Sequence): Option[Key] = reader.read(30L) match
-        case NonBlockingReader.EOF | 4 => Some(Key.Eof)
-        case 3 => Some(Key.Interrupt)
-        case value if value >= 0x20 && value <= 0x3f =>
-          val next = sequence match
-            case Sequence.Csi if value == '2' => Sequence.Two
-            case Sequence.Two if value == '0' => Sequence.Tilde(Key.F9)
-            case Sequence.Bare | Sequence.Csi =>
-              value match
-                case '1' | '7' => Sequence.Tilde(Key.Home)
-                case '4' | '8' => Sequence.Tilde(Key.End)
-                case '3' => Sequence.Tilde(Key.Delete)
-                case '5' => Sequence.Tilde(Key.PageUp)
-                case '6' => Sequence.Tilde(Key.PageDown)
-                case _ => Sequence.Unsupported
-            case _ => Sequence.Unsupported
-          decode(next)
-        case value =>
-          sequence match
-            case Sequence.Tilde(key) if value == '~' => Some(key)
-            case Sequence.Bare | Sequence.Csi =>
-              value match
-                case 'A' => Some(Key.Up)
-                case 'B' => Some(Key.Down)
-                case 'C' => Some(Key.Right)
-                case 'D' => Some(Key.Left)
-                case 'Z' => Some(Key.BackTab)
-                case 'H' => Some(Key.Home)
-                case 'F' => Some(Key.End)
-                case _ => None
-            case _ => None
-      reader.peek(30L) match
-        case prefix @ ('[' | 'O') =>
-          val _ = reader.read()
-          decode(if prefix == '[' then Sequence.Csi else Sequence.Bare)
-        case _ => Some(Key.Escape)
-    end escape
+    def readBatch(): Vector[Event[Nothing]] = TerminalInput.decodeBatch(source)
+    def hasBufferedInput: Boolean = source.peek(ReadWait.Immediate).isInstanceOf[Read.CodeUnit]
 
     private lazy val charset = terminal.encoding()
 

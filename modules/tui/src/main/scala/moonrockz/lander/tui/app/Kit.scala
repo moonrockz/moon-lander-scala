@@ -8,6 +8,17 @@ object Kit:
   def menuBar[A, M](bar: MenuBar[A])(body: View[M]): View[M] =
     MenuView.closed(bar, body)
 
+  /** A clickable menu strip that opens the clicked group directly via `onOpen`. */
+  def menuBar[A, M](bar: MenuBar[A], onOpen: MenuBar.Open[A] => M)(body: View[M]): View[M] =
+    MenuView.closed(bar, body, Some(onOpen))
+
+  /** A clickable menu strip whose menu groups derive directly from the active focused control ID.
+    */
+  def menuBar[A, M](barFor: Option[Id] => MenuBar[A], onOpen: MenuBar.Open[A] => M)(
+      body: View[M]
+  ): View[M] =
+    MenuView.closedContextual(barFor, body, Some(onOpen))
+
   /** An open menu takes focus until the caller handles the invoked command or dismissal. */
   def menuBar[A, M](id: Id, session: MenuBar.Open[A])(
       move: MenuBar.Open[A] => M,
@@ -16,18 +27,25 @@ object Kit:
   )(body: View[M]): View[M] =
     MenuView.open(id, session, move, invoke, dismiss, body)
 
-  /** Single-line modal draft with explicit commit and cancellation. */
+  /** Single-line modal draft with explicit commit, paste and cancellation. */
   def input[M](id: Id, draft: Input)(edit: Input => M, submit: String => M, dismiss: M): View[M] =
     View
       .themed { theme =>
         View
-          .control(id) {
-            case Key.Enter => Some(submit(draft.text))
-            case Key.Escape => Some(dismiss)
-            case key =>
-              val next = draft.edit(key)
+          .interactiveControl(id)(
+            handle = {
+              case Key.Enter => Some(submit(draft.text))
+              case Key.Escape => Some(dismiss)
+              case key =>
+                val next = draft.edit(key)
+                Option.when(next != draft)(edit(next))
+            },
+            onPaste = paste =>
+              val next = draft.paste(paste)
               Option.when(next != draft)(edit(next))
-          }((size, _) => Block(Vector(draft.draw(size.columns, theme))))
+            ,
+            backdrop = Some(dismiss)
+          )((size, _) => Block(Vector(draft.draw(size.columns, theme))))
       }
       .decorated(Role.Input)
       .height(Rows(1))
@@ -37,9 +55,19 @@ object Kit:
   def viewer[M](id: Id, doc: Document)(change: Document => M): View[M] =
     View.responsive { area =>
       View.themed { theme =>
-        View.control(id)(key => doc.handle(key, area).map(change))((size, focus) =>
-          doc.draw(size, focus, theme)
-        )
+        def stepDoc(key: Key): Option[Document] =
+          val end = (0 until 3).foldLeft(doc)((cur, _) => cur.handle(key, area).getOrElse(cur))
+          Option.when(end != doc)(end)
+        View.interactiveControl(id)(
+          handle = key => doc.handle(key, area).map(change),
+          onMouse = (_, ev, _, _, _) =>
+            ev.action match
+              case MouseAction.Wheel(WheelDirection.Up) => stepDoc(Key.Up).map(change)
+              case MouseAction.Wheel(WheelDirection.Down) => stepDoc(Key.Down).map(change)
+              case MouseAction.Wheel(WheelDirection.Left) => stepDoc(Key.Left).map(change)
+              case MouseAction.Wheel(WheelDirection.Right) => stepDoc(Key.Right).map(change)
+              case _ => None
+        )((size, focus) => doc.draw(size, focus, theme))
       }
     }
 
@@ -56,14 +84,15 @@ object Kit:
       bars: ScrollBars
   )
 
-  /** Scroll any composed display view along one or two axes with optional proportional scrollbars.
+  /** Scroll any composed view (static or interactive) along one or two axes with optional
+    * proportional scrollbars, wheel scrolling, track paging and thumb dragging.
     */
   def scroll[M](
       id: Id,
       state: ScrollState,
       axes: ScrollAxes = ScrollAxes.Vertical,
       scrollbars: ScrollbarPolicy = ScrollbarPolicy.Auto
-  )(content: View[Nothing])(onScroll: ScrollState => M): View[M] =
+  )(content: View[M])(onScroll: ScrollState => M): View[M] =
     def resolve(size: Viewport, theme: Theme): ScrollResolved =
       def measureAt(inner: Viewport): Viewport =
         val first = content.measure(inner, theme)
@@ -107,80 +136,264 @@ object Kit:
       loop(initial, 1)
     end resolve
 
-    View.responsive { area =>
-      View.themed { theme =>
-        val resolved = resolve(area, theme)
-        View.control(id)(key =>
-          state.handle(key, axes, resolved.contentSize, resolved.inner).map(onScroll)
-        ) { (size, focus) =>
-          if size.columns.count == 0 || size.rows.count == 0 then Block.empty
-          else
-            val inner = resolved.inner
-            val contentSize = resolved.contentSize
-            val layoutSize = Viewport(
-              Columns(
-                if axes.allowsHorizontal then contentSize.columns.count.max(inner.columns.count)
-                else inner.columns.count
-              ),
-              Rows(
-                if axes.allowsVertical then contentSize.rows.count.max(inner.rows.count)
-                else inner.rows.count
-              )
+    new View(
+      (area, theme) =>
+        if area.columns.count == 0 || area.rows.count == 0 then
+          Layout(Vector.empty, _ => Block.empty)
+        else
+          val resolved = resolve(area, theme)
+          val inner = resolved.inner
+          val contentSize = resolved.contentSize
+          val layoutSize = Viewport(
+            Columns(
+              if axes.allowsHorizontal then contentSize.columns.count.max(inner.columns.count)
+              else inner.columns.count
+            ),
+            Rows(
+              if axes.allowsVertical then contentSize.rows.count.max(inner.rows.count)
+              else inner.rows.count
             )
-            val rendered = content
-              .layout(layoutSize, theme)
-              .draw(Drawing(Vector.empty, Focus.Inactive))
-              .lines
-            val clamped = state.clamp(axes, contentSize, inner).offset
-            val sbTheme = theme.scrollbar
-            val trackStyle = theme.roles
-              .get(Role.ScrollbarTrack)
-              .fold(theme.normal ++ sbTheme.trackStyle)(theme.normal ++ _)
-            val thumbStyle = theme.roles
-              .get(Role.ScrollbarThumb)
-              .fold(
-                theme.normal ++ sbTheme.thumbStyle ++
-                  (if focus == Focus.Active then theme.active else Style.default)
-              )(theme.normal ++ _)
-            val vMetrics =
-              if resolved.bars.vertical then
-                ScrollbarMetrics.vertical(inner.rows, contentSize, inner, clamped)
-              else None
-            val rows = Vector.tabulate(inner.rows.count) { r =>
-              val line = rendered
-                .lift(clamped.y.count + r)
-                .getOrElse(Line.plain(""))
-                .drop(clamped.x)
-                .pad(inner.columns)
-              vMetrics match
-                case None => line
-                case Some(m) =>
-                  val active = r >= m.start.value && r < m.start.value + m.size.value
-                  val cell =
-                    if active then Line.border(sbTheme.thumbVertical, thumbStyle)
-                    else Line.border(sbTheme.trackVertical, trackStyle)
-                  line ++ cell
-            }
-            val bottom =
-              if !resolved.bars.horizontal then Vector.empty
-              else
-                val hMetrics =
-                  ScrollbarMetrics.horizontal(inner.columns, contentSize, inner, clamped)
-                val before = hMetrics.fold(0)(_.start.value)
-                val thumb = hMetrics.fold(inner.columns.count)(_.size.value)
-                val after = (inner.columns.count - before - thumb).max(0)
-                val hBar =
-                  Line.border(sbTheme.trackHorizontal, trackStyle, Columns(before)) ++
-                    Line.border(sbTheme.thumbHorizontal, thumbStyle, Columns(thumb)) ++
-                    Line.border(sbTheme.trackHorizontal, trackStyle, Columns(after))
-                val full =
-                  if resolved.bars.vertical then hBar ++ Line.border(sbTheme.corner, trackStyle)
-                  else hBar
-                Vector(full)
-            Block(rows ++ bottom)
-        }
-      }
-    }
+          )
+          val childLayout = content.layout(layoutSize, theme)
+          val clampedState = state.clamp(axes, contentSize, inner)
+          val clamped = clampedState.offset
+          val maxOff = state.maxOffset(axes, contentSize, inner)
+          val vMetrics =
+            if resolved.bars.vertical then
+              ScrollbarMetrics.vertical(inner.rows, contentSize, inner, clamped)
+            else None
+          val hMetrics =
+            if resolved.bars.horizontal then
+              ScrollbarMetrics.horizontal(inner.columns, contentSize, inner, clamped)
+            else None
+
+          def wheelHandler(ev: MouseEvent): Option[M] = ev.action match
+            case MouseAction.Wheel(dir) =>
+              state
+                .handleWheel(dir, ev.modifiers, axes, contentSize, inner)
+                .filter(_ != clampedState)
+                .map(onScroll)
+            case _ => None
+
+          val vBarRegions: Vector[HitRegion[M]] = vMetrics.toVector.flatMap { m =>
+            val trackRect = Rect(Point(inner.columns, Rows(0)), Viewport(Columns(1), inner.rows))
+            val thumbRect = Rect(
+              Point(inner.columns, Rows(m.start.value)),
+              Viewport(Columns(1), Rows(m.size.value))
+            )
+            val track = HitRegion[M](
+              HitTarget.Control(id.child("vtrack"), PressFocus.Preserve, PointerCapture.None),
+              trackRect,
+              trackRect,
+              Point.zero,
+              (ev, local, _, _) =>
+                ev.action match
+                  case MouseAction.Press(MouseButton.Left) =>
+                    if local.row.count < m.start.value then
+                      Some(onScroll(state.pageUp(axes, contentSize, inner)))
+                    else if local.row.count >= m.start.value + m.size.value then
+                      Some(onScroll(state.pageDown(axes, contentSize, inner)))
+                    else None
+                  case MouseAction.Wheel(_) => wheelHandler(ev)
+                  case _ => None
+            )
+            val thumb = HitRegion[M](
+              HitTarget.Control(id.child("vthumb"), PressFocus.Preserve, PointerCapture.Drag),
+              thumbRect,
+              trackRect,
+              Point.zero,
+              (ev, _, refRect, _) =>
+                ev.action match
+                  case MouseAction.Drag(MouseButton.Left) =>
+                    val travel = (inner.rows.count - m.size.value).max(0)
+                    val maxY = maxOff.y.count
+                    if travel > 0 && maxY > 0 then
+                      val signedRow = ev.position.row.count - refRect.y.count
+                      val centered = (signedRow - m.size.value / 2).max(0).min(travel)
+                      val nextY =
+                        ((centered.toLong * maxY.toLong + travel.toLong / 2L) / travel.toLong).toInt
+                          .max(0)
+                          .min(maxY)
+                      val next =
+                        ScrollState(clamped.copy(y = Rows(nextY))).clamp(axes, contentSize, inner)
+                      Option.when(next != clampedState)(onScroll(next))
+                    else None
+                  case MouseAction.Wheel(_) => wheelHandler(ev)
+                  case _ => None
+            )
+            Vector(track, thumb)
+          }
+
+          val hBarRegions: Vector[HitRegion[M]] = hMetrics.toVector.flatMap { m =>
+            val trackRect = Rect(Point(Columns(0), inner.rows), Viewport(inner.columns, Rows(1)))
+            val thumbRect = Rect(
+              Point(Columns(m.start.value), inner.rows),
+              Viewport(Columns(m.size.value), Rows(1))
+            )
+            val track = HitRegion[M](
+              HitTarget.Control(id.child("htrack"), PressFocus.Preserve, PointerCapture.None),
+              trackRect,
+              trackRect,
+              Point.zero,
+              (ev, local, _, _) =>
+                ev.action match
+                  case MouseAction.Press(MouseButton.Left) =>
+                    if local.column.count < m.start.value then
+                      Some(onScroll(state.pageLeft(axes, contentSize, inner)))
+                    else if local.column.count >= m.start.value + m.size.value then
+                      Some(onScroll(state.pageRight(axes, contentSize, inner)))
+                    else None
+                  case MouseAction.Wheel(_) => wheelHandler(ev)
+                  case _ => None
+            )
+            val thumb = HitRegion[M](
+              HitTarget.Control(id.child("hthumb"), PressFocus.Preserve, PointerCapture.Drag),
+              thumbRect,
+              trackRect,
+              Point.zero,
+              (ev, _, refRect, _) =>
+                ev.action match
+                  case MouseAction.Drag(MouseButton.Left) =>
+                    val travel = (inner.columns.count - m.size.value).max(0)
+                    val maxX = maxOff.x.count
+                    if travel > 0 && maxX > 0 then
+                      val signedCol = ev.position.column.count - refRect.x.count
+                      val centered = (signedCol - m.size.value / 2).max(0).min(travel)
+                      val nextX =
+                        ((centered.toLong * maxX.toLong + travel.toLong / 2L) / travel.toLong).toInt
+                          .max(0)
+                          .min(maxX)
+                      val next = ScrollState(clamped.copy(x = Columns(nextX)))
+                        .clamp(axes, contentSize, inner)
+                      Option.when(next != clampedState)(onScroll(next))
+                    else None
+                  case MouseAction.Wheel(_) => wheelHandler(ev)
+                  case _ => None
+            )
+            Vector(track, thumb)
+          }
+
+          val interactive = childLayout.bindings.nonEmpty
+          val innerRect = Rect.atOrigin(inner)
+          val bindings: Vector[Binding[M]] =
+            if !interactive then
+              Vector(
+                Binding(
+                  id,
+                  key => state.handle(key, axes, contentSize, inner).map(onScroll),
+                  rect = Rect.atOrigin(area)
+                )
+              )
+            else
+              childLayout.bindings.map { b =>
+                val ensured = clampedState
+                  .ensureVisible(b.rect.y, b.rect.height, axes, contentSize, inner)
+                  .ensureVisibleColumn(b.rect.x, b.rect.width, axes, contentSize, inner)
+                val ensureMsg = Option.when(ensured != clampedState)(onScroll(ensured))
+                // Project child rect into this scroll container's viewport space for outer containers.
+                val vx = (b.rect.x.count.toLong - ensured.offset.x.count.toLong)
+                  .max(0L)
+                  .min(inner.columns.count.toLong)
+                  .toInt
+                val vy = (b.rect.y.count.toLong - ensured.offset.y.count.toLong)
+                  .max(0L)
+                  .min(inner.rows.count.toLong)
+                  .toInt
+                val vw = b.rect.width.count.min((inner.columns.count - vx).max(0))
+                val vh = b.rect.height.count.min((inner.rows.count - vy).max(0))
+                b.copy(
+                  onFocus = ensureMsg.toVector ++ b.onFocus,
+                  fallback = key =>
+                    b.fallback(key)
+                      .orElse(state.handlePage(key, axes, contentSize, inner).map(onScroll)),
+                  rect = Rect(Point(Columns(vx), Rows(vy)), Viewport(Columns(vw), Rows(vh)))
+                )
+              }
+
+          val regionsFn: Drawing => Vector[HitRegion[M]] =
+            if !interactive then
+              val viewportRegion = HitRegion[M](
+                HitTarget.Control(id, PressFocus.Focus, PointerCapture.None),
+                innerRect,
+                innerRect,
+                Point.zero,
+                (ev, _, _, _) => wheelHandler(ev)
+              )
+              _ => (viewportRegion +: vBarRegions) ++ hBarRegions
+            else
+              val wheelRegion = HitRegion[M](
+                HitTarget.Anonymous,
+                innerRect,
+                innerRect,
+                Point.zero,
+                (ev, _, _, _) => wheelHandler(ev)
+              )
+              drawing =>
+                val childRegions = childLayout
+                  .regionsFor(drawing)
+                  .flatMap(_.scrollClip(clamped.x, clamped.y, inner))
+                ((wheelRegion +: childRegions) ++ vBarRegions) ++ hBarRegions
+
+          Layout(
+            bindings,
+            drawing =>
+              val childFocus =
+                if interactive then drawing else Drawing(Vector.empty, Focus.Inactive)
+              val rendered = childLayout.draw(childFocus).lines
+              val activeThumb =
+                if interactive then
+                  drawing.active.exists(a => childLayout.targets.exists(_.id == a))
+                else drawing.active.contains(id)
+              val sbTheme = theme.scrollbar
+              val trackStyle = theme.roles
+                .get(Role.ScrollbarTrack)
+                .fold(theme.normal ++ sbTheme.trackStyle)(theme.normal ++ _)
+              val thumbStyle = theme.roles
+                .get(Role.ScrollbarThumb)
+                .fold(
+                  theme.normal ++ sbTheme.thumbStyle ++
+                    (if activeThumb then theme.active else Style.default)
+                )(theme.normal ++ _)
+              val rows = Vector.tabulate(inner.rows.count) { r =>
+                val line = rendered
+                  .lift(clamped.y.count + r)
+                  .getOrElse(Line.plain(""))
+                  .drop(clamped.x)
+                  .pad(inner.columns)
+                vMetrics match
+                  case None => line
+                  case Some(m) =>
+                    val active = r >= m.start.value && r < m.start.value + m.size.value
+                    val cell =
+                      if active then Line.border(sbTheme.thumbVertical, thumbStyle)
+                      else Line.border(sbTheme.trackVertical, trackStyle)
+                    line ++ cell
+              }
+              val bottom =
+                if !resolved.bars.horizontal then Vector.empty
+                else
+                  val before = hMetrics.fold(0)(_.start.value)
+                  val thumb = hMetrics.fold(inner.columns.count)(_.size.value)
+                  val after = (inner.columns.count - before - thumb).max(0)
+                  val hBar =
+                    Line.border(sbTheme.trackHorizontal, trackStyle, Columns(before)) ++
+                      Line.border(sbTheme.thumbHorizontal, thumbStyle, Columns(thumb)) ++
+                      Line.border(sbTheme.trackHorizontal, trackStyle, Columns(after))
+                  val full =
+                    if resolved.bars.vertical then hBar ++ Line.border(sbTheme.corner, trackStyle)
+                    else hBar
+                  Vector(full)
+              Block(rows ++ bottom)
+            ,
+            childLayout.routing,
+            regionsFn,
+            childLayout.backdrop
+          )
+        end if
+      ,
+      LayoutSpec(),
+      (available, theme) => content.measure(available, theme)
+    )
   end scroll
 
   def list[A, K, M](id: Id, model: Picker[A, K], mark: A => Mark = (_: A) => Mark.Clear)(
@@ -189,10 +402,12 @@ object Kit:
       activate: A => M
   ): View[M] = View.responsive { area =>
     val row = model.cursor.count
+    def startFor(height: Rows): Rows =
+      Rows((row - height.count / 2).min(model.items.size - height.count))
     View.themed { theme =>
-      View.control(id) { key =>
-        def go(to: Rows) = model.current.map(_ => change(model.move(to)))
-        key match
+      def go(to: Rows) = model.current.map(_ => change(model.move(to)))
+      View.interactiveControl(id)(
+        handle = {
           case Key.Home | Key.Text('g') => go(Rows(0))
           case Key.End | Key.Text('G') => go(Rows(model.items.size - 1))
           case Key.PageUp => go(Rows(row - area.rows.count))
@@ -201,10 +416,23 @@ object Kit:
           case Key.Down | Key.Text('j') => go(Rows(row + 1))
           case Key.Enter => model.current.map(activate)
           case _ => None
-      } { (size, focus) =>
+        },
+        onMouse = (size, ev, localPt, _, priorFocus) =>
+          ev.action match
+            case MouseAction.Press(MouseButton.Left) =>
+              val idx = startFor(size.rows).count + localPt.row.count
+              model.items.lift(idx).flatMap { item =>
+                if priorFocus == Focus.Active && idx == row then Some(activate(item))
+                else if idx != row then Some(change(model.move(Rows(idx))))
+                else None
+              }
+            case MouseAction.Wheel(WheelDirection.Up) => go(Rows(row - 1))
+            case MouseAction.Wheel(WheelDirection.Down) => go(Rows(row + 1))
+            case _ => None
+      ) { (size, focus) =>
         if model.items.isEmpty then Block.line("No matches", Tone.Hint)
         else
-          val start = (row - size.rows.count / 2).min(model.items.size - size.rows.count).max(0)
+          val start = startFor(size.rows).count
           Block(model.items.slice(start, start + size.rows.count).zipWithIndex.map { (item, i) =>
             val cursor = Option.when(i + start == row)(focus)
             val state = RowState(cursor, mark(item))
@@ -237,7 +465,7 @@ object Kit:
         val child = active.layout(area, theme)
         if child.bindings.nonEmpty || child.routing != Routing.Normal || area.columns.count == 0 || area.rows.count == 0
         then child
-        else child.copy(bindings = Vector(Binding(id, _ => None)))
+        else child.copy(bindings = Vector(Binding(id, _ => None, rect = Rect.atOrigin(area))))
       ).shortcuts(
         Shortcut(
           Key.Text('['),
@@ -251,20 +479,53 @@ object Kit:
         else
           val header = View
             .themed { theme =>
-              View
-                .canvas { area =>
-                  val labels = pages.zipWithIndex.map { (item, i) =>
-                    if i == index then
-                      Line.styled(
-                        "[" + label(item) + "]",
-                        theme.style(Role.MenuSelected, Tone.Active)
+              def tabLabels: Vector[Line] = pages.zipWithIndex.map { (item, i) =>
+                if i == index then
+                  Line.styled(
+                    "[" + label(item) + "]",
+                    theme.style(Role.MenuSelected, Tone.Active)
+                  )
+                else Line.styled(" " + label(item) + " ", theme.style(Role.Menu, Tone.Hint))
+              }
+              def startOffset(labels: Vector[Line], width: Columns): Columns =
+                val before = labels.take(index).map(_.width.count).sum
+                Columns((before + labels(index).width.count - width.count).min(before))
+
+              View.hitRegions(
+                area =>
+                  val labels = tabLabels
+                  val start = startOffset(labels, area.columns)
+                  Block(Vector(labels.reduce(_ ++ _).drop(start)))
+                ,
+                area =>
+                  val labels = tabLabels
+                  val start = startOffset(labels, area.columns).count
+                  val out = Vector.newBuilder[HitRegion[M]]
+                  var cursor = 0
+                  labels.zipWithIndex.foreach { (lbl, i) =>
+                    val w = lbl.width.count
+                    val visStart = (cursor - start).max(0)
+                    val visEnd = (cursor + w - start).min(area.columns.count)
+                    if visEnd > visStart then
+                      val rect = Rect(
+                        Point(Columns(visStart), Rows(0)),
+                        Viewport(Columns(visEnd - visStart), Rows(1))
                       )
-                    else Line.styled(" " + label(item) + " ", theme.style(Role.Menu, Tone.Hint))
+                      out += HitRegion(
+                        HitTarget.Anonymous,
+                        rect,
+                        rect,
+                        Point.zero,
+                        (ev, _, _, _) =>
+                          ev.action match
+                            case MouseAction.Press(MouseButton.Left) => Some(change(pages(i)))
+                            case _ => None
+                      )
+                    end if
+                    cursor += w
                   }
-                  val before = labels.take(index).map(_.width.count).sum
-                  val start = (before + labels(index).width.count - area.columns.count).min(before)
-                  Block(Vector(labels.reduce(_ ++ _).drop(Columns(start))))
-                }
+                  out.result()
+              )
             }
             .decorated(Role.Menu)
             .height(Rows(1))
@@ -279,10 +540,16 @@ object Kit:
 
   def button[M](id: Id, label: String, onPress: M): View[M] =
     View
-      .control(id) {
-        case Key.Enter | Key.Text(' ') => Some(onPress)
-        case _ => None
-      } { (_, focus) =>
+      .interactiveControl(id)(
+        handle = {
+          case Key.Enter | Key.Text(' ') => Some(onPress)
+          case _ => None
+        },
+        onMouse = (_, ev, _, _, _) =>
+          ev.action match
+            case MouseAction.Press(MouseButton.Left) => Some(onPress)
+            case _ => None
+      ) { (_, focus) =>
         if focus == Focus.Active then Block.line(s"> [ $label ]", Tone.Active)
         else Block.line(s"  [ $label ]")
       }
@@ -303,7 +570,24 @@ object Kit:
       activate: A => M
   ): View[M] = View.themed { theme =>
     val cursor = Rows(report.rows.indexOf(selected))
-    View.control(id)(key => navigate(report.rows, cursor, key, select, activate)) { (size, focus) =>
+    View.interactiveControl(id)(
+      handle = key => navigate(report.rows, cursor, key, select, activate),
+      onMouse = (size, ev, localPt, _, priorFocus) =>
+        ev.action match
+          case MouseAction.Press(MouseButton.Left) =>
+            report.rowAt(size, theme, localPt.row, cursor).flatMap { rowIdx =>
+              report.rows.lift(rowIdx.count).flatMap { item =>
+                if priorFocus == Focus.Active && rowIdx == cursor then Some(activate(item))
+                else if rowIdx != cursor then Some(select(item))
+                else None
+              }
+            }
+          case MouseAction.Wheel(WheelDirection.Up) =>
+            report.rows.lift(cursor.count - 1).map(select)
+          case MouseAction.Wheel(WheelDirection.Down) =>
+            report.rows.lift(cursor.count + 1).map(select)
+          case _ => None
+    ) { (size, focus) =>
       report.draw(size, theme, Some(cursor -> focus))
     }
   }
@@ -316,7 +600,10 @@ object Kit:
       activate: A => M
   ): View[M] =
     val control = View.themed { theme =>
-      View.control(id)(key => model.handle(key, change, activate)) { (size, focus) =>
+      View.interactiveControl(id)(
+        handle = key => model.handle(key, change, activate),
+        onPaste = paste => model.paste(paste, change)
+      ) { (size, focus) =>
         GridView.draw(model, size, focus, theme)
       }
     }
@@ -344,18 +631,40 @@ object Kit:
     val values = visible.map(_.node.value)
     val cursor = Rows(values.indexOf(selected))
     View.themed { theme =>
-      View.control(id) { key =>
-        visible.lift(cursor.count).flatMap { row =>
-          val node = row.node
-          key match
-            case Key.Left | Key.Right =>
-              Option.when(node.children.nonEmpty && (key == Key.Left) == expanded(node.value))(
-                toggle(node.value)
-              )
-            case Key.Enter if node.children.nonEmpty => Some(toggle(node.value))
-            case _ => navigate(values, cursor, key, select, select)
-        }
-      } { (size, focus) =>
+      View.interactiveControl(id)(
+        handle = key =>
+          visible.lift(cursor.count).flatMap { row =>
+            val node = row.node
+            key match
+              case Key.Left | Key.Right =>
+                Option.when(node.children.nonEmpty && (key == Key.Left) == expanded(node.value))(
+                  toggle(node.value)
+                )
+              case Key.Enter if node.children.nonEmpty => Some(toggle(node.value))
+              case _ => navigate(values, cursor, key, select, select)
+          },
+        onMouse = (size, ev, localPt, _, priorFocus) =>
+          ev.action match
+            case MouseAction.Press(MouseButton.Left) =>
+              val marker = Columns(if size.columns.count >= 3 then 2 else 0)
+              val flags = size.columns.count >= 5
+              val start =
+                (cursor.count - size.rows.count / 2).min(visible.size - size.rows.count).max(0)
+              val idx = start + localPt.row.count
+              visible.lift(idx).flatMap { row =>
+                val node = row.node
+                val hitDisclosure = flags && localPt.column.count < marker.count + 2
+                if node.children.nonEmpty && ((priorFocus == Focus.Active && idx == cursor.count) || hitDisclosure)
+                then Some(toggle(node.value))
+                else if idx != cursor.count then Some(select(node.value))
+                else None
+              }
+            case MouseAction.Wheel(WheelDirection.Up) =>
+              values.lift(cursor.count - 1).map(select)
+            case MouseAction.Wheel(WheelDirection.Down) =>
+              values.lift(cursor.count + 1).map(select)
+            case _ => None
+      ) { (size, focus) =>
         val marker = Columns(if size.columns.count >= 3 then 2 else 0)
         val flags = size.columns.count >= 5
         val width = Columns(size.columns.count - marker.count - (if flags then 2 else 0))
@@ -391,11 +700,18 @@ object Kit:
     View.responsive { size =>
       val max = (entries.size - size.rows.count).max(0)
       val back = offset.count.min(max)
-      View.control(id) {
-        case Key.Up | Key.Text('k') => Some(scroll(Rows((back + 1).min(max))))
-        case Key.Down | Key.Text('j') => Some(scroll(Rows(back - 1)))
-        case _ => None
-      } { (_, focus) =>
+      View.interactiveControl(id)(
+        handle = {
+          case Key.Up | Key.Text('k') => Some(scroll(Rows((back + 1).min(max))))
+          case Key.Down | Key.Text('j') => Some(scroll(Rows(back - 1)))
+          case _ => None
+        },
+        onMouse = (_, ev, _, _, _) =>
+          ev.action match
+            case MouseAction.Wheel(WheelDirection.Up) => Some(scroll(Rows((back + 3).min(max))))
+            case MouseAction.Wheel(WheelDirection.Down) => Some(scroll(Rows((back - 3).max(0))))
+            case _ => None
+      ) { (_, focus) =>
         val end = entries.size - back
         val visible = entries.slice((end - size.rows.count).max(0), end)
         val prefix = if focus == Focus.Active then "| " else "  "
@@ -408,11 +724,14 @@ object Kit:
     View
       .themed { theme =>
         View
-          .control(id) {
-            case Key.Enter => Some(accept)
-            case Key.Escape => Some(dismiss)
-            case _ => None
-          }((_, _) =>
+          .interactiveControl(id)(
+            handle = {
+              case Key.Enter => Some(accept)
+              case Key.Escape => Some(dismiss)
+              case _ => None
+            },
+            backdrop = Some(dismiss)
+          )((_, _) =>
             question ++ Block(
               Vector(
                 Line.styled("Enter confirm   Esc cancel", theme.style(Role.DialogAction, Tone.Hint))
@@ -428,7 +747,7 @@ object Kit:
   /** The query and current command together define the palette cursor. */
   final case class Search(query: String = "", choice: Rows = Rows(0))
 
-  /** Case-insensitive substring search. Printable keys edit the query, including app shortcuts. */
+  /** Case-insensitive substring search. Printable keys and paste edit the query safely. */
   def palette[M](id: Id, commands: Vector[Command[M]], search: Search)(
       edit: Search => M,
       dismiss: M
@@ -437,30 +756,53 @@ object Kit:
     val matches = commands.filter(c => lower(c.label).contains(lower(search.query)))
     val cursor = Rows(search.choice.count.min(matches.size - 1))
     View
-      .control(id) {
-        case Key.Escape => Some(dismiss)
-        case Key.Text(c) if Unicode.isKeyChar(c) => Some(edit(Search(search.query + c)))
-        case Key.Backspace =>
-          val kept = PrintableCells.sanitize(search.query).clusters.dropRight(1)
-          Some(edit(Search(PrintableCells.fromClusters(kept).value)))
-        case key =>
-          navigate(
-            matches.indices.toVector,
-            cursor,
-            key,
-            i => edit(search.copy(choice = Rows(i))),
-            i => matches(i).message
-          )
-      } { (size, focus) =>
+      .interactiveControl(id)(
+        handle = {
+          case Key.Escape => Some(dismiss)
+          case Key.Text(c) if Unicode.isKeyChar(c) => Some(edit(Search(search.query + c)))
+          case Key.Cluster(kc) => Some(edit(Search(search.query + kc.value)))
+          case Key.Backspace =>
+            val kept = PrintableCells.sanitize(search.query).clusters.dropRight(1)
+            Some(edit(Search(PrintableCells.fromClusters(kept).value)))
+          case key =>
+            navigate(
+              matches.indices.toVector,
+              cursor,
+              key,
+              i => edit(search.copy(choice = Rows(i))),
+              i => matches(i).message
+            )
+        },
+        onPaste = paste =>
+          val inserted = paste.singleLine.value
+          Option.when(inserted.nonEmpty)(edit(Search(search.query + inserted)))
+        ,
+        onMouse = (size, ev, localPt, _, _) =>
+          ev.action match
+            case MouseAction.Press(MouseButton.Left) =>
+              val bodyTop = if size.rows.count == 1 then 0 else 1
+              val bodyRows = (size.rows.count - bodyTop).max(1)
+              val start = (cursor.count - bodyRows / 2).min(matches.size - bodyRows).max(0)
+              val idx = start + (localPt.row.count - bodyTop)
+              Option.when(localPt.row.count >= bodyTop)(matches.lift(idx).map(_.message)).flatten
+            case MouseAction.Wheel(WheelDirection.Up) =>
+              Option.when(cursor.count > 0)(edit(search.copy(choice = Rows(cursor.count - 1))))
+            case MouseAction.Wheel(WheelDirection.Down) =>
+              Option.when(cursor.count + 1 < matches.size)(
+                edit(search.copy(choice = Rows(cursor.count + 1)))
+              )
+            case _ => None
+        ,
+        backdrop = Some(dismiss)
+      ) { (size, focus) =>
         val shown =
           PrintableCells.sanitize(search.query).takeRight(Columns((size.columns.count - 2).max(0)))
         val prompt = Block.line("/ " + shown.value, Tone.Heading)
+        val optionRows = Rows(if size.rows.count == 1 then 1 else size.rows.count - 1)
         val options = if matches.isEmpty then Block.line("No matches", Tone.Hint)
         else
           Block(
-            window(matches, cursor, Rows(size.rows.count - 1), focus)((cmd, tone) =>
-              Line.plain(cmd.label, tone)
-            )
+            window(matches, cursor, optionRows, focus)((cmd, tone) => Line.plain(cmd.label, tone))
           )
         if size.rows.count == 1 then options else prompt ++ options
       }

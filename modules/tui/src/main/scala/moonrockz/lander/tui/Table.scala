@@ -15,6 +15,24 @@ final case class Table[A](
   def render(size: Viewport, palette: Theme = Theme.dark): View =
     draw(size, palette, None)
 
+  private[tui] def rowAt(
+      size: Viewport,
+      palette: Theme,
+      localRow: Rows,
+      cursor: Rows
+  ): Option[Rows] =
+    if size.columns.count == 0 || size.rows.count == 0 || columns.isEmpty then None
+    else
+      val effective = theme.fold(palette)(t => palette.copy(table = t))
+      val frame = new TableFrame(
+        effective,
+        size,
+        Rows(rows.size),
+        Columns(2),
+        Columns(columns.size)
+      )
+      frame.rowAt(localRow, cursor)
+
   private[tui] def draw(
       size: Viewport,
       palette: Theme,

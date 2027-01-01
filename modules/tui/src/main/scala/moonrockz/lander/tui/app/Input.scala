@@ -29,13 +29,22 @@ final case class Input private (
       case Key.Delete if index < clusters.size =>
         Input(clusters.take(index) ++ clusters.drop(index + 1), index, caret)
       case Key.Text(c) if Unicode.isKeyChar(c) =>
-        val inserted = PrintableCells.sanitize(c.toString).clusters
-        val next = clusters.take(index) ++ inserted ++ clusters.drop(index)
-        val nextIdx = index + inserted.size
-        val nextCol = Columns(caret.count + inserted.iterator.map(_.width.count).sum)
-        Input(next, nextIdx, nextCol)
+        insertClusters(PrintableCells.sanitize(c.toString).clusters)
+      case Key.Cluster(kc) =>
+        insertClusters(Vector(kc.cluster))
       case _ => this
   end edit
+
+  /** Insert sanitized single-line paste clusters at the caret without triggering shortcuts. */
+  def paste(text: PasteText): Input =
+    val inserted = text.singleLine.clusters
+    if inserted.isEmpty then this else insertClusters(inserted)
+
+  private def insertClusters(inserted: Vector[Grapheme]): Input =
+    val next = clusters.take(index) ++ inserted ++ clusters.drop(index)
+    val nextIdx = index + inserted.size
+    val nextCol = Columns(caret.count + inserted.iterator.map(_.width.count).sum)
+    Input(next, nextIdx, nextCol)
 
   private[app] def draw(width: Columns, theme: Theme): Line =
     if width.count == 0 then Line.plain("")

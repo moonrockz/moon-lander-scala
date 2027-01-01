@@ -327,4 +327,58 @@ final case class ScrollState(offset: ScrollOffset = ScrollOffset()):
       case _ => None
     end match
   end handle
+
+  /** Non-letter paging keys safe as a fallback when interactive children own letter shortcuts. */
+  private[tui] def handlePage(
+      key: app.Key,
+      axes: ScrollAxes,
+      content: Viewport,
+      viewport: Viewport
+  ): Option[ScrollState] =
+    import app.Key
+    key match
+      case Key.PageUp if axes.allowsVertical =>
+        Some(pageUp(axes, content, viewport))
+      case Key.PageDown if axes.allowsVertical =>
+        Some(pageDown(axes, content, viewport))
+      case Key.PageUp if axes.allowsHorizontal =>
+        Some(pageLeft(axes, content, viewport))
+      case Key.PageDown if axes.allowsHorizontal =>
+        Some(pageRight(axes, content, viewport))
+      case _ => None
+  end handlePage
+
+  /** Scroll by 3 cells per mouse wheel tick; Shift+Wheel pans horizontally when allowed. */
+  private[tui] def handleWheel(
+      direction: app.WheelDirection,
+      modifiers: Option[app.ChordModifiers],
+      axes: ScrollAxes,
+      content: Viewport,
+      viewport: Viewport
+  ): Option[ScrollState] =
+    import app.WheelDirection
+    val step = 3
+    val horizontalShift = modifiers.exists(_.shift) && axes.allowsHorizontal
+    direction match
+      case WheelDirection.Up =>
+        if horizontalShift then Some(scrollHorizontal(ColumnDelta(-step), axes, content, viewport))
+        else if axes.allowsVertical then
+          Some(scrollVertical(RowDelta(-step), axes, content, viewport))
+        else if axes.allowsHorizontal then
+          Some(scrollHorizontal(ColumnDelta(-step), axes, content, viewport))
+        else None
+      case WheelDirection.Down =>
+        if horizontalShift then Some(scrollHorizontal(ColumnDelta(step), axes, content, viewport))
+        else if axes.allowsVertical then
+          Some(scrollVertical(RowDelta(step), axes, content, viewport))
+        else if axes.allowsHorizontal then
+          Some(scrollHorizontal(ColumnDelta(step), axes, content, viewport))
+        else None
+      case WheelDirection.Left if axes.allowsHorizontal =>
+        Some(scrollHorizontal(ColumnDelta(-step), axes, content, viewport))
+      case WheelDirection.Right if axes.allowsHorizontal =>
+        Some(scrollHorizontal(ColumnDelta(step), axes, content, viewport))
+      case _ => None
+    end match
+  end handleWheel
 end ScrollState

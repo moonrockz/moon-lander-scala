@@ -77,14 +77,18 @@ object Unicode:
   private def isKeycapBase(cp: Int): Boolean =
     (cp >= '0' && cp <= '9') || cp == '#' || cp == '*'
 
-  /** True iff `c` is a standalone printable BMP base character safe for single-key editing. */
-  def isKeyChar(c: Char): Boolean =
-    val cp = c.toInt
+  /** True iff `cp` is a standalone printable Unicode scalar value safe for single-key editing. */
+  def isKeyCodePoint(cp: Int): Boolean =
     if cp >= 0x20 && cp <= 0x7e then true
-    else if cp < 0x20 || cp == Zwj || cp == Zwnj then false
+    else if cp < 0x20 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) then false
+    else if cp == Zwj || cp == Zwnj then false
     else
       !isUnsafe(cp) && !isExtend(cp) && !isSpacingMark(cp) &&
+      !isRegionalIndicator(cp) && !isTag(cp) &&
       !isHangulL(cp) && !isHangulV(cp) && !isHangulT(cp)
+
+  /** True iff `c` is a standalone printable BMP base character safe for single-key editing. */
+  def isKeyChar(c: Char): Boolean = isKeyCodePoint(c.toInt)
 
   private[tui] def isAsciiPrintable(s: String): Boolean =
     var i = 0

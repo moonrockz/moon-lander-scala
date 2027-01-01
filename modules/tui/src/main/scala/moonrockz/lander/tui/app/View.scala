@@ -14,25 +14,135 @@ private[app] enum Routing:
     case Normal | Modal(Normal) => Modal(base)
     case Modal(below) => Modal(below.over(base))
 
+  /** Additive overlay push preserving any inner modal depth inside `this`. */
+  def overlayOn(base: Routing): Routing = this match
+    case Normal => Modal(base)
+    case Modal(below) => Modal(below.overlayOn(base))
+end Routing
+
 final private[app] case class Binding[+M](
     id: Id,
     local: Key => Option[M],
-    keys: Vector[Shortcut[M]] = Vector.empty
+    keys: Vector[Shortcut[M]] = Vector.empty,
+    onPaste: PasteText => Option[M] = (_: PasteText) => None,
+    onFocus: Vector[M] = Vector.empty,
+    fallback: Key => Option[M] = (_: Key) => None,
+    rect: Rect = Rect.empty
 ):
-  def handle(key: Key): Option[M] = local(key).orElse(keys.find(_.key == key).map(_.message))
+  def handle(key: Key): Option[M] =
+    local(key)
+      .orElse(keys.find(_.key == key).map(_.message))
+      .orElse(fallback(key))
+
+  def translate(dx: Columns, dy: Rows): Binding[M] =
+    copy(rect = rect.translate(dx, dy))
+
+  def scope(prefix: Id): Binding[M] =
+    copy(id = prefix / id)
+end Binding
 
 /** A covered layer remembers which panel to paint but cannot show an active control. */
-final private[app] case class Drawing(layers: Vector[Option[Id]], focus: Focus):
+final private[app] case class Drawing(
+    layers: Vector[Option[Id]],
+    focus: Focus,
+    hovered: Option[Id] = None
+):
   def pane: Option[Id] = layers.lastOption.flatten
   def active: Option[Id] = if focus == Focus.Active then pane else None
   def background(routing: Routing): Drawing =
-    Drawing(layers.take(routing.depth + 1), Focus.Inactive)
+    Drawing(layers.take(routing.depth + 1), Focus.Inactive, None)
+  def stripScope(prefix: Id): Drawing =
+    Drawing(
+      layers.map(_.flatMap(_.stripPrefix(prefix))),
+      focus,
+      hovered.flatMap(_.stripPrefix(prefix))
+    )
+end Drawing
+
+/** A laid-out pointer target with clipped hit rect, reference rect, and scroll clip offset. */
+final private[app] case class HitRegion[+M](
+    target: HitTarget,
+    rect: Rect,
+    referenceRect: Rect,
+    clipOffset: Point,
+    onMouse: (MouseEvent, Point, Rect, Focus) => Option[M]
+):
+  def id: Option[Id] = target.idOption
+  def localPoint(screenPos: Point): Point =
+    Point(
+      Columns((screenPos.column.count - rect.x.count + clipOffset.column.count).max(0)),
+      Rows((screenPos.row.count - rect.y.count + clipOffset.row.count).max(0))
+    )
+
+  def translate(dx: Columns, dy: Rows): HitRegion[M] =
+    copy(
+      rect = rect.translate(dx, dy),
+      referenceRect = referenceRect.translate(dx, dy)
+    )
+
+  def clip(bounds: Rect): Option[HitRegion[M]] =
+    val clipped = rect.intersect(bounds)
+    if clipped.isEmpty then None
+    else
+      val dx = (clipped.x.count - rect.x.count).max(0)
+      val dy = (clipped.y.count - rect.y.count).max(0)
+      Some(
+        copy(
+          rect = clipped,
+          clipOffset = Point(
+            Columns((clipOffset.column.count.toLong + dx.toLong).min(Int.MaxValue.toLong).toInt),
+            Rows((clipOffset.row.count.toLong + dy.toLong).min(Int.MaxValue.toLong).toInt)
+          )
+        )
+      )
+  end clip
+
+  /** Shift by signed scroll offset `(-scrollX, -scrollY)` and clip strictly to `[0, inner)`. */
+  def scrollClip(scrollX: Columns, scrollY: Rows, inner: Viewport): Option[HitRegion[M]] =
+    val x0 = rect.x.count.toLong - scrollX.count.toLong
+    val y0 = rect.y.count.toLong - scrollY.count.toLong
+    val x1 = x0 + rect.width.count.toLong
+    val y1 = y0 + rect.height.count.toLong
+    val cx0 = x0.max(0L)
+    val cy0 = y0.max(0L)
+    val cx1 = x1.min(inner.columns.count.toLong)
+    val cy1 = y1.min(inner.rows.count.toLong)
+    if cx1 <= cx0 || cy1 <= cy0 then None
+    else
+      val addLeft = (cx0 - x0).max(0L)
+      val addTop = (cy0 - y0).max(0L)
+      val refX = (referenceRect.x.count.toLong - scrollX.count.toLong).max(0L)
+      val refY = (referenceRect.y.count.toLong - scrollY.count.toLong).max(0L)
+      Some(
+        copy(
+          rect = Rect(
+            Point(Columns(cx0.toInt), Rows(cy0.toInt)),
+            Viewport(Columns((cx1 - cx0).toInt), Rows((cy1 - cy0).toInt))
+          ),
+          referenceRect = Rect(
+            Point(Columns(refX.toInt), Rows(refY.toInt)),
+            referenceRect.size
+          ),
+          clipOffset = Point(
+            Columns((clipOffset.column.count.toLong + addLeft).min(Int.MaxValue.toLong).toInt),
+            Rows((clipOffset.row.count.toLong + addTop).min(Int.MaxValue.toLong).toInt)
+          )
+        )
+      )
+    end if
+  end scrollClip
+
+  def scope(prefix: Id): HitRegion[M] =
+    copy(target = target.scope(prefix))
+end HitRegion
 
 /** Draw only after the runtime has resolved focus against visible controls. */
 final private[app] case class Layout[+M](
     bindings: Vector[Binding[M]],
     draw: Drawing => Block,
-    routing: Routing = Routing.Normal
+    routing: Routing = Routing.Normal,
+    regionsFor: Drawing => Vector[HitRegion[M]] = (_: Drawing) => Vector.empty,
+    backdrop: Option[M] = None
 ):
   lazy val conflicts: Set[Id] = bindings
     .groupBy(_.id)
@@ -41,6 +151,28 @@ final private[app] case class Layout[+M](
     }
     .toSet
   lazy val targets: Vector[Binding[M]] = bindings.filterNot(b => conflicts(b.id))
+
+  def validRegions(drawing: Drawing): Vector[HitRegion[M]] =
+    val raw = regionsFor(drawing)
+    val dupRegionIds = raw
+      .flatMap(_.id)
+      .groupBy(identity)
+      .collect { case (id, hits) if hits.size > 1 => id }
+      .toSet
+    val blocked = conflicts ++ dupRegionIds
+    raw.filterNot(r => r.id.exists(blocked))
+
+  def translate(dx: Columns, dy: Rows): Layout[M] =
+    if dx.count == 0 && dy.count == 0 then this
+    else
+      copy(
+        bindings = bindings.map(_.translate(dx, dy)),
+        regionsFor = drawing => regionsFor(drawing).map(_.translate(dx, dy))
+      )
+
+  def clipRegions(bounds: Rect): Layout[M] =
+    copy(regionsFor = drawing => regionsFor(drawing).flatMap(_.clip(bounds)))
+end Layout
 
 final private[app] case class AxisSpec[+D](
     sizing: Option[Sizing[D]] = None,
@@ -160,7 +292,10 @@ final class View[+M] private[app] (
           Rows((size.rows.count - top - bottom).max(0))
         )
         val child = layout(inner, theme)
-        child.copy(draw =
+        val shifted = child
+          .translate(Columns(left), Rows(top))
+          .clipRegions(Rect(Point(Columns(left), Rows(top)), inner))
+        shifted.copy(draw =
           focus =>
             if left == 0 && right == 0 && top == 0 && bottom == 0 then child.draw(focus)
             else
@@ -213,14 +348,18 @@ final class View[+M] private[app] (
         case VerticalAlignment.Top => 0
         case VerticalAlignment.Middle => (size.rows.count - innerH) / 2
         case VerticalAlignment.Bottom => size.rows.count - innerH
-      val child = layout(Viewport(Columns(innerW), Rows(innerH)), theme)
-      child.copy(draw = focus =>
+      val childArea = Viewport(Columns(innerW), Rows(innerH))
+      val child = layout(childArea, theme)
+      val shifted = child
+        .translate(Columns(dx), Rows(dy))
+        .clipRegions(Rect(Point(Columns(dx), Rows(dy)), childArea))
+      shifted.copy(draw = focus =>
         val lines = child.draw(focus).lines
         val blank = Line.plain("")
         val topPad = Vector.fill(dy)(blank)
         val body = lines.map { line =>
-          val shifted = if dx == 0 then line else Line.plain(" " * dx) ++ line
-          shifted.clip(size.columns)
+          val shiftedLine = if dx == 0 then line else Line.plain(" " * dx) ++ line
+          shiftedLine.clip(size.columns)
         }
         Block(topPad ++ body).fit(size))
     ,
@@ -265,25 +404,52 @@ final class View[+M] private[app] (
     measureFn
   )
 
+  /** Prefix every descendant control and hit-region ID without string-delimiter collisions. */
+  def scope(prefix: Id): View[M] = new View(
+    (size, theme) =>
+      val child = layout(size, theme)
+      Layout(
+        child.bindings.map(_.scope(prefix)),
+        drawing => child.draw(drawing.stripScope(prefix)),
+        child.routing,
+        drawing => child.regionsFor(drawing.stripScope(prefix)).map(_.scope(prefix)),
+        child.backdrop
+      )
+    ,
+    spec,
+    measureFn
+  )
+
   /** A modal owns all routing, including unhandled keys and empty viewports. */
-  def modal: View[M] =
+  def modal: View[M] = focusTrap(None)
+
+  /** Trap keyboard traversal and pointer routing inside this subtree until removed. */
+  def focusTrap: View[M] = focusTrap(None)
+
+  /** Trap keyboard traversal and pointer routing, optionally dismissing on backdrop clicks. */
+  def focusTrap[N >: M](onBackdrop: Option[N]): View[N] =
     new View(
       (size, theme) =>
         val child = layout(size, theme)
-        child.copy(routing = child.routing.over(Routing.Normal))
+        child.copy(
+          routing = child.routing.over(Routing.Normal),
+          backdrop = onBackdrop.orElse(child.backdrop)
+        )
       ,
       spec,
       measureFn
     )
 
   /** Center a modal within the available space, retaining styled cells outside its rectangle. */
-  def overlay[N >: M](top: View[N], limit: Viewport): View[N] =
-    overlayAt(top, limit, None)
+  def overlay[N >: M](top: View[N], limit: Viewport, onBackdrop: Option[N] = None): View[N] =
+    overlayAt(top, limit, None, onBackdrop)
 
   private[app] def overlayAt[N >: M](
       top: View[N],
       limit: Viewport,
-      anchor: Option[(Columns, Rows)]
+      anchor: Option[(Columns, Rows)],
+      onBackdrop: Option[N] = None,
+      extraRegions: Vector[HitRegion[N]] = Vector.empty
   ): View[N] = new View(
     (size, theme) =>
       val width = size.columns.count.min(limit.columns.count)
@@ -292,9 +458,25 @@ final class View[+M] private[app] (
         anchor.fold((size.columns.count - width) / 2)(_._1.count.min(size.columns.count - width))
       val y = anchor.fold((size.rows.count - height) / 2)(_._2.count.min(size.rows.count - height))
       val base = layout(size, theme)
-      val above = top.layout(Viewport(Columns(width), Rows(height)), theme)
-      above.copy(
-        routing = above.routing.over(base.routing),
+      val aboveArea = Viewport(Columns(width), Rows(height))
+      val aboveRect = Rect(Point(Columns(x), Rows(y)), aboveArea)
+      val above = top.layout(aboveArea, theme)
+      val shifted = above
+        .translate(Columns(x), Rows(y))
+        .clipRegions(aboveRect)
+      val shield = Option.when(!aboveRect.isEmpty)(
+        HitRegion[N](
+          HitTarget.Anonymous,
+          aboveRect,
+          aboveRect,
+          Point.zero,
+          (_, _, _, _) => None
+        )
+      )
+      shifted.copy(
+        routing = above.routing.overlayOn(base.routing),
+        regionsFor = drawing => (shield.toVector ++ shifted.regionsFor(drawing)) ++ extraRegions,
+        backdrop = onBackdrop.orElse(above.backdrop),
         draw = focus =>
           val below = base.draw(focus.background(base.routing)).lines
           val lines = above.draw(focus).lines
@@ -331,7 +513,8 @@ final class View[+M] private[app] (
       if size.rows.count < 2 then layout(size, theme)
       else
         val rows = size.rows.count - 1
-        val child = layout(size.copy(rows = Rows(rows)), theme)
+        val childArea = size.copy(rows = Rows(rows))
+        val child = layout(childArea, theme).clipRegions(Rect.atOrigin(childArea))
         child.copy(draw = focus =>
           val local = child.targets.find(b => focus.active.contains(b.id)).toVector.flatMap(_.keys)
           val keys = if child.routing == Routing.Normal then local ++ global else local
@@ -361,7 +544,10 @@ final class View[+M] private[app] (
       else
         val inner = Viewport(Columns(width - 2), Rows(height - 2))
         val child = layout(inner, theme)
-        child.copy(draw = focus =>
+        val shifted = child
+          .translate(Columns(1), Rows(1))
+          .clipRegions(Rect(Point(Columns(1), Rows(1)), inner))
+        shifted.copy(draw = focus =>
           val body = child.draw(focus).lines
           val hot =
             kind == View.Frame.Panel && focus.active.exists(id => child.targets.exists(_.id == id))
@@ -577,12 +763,59 @@ object View:
 
   /** Only the focused control's handler is consulted for input. */
   def control[M](id: Id)(handle: Key => Option[M])(draw: (Viewport, Focus) => Block): View[M] =
+    interactiveControl(id)(handle = handle)(draw = draw)
+
+  private[app] def interactiveControl[M](id: Id)(
+      handle: Key => Option[M],
+      onPaste: PasteText => Option[M] = (_: PasteText) => None,
+      onMouse: (Viewport, MouseEvent, Point, Rect, Focus) => Option[M] =
+        (_: Viewport, _: MouseEvent, _: Point, _: Rect, _: Focus) => None,
+      backdrop: Option[M] = None,
+      capture: PointerCapture = PointerCapture.None
+  )(draw: (Viewport, Focus) => Block): View[M] =
     new View((size, _) =>
       val visible = size.columns.count > 0 && size.rows.count > 0
+      val bounds = Rect.atOrigin(size)
       Layout(
-        Option.when(visible)(Binding(id, handle)).toVector,
+        Option.when(visible)(Binding(id, handle, onPaste = onPaste, rect = bounds)).toVector,
         drawing =>
-          draw(size, if drawing.active.contains(id) then Focus.Active else Focus.Inactive).fit(size)
+          draw(size, if drawing.active.contains(id) then Focus.Active else Focus.Inactive)
+            .fit(size),
+        Routing.Normal,
+        _ =>
+          Option
+            .when(visible)(
+              HitRegion(
+                HitTarget.Control(id, PressFocus.Focus, capture),
+                bounds,
+                bounds,
+                Point.zero,
+                (ev, local, ref, focus) => onMouse(size, ev, local, ref, focus)
+              )
+            )
+            .toVector,
+        backdrop
+      )
+    )
+
+  private[app] def hitRegions[M](
+      draw: Viewport => Block,
+      regions: Viewport => Vector[HitRegion[M]]
+  ): View[M] =
+    new View((size, _) =>
+      Layout(Vector.empty, _ => draw(size).fit(size), Routing.Normal, _ => regions(size))
+    )
+
+  private[app] def contextualHitRegions[M](
+      draw: (Viewport, Drawing) => Block,
+      regions: (Viewport, Drawing) => Vector[HitRegion[M]]
+  ): View[M] =
+    new View((size, _) =>
+      Layout(
+        Vector.empty,
+        drawing => draw(size, drawing).fit(size),
+        Routing.Normal,
+        drawing => regions(size, drawing)
       )
     )
 
@@ -706,13 +939,22 @@ object View:
           val laidOut = rowPlaces.zipWithIndex.map { (rp, r) =>
             val tiles = colPlaces.zipWithIndex.map { (cp, c) =>
               val area = Viewport(Columns(cp.extent.toInt), Rows(rp.extent.toInt))
-              (cp, area, matrix(r)(c).layout(area, theme))
+              val dx = Columns(cp.offset.cells)
+              val dy = Rows(rp.offset.cells)
+              val part = matrix(r)(c)
+                .layout(area, theme)
+                .translate(dx, dy)
+                .clipRegions(Rect(Point(dx, dy), area))
+              (cp, area, part)
             }
             (rp, tiles)
           }
           val flatLayouts = laidOut.flatMap(_._2.map(_._3))
           val modal = flatLayouts.reverseIterator.find(_.routing != Routing.Normal)
           val controls = modal.fold(flatLayouts.flatMap(_.bindings))(_.bindings)
+          val regionFn: Drawing => Vector[HitRegion[M]] = modal match
+            case Some(m) => m.regionsFor
+            case None => drawing => flatLayouts.flatMap(_.regionsFor(drawing))
           Layout(
             controls,
             active =>
@@ -746,7 +988,9 @@ object View:
               }
               Block(outRows.result())
             ,
-            modal.fold(Routing.Normal)(_.routing)
+            modal.fold(Routing.Normal)(_.routing),
+            regionFn,
+            modal.flatMap(_.backdrop)
           )
       ,
       LayoutSpec(),
@@ -892,7 +1136,13 @@ object View:
                   _.count
                 )
                 val area = Viewport(colW, Rows(cross.extent.toInt))
-                (place, cross.offset, area, child.layout(area, theme))
+                val dx = Columns(place.offset.cells)
+                val dy = Rows(cross.offset.cells)
+                val part = child
+                  .layout(area, theme)
+                  .translate(dx, dy)
+                  .clipRegions(Rect(Point(dx, dy), area))
+                (place, cross.offset, area, part)
               case Axis.Vertical =>
                 val rowH = Rows(place.extent.toInt)
                 val cross = resolveCross(
@@ -906,10 +1156,19 @@ object View:
                   _.count
                 )
                 val area = Viewport(Columns(cross.extent.toInt), rowH)
-                (place, cross.offset, area, child.layout(area, theme))
+                val dx = Columns(cross.offset.cells)
+                val dy = Rows(place.offset.cells)
+                val part = child
+                  .layout(area, theme)
+                  .translate(dx, dy)
+                  .clipRegions(Rect(Point(dx, dy), area))
+                (place, cross.offset, area, part)
           }
           val modal = parts.reverseIterator.map(_._4).find(_.routing != Routing.Normal)
           val controls = modal.fold(parts.flatMap(_._4.bindings))(_.bindings)
+          val regionFn: Drawing => Vector[HitRegion[M]] = modal match
+            case Some(m) => m.regionsFor
+            case None => drawing => parts.flatMap(_._4.regionsFor(drawing))
           Layout(
             controls,
             active =>
@@ -966,7 +1225,9 @@ object View:
                   })
               end match
             ,
-            modal.fold(Routing.Normal)(_.routing)
+            modal.fold(Routing.Normal)(_.routing),
+            regionFn,
+            modal.flatMap(_.backdrop)
           )
       ,
       LayoutSpec(),
