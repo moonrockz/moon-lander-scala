@@ -11,8 +11,10 @@ final class ActorTestClock private (
     monoOrigin: Duration
 ):
   private var calendar = new Timeline[Alarm]
+  private var registeredCount: ActorCount = ActorCount.zero
   private type Observer = Fiber.Promise[Unit, Any]
   private var observers = Map.empty[Observer, MessageCount]
+  private var registeredObservers = Map.empty[Observer, ActorCount]
 
   /** Wait for registration, without advancing time or guessing how often to yield. */
   def awaitPending(minimum: MessageCount = MessageCount.one): Unit < Async =
@@ -29,7 +31,29 @@ final class ActorTestClock private (
       case None => ()
     }
 
-  private[actors] def awaitSleeper: Unit < Async = control.awaitPendingSleepers(1)
+  /** Monotonic total number of alarms ever registered on this test clock. */
+  def totalRegistered: ActorCount < Sync = Sync.defer(synchronized(registeredCount))
+
+  /** Wait until at least `minimum` total alarms have been registered on this test clock. */
+  def awaitRegistered(minimum: ActorCount): Unit < Async =
+    Sync.acquireReleaseWith(Sync.Unsafe.defer {
+      synchronized {
+        if registeredCount.value >= minimum.value then None
+        else
+          val gate = Fiber.Promise.Unsafe.init[Unit, Any]().safe
+          registeredObservers = registeredObservers.updated(gate, minimum)
+          Some(gate)
+      }
+    })(gate => Sync.defer(synchronized(gate.foreach(g => registeredObservers -= g))))[
+      Unit,
+      Nothing,
+      Async
+    ] {
+      case Some(gate) => gate.get
+      case None => ()
+    }
+
+  def awaitSleeper: Unit < Async = control.awaitPendingSleepers(1)
 
   private[actors] def instant: Duration = synchronized(calendar.now)
   def now: Duration < Sync = Sync.defer(instant)
@@ -108,9 +132,14 @@ final class ActorTestClock private (
   private def install(delay: Duration)(using AllowUnsafe): Alarm =
     val alarm = new Alarm(this)
     calendar = calendar.addAfter(delay, alarm)
+    registeredCount = registeredCount.increment
     val count = calendar.pending.value
     observers.foreach { (gate, minimum) =>
       if count >= minimum.value then gate.unsafe.completeUnitDiscard()
+    }
+    val regCount = registeredCount.value
+    registeredObservers.foreach { (gate, minimum) =>
+      if regCount >= minimum.value then gate.unsafe.completeUnitDiscard()
     }
     alarm
   private[actors] def remove(alarm: Alarm): Unit = synchronized {
@@ -173,6 +202,66 @@ final private[actors] class Alarm(clock: ActorTestClock)(using AllowUnsafe):
     clock.remove(this)
     settled.unsafe.completeUnitDiscard()
 
+/** Single-owner scheduled-alarm lifecycle (`J216-C8`). Transitions atomically from `Pending` ->
+  * `Armed` -> `Released` so `alarm.release()` runs at most once across both cancellation and
+  * normal/interrupted fiber termination, with zero interruption window between registration and
+  * fiber installation.
+  */
+private[actors] object ScheduledAlarm:
+  private enum Lifecycle:
+    case Pending(alarm: Option[Alarm])
+    case Armed(alarm: Option[Alarm], fiber: Fiber[Unit, Any])
+    case Released
+
+  val empty: ScheduledAlarm = new ScheduledAlarm(Lifecycle.Released)
+
+  def start(
+      alarm: Option[Alarm],
+      spawn: ScheduledAlarm => Fiber[Unit, Any]
+  )(using AllowUnsafe): ScheduledAlarm =
+    val handle = new ScheduledAlarm(Lifecycle.Pending(alarm))
+    val fiber = spawn(handle)
+    handle.attach(fiber)
+    handle
+end ScheduledAlarm
+
+final private[actors] class ScheduledAlarm private (initial: ScheduledAlarm.Lifecycle):
+  private var state: ScheduledAlarm.Lifecycle = initial
+
+  private def attach(fiber: Fiber[Unit, Any])(using AllowUnsafe): Unit =
+    val shouldInterrupt = synchronized {
+      state match
+        case ScheduledAlarm.Lifecycle.Pending(alarm) =>
+          state = ScheduledAlarm.Lifecycle.Armed(alarm, fiber)
+          false
+        case ScheduledAlarm.Lifecycle.Released =>
+          true
+        case ScheduledAlarm.Lifecycle.Armed(_, _) =>
+          false
+    }
+    if shouldInterrupt then
+      val _ = fiber.unsafe.interrupt()
+
+  private[actors] def releaseOnce()(using AllowUnsafe): Option[Fiber[Unit, Any]] =
+    synchronized {
+      state match
+        case ScheduledAlarm.Lifecycle.Pending(alarm) =>
+          state = ScheduledAlarm.Lifecycle.Released
+          alarm.foreach(_.release())
+          None
+        case ScheduledAlarm.Lifecycle.Armed(alarm, fiber) =>
+          state = ScheduledAlarm.Lifecycle.Released
+          alarm.foreach(_.release())
+          Some(fiber)
+        case ScheduledAlarm.Lifecycle.Released => None
+    }
+
+  def cancel()(using AllowUnsafe): Unit =
+    releaseOnce().foreach { f =>
+      val _ = f.unsafe.interrupt()
+    }
+end ScheduledAlarm
+
 private[actors] class ActorClock(val underlying: Clock, val control: Option[ActorTestClock]):
   def readTime(using AllowUnsafe): Duration =
     control.fold(underlying.unsafe.nowMonotonic())(_.instant)
@@ -219,35 +308,84 @@ private[actors] class ActorClock(val underlying: Clock, val control: Option[Acto
         }
   end sleepUntilDeadlines
 
-  /** Register a delayed callback. On `ActorTestClock`, the `Alarm` is registered synchronously
-    * before this `Sync` effect returns so subsequent `advance` calls never miss it. Interrupting
-    * the returned fiber cancels only the pending wait and never aborts an already-fired callback.
+  /** Coherently compare an absolute `backoffTarget` against an optional request `deadline` using
+    * one monotonic snapshot so an advance within the valid retry window never spuriously exceeds
+    * the deadline (`J216-C11`).
     */
-  def schedule(delay: Duration)(onFire: => Unit < Async): Fiber[Unit, Any] < Sync =
-    if delay <= Duration.Zero then Fiber.initUnscoped(onFire).andThen(Fiber.unit)
+  def backoffExceedsDeadline(
+      backoffTarget: Clock.Deadline,
+      requestDeadline: Option[Clock.Deadline]
+  )(using AllowUnsafe): Boolean =
+    requestDeadline match
+      case None => false
+      case Some(reqDl) =>
+        var done = false
+        var exceeded = false
+        while !done do
+          val before = underlying.unsafe.nowMonotonic()
+          val reqRem = reqDl.unsafe.timeLeft()
+          val backoffRem = backoffTarget.unsafe.timeLeft()
+          val after = underlying.unsafe.nowMonotonic()
+          if before == after then
+            exceeded = reqRem <= Duration.Zero || backoffRem >= reqRem
+            done = true
+        exceeded
+
+  private def runWithClock(effect: => Unit < Async): Unit < Async =
+    Clock.let(underlying)(ActorTestClock.current.let(control)(effect))
+
+  /** Register a delayed callback. On `ActorTestClock`, the `Alarm` and its waiting fiber are
+    * installed atomically inside one `Sync.Unsafe.defer` step so cancellation cannot strand an
+    * alarm, and `ScheduledAlarm.releaseOnce()` guarantees single-owner release (`J216-C8`).
+    */
+  def schedule(delay: Duration)(onFire: => Unit < Async): ScheduledAlarm < Sync =
+    if delay <= Duration.Zero then
+      Fiber.initUnscoped(runWithClock(onFire)).andThen(ScheduledAlarm.empty)
     else
       control match
         case None =>
-          Fiber.initUnscoped(
-            Clock.let(underlying)(Async.sleep(delay)).andThen(Fiber.initUnscoped(onFire).unit)
-          )
+          Sync.Unsafe.defer {
+            ScheduledAlarm.start(
+              None,
+              handle =>
+                Fiber.Unsafe
+                  .init(
+                    runWithClock(
+                      Sync
+                        .ensure(Sync.Unsafe.defer { val _ = handle.releaseOnce() })(
+                          Async.sleep(delay)
+                        )
+                        .andThen(Fiber.initUnscoped(runWithClock(onFire)).unit)
+                    )
+                  )
+                  .safe
+            )
+          }
         case Some(clock) =>
-          Sync.Unsafe.defer(clock.registerDelay(delay)).map { alarm =>
-            Fiber.initUnscoped(
-              Sync
-                .ensure(Sync.defer(alarm.release()))(alarm.await)
-                .andThen(Fiber.initUnscoped(onFire).unit)
+          Sync.Unsafe.defer {
+            val alarm = clock.registerDelay(delay)
+            ScheduledAlarm.start(
+              Some(alarm),
+              handle =>
+                Fiber.Unsafe
+                  .init(
+                    runWithClock(
+                      Sync
+                        .ensure(Sync.Unsafe.defer { val _ = handle.releaseOnce() })(alarm.await)
+                        .andThen(Fiber.initUnscoped(runWithClock(onFire)).unit)
+                    )
+                  )
+                  .safe
             )
           }
 
   /** Register a callback for the earliest of two optional `Clock.Deadline`s. On `ActorTestClock`,
-    * registration happens synchronously under the clock monitor before returning (`J215-6`).
-    * Interrupting the returned fiber cancels only the pending wait.
+    * registration and fiber installation happen atomically in one step (`J215-6`, `J216-C8`).
     */
   def scheduleDeadlines(
       first: Option[Clock.Deadline],
       second: Option[Clock.Deadline]
-  )(onFire: => Unit < Async): Fiber[Unit, Any] < Sync =
+  )(onFire: => Unit < Async): ScheduledAlarm < Sync =
     def minRemaining(using AllowUnsafe): Duration = (first, second) match
       case (Some(a), Some(b)) => a.unsafe.timeLeft().min(b.unsafe.timeLeft())
       case (Some(a), None) => a.unsafe.timeLeft()
@@ -256,51 +394,94 @@ private[actors] class ActorClock(val underlying: Clock, val control: Option[Acto
 
     control match
       case None =>
-        Fiber.initUnscoped(
-          Clock.let(underlying) {
-            Sync.Unsafe.defer(minRemaining).map { rem =>
-              if rem <= Duration.Zero then Fiber.initUnscoped(onFire).unit
-              else Async.sleep(rem).andThen(Fiber.initUnscoped(onFire).unit)
-            }
-          }
-        )
+        Sync.Unsafe.defer {
+          ScheduledAlarm.start(
+            None,
+            handle =>
+              Fiber.Unsafe
+                .init(
+                  runWithClock(
+                    Sync
+                      .ensure(Sync.Unsafe.defer { val _ = handle.releaseOnce() })(
+                        Sync.Unsafe.defer(minRemaining).map { rem =>
+                          if rem <= Duration.Zero then () else Async.sleep(rem)
+                        }
+                      )
+                      .andThen(Fiber.initUnscoped(runWithClock(onFire)).unit)
+                  )
+                )
+                .safe
+          )
+        }
       case Some(clock) =>
-        Sync.Unsafe.defer(clock.registerDeadlines(first, second)).map {
-          case None => Fiber.initUnscoped(onFire).andThen(Fiber.unit)
-          case Some(alarm) =>
-            Fiber.initUnscoped(
-              Sync
-                .ensure(Sync.defer(alarm.release()))(alarm.await)
-                .andThen(Fiber.initUnscoped(onFire).unit)
-            )
+        Sync.Unsafe.defer {
+          clock.registerDeadlines(first, second) match
+            case None =>
+              val _ = Fiber.Unsafe.init(runWithClock(onFire))
+              ScheduledAlarm.empty
+            case Some(alarm) =>
+              ScheduledAlarm.start(
+                Some(alarm),
+                handle =>
+                  Fiber.Unsafe
+                    .init(
+                      runWithClock(
+                        Sync
+                          .ensure(Sync.Unsafe.defer { val _ = handle.releaseOnce() })(alarm.await)
+                          .andThen(Fiber.initUnscoped(runWithClock(onFire)).unit)
+                      )
+                    )
+                    .safe
+              )
         }
     end match
   end scheduleDeadlines
 
-  /** Register a callback for an absolute monotonic `WorkerTime`. Computing remaining time inside
-    * `ActorTestClock`'s monitor guarantees that an intervening `advance` never shifts a timer into
-    * the future. Interrupting the returned fiber cancels only the pending wait.
+  /** Register a callback for an absolute monotonic `WorkerTime` with atomic registration and
+    * single-owner release (`J216-C8`).
     */
-  def scheduleAt(target: WorkerTime)(onFire: => Unit < Async): Fiber[Unit, Any] < Sync =
+  def scheduleAt(target: WorkerTime)(onFire: => Unit < Async): ScheduledAlarm < Sync =
     control match
       case None =>
-        Fiber.initUnscoped(
-          Clock.let(underlying) {
-            Sync.Unsafe.defer(nowWorkerTime.remainingUntil(target)).map { rem =>
-              if rem <= Duration.Zero then Fiber.initUnscoped(onFire).unit
-              else Async.sleep(rem).andThen(Fiber.initUnscoped(onFire).unit)
-            }
-          }
-        )
+        Sync.Unsafe.defer {
+          ScheduledAlarm.start(
+            None,
+            handle =>
+              Fiber.Unsafe
+                .init(
+                  runWithClock(
+                    Sync
+                      .ensure(Sync.Unsafe.defer { val _ = handle.releaseOnce() })(
+                        Sync.Unsafe.defer(nowWorkerTime.remainingUntil(target)).map { rem =>
+                          if rem <= Duration.Zero then () else Async.sleep(rem)
+                        }
+                      )
+                      .andThen(Fiber.initUnscoped(runWithClock(onFire)).unit)
+                  )
+                )
+                .safe
+          )
+        }
       case Some(clock) =>
-        Sync.Unsafe.defer(clock.registerAt(target.toMillis.millis)).map {
-          case None => Fiber.initUnscoped(onFire).andThen(Fiber.unit)
-          case Some(alarm) =>
-            Fiber.initUnscoped(
-              Sync
-                .ensure(Sync.defer(alarm.release()))(alarm.await)
-                .andThen(Fiber.initUnscoped(onFire).unit)
-            )
+        Sync.Unsafe.defer {
+          clock.registerAt(target.toMillis.millis) match
+            case None =>
+              val _ = Fiber.Unsafe.init(runWithClock(onFire))
+              ScheduledAlarm.empty
+            case Some(alarm) =>
+              ScheduledAlarm.start(
+                Some(alarm),
+                handle =>
+                  Fiber.Unsafe
+                    .init(
+                      runWithClock(
+                        Sync
+                          .ensure(Sync.Unsafe.defer { val _ = handle.releaseOnce() })(alarm.await)
+                          .andThen(Fiber.initUnscoped(runWithClock(onFire)).unit)
+                      )
+                    )
+                    .safe
+              )
         }
 
   def nowWorkerTime(using AllowUnsafe): WorkerTime =

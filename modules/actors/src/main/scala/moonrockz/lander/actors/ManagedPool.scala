@@ -3,6 +3,7 @@ package moonrockz.lander.actors
 import kyo.*
 import moonrockz.lander.core.TimeLimit
 import scala.collection.immutable.Queue
+import scala.util.control.NonFatal
 
 /** Internal deterministic hooks for white-box gated race tests (`ManagedPoolBoundaryTest`). Zero
   * overhead when `ManagedPoolHooks.none` is used in production.
@@ -13,7 +14,11 @@ final private[actors] class ManagedPoolHooks(
     val beforeTeardownComplete: SlotId => Unit < Async = _ => (),
     val beforeReserveAccept: ReservationId => Unit < Async = _ => (),
     val beforeNaturalExitCommit: SlotId => Unit < Async = _ => (),
-    val beforeStartGate: SlotId => Unit < Async = _ => ()
+    val beforeStartGate: SlotId => Unit < Async = _ => (),
+    val beforeProbeInvoke: SlotId => Unit < Async = _ => (),
+    val beforeProbeCommit: SlotId => Unit < Async = _ => (),
+    val beforeRetryCompare: () => Unit < Async = () => (),
+    val beforeRetrySchedule: () => Unit < Async = () => ()
 )
 
 private[actors] object ManagedPoolHooks:
@@ -27,15 +32,24 @@ private[actors] object ManagedWorkers:
       spec: WorkerSpec,
       measure: Option[PoolMetrics => Unit],
       observe: Option[WorkerEvent => Unit < Sync],
-      hooks: ManagedPoolHooks = ManagedPoolHooks.none
+      hooks: ManagedPoolHooks = ManagedPoolHooks.none,
+      coalesce: Option[(Q, Q) => Boolean] = None
   )(
       driver: SlotId => ManagedSession[Q, A] < (Async & Abort[Throwable])
   ): ManagedPool[Q, A] < (Scope & Sync) =
     ActorClock.current.map { clock =>
       Scope.acquireRelease(Sync.Unsafe.defer {
-        new ManagedPoolImpl[Q, A](sizing, dispatch, limits, spec, measure, observe, hooks, clock)(
-          driver
-        )
+        new ManagedPoolImpl[Q, A](
+          sizing,
+          dispatch,
+          limits,
+          spec,
+          measure,
+          observe,
+          hooks,
+          clock,
+          coalesce
+        )(driver)
       })(_.shutdown)
     }
 end ManagedWorkers
@@ -43,7 +57,10 @@ end ManagedWorkers
 /** Live supervised fixed/elastic worker pool backed by single-owner slot lifetimes (`J215-2`,
   * `J215-C1`–`J215-C3`), derived membership (`J215-1`), key fencing across forced teardown
   * (`J215-C5`), cumulative startup timeout (`J215-C7`), gated invocation start (`J215-C8`),
-  * single-authority `Clock.Deadline` checks (`J215-6`), and atomic shutdown settlement (`J215-4`).
+  * single-authority `Clock.Deadline` checks (`J215-6`), atomic shutdown settlement (`J215-4`),
+  * phase-indexed coalescing recipients (`J216-A3`–`J216-A5`), settlement-coupled progressive gate
+  * revocation (`J216-A6`), immediate admission-seal retry cancellation & panic provenance
+  * (`J216-A8`–`J216-A10`), and owned per-`Ready` heartbeat supervision (`J216-A11`, `J216-A12`).
   */
 final private[actors] class ManagedPoolImpl[Q, A](
     val sizing: PoolSizing,
@@ -53,45 +70,71 @@ final private[actors] class ManagedPoolImpl[Q, A](
     measure: Option[PoolMetrics => Unit],
     observe: Option[WorkerEvent => Unit < Sync],
     hooks: ManagedPoolHooks,
-    clock: ActorClock
+    clock: ActorClock,
+    coalesce: Option[(Q, Q) => Boolean]
 )(
     driver: SlotId => ManagedSession[Q, A] < (Async & Abort[Throwable])
 )(using AllowUnsafe)
     extends ManagedPool[Q, A]:
 
   private enum TeardownMode derives CanEqual:
-    case Graceful, ForcedKill
+    case Graceful
+    case ForcedKill(unexpectedExitReason: Option[String] = None)
 
-  private enum NaturalExitOutcome derives CanEqual:
+  final private case class TeardownRequest(
+      mode: TeardownMode,
+      probeFence: Option[SharedSignal[Unit]] = None
+  )
+
+  private enum FailureProvenance:
+    case TypedFailure(cause: Throwable)
+    case WorkerPanic(cause: Throwable)
+
+    def throwable: Throwable = this match
+      case TypedFailure(cause) => cause
+      case WorkerPanic(cause) => cause
+
+    def toPoolResult[B]: Result[ManagedPoolError, B] = this match
+      case TypedFailure(cause) => Result.fail(ManagedPoolError.Failed(cause))
+      case WorkerPanic(cause) => Result.panic(cause)
+
+  private enum NaturalExitOutcome:
     case NotNatural
     case HandledAsBusy
-    case HandledAsIdle
-    case AlreadyTearingDown
+    case HandledAsIdle(probeFence: Option[SharedSignal[Unit]])
+    case AlreadyTearingDown(committed: Option[TeardownRequest])
 
-  private enum StartupRace derives CanEqual:
+  private enum StartupRace:
     case Finished
     case TimedOut
-    case Stopped(mode: TeardownMode)
+    case Stopped(request: TeardownRequest)
 
-  private enum LiveExit derives CanEqual:
+  private enum LiveExit:
     case Natural
-    case Requested(mode: TeardownMode)
+    case Requested(request: TeardownRequest)
 
   private enum InvokeRace derives CanEqual:
     case AbortedBeforeStart
     case Resulted(result: Result[Throwable, A])
     case CallTimedOut
 
-  private enum WorkLifecycle derives CanEqual:
-    case Queued(owner: Option[SlotId], submittedAt: WorkerTime)
-    case Reserved(reservationId: ReservationId, submittedAt: WorkerTime)
-    case Running(slot: SlotId, startedAt: WorkerTime)
+  private enum ProbeRace derives CanEqual:
+    case Finished(result: Result[Throwable, Unit])
+    case TimedOut
+    case Cancelled
+
+  private enum RecipientSettlement derives CanEqual:
+    case Active
     case Settled
 
   private enum WaiterLifecycle derives CanEqual:
     case Waiting
     case Promoted
     case Settled
+
+  private enum RecipientLocation:
+    case Blocked(waiter: WaiterEntry)
+    case Attached(workId: WorkId)
 
   private enum LiveSlotActivity:
     case Cold
@@ -106,72 +149,72 @@ final private[actors] class ManagedPoolImpl[Q, A](
     case Outside(supervisor: WorkerSupervisor)
     case Member(supervisor: WorkerSupervisor, idleSince: WorkerTime, activity: LiveSlotActivity)
 
+  final private class RecipientEntry(
+      val id: RecipientId,
+      val deadline: Option[Clock.Deadline],
+      val answer: SharedSignal[Result[ManagedPoolError, A]],
+      val onBeforeComplete: Option[() => Unit]
+  ):
+    var settlement: RecipientSettlement = RecipientSettlement.Active
+    var alarm: Option[ScheduledAlarm] = None
+
   final private class WaiterEntry(
-      val id: WorkId,
+      val recipient: RecipientEntry,
       val request: Q,
       val priority: CallPriority,
-      val cutoff: Option[Clock.Deadline],
-      val deadline: Option[Clock.Deadline],
-      val answer: SharedSignal[Result[ManagedPoolError, A]]
+      val cutoff: Option[Clock.Deadline]
   ):
     var state: WaiterLifecycle = WaiterLifecycle.Waiting
-    var alarm: Option[Fiber[Unit, Any]] = None
-
-    def settle(result: Result[ManagedPoolError, A])(using AllowUnsafe): Boolean =
-      state match
-        case WaiterLifecycle.Settled => false
-        case _ =>
-          state = WaiterLifecycle.Settled
-          alarm.foreach { f =>
-            val _ = f.unsafe.interrupt()
-          }
-          alarm = None
-          answer.complete(result)
-  end WaiterEntry
 
   final private class WorkEntry(
       val id: WorkId,
       val request: Q,
       val priority: CallPriority,
-      val deadline: Option[Clock.Deadline],
-      val answer: SharedSignal[Result[ManagedPoolError, A]],
-      initialState: WorkLifecycle
+      initialPhase: CoalescedWorkPhase[RecipientEntry]
   ):
-    var state: WorkLifecycle = initialState
-    var alarm: Option[Fiber[Unit, Any]] = None
+    var phase: CoalescedWorkPhase[RecipientEntry] = initialPhase
 
-    def settle(result: Result[ManagedPoolError, A])(using AllowUnsafe): Boolean =
-      state match
-        case WorkLifecycle.Settled => false
-        case _ =>
-          state = WorkLifecycle.Settled
-          alarm.foreach { f =>
-            val _ = f.unsafe.interrupt()
-          }
-          alarm = None
-          answer.completeDiscard(result)
-          true
-  end WorkEntry
+  /** Slot-scoped heartbeat ownership state (`J216-A11`, `J216-C1`, `J216-C2`). Every timer, probe
+    * fiber, and cleanup fence lives solely inside its owning state; `Cancelling(done)` and
+    * `AwaitingFenceToArm(order, done)` retain the active fence until the inner probe fiber's own
+    * finalizers complete.
+    */
+  private enum SlotHeartbeatState:
+    case Inactive
+    case Armed(order: CreditOrder, var timer: Option[ScheduledAlarm])
+    case AwaitingFenceToArm(order: CreditOrder, probeDone: SharedSignal[Unit])
+    case Probing(
+        order: CreditOrder,
+        probeDone: SharedSignal[Unit],
+        cancelSignal: SharedSignal[Unit]
+    )
+    case Cancelling(probeDone: SharedSignal[Unit])
 
   final private class ActiveInvocation(
       val callId: CallId,
       val work: WorkEntry,
       val startGate: SharedSignal[Boolean],
-      var task: Option[Fiber[InvokeRace, Any]]
-  )
+      val probeFence: Option[SharedSignal[Unit]],
+      val detachedDeadline: Option[Clock.Deadline],
+      var task: Option[Fiber[InvokeRace, Any]],
+      var detachedWatcher: Option[ScheduledAlarm] = None
+  ):
+    def cancelDetachedWatcher()(using AllowUnsafe): Unit =
+      detachedWatcher.foreach(_.cancel())
+      detachedWatcher = None
 
   private enum SlotSessionState:
     case Empty(generation: SessionGeneration, consumed: CreditOrder)
     case PendingLaunch(
         generation: SessionGeneration,
         consumed: CreditOrder,
-        stopTrigger: SharedSignal[TeardownMode],
+        stopTrigger: SharedSignal[TeardownRequest],
         exitComplete: SharedSignal[Unit]
     )
     case Spawning(
         generation: SessionGeneration,
         consumed: CreditOrder,
-        stopTrigger: SharedSignal[TeardownMode],
+        stopTrigger: SharedSignal[TeardownRequest],
         exitComplete: SharedSignal[Unit],
         var task: Option[Fiber[Unit, Any]]
     )
@@ -179,9 +222,10 @@ final private[actors] class ManagedPoolImpl[Q, A](
         generation: SessionGeneration,
         consumed: CreditOrder,
         session: ManagedSession[Q, A],
-        stopTrigger: SharedSignal[TeardownMode],
+        stopTrigger: SharedSignal[TeardownRequest],
         exitComplete: SharedSignal[Unit],
-        active: Option[ActiveInvocation]
+        active: Option[ActiveInvocation],
+        var heartbeat: SlotHeartbeatState
     )
     case ExitedWhileBusy(
         generation: SessionGeneration,
@@ -191,7 +235,8 @@ final private[actors] class ManagedPoolImpl[Q, A](
     case TearingDown(
         generation: SessionGeneration,
         consumed: CreditOrder,
-        exitComplete: SharedSignal[Unit]
+        exitComplete: SharedSignal[Unit],
+        committed: TeardownRequest
     )
     case Closed
 
@@ -199,18 +244,18 @@ final private[actors] class ManagedPoolImpl[Q, A](
       case Empty(g, _) => g
       case PendingLaunch(g, _, _, _) => g
       case Spawning(g, _, _, _, _) => g
-      case Live(g, _, _, _, _, _) => g
+      case Live(g, _, _, _, _, _, _) => g
       case ExitedWhileBusy(g, _, _) => g
-      case TearingDown(g, _, _) => g
+      case TearingDown(g, _, _, _) => g
       case Closed => SessionGeneration.initial
 
     def lastConsumed: CreditOrder = this match
       case Empty(_, c) => c
       case PendingLaunch(_, c, _, _) => c
       case Spawning(_, c, _, _, _) => c
-      case Live(_, c, _, _, _, _) => c
+      case Live(_, c, _, _, _, _, _) => c
       case ExitedWhileBusy(_, c, _) => c
-      case TearingDown(_, c, _) => c
+      case TearingDown(_, c, _, _) => c
       case Closed => CreditOrder.initial
   end SlotSessionState
 
@@ -243,15 +288,17 @@ final private[actors] class ManagedPoolImpl[Q, A](
         var resize: ResizePhase,
         var lanes: Vector[LiveLane],
         var work: Map[WorkId, WorkEntry],
+        var recipients: Map[RecipientId, RecipientLocation],
         var reservations: Map[ReservationId, Reservation],
         var interactive: Queue[WorkId],
         var batch: Queue[WorkId],
         var blocked: Queue[WaiterEntry],
         var nextWorkId: WorkId,
+        var nextRecipientId: RecipientId,
         var nextCreditOrder: CreditOrder,
         var nextReservationId: ReservationId,
         var timerGen: TimerGeneration,
-        var wakeTimer: Option[Fiber[Unit, Any]]
+        var wakeTimer: Option[ScheduledAlarm]
     )
     case Stopping(
         var pendingReap: Set[SlotId],
@@ -259,6 +306,23 @@ final private[actors] class ManagedPoolImpl[Q, A](
     )
     case Stopped
   end LivePoolPhase
+
+  /** Fires atomically inside `sealShutdownStep` (even when session exit is gated) so retrying
+    * callers exit backoff immediately with `Stopping` (`J216-A8`).
+    */
+  private val admissionSealed: SharedSignal[Unit] = new SharedSignal[Unit]
+
+  private[actors] def sealSignal: SharedSignal[Unit] = admissionSealed
+  private[actors] def poolClock: ActorClock = clock
+  private[actors] def beforeRetryCompareHook: () => Unit < Async = hooks.beforeRetryCompare
+  private[actors] def beforeRetryScheduleHook: () => Unit < Async = hooks.beforeRetrySchedule
+
+  private[actors] def recordQueuedDeadlineExpired: Unit < Sync =
+    commitAndDispatch {
+      val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
+      recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
+      ((), out.toVector)
+    }
 
   private val slotRuntimes: Vector[SlotRuntime] =
     Vector.tabulate(sizing.maximum.value)(i =>
@@ -279,11 +343,13 @@ final private[actors] class ManagedPoolImpl[Q, A](
       resize = ResizePhase.Steady(None),
       lanes = initialLanes,
       work = Map.empty,
+      recipients = Map.empty,
       reservations = Map.empty,
       interactive = Queue.empty,
       batch = Queue.empty,
       blocked = Queue.empty,
       nextWorkId = WorkId.first,
+      nextRecipientId = RecipientId.first,
       nextCreditOrder = CreditOrder.initial,
       nextReservationId = ReservationId.first,
       timerGen = TimerGeneration.initial,
@@ -294,7 +360,65 @@ final private[actors] class ManagedPoolImpl[Q, A](
   private def atomic[B](op: AllowUnsafe ?=> B): B < Sync =
     Sync.Unsafe.defer(synchronized(op))
 
+  /** Execute `CompleteRecipient` synchronously outside the pool monitor (uninterruptibly, before
+    * completing `answer`) and hand all asynchronous controller effects to a standalone fiber in the
+    * same `Sync.Unsafe.defer` step so caller interruption can never abandon committed obligations
+    * (`J216-A6`, `J216-C7`).
+    */
+  private def dispatchEffectsUnsafe(
+      effects: Vector[SideEffect]
+  )(using AllowUnsafe): Option[Fiber[Unit, Any]] =
+    if effects.isEmpty then None
+    else
+      val asyncEffects = Vector.newBuilder[SideEffect]
+      effects.foreach {
+        case SideEffect.CompleteRecipient(onBeforeComplete, answer, result) =>
+          try onBeforeComplete()
+          catch case NonFatal(_) => ()
+          answer.completeDiscard(result)
+        case other =>
+          asyncEffects += other
+      }
+      val remaining = asyncEffects.result()
+      if remaining.isEmpty then None
+      else
+        // Propagate the pool's `Clock` and `ActorTestClock` into the standalone controller fiber
+        // so virtual-time `Async.sleep` and `Clock.deadline` inside driver/initialize/invoke work
+        // identically under `ActorTestClock.run` (`J215-C7`, `J216-C5`).
+        Some(
+          Fiber.Unsafe
+            .init(
+              Clock.let(clock.underlying)(
+                ActorTestClock.current.let(clock.control)(runEffects(remaining))
+              )
+            )
+            .safe
+        )
+
+  private def commitAndDispatch[B](op: AllowUnsafe ?=> (B, Vector[SideEffect])): B < Sync =
+    Sync.Unsafe.defer {
+      val (result, effects) = synchronized(op)
+      val _ = dispatchEffectsUnsafe(effects)
+      result
+    }
+
+  private def commitAndDispatchAndAwaitEffects[B](
+      op: AllowUnsafe ?=> (B, Vector[SideEffect])
+  ): B < Async =
+    Sync.Unsafe
+      .defer {
+        val (result, effects) = synchronized(op)
+        val effFiber = dispatchEffectsUnsafe(effects)
+        (result, effFiber)
+      }
+      .map { case (result, effFiber) =>
+        effFiber.fold[B < Async](result)(_.getResult.andThen(result))
+      }
+
   // --- Metrics & Observation (isolated from mandatory controller effects, J215-C12) ---
+
+  private def pendingCountLocked(open: LivePoolPhase.Open): Int =
+    open.work.values.iterator.map(_.phase.pendingCount).sum
 
   private def snapshotLocked(reason: PoolEvent): PoolMetrics =
     phase match
@@ -305,11 +429,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
           case LiveLane.Member(_, _, _: LiveSlotActivity.Ready) => true
           case _ => false
         }
-        val pendingCount = open.work.values.count { w =>
-          w.state match
-            case _: WorkLifecycle.Queued | _: WorkLifecycle.Reserved => true
-            case _ => false
-        }
+        val pendingCount = pendingCountLocked(open)
         val waitingCount = open.blocked.length
         new PoolMetrics(
           slots = ActorCount.sizeOf(Vector.range(0, memberCount)),
@@ -386,13 +506,6 @@ final private[actors] class ManagedPoolImpl[Q, A](
         }
       case _ => false
 
-  private def pendingCountLocked(open: LivePoolPhase.Open): Int =
-    open.work.values.count { w =>
-      w.state match
-        case _: WorkLifecycle.Queued | _: WorkLifecycle.Reserved => true
-        case _ => false
-    }
-
   private def enqueueTierLocked(
       open: LivePoolPhase.Open,
       id: WorkId,
@@ -424,6 +537,10 @@ final private[actors] class ManagedPoolImpl[Q, A](
     if stillWaiting then cutoff.fold(reqLeft)(c => reqLeft.min(c.unsafe.timeLeft()))
     else reqLeft
 
+  private def safeCoalesce(pred: (Q, Q) => Boolean, existing: Q, incoming: Q): Boolean =
+    try pred(existing, incoming)
+    catch case NonFatal(_) => false
+
   // --- Controller Side-Effect Actions Produced Under Lock & Executed Outside Lock ---
 
   private enum SideEffect:
@@ -431,15 +548,345 @@ final private[actors] class ManagedPoolImpl[Q, A](
     case AcceptReservation(reservation: Reservation, work: WorkEntry)
     case RequestTeardown(slot: SlotId, generation: SessionGeneration, mode: TeardownMode)
     case ScheduleWake(gen: TimerGeneration, target: WorkerTime)
+    case ScheduleHeartbeat(
+        slot: SlotId,
+        generation: SessionGeneration,
+        order: CreditOrder,
+        hb: HeartbeatSpec,
+        probeFn: () => Unit < (Async & Abort[Throwable]),
+        waitFence: Option[SharedSignal[Unit]]
+    )
     case Measure(snapshot: PoolMetrics)
     case Observe(event: WorkerEvent)
-    case StartWatcher(entry: Either[WaiterEntry, WorkEntry])
+    case StartWaiterWatcher(waiter: WaiterEntry)
+    case StartRecipientWatcher(recipient: RecipientEntry)
+    case WatchDetached(
+        work: WorkEntry,
+        slot: SlotId,
+        generation: SessionGeneration,
+        active: ActiveInvocation,
+        deadline: Clock.Deadline
+    )
+    case CompleteRecipient(
+        onBeforeComplete: () => Unit,
+        answer: SharedSignal[Result[ManagedPoolError, A]],
+        result: Result[ManagedPoolError, A]
+    )
+  end SideEffect
 
   private def recordMeasureLocked(
       out: scala.collection.mutable.ArrayBuffer[SideEffect],
       reason: PoolEvent
   ): Unit =
     if measure.isDefined then out += SideEffect.Measure(snapshotLocked(reason))
+
+  // --- Authoritative Recipient Settlement (J216-A3, J216-A6) ---
+
+  private def settleRecipientLocked(
+      openOpt: Option[LivePoolPhase.Open],
+      rec: RecipientEntry,
+      result: Result[ManagedPoolError, A],
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Boolean =
+    rec.settlement match
+      case RecipientSettlement.Settled => false
+      case RecipientSettlement.Active =>
+        rec.settlement = RecipientSettlement.Settled
+        rec.alarm.foreach(_.cancel())
+        rec.alarm = None
+        openOpt.foreach(o => o.recipients = o.recipients - rec.id)
+        rec.onBeforeComplete match
+          case Some(hook) =>
+            // Close progressive gate strictly outside pool monitor BEFORE completing `answer` (`J216-A6`).
+            out += SideEffect.CompleteRecipient(hook, rec.answer, result)
+          case None =>
+            rec.answer.completeDiscard(result)
+        true
+
+  private def settleAllRecipientsLocked(
+      openOpt: Option[LivePoolPhase.Open],
+      entry: WorkEntry,
+      result: Result[ManagedPoolError, A],
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Boolean =
+    val recs = entry.phase match
+      case CoalescedWorkPhase.Queued(_, _, pending) => pending.toVector
+      case CoalescedWorkPhase.Reserved(_, _, _, pending) => pending.toVector
+      case CoalescedWorkPhase.Running(_, _, dispatched, _) => dispatched.toVector
+      case CoalescedWorkPhase.DetachedRunning(_, _) | CoalescedWorkPhase.Settled => Vector.empty
+    entry.phase = CoalescedWorkPhase.Settled
+    var settledAny = false
+    recs.foreach { r =>
+      if settleRecipientLocked(openOpt, r, result, out) then settledAny = true
+    }
+    settledAny
+  end settleAllRecipientsLocked
+
+  // --- Ready Credit, Heartbeat Ownership, and Atomic Teardown Claim (J216-A11, J216-C1, J216-C2, J216-C3) ---
+
+  private def clearCancellingFenceLocked(
+      slotId: SlotId,
+      gen: SessionGeneration,
+      probeDone: SharedSignal[Unit]
+  ): Unit =
+    slotRuntimes(slotId.value).sessionState match
+      case live: SlotSessionState.Live if live.generation == gen =>
+        live.heartbeat match
+          case SlotHeartbeatState.Cancelling(done) if done eq probeDone =>
+            live.heartbeat = SlotHeartbeatState.Inactive
+          case _ => ()
+      case _ => ()
+
+  private def revokeHeartbeatLocked(
+      slotRt: SlotRuntime,
+      expectedGen: Option[SessionGeneration] = None
+  )(using AllowUnsafe): Option[SharedSignal[Unit]] =
+    slotRt.sessionState match
+      case live: SlotSessionState.Live if expectedGen.forall(_ == live.generation) =>
+        live.heartbeat match
+          case SlotHeartbeatState.Inactive => None
+          case SlotHeartbeatState.Armed(_, timerOpt) =>
+            timerOpt.foreach(_.cancel())
+            live.heartbeat = SlotHeartbeatState.Inactive
+            None
+          case SlotHeartbeatState.AwaitingFenceToArm(_, done) =>
+            if done.isCompleted then
+              live.heartbeat = SlotHeartbeatState.Inactive
+              None
+            else
+              live.heartbeat = SlotHeartbeatState.Cancelling(done)
+              Some(done)
+          case SlotHeartbeatState.Probing(_, done, cancelSig) =>
+            // Signal cooperative cancellation so `onHeartbeatTick` runs `innerProbe.interruptAwait`
+            // and closes its enclosing `Scope.run` before publishing `done` (`J216-C1`).
+            cancelSig.completeDiscard(())
+            if done.isCompleted then
+              live.heartbeat = SlotHeartbeatState.Inactive
+              None
+            else
+              live.heartbeat = SlotHeartbeatState.Cancelling(done)
+              Some(done)
+          case SlotHeartbeatState.Cancelling(done) =>
+            if done.isCompleted then
+              live.heartbeat = SlotHeartbeatState.Inactive
+              None
+            else Some(done)
+      case _ => None
+
+  /** Atomically claim teardown of `slotId` at `gen` under the pool monitor so competing shutdown,
+    * natural exit, idle retirement, or heartbeat failure can never drop a forced kill, drop its
+    * `UnexpectedExit` reason, or discard an active probe fence (`J216-C2`, `J216-C3`).
+    */
+  private def claimTeardownLocked(
+      slotId: SlotId,
+      gen: SessionGeneration,
+      mode: TeardownMode,
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Unit =
+    val slotRt = slotRuntimes(slotId.value)
+    val probeFence = revokeHeartbeatLocked(slotRt, Some(gen))
+    val req = TeardownRequest(mode, probeFence)
+    slotRt.sessionState match
+      case SlotSessionState.PendingLaunch(g, c, _, exitComplete) if g == gen =>
+        slotRt.sessionState = SlotSessionState.Empty(g, c)
+        exitComplete.completeDiscard(())
+        onSlotTeardownFinishedLocked(slotId, gen, out)
+      case SlotSessionState.Spawning(g, c, stopTrigger, exitComplete, taskOpt) if g == gen =>
+        stopTrigger.completeDiscard(req)
+        taskOpt.foreach { t =>
+          val _ = t.unsafe.interrupt()
+        }
+        slotRt.sessionState = SlotSessionState.TearingDown(g, c, exitComplete, req)
+      case SlotSessionState.Live(g, c, _, stopTrigger, exitComplete, activeOpt, _) if g == gen =>
+        mode match
+          case _: TeardownMode.ForcedKill =>
+            activeOpt.foreach { a =>
+              a.cancelDetachedWatcher()
+              a.startGate.completeDiscard(false)
+              a.task.foreach { f =>
+                val _ = f.unsafe.interrupt()
+              }
+            }
+          case TeardownMode.Graceful => ()
+        stopTrigger.completeDiscard(req)
+        slotRt.sessionState = SlotSessionState.TearingDown(g, c, exitComplete, req)
+      case _ => ()
+    end match
+  end claimTeardownLocked
+
+  private def armReadyLaneLocked(
+      open: LivePoolPhase.Open,
+      slotId: SlotId,
+      gen: SessionGeneration,
+      sup: WorkerSupervisor,
+      idleSince: WorkerTime,
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Unit =
+    val nextOrder = open.nextCreditOrder.next
+    open.nextCreditOrder = nextOrder
+    val credit = ReadyCredit(slotId, gen, nextOrder)
+    open.lanes = open.lanes.updated(
+      slotId.value,
+      LiveLane.Member(sup, idleSince, LiveSlotActivity.Ready(credit))
+    )
+    val slotRt = slotRuntimes(slotId.value)
+    slotRt.sessionState match
+      case live: SlotSessionState.Live if live.generation == gen && live.active.isEmpty =>
+        val existingFence = revokeHeartbeatLocked(slotRt, Some(gen))
+        (spec.heartbeat, live.session.probe) match
+          case (Some(hb), Some(probeFn)) =>
+            existingFence match
+              case Some(fence) =>
+                live.heartbeat = SlotHeartbeatState.AwaitingFenceToArm(credit.order, fence)
+                out += SideEffect.ScheduleHeartbeat(
+                  slotId,
+                  gen,
+                  credit.order,
+                  hb,
+                  probeFn,
+                  Some(fence)
+                )
+              case None =>
+                live.heartbeat = SlotHeartbeatState.Armed(credit.order, None)
+                out += SideEffect.ScheduleHeartbeat(slotId, gen, credit.order, hb, probeFn, None)
+          case _ => ()
+        end match
+      case _ => ()
+    end match
+  end armReadyLaneLocked
+
+  private def restoreReservedCreditLocked(
+      open: LivePoolPhase.Open,
+      resId: ReservationId,
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Unit =
+    open.reservations.get(resId).foreach { res =>
+      open.reservations = open.reservations - resId
+      open.lanes(res.slot.value) match
+        case m @ LiveLane.Member(sup, idleSince, LiveSlotActivity.Reserved(r)) if r == resId =>
+          val slotRt = slotRuntimes(res.slot.value)
+          slotRt.sessionState match
+            case SlotSessionState.Live(gen, _, _, _, _, None, _)
+                if sup.state.isInstanceOf[SupervisorState.Ready] =>
+              armReadyLaneLocked(open, res.slot, gen, sup, idleSince, out)
+            case _ =>
+              open.lanes =
+                open.lanes.updated(res.slot.value, m.copy(activity = LiveSlotActivity.Cold))
+        case _ => ()
+    }
+
+  // --- Coalescing Attachment & Admission (R620, J216-A3, J216-A4, J216-A13) ---
+
+  private def pruneCandidateExpiredLocked(
+      open: LivePoolPhase.Open,
+      entry: WorkEntry,
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Boolean =
+    val pending = entry.phase match
+      case CoalescedWorkPhase.Queued(_, _, p) => p.toVector
+      case CoalescedWorkPhase.Reserved(_, _, _, p) => p.toVector
+      case _ => Vector.empty
+    if pending.isEmpty then false
+    else
+      var prunedAny = false
+      pending.foreach { rec =>
+        if expiredDeadline(rec.deadline) then
+          if settleRecipientLocked(
+              Some(open),
+              rec,
+              Result.fail(ManagedPoolError.Expired(ExpiryPhase.Queued)),
+              out
+            )
+          then
+            recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
+            prunedAny = true
+            CoalescedWorkPhase.removeRecipient(
+              entry.phase,
+              _.id == rec.id,
+              RemovalCause.Expired
+            ) match
+              case RecipientRemoveOutcome.StillQueued(nextPhase) =>
+                entry.phase = nextPhase
+              case RecipientRemoveOutcome.BecameEmpty(cancelledRes) =>
+                entry.phase = CoalescedWorkPhase.Settled
+                open.work = open.work - entry.id
+                removeTierLocked(open, entry.id)
+                cancelledRes.foreach(restoreReservedCreditLocked(open, _, out))
+              case _ => ()
+      }
+      prunedAny
+    end if
+  end pruneCandidateExpiredLocked
+
+  private def admitOrCoalesceLocked(
+      open: LivePoolPhase.Open,
+      request: Q,
+      priority: CallPriority,
+      recipient: RecipientEntry,
+      now: WorkerTime,
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Unit =
+    val incomingOwner = ownerLocked(open, request)
+
+    val matchedEntry: Option[WorkEntry] = coalesce.flatMap { pred =>
+      val tierQueue = priority match
+        case CallPriority.Interactive => open.interactive
+        case CallPriority.Batch => open.batch
+      tierQueue.toVector.iterator
+        .flatMap(open.work.get)
+        .find { candidate =>
+          val _ = pruneCandidateExpiredLocked(open, candidate, out)
+          val eligiblePhase = candidate.phase match
+            case CoalescedWorkPhase.Queued(logicalOwner, _, _) =>
+              dispatch match
+                case DispatchPolicy.FirstAvailable =>
+                  incomingOwner.isEmpty && logicalOwner.isEmpty
+                case DispatchPolicy.Keyed(_, sameKey) =>
+                  sameKey(candidate.request, request) &&
+                  ownerLocked(open, candidate.request) == incomingOwner
+            case CoalescedWorkPhase.Reserved(resId, logicalOwner, _, _) =>
+              dispatch match
+                case DispatchPolicy.FirstAvailable =>
+                  incomingOwner.isEmpty && logicalOwner.isEmpty
+                case DispatchPolicy.Keyed(_, sameKey) =>
+                  sameKey(candidate.request, request) &&
+                  ownerLocked(open, candidate.request) == incomingOwner &&
+                  open.reservations
+                    .get(resId)
+                    .exists(r => r.revision == open.revision && incomingOwner.contains(r.slot))
+            case _ => false
+          eligiblePhase && safeCoalesce(pred, candidate.request, request)
+        }
+    }
+
+    matchedEntry match
+      case Some(existing) =>
+        CoalescedWorkPhase.attachPending(existing.phase, recipient).foreach { nextPhase =>
+          existing.phase = nextPhase
+          open.recipients =
+            open.recipients.updated(recipient.id, RecipientLocation.Attached(existing.id))
+          incomingOwner.foreach(touchIdleLocked(open, _, now))
+          recordMeasureLocked(out, PoolEvent.Submitted)
+          if recipient.deadline.isDefined then out += SideEffect.StartRecipientWatcher(recipient)
+        }
+      case None =>
+        val wid = open.nextWorkId
+        open.nextWorkId = wid.next
+        val entry = new WorkEntry(
+          id = wid,
+          request = request,
+          priority = priority,
+          initialPhase =
+            CoalescedWorkPhase.Queued(incomingOwner, now, NonEmptyRecipients.one(recipient))
+        )
+        open.work = open.work.updated(wid, entry)
+        open.recipients = open.recipients.updated(recipient.id, RecipientLocation.Attached(wid))
+        enqueueTierLocked(open, wid, priority)
+        incomingOwner.foreach(touchIdleLocked(open, _, now))
+        recordMeasureLocked(out, PoolEvent.Submitted)
+        if recipient.deadline.isDefined then out += SideEffect.StartRecipientWatcher(recipient)
+    end match
+  end admitOrCoalesceLocked
 
   // --- Promotion & Admission ---
 
@@ -453,36 +900,29 @@ final private[actors] class ManagedPoolImpl[Q, A](
       val (head, rest) = open.blocked.dequeue
       open.blocked = rest
       if head.state == WaiterLifecycle.Waiting then
-        if expiredDeadline(head.cutoff) || expiredDeadline(head.deadline) then
-          if head.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Admission))) then
-            recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Admission))
+        val rec = head.recipient
+        if expiredDeadline(head.cutoff) || expiredDeadline(rec.deadline) then
+          head.state = WaiterLifecycle.Settled
+          if settleRecipientLocked(
+              Some(open),
+              rec,
+              Result.fail(ManagedPoolError.Expired(ExpiryPhase.Admission)),
+              out
+            )
+          then recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Admission))
         else
           head.state = WaiterLifecycle.Promoted
-          val owner = ownerLocked(open, head.request)
-          val workEntry = new WorkEntry(
-            id = head.id,
-            request = head.request,
-            priority = head.priority,
-            deadline = head.deadline,
-            answer = head.answer,
-            initialState = WorkLifecycle.Queued(owner, now)
-          )
-          head.alarm.foreach { f =>
-            val _ = f.unsafe.interrupt()
-          }
-          head.alarm = None
-          open.work = open.work.updated(workEntry.id, workEntry)
-          enqueueTierLocked(open, workEntry.id, workEntry.priority)
-          owner.foreach(touchIdleLocked(open, _, now))
-          recordMeasureLocked(out, PoolEvent.Submitted)
-          if workEntry.deadline.isDefined then out += SideEffect.StartWatcher(Right(workEntry))
+          rec.alarm.foreach(_.cancel())
+          rec.alarm = None
+          admitOrCoalesceLocked(open, head.request, head.priority, rec, now, out)
           promotedAny = true
+        end if
       end if
     end while
     promotedAny
   end promoteWaitersLocked
 
-  // --- Public Call Entry Point ---
+  // --- Public Call Entry Points (100% source-compatible + additive callWithRetry) ---
 
   def call(
       request: Q,
@@ -490,266 +930,371 @@ final private[actors] class ManagedPoolImpl[Q, A](
       admission: AdmissionPolicy = AdmissionPolicy.Reject,
       deadline: Option[Clock.Deadline] = None
   ): A < (Async & Abort[ManagedPoolError]) =
+    callWithSettlementHook(request, priority, admission, deadline, onBeforeComplete = None)
+
+  override def callWithRetry(
+      request: Q,
+      retry: RetryPolicy,
+      priority: CallPriority = CallPriority.Batch,
+      admission: AdmissionPolicy = AdmissionPolicy.Reject,
+      deadline: Option[Clock.Deadline] = None
+  ): A < (Async & Abort[ManagedPoolError]) =
+    RetryRunner.run(
+      retry = retry,
+      deadline = deadline,
+      clock = clock,
+      admissionSealed = Some(admissionSealed),
+      onDeadlineExpired = () => recordQueuedDeadlineExpired,
+      beforeCompare = hooks.beforeRetryCompare,
+      beforeSchedule = hooks.beforeRetrySchedule
+    )(call(request, priority, admission, deadline))
+
+  private[actors] def callWithSettlementHook(
+      request: Q,
+      priority: CallPriority,
+      admission: AdmissionPolicy,
+      deadline: Option[Clock.Deadline],
+      onBeforeComplete: Option[() => Unit]
+  ): A < (Async & Abort[ManagedPoolError]) =
     val cutoff: Option[Clock.Deadline] = admission match
       case AdmissionPolicy.WaitUntil(limit) => Some(limit)
       case _ => None
     val allowWait = admission != AdmissionPolicy.Reject
     Sync.defer(new SharedSignal[Result[ManagedPoolError, A]]).map { answer =>
-      val submitStep: (Option[WorkId], Vector[SideEffect]) < Sync = atomic {
+      val acquireStep: Option[RecipientId] < Sync = commitAndDispatch {
         val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
         phase match
           case _: LivePoolPhase.Stopping | LivePoolPhase.Stopped =>
-            answer.completeDiscard(Result.fail(ManagedPoolError.Stopping))
-            (None, Vector.empty)
+            onBeforeComplete match
+              case Some(hook) =>
+                out += SideEffect.CompleteRecipient(
+                  hook,
+                  answer,
+                  Result.fail(ManagedPoolError.Stopping)
+                )
+              case None =>
+                answer.completeDiscard(Result.fail(ManagedPoolError.Stopping))
+            (None, out.toVector)
           case open: LivePoolPhase.Open =>
             if expiredDeadline(cutoff) || expiredDeadline(deadline) then
-              answer.completeDiscard(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Admission)))
+              val err = Result.fail[ManagedPoolError, A](
+                ManagedPoolError.Expired(ExpiryPhase.Admission)
+              )
+              onBeforeComplete match
+                case Some(hook) => out += SideEffect.CompleteRecipient(hook, answer, err)
+                case None => answer.completeDiscard(err)
               recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Admission))
               (None, out.toVector)
             else if pendingCountLocked(open) < limits.pending then
               val now = clock.nowWorkerTime
-              val id = open.nextWorkId
-              open.nextWorkId = id.next
-              val owner = ownerLocked(open, request)
-              val entry = new WorkEntry(
-                id = id,
-                request = request,
-                priority = priority,
-                deadline = deadline,
-                answer = answer,
-                initialState = WorkLifecycle.Queued(owner, now)
-              )
-              open.work = open.work.updated(id, entry)
-              enqueueTierLocked(open, id, priority)
-              owner.foreach(touchIdleLocked(open, _, now))
-              recordMeasureLocked(out, PoolEvent.Submitted)
-              if deadline.isDefined then out += SideEffect.StartWatcher(Right(entry))
+              val rid = open.nextRecipientId
+              open.nextRecipientId = rid.next
+              val rec = new RecipientEntry(rid, deadline, answer, onBeforeComplete)
+              admitOrCoalesceLocked(open, request, priority, rec, now, out)
               reconcileLocked(open, now, out)
-              (Some(id), out.toVector)
+              (Some(rid), out.toVector)
             else if !allowWait || open.blocked.length >= limits.waiters then
-              answer.completeDiscard(Result.fail(ManagedPoolError.Overloaded))
+              val err = Result.fail[ManagedPoolError, A](ManagedPoolError.Overloaded)
+              onBeforeComplete match
+                case Some(hook) => out += SideEffect.CompleteRecipient(hook, answer, err)
+                case None => answer.completeDiscard(err)
               recordMeasureLocked(out, PoolEvent.Rejected)
               (None, out.toVector)
             else
-              val id = open.nextWorkId
-              open.nextWorkId = id.next
-              val waiter = new WaiterEntry(id, request, priority, cutoff, deadline, answer)
+              val rid = open.nextRecipientId
+              open.nextRecipientId = rid.next
+              val rec = new RecipientEntry(rid, deadline, answer, onBeforeComplete)
+              val waiter = new WaiterEntry(rec, request, priority, cutoff)
               open.blocked = open.blocked.enqueue(waiter)
+              open.recipients = open.recipients.updated(rid, RecipientLocation.Blocked(waiter))
               if cutoff.isDefined || deadline.isDefined then
-                out += SideEffect.StartWatcher(Left(waiter))
-              (Some(id), out.toVector)
+                out += SideEffect.StartWaiterWatcher(waiter)
+              (Some(rid), out.toVector)
         end match
       }
 
-      submitStep.map { (maybeId, effects) =>
-        // Install cancellation cleanup BEFORE executing submission side effects (`J215-C12`).
-        Sync.ensure[A, ManagedPoolError, Async](_ =>
-          maybeId.fold[Unit < Sync](())(id => cancelCaller(id))
-        ) {
-          runEffects(effects).andThen(answer.await.map(r => Abort.get(r)))
-        }
-      }
+      // Interruption-safe acquire/release handoff (`J215-C12`, `J216-A3`, `J216-C7`): admission
+      // effects dispatch inside `acquireStep` and `cancelRecipient` is guaranteed to run on exit.
+      Sync.acquireReleaseWith(acquireStep)(maybeId =>
+        maybeId.fold[Unit < Sync](())(rid => cancelRecipient(rid))
+      )(_ => answer.await.map(r => Abort.get(r)))
     }
-  end call
+  end callWithSettlementHook
 
-  private def cancelCaller(workId: WorkId): Unit < Sync =
-    atomic {
+  private def triggerOrphanAbortLocked(
+      open: LivePoolPhase.Open,
+      entry: WorkEntry,
+      slotId: SlotId,
+      now: WorkerTime,
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Unit =
+    entry.phase = CoalescedWorkPhase.Settled
+    val slotRt = slotRuntimes(slotId.value)
+    val needsDrainFence = slotRt.sessionState match
+      case SlotSessionState.Live(gen, _, _, _, _, _, _) =>
+        claimTeardownLocked(slotId, gen, TeardownMode.ForcedKill(), out)
+        true
+      case SlotSessionState.ExitedWhileBusy(_, _, active) =>
+        active.cancelDetachedWatcher()
+        active.startGate.completeDiscard(false)
+        active.task.foreach { f =>
+          val _ = f.unsafe.interrupt()
+        }
+        false
+      case _ => false
+    open.work = open.work - entry.id
+    val lane = open.lanes(slotId.value)
+    val (nextSup, _) = lane.supervisor.step(
+      SupervisorEvent.WorkerCrashedOrTimedOut(
+        "request deadline exceeded during execution",
+        timedOut = true,
+        now = now
+      )
+    )
+    val nextAct: LiveSlotActivity =
+      if needsDrainFence then LiveSlotActivity.Draining(entry.request)
+      else LiveSlotActivity.Cold
+    updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
+    reconcileLocked(open, now, out)
+  end triggerOrphanAbortLocked
+
+  private def cancelRecipient(recipientId: RecipientId): Unit < Sync =
+    commitAndDispatch {
       val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
       phase match
         case open: LivePoolPhase.Open =>
           val now = clock.nowWorkerTime
-          open.work.get(workId) match
-            case Some(entry) =>
-              entry.state match
-                case _: WorkLifecycle.Queued =>
-                  if entry.settle(Result.fail(ManagedPoolError.Cancelled)) then
-                    open.work = open.work - workId
-                    removeTierLocked(open, workId)
-                    val _ = promoteWaitersLocked(open, now, out)
-                    reconcileLocked(open, now, out)
-                case WorkLifecycle.Reserved(resId, _) =>
-                  if entry.settle(Result.fail(ManagedPoolError.Cancelled)) then
-                    open.work = open.work - workId
-                    removeTierLocked(open, workId)
-                    open.reservations.get(resId).foreach { res =>
-                      open.reservations = open.reservations - resId
-                      open.lanes(res.slot.value) match
-                        case m @ LiveLane.Member(_, _, LiveSlotActivity.Reserved(r))
-                            if r == resId =>
-                          val slotRt = slotRuntimes(res.slot.value)
-                          slotRt.sessionState match
-                            case SlotSessionState.Live(gen, _, _, _, _, None)
-                                if m.supervisor.state.isInstanceOf[SupervisorState.Ready] =>
-                              val nextOrder = open.nextCreditOrder.next
-                              open.nextCreditOrder = nextOrder
-                              val freshCredit = ReadyCredit(res.slot, gen, nextOrder)
-                              open.lanes = open.lanes.updated(
-                                res.slot.value,
-                                m.copy(activity = LiveSlotActivity.Ready(freshCredit))
-                              )
-                            case _ =>
-                              open.lanes = open.lanes.updated(
-                                res.slot.value,
-                                m.copy(activity = LiveSlotActivity.Cold)
-                              )
-                          end match
-                        case _ => ()
-                      end match
-                    }
-                    val _ = promoteWaitersLocked(open, now, out)
-                    reconcileLocked(open, now, out)
-                case _: WorkLifecycle.Running =>
-                  // Caller detaches without interrupting the worker or issuing credit (R617).
-                  val _ = entry.answer.complete(Result.fail(ManagedPoolError.Cancelled))
-                case WorkLifecycle.Settled => ()
-            case None =>
-              val found = open.blocked.find(_.id == workId)
-              found.foreach { waiter =>
-                if waiter.state == WaiterLifecycle.Waiting then
-                  open.blocked = open.blocked.filterNot(_.id == workId)
-                  val _ = waiter.settle(Result.fail(ManagedPoolError.Cancelled))
+          open.recipients.get(recipientId) match
+            case Some(RecipientLocation.Blocked(waiter)) =>
+              if waiter.state == WaiterLifecycle.Waiting then
+                waiter.state = WaiterLifecycle.Settled
+                open.blocked = open.blocked.filterNot(_.recipient.id == recipientId)
+                val _ = settleRecipientLocked(
+                  Some(open),
+                  waiter.recipient,
+                  Result.fail(ManagedPoolError.Cancelled),
+                  out
+                )
+            case Some(RecipientLocation.Attached(workId)) =>
+              open.work.get(workId).foreach { entry =>
+                val targetRecOpt = entry.phase match
+                  case CoalescedWorkPhase.Queued(_, _, p) => p.find(_.id == recipientId)
+                  case CoalescedWorkPhase.Reserved(_, _, _, p) => p.find(_.id == recipientId)
+                  case CoalescedWorkPhase.Running(_, _, d, _) => d.find(_.id == recipientId)
+                  case CoalescedWorkPhase.DetachedRunning(_, _) | CoalescedWorkPhase.Settled => None
+                targetRecOpt.foreach { rec =>
+                  if settleRecipientLocked(
+                      Some(open),
+                      rec,
+                      Result.fail(ManagedPoolError.Cancelled),
+                      out
+                    )
+                  then
+                    CoalescedWorkPhase.removeRecipient(
+                      entry.phase,
+                      _.id == recipientId,
+                      RemovalCause.Cancelled
+                    ) match
+                      case RecipientRemoveOutcome.StillQueued(nextPhase) =>
+                        entry.phase = nextPhase
+                        val _ = promoteWaitersLocked(open, now, out)
+                        reconcileLocked(open, now, out)
+                      case RecipientRemoveOutcome.BecameEmpty(cancelledRes) =>
+                        entry.phase = CoalescedWorkPhase.Settled
+                        open.work = open.work - workId
+                        removeTierLocked(open, workId)
+                        cancelledRes.foreach(restoreReservedCreditLocked(open, _, out))
+                        val _ = promoteWaitersLocked(open, now, out)
+                        reconcileLocked(open, now, out)
+                      case RecipientRemoveOutcome.RunningStillLive(nextPhase) =>
+                        entry.phase = nextPhase
+                      case RecipientRemoveOutcome.RunningBecameDetached(detached) =>
+                        // Cancellation alone detaches without aborting the running worker (R617).
+                        // Preserve the detached invocation's latest caller deadline so an orphaned
+                        // worker still dies on time (`R617`).
+                        entry.phase = detached
+                        slotRuntimes(detached.slot.value).sessionState match
+                          case SlotSessionState.Live(gen, _, _, _, _, Some(active), _)
+                              if active.work eq entry =>
+                            active.detachedDeadline.foreach { dl =>
+                              if remainingFor(
+                                  None,
+                                  Some(dl),
+                                  stillWaiting = false
+                                ) == Duration.Zero
+                              then triggerOrphanAbortLocked(open, entry, detached.slot, now, out)
+                              else
+                                out += SideEffect.WatchDetached(
+                                  entry,
+                                  detached.slot,
+                                  gen,
+                                  active,
+                                  dl
+                                )
+                            }
+                          case _ => ()
+                        end match
+                      case RecipientRemoveOutcome.RunningOrphanAbort(slotId) =>
+                        // Earlier recipient expired, and now the last live recipient cancelled (`J216-A5`)!
+                        triggerOrphanAbortLocked(open, entry, slotId, now, out)
+                      case RecipientRemoveOutcome.Unchanged => ()
+                }
               }
+            case None => ()
           end match
         case _ => ()
       end match
-      out.toVector
-    }.map(runEffects)
+      ((), out.toVector)
+    }
 
-  // --- Deadline Watcher (Single-Authority Clock.Deadline, J215-6) ---
+  // --- Deadline Watchers (Single-Authority Clock.Deadline, J215-6, J216-A3, J216-A5) ---
 
   private def watchWaiter(waiter: WaiterEntry): Unit < Async =
-    atomic {
+    commitAndDispatch {
       val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
+      val rec = waiter.recipient
       val continueWait =
-        if waiter.state != WaiterLifecycle.Waiting then false
+        if waiter.state != WaiterLifecycle.Waiting || rec.settlement == RecipientSettlement.Settled
+        then false
         else
-          val left = remainingFor(waiter.cutoff, waiter.deadline, stillWaiting = true)
+          val left = remainingFor(waiter.cutoff, rec.deadline, stillWaiting = true)
           if left == Duration.Zero then
             phase match
               case open: LivePoolPhase.Open =>
-                open.blocked = open.blocked.filterNot(_.id == waiter.id)
-                if waiter.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Admission))) then
-                  recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Admission))
+                waiter.state = WaiterLifecycle.Settled
+                open.blocked = open.blocked.filterNot(_.recipient.id == rec.id)
+                if settleRecipientLocked(
+                    Some(open),
+                    rec,
+                    Result.fail(ManagedPoolError.Expired(ExpiryPhase.Admission)),
+                    out
+                  )
+                then recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Admission))
               case _ => ()
             false
           else true
+          end if
       (continueWait, out.toVector)
-    }.map { (continueWait, effects) =>
-      runEffects(effects).andThen {
-        if continueWait then
-          clock.sleepUntilDeadlines(waiter.cutoff, waiter.deadline).andThen(watchWaiter(waiter))
-        else ()
-      }
+    }.map { continueWait =>
+      if continueWait then
+        clock
+          .sleepUntilDeadlines(waiter.cutoff, waiter.recipient.deadline)
+          .andThen(watchWaiter(waiter))
+      else ()
     }
 
-  private def watchWork(entry: WorkEntry): Unit < Async =
-    atomic {
+  private def watchRecipient(rec: RecipientEntry): Unit < Async =
+    commitAndDispatch {
       val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
       val continueWait =
-        if entry.state == WorkLifecycle.Settled then false
+        if rec.settlement == RecipientSettlement.Settled then false
         else
-          val left = remainingFor(None, entry.deadline, stillWaiting = false)
+          val left = remainingFor(None, rec.deadline, stillWaiting = false)
           if left == Duration.Zero then
-            expireWorkLocked(entry, out)
+            expireRecipientLocked(rec, out)
             false
           else true
       (continueWait, out.toVector)
-    }.map { (continueWait, effects) =>
-      runEffects(effects).andThen {
-        if continueWait then
-          clock.sleepUntilDeadlines(entry.deadline, None).andThen(watchWork(entry))
-        else ()
-      }
+    }.map { continueWait =>
+      if continueWait then
+        clock.sleepUntilDeadlines(rec.deadline, None).andThen(watchRecipient(rec))
+      else ()
     }
 
-  private def expireWorkLocked(
-      entry: WorkEntry,
+  private def watchDetached(
+      work: WorkEntry,
+      slotId: SlotId,
+      gen: SessionGeneration,
+      active: ActiveInvocation,
+      deadline: Clock.Deadline
+  ): Unit < Async =
+    commitAndDispatch {
+      val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
+      val continueWait = (phase, work.phase, slotRuntimes(slotId.value).sessionState) match
+        case (
+              open: LivePoolPhase.Open,
+              CoalescedWorkPhase.DetachedRunning(s, _),
+              SlotSessionState.Live(g, _, _, _, _, Some(a), _)
+            ) if s == slotId && g == gen && (a eq active) =>
+          if remainingFor(None, Some(deadline), stillWaiting = false) == Duration.Zero then
+            triggerOrphanAbortLocked(open, work, slotId, clock.nowWorkerTime, out)
+            false
+          else true
+        case _ => false
+      (continueWait, out.toVector)
+    }.map { continueWait =>
+      if continueWait then
+        clock
+          .sleepUntilDeadlines(Some(deadline), None)
+          .andThen(watchDetached(work, slotId, gen, active, deadline))
+      else ()
+    }
+
+  private def expireRecipientLocked(
+      rec: RecipientEntry,
       out: scala.collection.mutable.ArrayBuffer[SideEffect]
   )(using AllowUnsafe): Unit =
     phase match
       case open: LivePoolPhase.Open =>
         val now = clock.nowWorkerTime
-        entry.state match
-          case _: WorkLifecycle.Queued =>
-            if entry.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Queued))) then
-              open.work = open.work - entry.id
-              removeTierLocked(open, entry.id)
-              recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
-              val _ = promoteWaitersLocked(open, now, out)
-              reconcileLocked(open, now, out)
-          case WorkLifecycle.Reserved(resId, _) =>
-            if entry.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Queued))) then
-              open.work = open.work - entry.id
-              removeTierLocked(open, entry.id)
-              open.reservations.get(resId).foreach { res =>
-                open.reservations = open.reservations - resId
-                open.lanes(res.slot.value) match
-                  case m @ LiveLane.Member(_, _, LiveSlotActivity.Reserved(r)) if r == resId =>
-                    val slotRt = slotRuntimes(res.slot.value)
-                    slotRt.sessionState match
-                      case SlotSessionState.Live(gen, _, _, _, _, None)
-                          if m.supervisor.state.isInstanceOf[SupervisorState.Ready] =>
-                        val nextOrder = open.nextCreditOrder.next
-                        open.nextCreditOrder = nextOrder
-                        open.lanes = open.lanes.updated(
-                          res.slot.value,
-                          m.copy(activity =
-                            LiveSlotActivity.Ready(ReadyCredit(res.slot, gen, nextOrder))
-                          )
-                        )
-                      case _ =>
-                        open.lanes = open.lanes.updated(
-                          res.slot.value,
-                          m.copy(activity = LiveSlotActivity.Cold)
-                        )
+        open.recipients.get(rec.id) match
+          case Some(RecipientLocation.Attached(workId)) =>
+            open.work.get(workId).foreach { entry =>
+              entry.phase match
+                case _: CoalescedWorkPhase.Queued[?] | _: CoalescedWorkPhase.Reserved[?] =>
+                  if settleRecipientLocked(
+                      Some(open),
+                      rec,
+                      Result.fail(ManagedPoolError.Expired(ExpiryPhase.Queued)),
+                      out
+                    )
+                  then
+                    recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
+                    CoalescedWorkPhase.removeRecipient(
+                      entry.phase,
+                      _.id == rec.id,
+                      RemovalCause.Expired
+                    ) match
+                      case RecipientRemoveOutcome.StillQueued(nextPhase) =>
+                        entry.phase = nextPhase
+                        val _ = promoteWaitersLocked(open, now, out)
+                        reconcileLocked(open, now, out)
+                      case RecipientRemoveOutcome.BecameEmpty(cancelledRes) =>
+                        entry.phase = CoalescedWorkPhase.Settled
+                        open.work = open.work - workId
+                        removeTierLocked(open, workId)
+                        cancelledRes.foreach(restoreReservedCreditLocked(open, _, out))
+                        val _ = promoteWaitersLocked(open, now, out)
+                        reconcileLocked(open, now, out)
+                      case _ => ()
                     end match
-                  case _ => ()
-                end match
-              }
-              recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
-              val _ = promoteWaitersLocked(open, now, out)
-              reconcileLocked(open, now, out)
-          case WorkLifecycle.Running(slotId, _) =>
-            if entry.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Execution))) then
-              recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
-              // Force-kill the running session without replay and keep the key fenced in `Draining`
-              // until actual process exit finishes (`J215-C5`)!
-              val slotRt = slotRuntimes(slotId.value)
-              val needsDrainFence = slotRt.sessionState match
-                case SlotSessionState.Live(gen, _, _, _, _, activeOpt) =>
-                  activeOpt.foreach { a =>
-                    a.startGate.completeDiscard(false)
-                    a.task.foreach { f =>
-                      val _ = f.unsafe.interrupt()
-                    }
-                  }
-                  out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
-                  true
-                case SlotSessionState.ExitedWhileBusy(_, _, active) =>
-                  active.startGate.completeDiscard(false)
-                  active.task.foreach { f =>
-                    val _ = f.unsafe.interrupt()
-                  }
-                  false
-                case _ => false
-              open.work = open.work - entry.id
-              val lane = open.lanes(slotId.value)
-              val (nextSup, _) = lane.supervisor.step(
-                SupervisorEvent.WorkerCrashedOrTimedOut(
-                  "request deadline exceeded during execution",
-                  timedOut = true,
-                  now = now
-                )
-              )
-              val nextAct: LiveSlotActivity =
-                if needsDrainFence then LiveSlotActivity.Draining(entry.request)
-                else LiveSlotActivity.Cold
-              updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
-              reconcileLocked(open, now, out)
-          case WorkLifecycle.Settled => ()
+                case _: CoalescedWorkPhase.Running[?] =>
+                  if settleRecipientLocked(
+                      Some(open),
+                      rec,
+                      Result.fail(ManagedPoolError.Expired(ExpiryPhase.Execution)),
+                      out
+                    )
+                  then
+                    recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                    CoalescedWorkPhase.removeRecipient(
+                      entry.phase,
+                      _.id == rec.id,
+                      RemovalCause.Expired
+                    ) match
+                      case RecipientRemoveOutcome.RunningStillLive(nextPhase) =>
+                        // Surviving recipient(s) remain live — keep session healthy (`J216-A5`, `J216-A16`)!
+                        entry.phase = nextPhase
+                      case RecipientRemoveOutcome.RunningOrphanAbort(slotId) =>
+                        // Last live recipient expired — force-kill orphaned session with key fence (`J216-A5`)!
+                        triggerOrphanAbortLocked(open, entry, slotId, now, out)
+                      case _ => ()
+                case CoalescedWorkPhase.DetachedRunning(_, _) | CoalescedWorkPhase.Settled => ()
+            }
+          case _ => ()
         end match
       case _ => ()
-  end expireWorkLocked
+  end expireRecipientLocked
 
   // --- Core Reconcile Loop (Fixpoint Over Promotions, Exhaustion, Reservations, Elastic Resize) ---
 
@@ -783,10 +1328,8 @@ final private[actors] class ManagedPoolImpl[Q, A](
         case Some(startingSup) =>
           val nextGen = slotRt.sessionState.currentGeneration.next
           val consumed = slotRt.sessionState.lastConsumed
-          val stopTrigger = new SharedSignal[TeardownMode]
+          val stopTrigger = new SharedSignal[TeardownRequest]
           val exitComplete = new SharedSignal[Unit]
-          // Explicit `PendingLaunch` state so shutdown before `SpawnSlot` cancels cleanly with
-          // zero acquisitions and zero orphaned `pendingReap` (`J215-C1`).
           slotRt.sessionState =
             SlotSessionState.PendingLaunch(nextGen, consumed, stopTrigger, exitComplete)
           lane match
@@ -815,17 +1358,13 @@ final private[actors] class ManagedPoolImpl[Q, A](
     def runPass(): Boolean =
       var didChange = false
 
-      // 1. Prune expired queued items (exact boundary check, zero restart budget spent).
+      // 1. Prune expired queued recipients (exact boundary check, zero restart budget spent).
       val queuedIds = open.interactive.toVector ++ open.batch.toVector
       queuedIds.foreach { wid =>
         open.work.get(wid).foreach { entry =>
-          entry.state match
-            case _: WorkLifecycle.Queued if expiredDeadline(entry.deadline) =>
-              if entry.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Queued))) then
-                open.work = open.work - wid
-                removeTierLocked(open, wid)
-                recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
-                didChange = true
+          entry.phase match
+            case _: CoalescedWorkPhase.Queued[?] =>
+              if pruneCandidateExpiredLocked(open, entry, out) then didChange = true
             case _ => ()
         }
       }
@@ -835,14 +1374,14 @@ final private[actors] class ManagedPoolImpl[Q, A](
       val ordered = open.interactive.toVector ++ open.batch.toVector
       ordered.foreach { wid =>
         open.work.get(wid).foreach { entry =>
-          entry.state match
-            case WorkLifecycle.Queued(ownerOpt, submittedAt) =>
+          entry.phase match
+            case CoalescedWorkPhase.Queued(ownerOpt, submittedAt, pending) =>
               selectReadyLaneLocked(open, entry, ownerOpt).foreach { (slotId, credit) =>
                 val resId = open.nextReservationId
                 open.nextReservationId = resId.next
                 val reservation = Reservation(resId, wid, slotId, credit, open.revision)
                 open.reservations = open.reservations.updated(resId, reservation)
-                entry.state = WorkLifecycle.Reserved(resId, submittedAt)
+                entry.phase = CoalescedWorkPhase.Reserved(resId, ownerOpt, submittedAt, pending)
                 open.lanes(slotId.value) match
                   case m: LiveLane.Member =>
                     open.lanes = open.lanes.updated(
@@ -861,14 +1400,20 @@ final private[actors] class ManagedPoolImpl[Q, A](
       val remainingQueued = open.interactive.toVector ++ open.batch.toVector
       remainingQueued.foreach { wid =>
         open.work.get(wid).foreach { entry =>
-          entry.state match
-            case WorkLifecycle.Queued(Some(ownerId), _) =>
+          entry.phase match
+            case CoalescedWorkPhase.Queued(Some(ownerId), _, _) =>
               val lane = open.lanes(ownerId.value)
               val delayOpt = lane.supervisor.availableAt
               delayOpt match
                 case Some(at) if !now.isAtOrAfter(at) =>
                   if lane.supervisor.state == SupervisorState.Escalated then
-                    if entry.settle(Result.fail(ManagedPoolError.RestartBudgetExhausted)) then
+                    if settleAllRecipientsLocked(
+                        Some(open),
+                        entry,
+                        Result.fail(ManagedPoolError.RestartBudgetExhausted),
+                        out
+                      )
+                    then
                       open.work = open.work - wid
                       removeTierLocked(open, wid)
                       didChange = true
@@ -876,7 +1421,8 @@ final private[actors] class ManagedPoolImpl[Q, A](
                   else noteWakeAt(at)
                 case _ =>
                   val _ = prepareSlotLocked(open, ownerId, now, out)
-            case WorkLifecycle.Queued(None, _) =>
+              end match
+            case CoalescedWorkPhase.Queued(None, _, _) =>
               unmatchedFirstAvail += 1
             case _ => ()
         }
@@ -913,15 +1459,22 @@ final private[actors] class ManagedPoolImpl[Q, A](
         if escalatedCount == memberIds.length then
           val toFail = (open.interactive.toVector ++ open.batch.toVector).flatMap(open.work.get)
           toFail.foreach { entry =>
-            entry.state match
-              case _: WorkLifecycle.Queued =>
-                if entry.settle(Result.fail(ManagedPoolError.RestartBudgetExhausted)) then
+            entry.phase match
+              case _: CoalescedWorkPhase.Queued[?] =>
+                if settleAllRecipientsLocked(
+                    Some(open),
+                    entry,
+                    Result.fail(ManagedPoolError.RestartBudgetExhausted),
+                    out
+                  )
+                then
                   open.work = open.work - entry.id
                   removeTierLocked(open, entry.id)
                   didChange = true
               case _ => ()
           }
           if promoteWaitersLocked(open, now, out) then didChange = true
+        end if
       end if
 
       // 4. Per-slot session idleTimeout checks (WorkerSpec.idleTimeout) — preserves logical-slot idleSince (J215-8)!
@@ -939,8 +1492,8 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 )
                 val slotRt = slotRuntimes(idx)
                 slotRt.sessionState match
-                  case SlotSessionState.Live(gen, _, _, _, _, None) =>
-                    out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.Graceful)
+                  case SlotSessionState.Live(gen, _, _, _, _, None, _) =>
+                    claimTeardownLocked(slotId, gen, TeardownMode.Graceful, out)
                   case _ => ()
               else noteWakeAt(due)
             case _ => ()
@@ -949,7 +1502,6 @@ final private[actors] class ManagedPoolImpl[Q, A](
       didChange
     end runPass
 
-    // Loop to fixpoint so promotions caused by exhaustion or expiry are immediately reconciled (`J215-C6`).
     while runPass() do ()
 
     // 5. Elastic pool supervision (R614, R616, R617); if growth published, run fixpoint dispatch again.
@@ -959,9 +1511,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
       case PoolSizing.Fixed(_) => ()
 
     // 6. Replace single controller wakeup timer (bounded timers, tagged by TimerGeneration).
-    open.wakeTimer.foreach { f =>
-      val _ = f.unsafe.interrupt()
-    }
+    open.wakeTimer.foreach(_.cancel())
     open.wakeTimer = None
     earliestWake.foreach { target =>
       val nextGen = open.timerGen.next
@@ -1015,16 +1565,16 @@ final private[actors] class ManagedPoolImpl[Q, A](
           (open.interactive.toVector ++ open.batch.toVector).iterator
             .flatMap(open.work.get)
             .collectFirst {
-              case w if w.state.isInstanceOf[WorkLifecycle.Queued] =>
-                w.state.asInstanceOf[WorkLifecycle.Queued].submittedAt
+              case w if w.phase.isInstanceOf[CoalescedWorkPhase.Queued[?]] =>
+                w.phase.asInstanceOf[CoalescedWorkPhase.Queued[RecipientEntry]].submittedAt
             }
       case DispatchPolicy.Keyed(hash, sameKey) =>
         val coldFirst = scala.collection.mutable.HashMap.empty[Int, WorkEntry]
         (open.interactive.toVector ++ open.batch.toVector).iterator
           .flatMap(open.work.get)
           .flatMap { entry =>
-            entry.state match
-              case WorkLifecycle.Queued(Some(owner), submittedAt) =>
+            entry.phase match
+              case CoalescedWorkPhase.Queued(Some(owner), submittedAt, _) =>
                 val otherRequestOpt: Option[Q] = open.lanes(owner.value) match
                   case LiveLane.Member(_, _, LiveSlotActivity.Running(activeId, _)) =>
                     open.work.get(activeId).map(_.request)
@@ -1059,11 +1609,11 @@ final private[actors] class ManagedPoolImpl[Q, A](
   ): Unit =
     open.revision = open.revision.next
     val movedCount = open.work.values.count { entry =>
-      entry.state match
-        case WorkLifecycle.Queued(oldOwner, submittedAt) =>
+      entry.phase match
+        case CoalescedWorkPhase.Queued(oldOwner, submittedAt, pending) =>
           val newOwner = ownerLocked(open, entry.request)
           if newOwner != oldOwner then
-            entry.state = WorkLifecycle.Queued(newOwner, submittedAt)
+            entry.phase = CoalescedWorkPhase.Queued(newOwner, submittedAt, pending)
             true
           else false
         case _ => false
@@ -1089,13 +1639,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
         val lane = open.lanes(candidate.value)
         if slotRt.isLive && lane.supervisor.state.isInstanceOf[SupervisorState.Ready] then
           if pressureLocked(open, policy, candidate).isDefined then
-            val nextOrder = open.nextCreditOrder.next
-            open.nextCreditOrder = nextOrder
-            val credit = ReadyCredit(candidate, gen, nextOrder)
-            open.lanes = open.lanes.updated(
-              candidate.value,
-              LiveLane.Member(lane.supervisor, now, LiveSlotActivity.Ready(credit))
-            )
+            armReadyLaneLocked(open, candidate, gen, lane.supervisor, now, out)
             open.resize = ResizePhase.Steady(Some(now))
             publishMembershipChangeLocked(open, PoolEvent.Grew(candidate), out)
             true
@@ -1104,7 +1648,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
             open.lanes = open.lanes.updated(candidate.value, LiveLane.Outside(retiringSup))
             open.resize =
               ResizePhase.Retiring(candidate, RetirePhase.DrainingSession, lastResizedAt)
-            out += SideEffect.RequestTeardown(candidate, gen, TeardownMode.Graceful)
+            claimTeardownLocked(candidate, gen, TeardownMode.Graceful, out)
             false
         else
           open.resize = ResizePhase.Steady(Some(now))
@@ -1163,9 +1707,9 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 case _ => sup.state == SupervisorState.IdleRetiring
               if !busyOrStarting then
                 val hasQueuedForSlot = open.work.values.exists { w =>
-                  w.state match
-                    case WorkLifecycle.Queued(None, _) => true
-                    case WorkLifecycle.Queued(Some(owner), _) => owner == slotId
+                  w.phase match
+                    case CoalescedWorkPhase.Queued(None, _, _) => true
+                    case CoalescedWorkPhase.Queued(Some(owner), _, _) => owner == slotId
                     case _ => false
                 }
                 if hasQueuedForSlot then touchIdleLocked(open, slotId, now)
@@ -1177,13 +1721,13 @@ final private[actors] class ManagedPoolImpl[Q, A](
             if policy.canRetire(activeSize, now, idleSince, lastResizedAt) then
               val slotRt = slotRuntimes(slotId.value)
               slotRt.sessionState match
-                case SlotSessionState.Live(gen, _, _, _, _, None) =>
+                case SlotSessionState.Live(gen, _, _, _, _, None, _) =>
                   val retiringSup =
                     memberLane.supervisor.beginRetire.getOrElse(memberLane.supervisor)
                   open.lanes = open.lanes.updated(slotId.value, LiveLane.Outside(retiringSup))
                   open.resize = ResizePhase.Retiring(slotId, RetirePhase.DrainingSession, Some(now))
                   publishMembershipChangeLocked(open, PoolEvent.Removed(slotId), out)
-                  out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.Graceful)
+                  claimTeardownLocked(slotId, gen, TeardownMode.Graceful, out)
                 case _ =>
                   open.lanes =
                     open.lanes.updated(slotId.value, LiveLane.Outside(memberLane.supervisor))
@@ -1219,31 +1763,83 @@ final private[actors] class ManagedPoolImpl[Q, A](
                   case open: LivePoolPhase.Open if open.timerGen == gen =>
                     open.wakeTimer = Some(f)
                   case _ =>
-                    val _ = f.unsafe.interrupt()
+                    f.cancel()
               }
             }
+        case SideEffect.ScheduleHeartbeat(slotId, gen, order, hb, probeFn, waitFence) =>
+          def armTimer: Unit < Sync =
+            clock
+              .schedule(hb.interval.toKyoDuration)(
+                onHeartbeatTick(slotId, gen, order, hb, probeFn)
+              )
+              .map { f =>
+                atomic {
+                  slotRuntimes(slotId.value).sessionState match
+                    case live: SlotSessionState.Live
+                        if live.generation == gen && live.active.isEmpty =>
+                      live.heartbeat match
+                        case armed @ SlotHeartbeatState.Armed(curOrder, _) if curOrder == order =>
+                          armed.timer = Some(f)
+                        case SlotHeartbeatState.AwaitingFenceToArm(curOrder, _)
+                            if curOrder == order =>
+                          live.heartbeat = SlotHeartbeatState.Armed(order, Some(f))
+                        case _ => f.cancel()
+                    case _ => f.cancel()
+                }
+              }
+
+          waitFence match
+            case None => armTimer
+            case Some(fence) =>
+              Fiber.initUnscoped(fence.await.andThen(armTimer)).unit
         case SideEffect.Measure(snap) => emitMeasure(Vector(snap))
         case SideEffect.Observe(ev) => emitEvents(Vector(ev))
-        case SideEffect.StartWatcher(Left(waiter)) =>
+        case SideEffect.StartWaiterWatcher(waiter) =>
           clock
-            .scheduleDeadlines(waiter.cutoff, waiter.deadline)(watchWaiter(waiter))
+            .scheduleDeadlines(waiter.cutoff, waiter.recipient.deadline)(watchWaiter(waiter))
             .map { f =>
               atomic {
-                if waiter.state == WaiterLifecycle.Waiting then waiter.alarm = Some(f)
-                else
-                  val _ = f.unsafe.interrupt()
+                if waiter.state == WaiterLifecycle.Waiting &&
+                  waiter.recipient.settlement == RecipientSettlement.Active
+                then waiter.recipient.alarm = Some(f)
+                else f.cancel()
               }
             }
-        case SideEffect.StartWatcher(Right(work)) =>
+        case SideEffect.StartRecipientWatcher(rec) =>
           clock
-            .scheduleDeadlines(work.deadline, None)(watchWork(work))
+            .scheduleDeadlines(rec.deadline, None)(watchRecipient(rec))
             .map { f =>
               atomic {
-                if work.state != WorkLifecycle.Settled then work.alarm = Some(f)
-                else
-                  val _ = f.unsafe.interrupt()
+                if rec.settlement == RecipientSettlement.Active then rec.alarm = Some(f)
+                else f.cancel()
               }
             }
+        case SideEffect.WatchDetached(work, slotId, gen, active, deadline) =>
+          clock
+            .scheduleDeadlines(Some(deadline), None)(
+              watchDetached(work, slotId, gen, active, deadline)
+            )
+            .map { f =>
+              atomic {
+                val stillDetached =
+                  (phase, work.phase, slotRuntimes(slotId.value).sessionState) match
+                    case (
+                          _: LivePoolPhase.Open,
+                          CoalescedWorkPhase.DetachedRunning(s, _),
+                          SlotSessionState.Live(g, _, _, _, _, Some(a), _)
+                        ) if s == slotId && g == gen && (a eq active) =>
+                      true
+                    case _ => false
+                if stillDetached then active.detachedWatcher = Some(f)
+                else f.cancel()
+              }
+            }
+        case SideEffect.CompleteRecipient(onBeforeComplete, answer, result) =>
+          Sync.Unsafe.defer {
+            try onBeforeComplete()
+            catch case NonFatal(_) => ()
+            answer.completeDiscard(result)
+          }
       }
 
   private def onWakeTimer(gen: TimerGeneration): Unit < Sync =
@@ -1257,19 +1853,219 @@ final private[actors] class ManagedPoolImpl[Q, A](
       out.toVector
     }.map(runEffects)
 
-  // --- Single-Owner Slot Session Lifecycle (J215-2, J215-C1, J215-C2, J215-C3, J215-C7) ---
+  // --- Owned Per-Ready Heartbeat Probe Execution (R623, J216-A11, J216-A12) ---
+
+  private def onHeartbeatTick(
+      slotId: SlotId,
+      gen: SessionGeneration,
+      order: CreditOrder,
+      hb: HeartbeatSpec,
+      probeFn: () => Unit < (Async & Abort[Throwable])
+  ): Unit < Async =
+    val enterStep: Option[(SharedSignal[Unit], SharedSignal[Unit])] < Sync = atomic {
+      val slotRt = slotRuntimes(slotId.value)
+      (phase, slotRt.sessionState) match
+        case (
+              open: LivePoolPhase.Open,
+              live: SlotSessionState.Live
+            ) if live.generation == gen && live.active.isEmpty =>
+          (open.lanes(slotId.value), live.heartbeat) match
+            case (
+                  LiveLane.Member(_, _, LiveSlotActivity.Ready(credit)),
+                  SlotHeartbeatState.Armed(curOrder, _)
+                ) if credit.order == order && curOrder == order =>
+              val probeDone = new SharedSignal[Unit]
+              val cancelSignal = new SharedSignal[Unit]
+              live.heartbeat = SlotHeartbeatState.Probing(order, probeDone, cancelSignal)
+              Some((probeDone, cancelSignal))
+            case _ => None
+        case _ => None
+      end match
+    }
+
+    enterStep.map {
+      case None => ()
+      case Some((probeDone, cancelSignal)) =>
+        def finishProbeFence(): Unit < Sync =
+          Sync.Unsafe.defer {
+            probeDone.completeDiscard(())
+            synchronized(clearCancellingFenceLocked(slotId, gen, probeDone))
+          }
+
+        // Run `beforeProbeInvoke`, then run `probeFn()` inside an enclosing `Scope.run` via
+        // `Fiber.init`. Any nested `Scope.run` inside `probeFn()` attaches as a child `Finalizer`,
+        // so `Scope.run` awaits both `innerProbe.interruptAwait` and all async probe finalizers
+        // BEFORE `finishProbeFence()` publishes `probeDone` (`J216-C1`).
+        val runProbe: ProbeRace < Async =
+          hooks.beforeProbeInvoke(slotId).andThen {
+            Sync.ensure(finishProbeFence()) {
+              Scope.run {
+                val shouldStart: Boolean < Sync = atomic {
+                  slotRuntimes(slotId.value).sessionState match
+                    case live: SlotSessionState.Live
+                        if live.generation == gen && live.active.isEmpty =>
+                      live.heartbeat match
+                        case probing: SlotHeartbeatState.Probing
+                            if (probing.probeDone eq probeDone) && !cancelSignal.isCompleted =>
+                          true
+                        case _ => false
+                    case _ => false
+                }
+                shouldStart.map {
+                  case false => ProbeRace.Cancelled
+                  case true =>
+                    Fiber
+                      .init(
+                        Clock.let(clock.underlying)(
+                          ActorTestClock.current.let(clock.control)(
+                            Abort.run[Throwable](probeFn())
+                          )
+                        )
+                      )
+                      .map { innerProbe =>
+                        val probeTimedOut = new SharedSignal[Unit]
+                        clock
+                          .schedule(hb.interval.toKyoDuration)(
+                            Sync.Unsafe.defer(probeTimedOut.completeDiscard(()))
+                          )
+                          .map { timeoutTimer =>
+                            Sync
+                              .ensure(Sync.Unsafe.defer(timeoutTimer.cancel())) {
+                                Async.raceFirst(
+                                  innerProbe.uninterruptible.map(_.getResult).map {
+                                    case Result.Success(innerRes) => ProbeRace.Finished(innerRes)
+                                    case Result.Panic(cause) =>
+                                      ProbeRace.Finished(Result.Panic(cause))
+                                    case Result.Failure(err) =>
+                                      ProbeRace.Finished(Result.Failure(err))
+                                  },
+                                  probeTimedOut.await.andThen(ProbeRace.TimedOut),
+                                  cancelSignal.await.andThen(ProbeRace.Cancelled)
+                                )
+                              }
+                              .map {
+                                case ProbeRace.TimedOut =>
+                                  innerProbe.interruptAwait.andThen(ProbeRace.TimedOut)
+                                case ProbeRace.Cancelled =>
+                                  innerProbe.interruptAwait.andThen(ProbeRace.Cancelled)
+                                case finished: ProbeRace.Finished =>
+                                  finished
+                              }
+                          }
+                      }
+                }
+              }
+            }
+          }
+
+        runProbe.map { raceOutcome =>
+          raceOutcome match
+            case ProbeRace.Cancelled => ()
+            case _ =>
+              hooks.beforeProbeCommit(slotId).andThen {
+                commitAndDispatch {
+                  val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
+                  val now = clock.nowWorkerTime
+                  val slotRt = slotRuntimes(slotId.value)
+                  (phase, slotRt.sessionState) match
+                    case (
+                          open: LivePoolPhase.Open,
+                          live: SlotSessionState.Live
+                        ) if live.generation == gen && live.active.isEmpty =>
+                      (open.lanes(slotId.value), live.heartbeat) match
+                        case (
+                              m @ LiveLane.Member(sup, _, LiveSlotActivity.Ready(credit)),
+                              SlotHeartbeatState.Probing(curOrder, curDone, _)
+                            )
+                            if credit.order == order && curOrder == order && (curDone eq probeDone) =>
+                          val supEv: SupervisorEvent = raceOutcome match
+                            case ProbeRace.Finished(Result.Success(())) =>
+                              SupervisorEvent.HeartbeatOk
+                            case ProbeRace.Finished(err) =>
+                              val reason = err.failureOrPanic.toOption
+                                .flatMap(t =>
+                                  Option(t.getMessage).orElse(Some(t.getClass.getSimpleName))
+                                )
+                                .getOrElse("heartbeat probe failed")
+                              SupervisorEvent.HeartbeatMissed(reason, now)
+                            case ProbeRace.TimedOut =>
+                              SupervisorEvent.HeartbeatMissed(
+                                s"heartbeat probe timed out after ${hb.interval}",
+                                now
+                              )
+                            case ProbeRace.Cancelled =>
+                              SupervisorEvent.HeartbeatOk // unreachable due to outer match
+
+                          val (nextSup, actions) = sup.step(supEv)
+                          val killReasonOpt = actions.collectFirst {
+                            case SupervisorAction.RecordUnexpectedExit(reason) => reason
+                          }
+                          val outcome =
+                            if actions.contains(SupervisorAction.KillWorker) then
+                              ProbeOutcome.LimitReached
+                            else ProbeOutcome.HealthyOrUnderLimit
+                          val (_, hbTrans) = HeartbeatLifecycleState.onProbeFinished(
+                            HeartbeatLifecycleState.Probing(order),
+                            credit.order,
+                            outcome
+                          )
+                          hbTrans match
+                            case HeartbeatTransition.TriggerKill =>
+                              live.heartbeat = SlotHeartbeatState.Inactive
+                              updateLaneSupervisorLocked(
+                                open,
+                                slotId,
+                                nextSup,
+                                LiveSlotActivity.Cold
+                              )
+                              // Atomically claim forced teardown + reason under monitor so
+                              // competing shutdown or natural exit cannot lose kill or
+                              // `UnexpectedExit` (`J216-A12`, `J216-C3`).
+                              claimTeardownLocked(
+                                slotId,
+                                gen,
+                                TeardownMode.ForcedKill(killReasonOpt),
+                                out
+                              )
+                              reconcileLocked(open, now, out)
+                            case HeartbeatTransition.ReturnScheduled =>
+                              open.lanes = open.lanes.updated(
+                                slotId.value,
+                                m.copy(supervisor = nextSup)
+                              )
+                              live.heartbeat = SlotHeartbeatState.Armed(order, None)
+                              out += SideEffect.ScheduleHeartbeat(
+                                slotId,
+                                gen,
+                                order,
+                                hb,
+                                probeFn,
+                                None
+                              )
+                            case _ => ()
+                          end match
+                        case _ => ()
+                      end match
+                    case _ => ()
+                  end match
+                  ((), out.toVector)
+                }
+              }
+        }
+    }
+  end onHeartbeatTick
+
+  // --- Single-Owner Slot Session Lifecycle (J215-2, J215-C1, J215-C2, J215-C3, J215-C7, J216-A9, J216-A12, J216-C1..C3, J216-C9) ---
 
   private def teardownGraceful(
       session: ManagedSession[Q, A],
       sessionExited: SharedSignal[Unit]
   ): Unit < Async =
     val graceExpired = new SharedSignal[Unit]
-    // Register stopGrace timer synchronously BEFORE calling session.close() so deterministic
-    // virtual-time tests observing close() immediately see the stopGrace alarm registered.
     clock
       .schedule(spec.stopGrace.toKyoDuration)(Sync.Unsafe.defer(graceExpired.completeDiscard(())))
       .map { timer =>
-        Sync.ensure(Sync.Unsafe.defer { val _ = timer.unsafe.interrupt() }) {
+        Sync.ensure(Sync.Unsafe.defer(timer.cancel())) {
           Abort
             .run[Throwable](Sync.defer(session.close()))
             .unit
@@ -1296,40 +2092,15 @@ final private[actors] class ManagedPoolImpl[Q, A](
       gen: SessionGeneration,
       mode: TeardownMode
   ): Unit < Sync =
-    atomic {
+    commitAndDispatch {
       val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
-      val slotRt = slotRuntimes(slotId.value)
-      slotRt.sessionState match
-        case SlotSessionState.PendingLaunch(g, c, _, exitComplete) if g == gen =>
-          // Launch never started: cancel immediately with zero acquisitions (`J215-C1`).
-          slotRt.sessionState = SlotSessionState.Empty(g, c)
-          exitComplete.completeDiscard(())
-          onSlotTeardownFinishedLocked(slotId, gen, out)
-        case SlotSessionState.Spawning(g, c, stopTrigger, exitComplete, taskOpt) if g == gen =>
-          stopTrigger.completeDiscard(mode)
-          taskOpt.foreach { t =>
-            val _ = t.unsafe.interrupt()
-          }
-          slotRt.sessionState = SlotSessionState.TearingDown(g, c, exitComplete)
-        case SlotSessionState.Live(g, c, _, stopTrigger, exitComplete, activeOpt) if g == gen =>
-          if mode == TeardownMode.ForcedKill then
-            activeOpt.foreach { a =>
-              a.startGate.completeDiscard(false)
-              a.task.foreach { f =>
-                val _ = f.unsafe.interrupt()
-              }
-            }
-          stopTrigger.completeDiscard(mode)
-          slotRt.sessionState = SlotSessionState.TearingDown(g, c, exitComplete)
-        case _ => ()
-      end match
-      out.toVector
-    }.map(runEffects)
+      claimTeardownLocked(slotId, gen, mode, out)
+      ((), out.toVector)
+    }
 
   private def launchSlotSession(slotId: SlotId, gen: SessionGeneration): Unit < Sync =
     val slotRt = slotRuntimes(slotId.value)
-    // Atomically claim `PendingLaunch -> Spawning` under pool monitor (`J215-C1`).
-    val claimed: Option[(SharedSignal[TeardownMode], SharedSignal[Unit])] = synchronized {
+    val claimed: Option[(SharedSignal[TeardownRequest], SharedSignal[Unit])] = synchronized {
       slotRt.sessionState match
         case SlotSessionState.PendingLaunch(g, c, st, ex) if g == gen =>
           slotRt.sessionState = SlotSessionState.Spawning(g, c, st, ex, None)
@@ -1339,13 +2110,6 @@ final private[actors] class ManagedPoolImpl[Q, A](
     claimed match
       case None => ()
       case Some((stopTrigger, exitComplete)) =>
-        // ONE single uninterruptible owner fiber owns the ENTIRE session lifetime (`J215-C2`):
-        //   1) cumulative `callTimeout` spanning BOTH `driver` AND `initialize` (`J215-C7`)
-        //   2) interruptible `acquireFiber` with atomic session recording & uninterruptible join
-        //   3) uninterruptible `sessionExited` watcher started directly by owner
-        //   4) interruptible `initFiber` (hooks + initialize) with uninterruptible join
-        //   5) live exit race -> serialized `onSlotNaturalExit` returning `NaturalExitOutcome` (`J215-C3`)
-        //   6) single async `doTeardown` + serialized `finalizeSlot` discharging `pendingReap`!
         val ownerProgram: Unit < Async =
           val startupTimedOut = new SharedSignal[Unit]
           for
@@ -1354,9 +2118,9 @@ final private[actors] class ManagedPoolImpl[Q, A](
             )
             _ <-
               var acquiredSession = Option.empty[ManagedSession[Q, A]]
-              var startupFailure = Option.empty[Throwable]
-              var teardownMode = TeardownMode.Graceful
-              var naturalExit = NaturalExitOutcome.NotNatural
+              var startupFailure = Option.empty[FailureProvenance]
+              var teardownReq: TeardownRequest = TeardownRequest(TeardownMode.Graceful, None)
+              var naturalExit: NaturalExitOutcome = NaturalExitOutcome.NotNatural
 
               def registerChildTask(child: Fiber[Unit, Any]): Unit < Sync =
                 atomic {
@@ -1395,9 +2159,9 @@ final private[actors] class ManagedPoolImpl[Q, A](
                           case StartupRace.Finished => ()
                           case StartupRace.TimedOut =>
                             Sync.Unsafe.defer { val _ = child.unsafe.interrupt() }
-                          case StartupRace.Stopped(mode) =>
+                          case StartupRace.Stopped(req) =>
                             Sync.Unsafe.defer {
-                              teardownMode = mode
+                              teardownReq = req
                               val _ = child.unsafe.interrupt()
                             }
                         cancelIfNeeded
@@ -1412,15 +2176,23 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 runStepBounded(
                   Abort.run[Throwable](driver(slotId)).map {
                     case Result.Success(session) =>
-                      // Single atomic Sync step immediately on driver return (`J215-C2`).
                       Sync.Unsafe.defer(synchronized { acquiredSession = Some(session) })
-                    case err =>
+                    case Result.Failure(cause) =>
+                      Sync.Unsafe.defer(synchronized {
+                        startupFailure = Some(FailureProvenance.TypedFailure(cause))
+                      })
+                    case Result.Panic(cause: Interrupted) =>
+                      // Ignore only controller-originated interruption (`J216-C9`).
                       Sync.Unsafe.defer {
-                        err.failureOrPanic.foreach {
-                          case _: Interrupted => ()
-                          case cause => synchronized { startupFailure = Some(cause) }
-                        }
+                        if !stopTrigger.isCompleted && !startupTimedOut.isCompleted then
+                          synchronized {
+                            startupFailure = Some(FailureProvenance.WorkerPanic(cause))
+                          }
                       }
+                    case Result.Panic(cause) =>
+                      Sync.Unsafe.defer(synchronized {
+                        startupFailure = Some(FailureProvenance.WorkerPanic(cause))
+                      })
                   }
                 )
 
@@ -1430,19 +2202,20 @@ final private[actors] class ManagedPoolImpl[Q, A](
                   maybeSession match
                     case None =>
                       Sync.Unsafe.defer {
-                        val _ = startupTimer.unsafe.interrupt()
+                        startupTimer.cancel()
                         acquireOutcome match
                           case StartupRace.TimedOut =>
                             if startupFailure.isEmpty then
                               startupFailure = Some(
-                                new RuntimeException(
-                                  s"worker startup timed out after ${spec.callTimeout}"
+                                FailureProvenance.TypedFailure(
+                                  new RuntimeException(
+                                    s"worker startup timed out after ${spec.callTimeout}"
+                                  )
                                 )
                               )
                           case _ => ()
                       }
                     case Some(session) =>
-                      // Start the single uninterruptible exit watcher directly from the owner fiber (`J215-C2`).
                       val sessionExited = new SharedSignal[Unit]
                       Fiber
                         .initUnscoped(
@@ -1455,58 +2228,69 @@ final private[actors] class ManagedPoolImpl[Q, A](
                           val afterAcquire: Unit < Async = acquireOutcome match
                             case StartupRace.TimedOut =>
                               Sync.Unsafe.defer {
-                                val _ = startupTimer.unsafe.interrupt()
+                                startupTimer.cancel()
                                 startupFailure = Some(
-                                  new RuntimeException(
-                                    s"worker startup timed out after ${spec.callTimeout}"
+                                  FailureProvenance.TypedFailure(
+                                    new RuntimeException(
+                                      s"worker startup timed out after ${spec.callTimeout}"
+                                    )
                                   )
                                 )
                               }
-                            case StartupRace.Stopped(mode) =>
+                            case StartupRace.Stopped(req) =>
                               Sync.Unsafe.defer {
-                                val _ = startupTimer.unsafe.interrupt()
-                                teardownMode = mode
+                                startupTimer.cancel()
+                                teardownReq = req
                               }
                             case StartupRace.Finished =>
-                              // Phase 2: initialize bounded by the SAME cumulative `startupTimedOut` (`J215-C7`).
                               runStepBounded(
                                 hooks
                                   .afterDriverAcquire(slotId)
                                   .andThen(Abort.run[Throwable](session.initialize()).map {
                                     case Result.Success(_) => ()
-                                    case err =>
+                                    case Result.Failure(cause) =>
+                                      Sync.Unsafe.defer(synchronized {
+                                        startupFailure = Some(FailureProvenance.TypedFailure(cause))
+                                      })
+                                    case Result.Panic(cause: Interrupted) =>
                                       Sync.Unsafe.defer {
-                                        err.failureOrPanic.foreach {
-                                          case _: Interrupted => ()
-                                          case cause =>
-                                            synchronized { startupFailure = Some(cause) }
-                                        }
+                                        if !stopTrigger.isCompleted && !startupTimedOut.isCompleted
+                                        then
+                                          synchronized {
+                                            startupFailure =
+                                              Some(FailureProvenance.WorkerPanic(cause))
+                                          }
                                       }
+                                    case Result.Panic(cause) =>
+                                      Sync.Unsafe.defer(synchronized {
+                                        startupFailure = Some(FailureProvenance.WorkerPanic(cause))
+                                      })
                                   })
                               ).map { initOutcome =>
                                 Sync.Unsafe
-                                  .defer { val _ = startupTimer.unsafe.interrupt() }
+                                  .defer(startupTimer.cancel())
                                   .andThen {
                                     initOutcome match
                                       case StartupRace.TimedOut =>
                                         Sync.Unsafe.defer {
                                           startupFailure = Some(
-                                            new RuntimeException(
-                                              s"worker handshake timed out after ${spec.callTimeout}"
+                                            FailureProvenance.TypedFailure(
+                                              new RuntimeException(
+                                                s"worker handshake timed out after ${spec.callTimeout}"
+                                              )
                                             )
                                           )
                                         }
-                                      case StartupRace.Stopped(mode) =>
-                                        Sync.Unsafe.defer { teardownMode = mode }
+                                      case StartupRace.Stopped(req) =>
+                                        Sync.Unsafe.defer { teardownReq = req }
                                       case StartupRace.Finished =>
                                         if synchronized(startupFailure.isDefined) then ()
                                         else
-                                          // Phase 3: beforePublishLive hook (interruptible by stopTrigger) + publish Live.
                                           runStepBounded(hooks.beforePublishLive(slotId)).map {
-                                            case StartupRace.Stopped(mode) =>
-                                              Sync.Unsafe.defer { teardownMode = mode }
+                                            case StartupRace.Stopped(req) =>
+                                              Sync.Unsafe.defer { teardownReq = req }
                                             case _ =>
-                                              atomic {
+                                              commitAndDispatch {
                                                 val out =
                                                   scala.collection.mutable.ArrayBuffer
                                                     .empty[SideEffect]
@@ -1521,68 +2305,88 @@ final private[actors] class ManagedPoolImpl[Q, A](
                                                       session,
                                                       st,
                                                       ex,
-                                                      None
+                                                      None,
+                                                      SlotHeartbeatState.Inactive
                                                     )
                                                     onSlotHandshakeOkLocked(open, slotId, gen, out)
                                                     true
                                                   case _ => false
                                                 (accepted, out.toVector)
-                                              }.map { (accepted, effects) =>
-                                                runEffects(effects).andThen {
-                                                  if !accepted then ()
-                                                  else
-                                                    // Phase 4: live wait for natural exit or teardown request.
-                                                    Async
-                                                      .raceFirst(
-                                                        sessionExited.await
-                                                          .map(_ => LiveExit.Natural),
-                                                        stopTrigger.await
-                                                          .map(LiveExit.Requested(_))
-                                                      )
-                                                      .map {
-                                                        case LiveExit.Natural =>
-                                                          hooks
-                                                            .beforeNaturalExitCommit(slotId)
-                                                            .andThen(
-                                                              onSlotNaturalExit(slotId, gen).map {
-                                                                res =>
-                                                                  Sync.Unsafe.defer {
-                                                                    naturalExit = res
-                                                                  }
-                                                              }
-                                                            )
-                                                        case LiveExit.Requested(mode) =>
-                                                          Sync.Unsafe.defer { teardownMode = mode }
-                                                      }
-                                                }
+                                              }.map { accepted =>
+                                                if !accepted then ()
+                                                else
+                                                  Async
+                                                    .raceFirst(
+                                                      sessionExited.await
+                                                        .map(_ => LiveExit.Natural),
+                                                      stopTrigger.await
+                                                        .map(LiveExit.Requested(_))
+                                                    )
+                                                    .map {
+                                                      case LiveExit.Natural =>
+                                                        hooks
+                                                          .beforeNaturalExitCommit(slotId)
+                                                          .andThen(
+                                                            onSlotNaturalExit(slotId, gen).map {
+                                                              res =>
+                                                                Sync.Unsafe.defer {
+                                                                  naturalExit = res
+                                                                }
+                                                            }
+                                                          )
+                                                      case LiveExit.Requested(req) =>
+                                                        Sync.Unsafe.defer { teardownReq = req }
+                                                    }
                                               }
                                           }
                                   }
                               }
 
-                          // Always run teardown ONCE after acquisition unless already handled as natural exit (`J215-C2`, `J215-C3`).
+                          def executeStop(req: TeardownRequest): Unit < Async =
+                            val waitFence: Unit < Async =
+                              req.probeFence.fold[Unit < Async](())(_.await)
+                            waitFence.andThen {
+                              req.mode match
+                                case TeardownMode.ForcedKill(unexpectedReasonOpt) =>
+                                  // Invoke `session.kill()` FIRST, then emit `UnexpectedExit` (`J216-A12`, `J216-C3`).
+                                  Abort
+                                    .run[Throwable](Sync.defer(session.kill()))
+                                    .unit
+                                    .andThen {
+                                      unexpectedReasonOpt.fold[Unit < Sync](())(r =>
+                                        emitEvents(Vector(WorkerEvent.UnexpectedExit(slotId, r)))
+                                      )
+                                    }
+                                    .andThen(sessionExited.await)
+                                case TeardownMode.Graceful =>
+                                  teardownGraceful(session, sessionExited)
+                            }
+                          end executeStop
+
                           afterAcquire.andThen {
                             val teardownStep: Unit < Async = naturalExit match
-                              case NaturalExitOutcome.HandledAsBusy |
-                                  NaturalExitOutcome.HandledAsIdle =>
-                                ()
-                              case NaturalExitOutcome.AlreadyTearingDown =>
-                                // Session already exited naturally while teardown began -> run hook only.
-                                Abort
-                                  .run[Throwable](hooks.beforeTeardownComplete(slotId))
-                                  .unit
-                              case NaturalExitOutcome.NotNatural =>
-                                val runStop: Unit < Async = teardownMode match
-                                  case TeardownMode.ForcedKill =>
-                                    Abort
-                                      .run[Throwable](Sync.defer(session.kill()))
-                                      .unit
-                                      .andThen(sessionExited.await)
-                                  case TeardownMode.Graceful =>
-                                    teardownGraceful(session, sessionExited)
+                              case NaturalExitOutcome.HandledAsBusy => ()
+                              case NaturalExitOutcome.HandledAsIdle(probeFence) =>
+                                // Wait for any cancelled probe's cleanup before releasing slot ownership (`J216-C2`).
+                                probeFence.fold[Unit < Async](())(_.await)
+                              case NaturalExitOutcome.AlreadyTearingDown(committedOpt) =>
+                                // Preserve committed forced-kill + `UnexpectedExit` even when natural exit raced (`J216-C3`).
+                                val runCommitted: Unit < Async = committedOpt match
+                                  case Some(req @ TeardownRequest(_: TeardownMode.ForcedKill, _)) =>
+                                    executeStop(req)
+                                  case Some(TeardownRequest(_, Some(fence))) =>
+                                    fence.await
+                                  case _ => ()
                                 Abort
                                   .run[Throwable](
-                                    runStop.andThen(hooks.beforeTeardownComplete(slotId))
+                                    runCommitted.andThen(hooks.beforeTeardownComplete(slotId))
+                                  )
+                                  .unit
+                              case NaturalExitOutcome.NotNatural =>
+                                Abort
+                                  .run[Throwable](
+                                    executeStop(teardownReq)
+                                      .andThen(hooks.beforeTeardownComplete(slotId))
                                   )
                                   .unit
                             teardownStep
@@ -1592,33 +2396,34 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 }
 
               val finalizeSlot: Unit < Sync =
-                atomic {
+                commitAndDispatch {
                   val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
+                  // Generation-scoped heartbeat revocation so an older generation's finalizer can
+                  // NEVER cancel a replacement session's heartbeat (`J216-C2`)!
+                  val _ = revokeHeartbeatLocked(slotRt, Some(gen))
                   naturalExit match
                     case NaturalExitOutcome.HandledAsBusy =>
-                      // `ExitedWhileBusy` owns cleanup/reap until `runInvocation` completes.
                       ()
-                    case NaturalExitOutcome.HandledAsIdle =>
-                      // `onSlotNaturalExit` already transitioned `Live -> Empty` and discharged reap.
+                    case NaturalExitOutcome.HandledAsIdle(_) =>
                       exitComplete.completeDiscard(())
-                    case NaturalExitOutcome.NotNatural | NaturalExitOutcome.AlreadyTearingDown =>
+                    case NaturalExitOutcome.NotNatural | NaturalExitOutcome.AlreadyTearingDown(_) =>
                       slotRt.sessionState match
                         case SlotSessionState.Spawning(g, c, _, _, _) if g == gen =>
                           slotRt.sessionState = SlotSessionState.Empty(g, c)
-                        case SlotSessionState.Live(g, c, _, _, _, _) if g == gen =>
+                        case SlotSessionState.Live(g, c, _, _, _, _, _) if g == gen =>
                           slotRt.sessionState = SlotSessionState.Empty(g, c)
-                        case SlotSessionState.TearingDown(g, c, _) if g == gen =>
+                        case SlotSessionState.TearingDown(g, c, _, _) if g == gen =>
                           slotRt.sessionState = SlotSessionState.Empty(g, c)
                         case _ => ()
                       synchronized(startupFailure) match
-                        case Some(cause) =>
-                          onSlotHandshakeFailedLocked(slotId, gen, cause, out)
+                        case Some(prov) =>
+                          onSlotHandshakeFailedLocked(slotId, gen, prov, out)
                         case None =>
                           onSlotTeardownFinishedLocked(slotId, gen, out)
                       exitComplete.completeDiscard(())
                   end match
-                  out.toVector
-                }.map(runEffects)
+                  ((), out.toVector)
+                }
 
               bodyLifecycle.andThen(finalizeSlot)
           yield ()
@@ -1639,7 +2444,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
   )(using AllowUnsafe): Unit =
     val slotRt = slotRuntimes(slotId.value)
     val isCurrentLive = slotRt.sessionState match
-      case SlotSessionState.Live(g, _, _, _, _, None) if g == gen => true
+      case SlotSessionState.Live(g, _, _, _, _, None, _) if g == gen => true
       case _ => false
     if !isCurrentLive then ()
     else
@@ -1648,13 +2453,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
       val (readySup, _) = lane.supervisor.step(SupervisorEvent.HandshakeOk(now))
       lane match
         case LiveLane.Member(_, _, _) =>
-          val nextOrder = open.nextCreditOrder.next
-          open.nextCreditOrder = nextOrder
-          val credit = ReadyCredit(slotId, gen, nextOrder)
-          open.lanes = open.lanes.updated(
-            slotId.value,
-            LiveLane.Member(readySup, now, LiveSlotActivity.Ready(credit))
-          )
+          armReadyLaneLocked(open, slotId, gen, readySup, now, out)
           reconcileLocked(open, now, out)
         case LiveLane.Outside(_) =>
           open.lanes = open.lanes.updated(slotId.value, LiveLane.Outside(readySup))
@@ -1664,14 +2463,13 @@ final private[actors] class ManagedPoolImpl[Q, A](
               reconcileLocked(open, now, out)
             case _ =>
               out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.Graceful)
-      end match
     end if
   end onSlotHandshakeOkLocked
 
   private def onSlotHandshakeFailedLocked(
       slotId: SlotId,
       gen: SessionGeneration,
-      cause: Throwable,
+      provenance: FailureProvenance,
       out: scala.collection.mutable.ArrayBuffer[SideEffect]
   )(using AllowUnsafe): Unit =
     if slotRuntimes(slotId.value).sessionState.currentGeneration != gen then ()
@@ -1680,6 +2478,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
       phase match
         case open: LivePoolPhase.Open =>
           val lane = open.lanes(slotId.value)
+          val cause = provenance.throwable
           val reason = Option(cause.getMessage).getOrElse(cause.getClass.getSimpleName)
           val (failedSup, _) =
             lane.supervisor.step(SupervisorEvent.SpawnOrHandshakeFailed(reason, now))
@@ -1691,11 +2490,14 @@ final private[actors] class ManagedPoolImpl[Q, A](
               reconcileLocked(open, now, out)
             case _ =>
               updateLaneSupervisorLocked(open, slotId, failedSup, LiveSlotActivity.Cold)
-              val err: ManagedPoolError =
+              val result: Result[ManagedPoolError, A] =
                 if failedSup.state == SupervisorState.Escalated then
-                  ManagedPoolError.RestartBudgetExhausted
-                else ManagedPoolError.Failed(cause)
-              failWaitingOnStartupLocked(open, slotId, failedSup, err, now, out)
+                  provenance match
+                    case FailureProvenance.WorkerPanic(c) => Result.panic(c)
+                    case FailureProvenance.TypedFailure(_) =>
+                      Result.fail(ManagedPoolError.RestartBudgetExhausted)
+                else provenance.toPoolResult[A]
+              failWaitingOnStartupLocked(open, slotId, failedSup, result, now, out)
               recordMeasureLocked(out, PoolEvent.StartupFailed(slotId))
               reconcileLocked(open, now, out)
           end match
@@ -1708,30 +2510,32 @@ final private[actors] class ManagedPoolImpl[Q, A](
       open: LivePoolPhase.Open,
       slotId: SlotId,
       failedSup: WorkerSupervisor,
-      err: ManagedPoolError,
+      result: Result[ManagedPoolError, A],
       now: WorkerTime,
       out: scala.collection.mutable.ArrayBuffer[SideEffect]
   )(using AllowUnsafe): Unit =
     dispatch match
-      case DispatchPolicy.FirstAvailable if failedSup.state == SupervisorState.Idle =>
-        // Temporary startup failure charges only the single head live pending call in priority order!
+      case DispatchPolicy.FirstAvailable =>
+        // Charge ONLY the single live priority head on member startup failure (`R553`, `R613`,
+        // `R622`, `J216-C9`) — works identically across Temporary/Transient/Permanent and
+        // multi-slot pools so startup panics or failures are never silently replayed on another slot.
+        val _ = failedSup
         val headOpt = (open.interactive.toVector ++ open.batch.toVector).iterator
           .flatMap(open.work.get)
-          .find(_.state.isInstanceOf[WorkLifecycle.Queued])
+          .find(_.phase.isInstanceOf[CoalescedWorkPhase.Queued[?]])
         headOpt.foreach { entry =>
-          if entry.settle(Result.fail(err)) then
+          if settleAllRecipientsLocked(Some(open), entry, result, out) then
             open.work = open.work - entry.id
             removeTierLocked(open, entry.id)
             val _ = promoteWaitersLocked(open, now, out)
         }
-      case _ =>
-        val memberCount = open.lanes.count(_.isInstanceOf[LiveLane.Member])
+      case _: DispatchPolicy.Keyed[?] =>
+        val _ = failedSup
         val targets = (open.interactive.toVector ++ open.batch.toVector).flatMap(open.work.get)
         targets.foreach { entry =>
-          entry.state match
-            case WorkLifecycle.Queued(ownerOpt, _)
-                if ownerOpt.contains(slotId) || (ownerOpt.isEmpty && memberCount == 1) =>
-              if entry.settle(Result.fail(err)) then
+          entry.phase match
+            case CoalescedWorkPhase.Queued(ownerOpt, _, _) if ownerOpt.contains(slotId) =>
+              if settleAllRecipientsLocked(Some(open), entry, result, out) then
                 open.work = open.work - entry.id
                 removeTierLocked(open, entry.id)
             case _ => ()
@@ -1739,33 +2543,38 @@ final private[actors] class ManagedPoolImpl[Q, A](
         val _ = promoteWaitersLocked(open, now, out)
 
   private def onSlotNaturalExit(slotId: SlotId, gen: SessionGeneration): NaturalExitOutcome < Sync =
-    atomic {
+    commitAndDispatch {
       val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
       val now = clock.nowWorkerTime
       val slotRt = slotRuntimes(slotId.value)
+      val probeFence = revokeHeartbeatLocked(slotRt, Some(gen))
       val outcome: NaturalExitOutcome = slotRt.sessionState match
-        case SlotSessionState.Live(g, c, _, _, _, Some(active)) if g == gen =>
-          // Exit arrived before final reply! Keep active invocation alive to return buffered reply (R613).
+        case SlotSessionState.Live(g, c, _, _, _, Some(active), _) if g == gen =>
           slotRt.sessionState = SlotSessionState.ExitedWhileBusy(g, c, active)
           NaturalExitOutcome.HandledAsBusy
-        case SlotSessionState.Live(g, c, _, _, _, None) if g == gen =>
+        case SlotSessionState.Live(g, c, _, _, _, None, _) if g == gen =>
           slotRt.sessionState = SlotSessionState.Empty(g, c)
           phase match
             case open: LivePoolPhase.Open =>
               val lane = open.lanes(slotId.value)
-              // Definitely refuse any in-flight reservation for this dead session before backoff/respawn (`J215-5`).
               lane match
                 case LiveLane.Member(_, _, LiveSlotActivity.Reserved(resId)) =>
                   open.reservations.get(resId).foreach { res =>
                     open.reservations = open.reservations - resId
                     open.work.get(res.workId).foreach { w =>
-                      w.state match
-                        case WorkLifecycle.Reserved(rid, submittedAt) if rid == resId =>
-                          w.state = WorkLifecycle.Queued(ownerLocked(open, w.request), submittedAt)
+                      w.phase match
+                        case CoalescedWorkPhase.Reserved(rid, _, submittedAt, pending)
+                            if rid == resId =>
+                          w.phase = CoalescedWorkPhase.Queued(
+                            ownerLocked(open, w.request),
+                            submittedAt,
+                            pending
+                          )
                         case _ => ()
                     }
                   }
                 case _ => ()
+              end match
               val (nextSup, actions) = lane.supervisor.step(
                 SupervisorEvent.WorkerExitedUnexpectedly("worker exited unexpectedly", now)
               )
@@ -1786,15 +2595,12 @@ final private[actors] class ManagedPoolImpl[Q, A](
               onReapCompletedLocked(stopping, slotId)
             case LivePoolPhase.Stopped => ()
           end match
-          NaturalExitOutcome.HandledAsIdle
-        case SlotSessionState.TearingDown(g, _, _) if g == gen =>
-          // Teardown already took over concurrently (`J215-C3`): let `finalizeSlot` discharge teardown/reap!
-          NaturalExitOutcome.AlreadyTearingDown
+          NaturalExitOutcome.HandledAsIdle(probeFence)
+        case SlotSessionState.TearingDown(g, _, _, committed) if g == gen =>
+          NaturalExitOutcome.AlreadyTearingDown(Some(committed))
         case _ =>
-          NaturalExitOutcome.AlreadyTearingDown
+          NaturalExitOutcome.AlreadyTearingDown(None)
       (outcome, out.toVector)
-    }.map { (outcome, effects) =>
-      runEffects(effects).andThen(outcome)
     }
 
   private def onSlotTeardownFinishedLocked(
@@ -1811,7 +2617,6 @@ final private[actors] class ManagedPoolImpl[Q, A](
           val (nextSup, _) = lane.supervisor.step(SupervisorEvent.ChildExitedOrKilled(now))
           lane match
             case LiveLane.Member(_, preservedIdle, _) =>
-              // Clears `Draining(fencedReq)` -> `Cold` only now that process exit is confirmed (`J215-C5`)!
               open.lanes = open.lanes.updated(
                 slotId.value,
                 LiveLane.Member(nextSup, preservedIdle, LiveSlotActivity.Cold)
@@ -1824,7 +2629,6 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 case ResizePhase.Growing(cand, _, _) if cand == slotId =>
                   open.resize = ResizePhase.Steady(Some(now))
                 case _ => ()
-          end match
           reconcileLocked(open, now, out)
         case stopping: LivePoolPhase.Stopping =>
           onReapCompletedLocked(stopping, slotId)
@@ -1839,7 +2643,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
       phase = LivePoolPhase.Stopped
       stopping.done.completeDiscard(())
 
-  // --- Reservation Execution & Duplicate/Refusal Handling (J215-5, J215-C8) ---
+  // --- Reservation Execution & Duplicate/Refusal Handling (J215-5, J215-C8, J216-A11) ---
 
   private enum ReserveDecision:
     case Ignore
@@ -1852,9 +2656,6 @@ final private[actors] class ManagedPoolImpl[Q, A](
         active: ActiveInvocation
     )
 
-  /** Exposed `private[actors]` so white-box race tests can deliver a duplicate or stale reservation
-    * command deterministically (`J215-5`).
-    */
   private[actors] def deliverReservationForTest(
       reservation: Reservation,
       workId: WorkId
@@ -1872,13 +2673,12 @@ final private[actors] class ManagedPoolImpl[Q, A](
     hooks
       .beforeReserveAccept(res.id)
       .andThen(
-        atomic {
+        commitAndDispatchAndAwaitEffects {
           val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
           val now = clock.nowWorkerTime
           val slotRt = slotRuntimes(res.slot.value)
           val decision: ReserveDecision = phase match
             case open: LivePoolPhase.Open =>
-              // Already-settled / duplicate reservation ID -> IGNORE without false refusal (`J215-5`)!
               if !open.reservations.contains(res.id) then ReserveDecision.Ignore
               else
                 val freshValid = res.credit.isFreshFor(
@@ -1910,51 +2710,78 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 (freshValid && revisionValid, slotRt.sessionState, lane) match
                   case (
                         true,
-                        live @ SlotSessionState.Live(gen, _, session, _, _, None),
-                        m @ LiveLane.Member(sup, _, LiveSlotActivity.Reserved(rid))
+                        SlotSessionState.Live(gen, _, session, _, _, None, _),
+                        LiveLane.Member(sup, idleSince, LiveSlotActivity.Reserved(rid))
                       ) if rid == res.id && sup.state.isInstanceOf[SupervisorState.Ready] =>
-                    if expiredDeadline(work.deadline) || work.state == WorkLifecycle.Settled then
-                      open.reservations = open.reservations - res.id
-                      open.work = open.work - work.id
-                      removeTierLocked(open, work.id)
-                      if work.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Queued))) then
-                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
-                      val nextOrder = open.nextCreditOrder.next
-                      open.nextCreditOrder = nextOrder
-                      open.lanes = open.lanes.updated(
-                        res.slot.value,
-                        m.copy(activity =
-                          LiveSlotActivity.Ready(ReadyCredit(res.slot, gen, nextOrder))
+                    val (expiredRecs, nextPhase) = CoalescedWorkPhase.acceptDispatch(
+                      work.phase,
+                      res.slot,
+                      now,
+                      r =>
+                        r.settlement == RecipientSettlement.Settled || expiredDeadline(r.deadline)
+                    )
+                    expiredRecs.foreach { r =>
+                      if settleRecipientLocked(
+                          Some(open),
+                          r,
+                          Result.fail(ManagedPoolError.Expired(ExpiryPhase.Queued)),
+                          out
                         )
-                      )
-                      val _ = promoteWaitersLocked(open, now, out)
-                      reconcileLocked(open, now, out)
-                      ReserveDecision.ExpiredBeforeStart
-                    else
-                      val callId = slotRt.nextCallId
-                      slotRt.nextCallId = callId.next
-                      val (busySup, _) =
-                        sup.step(SupervisorEvent.CallArrived(callId, work.priority, now))
-                      val submittedAt = work.state match
-                        case WorkLifecycle.Reserved(_, sub) => sub
-                        case _ => now
-                      open.reservations = open.reservations - res.id
-                      removeTierLocked(open, work.id)
-                      work.state = WorkLifecycle.Running(res.slot, now)
-                      val active =
-                        new ActiveInvocation(callId, work, new SharedSignal[Boolean], None)
-                      slotRt.sessionState = live.copy(active = Some(active))
-                      open.lanes = open.lanes.updated(
-                        res.slot.value,
-                        LiveLane.Member(busySup, now, LiveSlotActivity.Running(work.id, now))
-                      )
-                      val queueWait = submittedAt.remainingUntil(now)
-                      if observe.isDefined then
-                        out += SideEffect.Observe(WorkerEvent.Dispatched(res.slot, queueWait))
-                      recordMeasureLocked(out, PoolEvent.Dispatched(res.slot))
-                      val _ = promoteWaitersLocked(open, now, out)
-                      reconcileLocked(open, now, out)
-                      ReserveDecision.Invoke(session, gen, callId, active)
+                      then recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Queued))
+                    }
+                    nextPhase match
+                      case running @ CoalescedWorkPhase.Running(_, _, _, _) =>
+                        // Revoke any active heartbeat BEFORE entering Busy and pass probeFence (`J216-A11`, `J216-C2`).
+                        val probeFence = revokeHeartbeatLocked(slotRt, Some(gen))
+                        val callId = slotRt.nextCallId
+                        slotRt.nextCallId = callId.next
+                        val (busySup, _) =
+                          sup.step(SupervisorEvent.CallArrived(callId, work.priority, now))
+                        val submittedAt = work.phase match
+                          case CoalescedWorkPhase.Reserved(_, _, sub, _) => sub
+                          case _ => now
+                        open.reservations = open.reservations - res.id
+                        removeTierLocked(open, work.id)
+                        work.phase = running
+                        val detachedDl: Option[Clock.Deadline] =
+                          if running.dispatched.forall(_.deadline.isDefined) then
+                            running.dispatched.toVector
+                              .flatMap(_.deadline)
+                              .maxByOption(_.unsafe.timeLeft().toNanos)
+                          else None
+                        val active = new ActiveInvocation(
+                          callId,
+                          work,
+                          new SharedSignal[Boolean],
+                          probeFence,
+                          detachedDl,
+                          None
+                        )
+                        slotRt.sessionState match
+                          case curLive: SlotSessionState.Live =>
+                            slotRt.sessionState = curLive.copy(active = Some(active))
+                          case _ => ()
+                        open.lanes = open.lanes.updated(
+                          res.slot.value,
+                          LiveLane.Member(busySup, now, LiveSlotActivity.Running(work.id, now))
+                        )
+                        val queueWait = submittedAt.remainingUntil(now)
+                        if observe.isDefined then
+                          out += SideEffect.Observe(WorkerEvent.Dispatched(res.slot, queueWait))
+                        recordMeasureLocked(out, PoolEvent.Dispatched(res.slot))
+                        val _ = promoteWaitersLocked(open, now, out)
+                        reconcileLocked(open, now, out)
+                        ReserveDecision.Invoke(session, gen, callId, active)
+                      case _ =>
+                        open.reservations = open.reservations - res.id
+                        open.work = open.work - work.id
+                        removeTierLocked(open, work.id)
+                        work.phase = CoalescedWorkPhase.Settled
+                        armReadyLaneLocked(open, res.slot, gen, sup, idleSince, out)
+                        val _ = promoteWaitersLocked(open, now, out)
+                        reconcileLocked(open, now, out)
+                        ReserveDecision.ExpiredBeforeStart
+                    end match
                   case _ =>
                     handleDefiniteRefusalLocked(open, res.id, now, out)
                     ReserveDecision.Refused
@@ -1963,13 +2790,10 @@ final private[actors] class ManagedPoolImpl[Q, A](
           (decision, out.toVector)
         }
       )
-      .map { (decision, effects) =>
-        runEffects(effects).andThen {
-          decision match
-            case ReserveDecision.Invoke(session, gen, callId, active) =>
-              runInvocation(res.slot, gen, callId, session, active)
-            case _ => ()
-        }
+      .map {
+        case ReserveDecision.Invoke(session, gen, callId, active) =>
+          runInvocation(res.slot, gen, callId, session, active)
+        case _ => ()
       }
 
   private def handleDefiniteRefusalLocked(
@@ -1981,29 +2805,24 @@ final private[actors] class ManagedPoolImpl[Q, A](
     open.reservations.get(reservationId).foreach { res =>
       open.reservations = open.reservations - reservationId
       open.work.get(res.workId).foreach { work =>
-        work.state match
-          case WorkLifecycle.Reserved(rid, submittedAt) if rid == reservationId =>
+        work.phase match
+          case CoalescedWorkPhase.Reserved(rid, _, submittedAt, pending) if rid == reservationId =>
             val refreshedOwner = ownerLocked(open, work.request)
-            work.state = WorkLifecycle.Queued(refreshedOwner, submittedAt)
+            work.phase = CoalescedWorkPhase.Queued(refreshedOwner, submittedAt, pending)
           case _ => ()
       }
       open.lanes(res.slot.value) match
-        case m @ LiveLane.Member(_, _, LiveSlotActivity.Reserved(rid)) if rid == reservationId =>
+        case m @ LiveLane.Member(sup, idleSince, LiveSlotActivity.Reserved(rid))
+            if rid == reservationId =>
           val slotRt = slotRuntimes(res.slot.value)
           slotRt.sessionState match
-            case SlotSessionState.Live(gen, _, _, _, _, None)
-                if m.supervisor.state.isInstanceOf[SupervisorState.Ready] =>
-              val nextOrder = open.nextCreditOrder.next
-              open.nextCreditOrder = nextOrder
-              open.lanes = open.lanes.updated(
-                res.slot.value,
-                m.copy(activity = LiveSlotActivity.Ready(ReadyCredit(res.slot, gen, nextOrder)))
-              )
+            case SlotSessionState.Live(gen, _, _, _, _, None, _)
+                if sup.state.isInstanceOf[SupervisorState.Ready] =>
+              armReadyLaneLocked(open, res.slot, gen, sup, idleSince, out)
             case _ =>
               open.lanes =
                 open.lanes.updated(res.slot.value, m.copy(activity = LiveSlotActivity.Cold))
         case _ => ()
-      end match
       reconcileLocked(open, now, out)
     }
 
@@ -2015,27 +2834,29 @@ final private[actors] class ManagedPoolImpl[Q, A](
       active: ActiveInvocation
   ): Unit < Async =
     val work = active.work
-    // Gate actual `session.invoke` on `active.startGate` so if shutdown or deadline expiry settled
-    // `work` during dispatch side effects, ZERO adapter invocations occur (`J215-C8`).
     val invokeEffect: InvokeRace < Async =
       active.startGate.await.map {
         case false => InvokeRace.AbortedBeforeStart
         case true =>
-          val callTimedOut = new SharedSignal[Unit]
-          clock
-            .schedule(spec.callTimeout.toKyoDuration)(
-              Sync.Unsafe.defer(callTimedOut.completeDiscard(()))
-            )
-            .map { timer =>
-              Sync.ensure(Sync.Unsafe.defer { val _ = timer.unsafe.interrupt() }) {
-                Async.raceFirst(
-                  Abort
-                    .run[Throwable](session.invoke(callId, work.request))
-                    .map(InvokeRace.Resulted(_)),
-                  callTimedOut.await.andThen(InvokeRace.CallTimedOut)
-                )
+          // Wait for any cancelled in-flight heartbeat probe to finish before touching session adapter (`J216-A11`).
+          val waitProbe: Unit < Async = active.probeFence.fold[Unit < Async](())(_.await)
+          waitProbe.andThen {
+            val callTimedOut = new SharedSignal[Unit]
+            clock
+              .schedule(spec.callTimeout.toKyoDuration)(
+                Sync.Unsafe.defer(callTimedOut.completeDiscard(()))
+              )
+              .map { timer =>
+                Sync.ensure(Sync.Unsafe.defer(timer.cancel())) {
+                  Async.raceFirst(
+                    Abort
+                      .run[Throwable](session.invoke(callId, work.request))
+                      .map(InvokeRace.Resulted(_)),
+                    callTimedOut.await.andThen(InvokeRace.CallTimedOut)
+                  )
+                }
               }
-            }
+          }
       }
 
     hooks.beforeStartGate(slotId).andThen {
@@ -2043,31 +2864,40 @@ final private[actors] class ManagedPoolImpl[Q, A](
         atomic {
           active.task = Some(invokeFiber)
           val stillAuthorized = phase.isInstanceOf[LivePoolPhase.Open] &&
-            work.state.isInstanceOf[WorkLifecycle.Running] &&
-            !expiredDeadline(work.deadline) &&
+            (work.phase match
+              case CoalescedWorkPhase.Running(_, _, dispatched, _) =>
+                dispatched.exists(r =>
+                  r.settlement == RecipientSettlement.Active && !expiredDeadline(r.deadline)
+                )
+              case CoalescedWorkPhase.DetachedRunning(_, _) =>
+                !expiredDeadline(active.detachedDeadline)
+              case _ => false) &&
             (slotRuntimes(slotId.value).sessionState match
-              case SlotSessionState.Live(g, _, _, _, _, Some(a)) if g == gen && (a eq active) =>
+              case SlotSessionState.Live(g, _, _, _, _, Some(a), _) if g == gen && (a eq active) =>
                 true
               case _ => false)
           active.startGate.completeDiscard(stillAuthorized)
         }.andThen(invokeFiber.getResult).map { fiberResult =>
-          atomic {
+          commitAndDispatch {
             val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
             val now = clock.nowWorkerTime
             val slotRt = slotRuntimes(slotId.value)
-            val startedAt = work.state match
-              case WorkLifecycle.Running(_, s) => s
-              case _ => now
-            val wasAlreadySettled = work.state == WorkLifecycle.Settled
-            val deadlineExpiredNow = expiredDeadline(work.deadline)
+            val (startedAt, dispatchedRecs, expiryState, isDetached, wasAlreadySettled) =
+              work.phase match
+                case CoalescedWorkPhase.Running(_, s, d, ex) => (s, d.toVector, ex, false, false)
+                case CoalescedWorkPhase.DetachedRunning(_, s) =>
+                  (s, Vector.empty[RecipientEntry], SharedExpiryState.Clean, true, false)
+                case _ =>
+                  (now, Vector.empty[RecipientEntry], SharedExpiryState.Clean, false, true)
 
             val exitedBeforeReply = slotRt.sessionState match
               case SlotSessionState.ExitedWhileBusy(g, _, a) if g == gen && (a eq active) => true
               case _ => false
 
             // Clear active invocation on slot runtime.
+            active.cancelDetachedWatcher()
             slotRt.sessionState match
-              case live @ SlotSessionState.Live(g, _, _, _, _, Some(a))
+              case live @ SlotSessionState.Live(g, _, _, _, _, Some(a), _)
                   if g == gen && (a eq active) =>
                 slotRt.sessionState = live.copy(active = None)
               case SlotSessionState.ExitedWhileBusy(g, c, a) if g == gen && (a eq active) =>
@@ -2077,32 +2907,62 @@ final private[actors] class ManagedPoolImpl[Q, A](
             phase match
               case open: LivePoolPhase.Open =>
                 open.work = open.work - work.id
+                work.phase = CoalescedWorkPhase.Settled
                 val lane = open.lanes(slotId.value)
+
+                def settlePerRecipient(
+                    onLive: => Result[ManagedPoolError, A]
+                ): SettlementSummary =
+                  var liveCount = ActorCount.zero
+                  var expiredCount = ActorCount.zero
+                  dispatchedRecs.foreach { r =>
+                    if r.settlement == RecipientSettlement.Active then
+                      if expiredDeadline(r.deadline) then
+                        if settleRecipientLocked(
+                            Some(open),
+                            r,
+                            Result.fail(ManagedPoolError.Expired(ExpiryPhase.Execution)),
+                            out
+                          )
+                        then
+                          recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                          expiredCount = expiredCount.increment
+                      else if settleRecipientLocked(Some(open), r, onLive, out) then
+                        liveCount = liveCount.increment
+                  }
+                  SettlementSummary(liveCount, expiredCount)
+                end settlePerRecipient
+
                 if wasAlreadySettled then
                   if exitedBeforeReply then
+                    // Always reconcile when releasing `ExitedWhileBusy` ownership, even if orphan
+                    // expiry already moved the lane to `Cold` (`J216-C6`).
                     lane match
                       case LiveLane.Member(sup, _, _: LiveSlotActivity.Draining) =>
                         updateLaneSupervisorLocked(open, slotId, sup, LiveSlotActivity.Cold)
-                        reconcileLocked(open, now, out)
                       case _ => ()
+                    reconcileLocked(open, now, out)
                 else
                   fiberResult match
                     case Result.Success(InvokeRace.AbortedBeforeStart) =>
-                      val err: ManagedPoolError =
-                        if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
-                        else
+                      val summary = settlePerRecipient(
+                        Result.fail(
                           ManagedPoolError.Failed(
                             new RuntimeException("worker exited before invocation started")
                           )
-                      if work.settle(Result.fail(err)) && deadlineExpiredNow then
-                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                        )
+                      )
+                      val detachedExpired = isDetached && expiredDeadline(active.detachedDeadline)
+                      val allExpired = summary.liveSettled == ActorCount.zero &&
+                        (summary.expiredSettled.value > 0 ||
+                          expiryState == SharedExpiryState.ExpiryObserved || detachedExpired)
                       val reason =
-                        if deadlineExpiredNow then "request deadline exceeded before invocation"
+                        if allExpired then "request deadline exceeded before invocation"
                         else "worker exited before invocation started"
                       val (nextSup, _) = lane.supervisor.step(
                         SupervisorEvent.WorkerCrashedOrTimedOut(
                           reason,
-                          timedOut = deadlineExpiredNow,
+                          timedOut = allExpired,
                           now = now
                         )
                       )
@@ -2113,68 +2973,66 @@ final private[actors] class ManagedPoolImpl[Q, A](
                         else LiveSlotActivity.Draining(work.request)
                       updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
                       if !exitedBeforeReply then
-                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                        claimTeardownLocked(slotId, gen, TeardownMode.ForcedKill(), out)
                       reconcileLocked(open, now, out)
 
-                    case Result.Success(InvokeRace.Resulted(Result.Success(reply)))
-                        if !deadlineExpiredNow =>
-                      val _ = work.settle(Result.succeed(reply))
-                      val elapsed = startedAt.remainingUntil(now)
-                      recordMeasureLocked(out, PoolEvent.Completed(slotId, elapsed))
-                      if exitedBeforeReply then
-                        val (nextSup, actions) =
-                          lane.supervisor.step(SupervisorEvent.FinalReply(callId, now))
-                        actions.foreach {
-                          case SupervisorAction.RecordUnexpectedExit(reason) =>
-                            out += SideEffect.Observe(WorkerEvent.UnexpectedExit(slotId, reason))
-                          case _ => ()
-                        }
-                        updateLaneSupervisorLocked(open, slotId, nextSup, LiveSlotActivity.Cold)
-                      else
-                        val (readySup, _) =
-                          lane.supervisor.step(SupervisorEvent.CallFinished(callId, now))
-                        val liveStill = slotRt.sessionState match
-                          case SlotSessionState.Live(g, _, _, _, _, None) if g == gen => true
-                          case _ => false
-                        if liveStill && readySup.state.isInstanceOf[SupervisorState.Ready] then
-                          val nextOrder = open.nextCreditOrder.next
-                          open.nextCreditOrder = nextOrder
-                          val credit = ReadyCredit(slotId, gen, nextOrder)
-                          open.lanes = open.lanes.updated(
-                            slotId.value,
-                            LiveLane.Member(readySup, now, LiveSlotActivity.Ready(credit))
+                    case Result.Success(InvokeRace.Resulted(Result.Success(reply))) =>
+                      val summary = settlePerRecipient(Result.succeed(reply))
+                      // Check `active.detachedDeadline` on simultaneous detached reply (`J216-C5`).
+                      val detachedExpired = isDetached && expiredDeadline(active.detachedDeadline)
+                      val allExpiredAtReply = summary.liveSettled == ActorCount.zero &&
+                        (summary.expiredSettled.value > 0 ||
+                          expiryState == SharedExpiryState.ExpiryObserved || detachedExpired)
+                      if allExpiredAtReply then
+                        val (nextSup, _) = lane.supervisor.step(
+                          SupervisorEvent.WorkerCrashedOrTimedOut(
+                            "request deadline exceeded during execution",
+                            timedOut = true,
+                            now = now
                           )
-                        else
-                          updateLaneSupervisorLocked(open, slotId, readySup, LiveSlotActivity.Cold)
-                      end if
-                      reconcileLocked(open, now, out)
-
-                    case Result.Success(InvokeRace.Resulted(Result.Success(_))) =>
-                      if work.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Execution)))
-                      then
-                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
-                      val (nextSup, _) = lane.supervisor.step(
-                        SupervisorEvent.WorkerCrashedOrTimedOut(
-                          "request deadline exceeded during execution",
-                          timedOut = true,
-                          now = now
                         )
-                      )
-                      val nextAct: LiveSlotActivity =
-                        if exitedBeforeReply then LiveSlotActivity.Cold
-                        else LiveSlotActivity.Draining(work.request)
-                      updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
-                      if !exitedBeforeReply then
-                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
-                      reconcileLocked(open, now, out)
+                        val nextAct: LiveSlotActivity =
+                          if exitedBeforeReply then LiveSlotActivity.Cold
+                          else LiveSlotActivity.Draining(work.request)
+                        updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
+                        if !exitedBeforeReply then
+                          claimTeardownLocked(slotId, gen, TeardownMode.ForcedKill(), out)
+                        reconcileLocked(open, now, out)
+                      else
+                        val elapsed = startedAt.remainingUntil(now)
+                        recordMeasureLocked(out, PoolEvent.Completed(slotId, elapsed))
+                        if exitedBeforeReply then
+                          val (nextSup, actions) =
+                            lane.supervisor.step(SupervisorEvent.FinalReply(callId, now))
+                          actions.foreach {
+                            case SupervisorAction.RecordUnexpectedExit(reason) =>
+                              out += SideEffect.Observe(WorkerEvent.UnexpectedExit(slotId, reason))
+                            case _ => ()
+                          }
+                          updateLaneSupervisorLocked(open, slotId, nextSup, LiveSlotActivity.Cold)
+                        else
+                          val (readySup, _) =
+                            lane.supervisor.step(SupervisorEvent.CallFinished(callId, now))
+                          val liveStill = slotRt.sessionState match
+                            case SlotSessionState.Live(g, _, _, _, _, None, _) if g == gen => true
+                            case _ => false
+                          if liveStill && readySup.state.isInstanceOf[SupervisorState.Ready] then
+                            armReadyLaneLocked(open, slotId, gen, readySup, now, out)
+                          else
+                            updateLaneSupervisorLocked(
+                              open,
+                              slotId,
+                              readySup,
+                              LiveSlotActivity.Cold
+                            )
+                        end if
+                        reconcileLocked(open, now, out)
+                      end if
 
                     case Result.Success(InvokeRace.CallTimedOut) =>
-                      val err =
-                        if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
-                        else ManagedPoolError.TimedOut(spec.callTimeout)
-                      val _ = work.settle(Result.fail(err))
-                      if deadlineExpiredNow then
-                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                      val _ = settlePerRecipient(
+                        Result.fail(ManagedPoolError.TimedOut(spec.callTimeout))
+                      )
                       val (nextSup, _) = lane.supervisor.step(
                         SupervisorEvent.WorkerCrashedOrTimedOut(
                           s"exceeded ${spec.callTimeout} call timeout",
@@ -2187,18 +3045,11 @@ final private[actors] class ManagedPoolImpl[Q, A](
                         else LiveSlotActivity.Draining(work.request)
                       updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
                       if !exitedBeforeReply then
-                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                        claimTeardownLocked(slotId, gen, TeardownMode.ForcedKill(), out)
                       reconcileLocked(open, now, out)
 
-                    case Result.Success(InvokeRace.Resulted(errRes)) =>
-                      val cause =
-                        errRes.failureOrPanic.getOrElse(new RuntimeException("worker failed"))
-                      val err =
-                        if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
-                        else ManagedPoolError.Failed(cause)
-                      val _ = work.settle(Result.fail(err))
-                      if deadlineExpiredNow then
-                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                    case Result.Success(InvokeRace.Resulted(Result.Failure(cause))) =>
+                      val _ = settlePerRecipient(Result.fail(ManagedPoolError.Failed(cause)))
                       val reason = Option(cause.getMessage).getOrElse(cause.getClass.getSimpleName)
                       val (nextSup, _) = lane.supervisor.step(
                         SupervisorEvent.WorkerCrashedOrTimedOut(reason, timedOut = false, now = now)
@@ -2208,54 +3059,89 @@ final private[actors] class ManagedPoolImpl[Q, A](
                         else LiveSlotActivity.Draining(work.request)
                       updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
                       if !exitedBeforeReply then
-                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                        claimTeardownLocked(slotId, gen, TeardownMode.ForcedKill(), out)
+                      reconcileLocked(open, now, out)
+
+                    case Result.Success(InvokeRace.Resulted(Result.Panic(cause))) =>
+                      // Preserve worker panic provenance so `RetryPolicy.Idempotent` never retries defects (`J216-A9`).
+                      val _ = settlePerRecipient(Result.panic(cause))
+                      val reason = Option(cause.getMessage).getOrElse(cause.getClass.getSimpleName)
+                      val (nextSup, _) = lane.supervisor.step(
+                        SupervisorEvent.WorkerCrashedOrTimedOut(reason, timedOut = false, now = now)
+                      )
+                      val nextAct: LiveSlotActivity =
+                        if exitedBeforeReply then LiveSlotActivity.Cold
+                        else LiveSlotActivity.Draining(work.request)
+                      updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
+                      if !exitedBeforeReply then
+                        claimTeardownLocked(slotId, gen, TeardownMode.ForcedKill(), out)
                       reconcileLocked(open, now, out)
 
                     case errRes =>
                       val cause =
                         errRes.failureOrPanic.getOrElse(new RuntimeException("worker interrupted"))
-                      val _ = work.settle(Result.fail(ManagedPoolError.Failed(cause)))
+                      val _ = settlePerRecipient(Result.fail(ManagedPoolError.Failed(cause)))
                       if !exitedBeforeReply then
-                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                        claimTeardownLocked(slotId, gen, TeardownMode.ForcedKill(), out)
                       reconcileLocked(open, now, out)
                   end match
                 end if
               case stopping: LivePoolPhase.Stopping =>
-                val _ = work.settle(Result.fail(ManagedPoolError.Stopping))
+                val _ = settleAllRecipientsLocked(
+                  None,
+                  work,
+                  Result.fail(ManagedPoolError.Stopping),
+                  out
+                )
                 if exitedBeforeReply then onReapCompletedLocked(stopping, slotId)
               case LivePoolPhase.Stopped =>
-                val _ = work.settle(Result.fail(ManagedPoolError.Stopping))
+                val _ = settleAllRecipientsLocked(
+                  None,
+                  work,
+                  Result.fail(ManagedPoolError.Stopping),
+                  out
+                )
             end match
-            out.toVector
-          }.map(runEffects)
+            ((), out.toVector)
+          }
         }
       }
     }
   end runInvocation
 
-  // --- Idempotent Atomic Shutdown (J215-4, J215-C1) ---
+  // --- Idempotent Atomic Shutdown (J215-4, J215-C1, J216-A8, J216-C2, J216-C3, J216-C7) ---
 
-  private def sealShutdownStep: (Option[SharedSignal[Unit]], Vector[SideEffect]) < Sync =
-    atomic {
+  private def sealShutdownStep: Option[SharedSignal[Unit]] < Sync =
+    commitAndDispatch {
       val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
       phase match
         case LivePoolPhase.Stopped =>
+          admissionSealed.completeDiscard(())
           (None, Vector.empty)
         case stopping: LivePoolPhase.Stopping =>
+          admissionSealed.completeDiscard(())
           (Some(stopping.done), Vector.empty)
         case open: LivePoolPhase.Open =>
-          open.wakeTimer.foreach { f =>
-            val _ = f.unsafe.interrupt()
-          }
+          admissionSealed.completeDiscard(())
+          open.wakeTimer.foreach(_.cancel())
           open.wakeTimer = None
-          // Atomically settle EVERY blocked waiter, queued, reserved, AND running caller with Stopping (J215-4)!
           open.blocked.foreach { waiter =>
-            val _ = waiter.settle(Result.fail(ManagedPoolError.Stopping))
+            waiter.state = WaiterLifecycle.Settled
+            val _ = settleRecipientLocked(
+              Some(open),
+              waiter.recipient,
+              Result.fail(ManagedPoolError.Stopping),
+              out
+            )
           }
           open.work.values.foreach { entry =>
-            val _ = entry.settle(Result.fail(ManagedPoolError.Stopping))
+            val _ = settleAllRecipientsLocked(
+              Some(open),
+              entry,
+              Result.fail(ManagedPoolError.Stopping),
+              out
+            )
           }
-          // Cancel any unstarted `PendingLaunch` immediately so it never enters `pendingReap` (`J215-C1`).
           slotRuntimes.foreach { rt =>
             rt.sessionState match
               case SlotSessionState.PendingLaunch(g, c, _, exitComplete) =>
@@ -2263,7 +3149,6 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 exitComplete.completeDiscard(())
               case _ => ()
           }
-          // Identify every slot that has a live owner fiber or active session to reap!
           val toReap = slotRuntimes.collect {
             case rt if rt.hasReapableOwner => rt.id
           }.toSet
@@ -2275,20 +3160,25 @@ final private[actors] class ManagedPoolImpl[Q, A](
             val rt = slotRuntimes(slotId.value)
             rt.sessionState match
               case SlotSessionState.Spawning(gen, _, _, _, _) =>
-                out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.Graceful)
-              case SlotSessionState.Live(gen, _, _, _, _, activeOpt) =>
+                claimTeardownLocked(slotId, gen, TeardownMode.Graceful, out)
+              case SlotSessionState.Live(gen, _, _, _, _, activeOpt, _) =>
                 activeOpt.foreach { a =>
+                  a.cancelDetachedWatcher()
                   a.startGate.completeDiscard(false)
                   a.task.foreach { f =>
                     val _ = f.unsafe.interrupt()
                   }
                 }
-                out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.Graceful)
+                claimTeardownLocked(slotId, gen, TeardownMode.Graceful, out)
               case SlotSessionState.ExitedWhileBusy(_, _, active) =>
+                active.cancelDetachedWatcher()
                 active.startGate.completeDiscard(false)
                 active.task.foreach { f =>
                   val _ = f.unsafe.interrupt()
                 }
+              case _: SlotSessionState.TearingDown =>
+                // Preserve already-committed teardown (e.g., heartbeat ForcedKill + UnexpectedExit, `J216-C3`).
+                ()
               case _ => ()
             end match
           }
@@ -2296,30 +3186,36 @@ final private[actors] class ManagedPoolImpl[Q, A](
       end match
     }
 
-  /** Synchronous release entry point for `Scope.acquireRelease` so scope exit always seals the pool
-    * and launches teardown effects cleanly even when callers omit explicit `pool.shutdown`.
-    */
   private[actors] def triggerShutdownSync: Unit < Sync =
-    sealShutdownStep.map((_, effects) => runEffects(effects))
+    sealShutdownStep.unit
 
-  /** Synchronous seal helper for cross-platform white-box tests gating `measure` before `SpawnSlot`
-    * (`J215-C1`).
-    */
   private[actors] def sealShutdownNowForTest(): Unit =
-    synchronized {
+    val effectsToRun = synchronized {
+      val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
       phase match
         case open: LivePoolPhase.Open =>
-          open.wakeTimer.foreach { f =>
-            val _ = f.unsafe.interrupt()
-          }
+          admissionSealed.completeDiscard(())
+          open.wakeTimer.foreach(_.cancel())
           open.wakeTimer = None
           open.blocked.foreach { waiter =>
-            val _ = waiter.settle(Result.fail(ManagedPoolError.Stopping))
+            waiter.state = WaiterLifecycle.Settled
+            val _ = settleRecipientLocked(
+              Some(open),
+              waiter.recipient,
+              Result.fail(ManagedPoolError.Stopping),
+              out
+            )
           }
           open.work.values.foreach { entry =>
-            val _ = entry.settle(Result.fail(ManagedPoolError.Stopping))
+            val _ = settleAllRecipientsLocked(
+              Some(open),
+              entry,
+              Result.fail(ManagedPoolError.Stopping),
+              out
+            )
           }
           slotRuntimes.foreach { rt =>
+            val _ = revokeHeartbeatLocked(rt)
             rt.sessionState match
               case SlotSessionState.PendingLaunch(g, c, _, exitComplete) =>
                 rt.sessionState = SlotSessionState.Empty(g, c)
@@ -2331,21 +3227,21 @@ final private[actors] class ManagedPoolImpl[Q, A](
           }.toSet
           if toReap.isEmpty then phase = LivePoolPhase.Stopped
           else phase = LivePoolPhase.Stopping(toReap, new SharedSignal[Unit])
-        case _ => ()
+        case _ =>
+          admissionSealed.completeDiscard(())
+      end match
+      out.toVector
     }
+    val _ = dispatchEffectsUnsafe(effectsToRun)
+  end sealShutdownNowForTest
 
   def shutdown: Unit < Async =
-    sealShutdownStep.map { (doneOpt, effects) =>
-      runEffects(effects).andThen {
-        doneOpt match
-          case None => ()
-          case Some(done) =>
-            Fiber.initUnscoped(done.await).map(_.uninterruptible.map(_.get))
-      }
+    sealShutdownStep.map {
+      case None => ()
+      case Some(done) =>
+        Fiber.initUnscoped(done.await).map(_.uninterruptible.map(_.get))
     }
 
-  /** Internal helper for white-box tests verifying stale readiness events after rollback/shutdown.
-    */
   private[actors] def injectStaleHandshakeForTest(
       slotId: SlotId,
       staleGen: SessionGeneration

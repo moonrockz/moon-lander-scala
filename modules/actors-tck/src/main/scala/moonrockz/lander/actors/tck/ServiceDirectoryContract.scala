@@ -117,11 +117,13 @@ abstract class ServiceDirectoryContract extends Test[Async]:
     end for
   }
 
-  "R613 R614 R615 R617 R618 R619 ElasticWorkerGuideExamples execute cleanly on this platform" in check {
+  "R613 R614 R615 R617 R618 R619 R620 R621 R622 R623 ElasticWorkerGuideExamples execute cleanly on this platform" in check {
     for
       keyed <- ElasticWorkerGuideExamples.runElasticKeyedPool(platform)
       avail <- ElasticWorkerGuideExamples.runFirstAvailableWithDeadlines(platform)
       dir <- ElasticWorkerGuideExamples.runNamedServiceDirectory(platform)
+      coal <- ElasticWorkerGuideExamples.runCoalescingAndRetry(platform)
+      prog <- ElasticWorkerGuideExamples.runProgressiveAndHeartbeats(platform)
     yield
       assert(keyed.atlasAnswer.endsWith(":atlas") && keyed.lunaAnswer.endsWith(":luna"))
       assert(keyed.metrics.slots.value >= 1)
@@ -130,5 +132,13 @@ abstract class ServiceDirectoryContract extends Test[Async]:
       assert(dir.services.map(_.value) == Vector("search", "render"))
       assert(dir.searchReply == "search:actors" && dir.renderReply == "render:report")
       assert(dir.unknownMissing)
+      assert(
+        coal.sharedReplyA == "ok:tenant-a:profile" &&
+          coal.sharedReplyB == "ok:tenant-a:profile" &&
+          coal.sharedInvocations == 1
+      )
+      assert(coal.recoveredReply == "ok:flaky-read")
+      assert(prog.partials == Vector("module-a:parsed", "module-a:compiled"))
+      assert(prog.finalReply == "module-a:ready" && prog.probedReply == 42 && prog.probeObserved)
   }
 end ServiceDirectoryContract

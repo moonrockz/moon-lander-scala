@@ -3042,11 +3042,89 @@ Scala design choices in J2.15:
    private constructors with `with*` / `ManagedSession.of` / `inMemory` builders
    so J2.16 additions preserve source compatibility.
 
-`actor-workers` stays `partial` in [openspec/port.yaml](openspec/port.yaml)
-until Wave J2.16 delivers the remaining four extension requirements from the
-pinned `actor-workers` specification: optional coalescing of waiting reads,
-`ProgressivePool` / `ProgressiveSession`, opt-in `RetryPolicy.Idempotent` with
-`RetryBudget`, and session `HeartbeatSpec` probes.
+`actor-workers` stayed `partial` in [openspec/port.yaml](openspec/port.yaml)
+until Wave J2.16 delivered the remaining four extension requirements below.
+
+## J2.16 — Coalescing waiting reads, progressive replies, idempotent retries, and session heartbeats
+
+[The elastic workers journey](website/docs/journeys/elastic-workers.md#opt-in-coalescing-of-waiting-reads-and-idempotent-retries-j216)
+delivers slice 2 of 2 (`R620`–`R623`) for the pinned
+[`actor-workers` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actor-workers/spec.md),
+bringing `actor-workers` to **100% parity (15/15 requirements, 43/43 pinned
+scenario names preserved verbatim)** across JVM, Scala.js, and Scala Native and
+promoting `actor-workers` from `partial` to `ported` in
+[openspec/port.yaml](openspec/port.yaml).
+
+| Pinned `actor-workers` scenario (all 43 verbatim titles) & pinned upstream test rows | Local requirement & executable Scala evidence (JVM, Scala.js, Scala Native + JVM BDD) |
+| --- | --- |
+| 1. `Independent calls` (`workers.mbt`) | `R100`, `R102`: `ActorContract` (`R100` / `R102` independent routing slots), `ActorPlatformContract`, `actors.feature`. |
+| 2. `Backpressure` (`workers.mbt`) | `R100`, `R101`: `ActorContract` (`R101` bounded rejection), `ActorPlatformContract`, `actors.feature`. |
+| 3. `A short read arrives during a long build` (`workers.mbt`) | `R101`: `ActorContract` (`R101` interactive priority ahead of batch), `ElasticWorkerContract`, `actors.feature`. |
+| 4. `One session fails` (`workers.mbt`) | `R102`: `ActorContract` (`R102` isolated slot failure), `ElasticWorkerContract`, `actors.feature`. |
+| 5. `An exit arrives before the final reply` (`workers.mbt`) | `R613`: `WorkerSupervisorTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 6. `A worker times out` (`workers.mbt`) | `R102`, `R613`: `ActorContract`, `ElasticWorkerContract` (`R613` `TimedOut(limit)`), `actors.feature`. |
+| 7. `Restart window` (`workers.mbt`) | `R613`: `WorkerSupervisorTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 8. `Closed pool` (`workers.mbt`) | `R103`, `R616`: `ActorContract`, `ElasticWorkerContract`, `actors.feature`. |
+| 9. `In-memory worker` (`workers.mbt`) | `R102`, `R613`: `ActorContract`, `ElasticWorkerContract` (`ManagedSession.inMemory`), `actors.feature`. |
+| 10. `Invalid limits` | `R614`: `RendezvousAndPolicyTest`, `RendezvousAndPolicyContract`, `elastic_workers_and_service_pools.feature`. |
+| 11. `Sustained independent demand` | `R614`: `ManagedPoolStateTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 12. `No useful growth` | `R614`: `RendezvousAndPolicyTest`, `ElasticWorkerContract`. |
+| 13. `Failed growth` | `R614`: `ElasticWorkerContract` (`R614` candidate rollback preserves membership and restart budget). |
+| 14. `Idle capacity` | `R614`: `ManagedPoolStateTest` (`J215-8`), `ElasticWorkerContract` (retiring above minimum preserves `idleSince`). |
+| 15. `Addition and removal` | `R615`: `RendezvousAndPolicyLaws`, `RendezvousAndPolicyContract`, `elastic_workers_and_service_pools.feature`. |
+| 16. `Portable selection` | `R615`: `RendezvousAndPolicyLaws`, `RendezvousAndPolicyContract` (pinned MoonBit UTF-8 FNV-1a vectors & unsigned SplitMix64). |
+| 17. `Work in flight` | `R616`: `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature` (key fencing). |
+| 18. `Stale submission` | `R616`: `ManagedPoolBoundaryTest`, `ElasticWorkerContract` (re-lookup on revision change). |
+| 19. `Stop during resize` | `R616`: `ManagedPoolStateTest` (`J215-4`), `ManagedPoolBoundaryTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 20. `Cold start and variable job duration` | `R550`, `R617`: `ActorPlatformContract`, `ElasticWorkerContract`, `available_workers.feature`. |
+| 21. `No credit during cancellation or retirement` | `R617`: `ManagedPoolStateTest` (`J215-C9`), `ElasticWorkerContract` (detached caller retains deadline). |
+| 22. `Shared queue priority` | `R550`, `R617`: `ActorPlatformContract`, `ElasticWorkerContract`. |
+| 23. `Duplicate and late offers` | `R617`: `ManagedPoolStateTest` (`J215-5`), `ManagedPoolBoundaryTest` (`deliverReservationForTest`). |
+| 24. `Lost reservation` | `R617`: `ManagedPoolStateTest` (`J215-5`), `ManagedPoolBoundaryTest` (`beforeReserveAccept`). |
+| 25. `Independent growth` | `R617`: `ElasticWorkerContract` (`FirstAvailable` elastic growth under sustained demand). |
+| 26. `Work limit reached` | `R551`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`. |
+| 27. `Bounded producers` | `R551`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract` (FIFO producer promotion). |
+| 28. `Shutdown at capacity` | `R553`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`. |
+| 29. `Admission expires first` | `R552`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 30. `Deadline during transfer` | `R618`: `ManagedPoolBoundaryTest` (`J215-6`), `ElasticWorkerContract` (single-authority `Clock.Deadline` across transfer). |
+| 31. `Deadline during execution` | `R552`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`, `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-C5`). |
+| 32. `Independent recipients` | `R620`: `RetryAndHeartbeatLaws`, `CoalescingAndRetryContract`, `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A3`–`A5`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.coalesce`). |
+| 33. `All callers leave` | `R620`: `RetryAndHeartbeatLaws`, `CoalescingAndRetryContract`, `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A3`–`A4`), `elastic_workers_and_service_pools.feature` (`@j216.coalesce`). |
+| 34. `Different context` | `R620`: `CoalescingAndRetryContract` (`FirstAvailable` + `Keyed` auth/freshness + colliding `KeyHash` `sameKey` guard, `J216-A13`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.coalesce`). |
+| 35. `Independent service isolation` | `R619`: `ServiceDirectoryContract` (`J215-9`), `ElasticWorkerGuideExamples`, `ElasticWorkerGuideSyncTest`, `elastic_workers_and_service_pools.feature` (`@j215.directory`). |
+| 36. `Unknown service rejected` | `R619`: `RendezvousAndPolicyLaws`, `ServiceDirectoryContract`, `elastic_workers_and_service_pools.feature` (`@j215.directory`). |
+| 37. `Ordered partial progress before completion` | `R621`: `RetryAndHeartbeatLaws`, `ProgressiveAndHeartbeatContract`, `ElasticWorkerGuideExamples`, `elastic_workers_and_service_pools.feature` (`@j216.progress`). |
+| 38. `Late partial update after timeout` | `R621`: `ProgressiveAndHeartbeatContract` (`J216-A7`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A6`, `J216-C4` natural exit before buffered reply), `elastic_workers_and_service_pools.feature` (`@j216.progress`). |
+| 39. `Default policy never replays` | `R622`: `CoalescingAndRetryContract`, `elastic_workers_and_service_pools.feature` (`@j216.retry`). |
+| 40. `Opt-in retry respects deadline and budget` (pinned rows: `delay_for(-1)` -> `RetryCount.of(-1)` rejected; `delay_for(0)` -> `RetryCount.of(0)` rejected; `delay_for(1)` -> `delayFor(RetryCount.first)` == step 1; `delay_for(5)` -> `delayFor(RetryCount.of(5))` clamped to final step — Rule 4 decision #1) | `R622`: `RetryAndHeartbeatTest`, `RetryAndHeartbeatLaws` (`J216-A15`), `CoalescingAndRetryContract` (`maxRetries + 1`, clamping, `ServiceDirectory.callWithRetry`, `J216-C17`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A8`, `J216-A10`, `J216-C11`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.retry`). |
+| 41. `Non-retryable failure stops immediately` (plus worker `Abort.panic` non-retryability) | `R622`: `CoalescingAndRetryContract` (`TransientNetworkError` vs identical-message `IllegalArgumentException`, `J216-C17`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A9`, `J216-C9` `Interrupted` & 2-slot `Transient`), `elastic_workers_and_service_pools.feature` (`@j216.retry`). |
+| 42. `Default local sessions send no probes` | `R623`: `WorkerSupervisorTest`, `RetryAndHeartbeatTest`, `ProgressiveAndHeartbeatContract` (`J216-A16`), `elastic_workers_and_service_pools.feature` (`@j216.heartbeat`). |
+| 43. `Missed remote heartbeats trigger supervised recovery` | `R623`: `WorkerSupervisorTest`, `RetryAndHeartbeatLaws` (`J216-A14`, `J216-C14`), `ProgressiveAndHeartbeatContract` (`J216-A12`, `J216-A14`, `J216-C15`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-C1`–`C3`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.heartbeat`). |
+
+### Owner Rule 4 intentional strengthenings (J2.16)
+
+Under Rule 4 of the porting policy, the repository owner approved four Scala
+design decisions in J2.16:
+
+1. **Checked `RetryCount` on `RetryBudget.delayFor(attempt: RetryCount)` (`J216-A15`):**
+   Replaces raw `Int` attempt indices with checked positive 1-based
+   `RetryCount` (`RetryCount.first`, saturating `.next`, `RetryCount.of`),
+   matching `RestartBudget.backoffFor(RestartCount)`.
+2. **Checked `MissedProbeLimit` & `ActorCount` heartbeat counters (`J216-A15`):**
+   `HeartbeatSpec.of(interval: TimeLimit, maxMissed: MissedProbeLimit)` rejects
+   raw integers at compile time, and `WorkerSupervisor.missedHeartbeats` exposes
+   checked `ActorCount` (via `ActorCount.increment`) rather than raw `Int`.
+3. **Additive source-compatible extension methods (`J216-A2`):**
+   Existing abstract signatures of `ManagedWorkerPlatform.managedPool`,
+   `ManagedPool.call`, and `ManagedSession.of` / `inMemory` stay unchanged so
+   external implementations compile without modification; J2.16 adds
+   `managedPoolWithCoalescing`, `progressivePool`, `callWithRetry`, and
+   `ManagedSession.withProbe`.
+4. **Kyo fiber interruption semantics during retry backoff and calls (`J216-A8`):**
+   External Kyo fiber interruption cancels waiting work / detaches active work
+   and propagates Kyo `Panic(Interrupted)` to the interrupted fiber while
+   leaving zero leaked alarms on `ActorTestClock`; internal/explicit
+   cancellation settles waiting recipients with `ManagedPoolError.Cancelled`.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

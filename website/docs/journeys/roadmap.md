@@ -170,8 +170,14 @@ adds supervised `ManagedPool`s (`ManagedWorkerPlatform`), per-slot restart
 budgets and idle retirement, elastic scaling with portable unsigned 64-bit
 rendezvous placement, safe membership handoffs with key fencing, full managed
 bounded admission and deadlines, and isolated `ServiceDirectory` routing.
-`actor-workers` stays partial pending J2.16 (coalescing, progressive pools,
-idempotent retries, and session heartbeats); eventing bridges also remain partial.
+[J2.16 — Extend managed workers with coalescing, progressive replies, retries, and heartbeats](elastic-workers.md#opt-in-coalescing-of-waiting-reads-and-idempotent-retries-j216)
+adds opt-in coalescing of equivalent waiting reads (`managedPoolWithCoalescing`),
+ordered progressive partial replies (`ProgressivePool` / `ProgressiveSession`)
+with authoritative post-terminal suppression, opt-in idempotent retry policies
+(`RetryPolicy.Idempotent`, `callWithRetry`) keeping `NoRetry` default and
+never retrying worker panics, and optional idle session heartbeats
+(`HeartbeatSpec`, `ManagedSession.withProbe`) with full 43-scenario parity.
+`actor-workers` is ported; eventing bridges remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

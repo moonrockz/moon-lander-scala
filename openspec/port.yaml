@@ -277,15 +277,18 @@ capabilities:
       - moon-lander-actors-tck
   - source: actor-workers
     target: actor-workers
-    status: partial
+    status: ported
     note: >-
-      Fixed routing, local first-available dispatch, and since J2.15 supervised ManagedPool
-      (R613–R619): per-slot restart budgets/backoff/idle retirement, elastic scaling with
-      portable unsigned 64-bit SplitMix64 rendezvous placement, safe membership handoffs with
-      key fencing, single-use first-available credits and independent growth, full managed
-      bounded admission/deadlines, and isolated ServiceDirectory routing on JVM, JS, and Native.
-      Coalescing, ProgressivePool, opt-in idempotent retry, and session heartbeats remain open
-      for J2.16. See PORTING.md J2.15 for Rule 4 strengthenings.
+      R100–R103, R550–R553, and R613–R623 cover all 15 requirements and all 43 pinned
+      actor-workers scenarios across JVM, Scala.js, and Scala Native: fixed and elastic
+      supervised ManagedPools, portable unsigned 64-bit SplitMix64 rendezvous placement,
+      key-fenced membership handoffs, single-use FirstAvailable credits, bounded admission
+      and single-authority Clock.Deadline timing, isolated ServiceDirectory routing, opt-in
+      coalescing of waiting reads (managedPoolWithCoalescing), ordered progressive partial
+      replies (ProgressivePool / ProgressiveSession) with post-terminal suppression, opt-in
+      idempotent retries (RetryPolicy.Idempotent / callWithRetry) keeping NoRetry default
+      and non-retryable worker panics, and optional idle session heartbeats (HeartbeatSpec
+      / ManagedSession.withProbe). See PORTING.md J2.15–J2.16 for Rule 4 owner decisions.
       MoonBit JS and Scala JVM share @case.j2.workers.
     wave: J2
     modules:

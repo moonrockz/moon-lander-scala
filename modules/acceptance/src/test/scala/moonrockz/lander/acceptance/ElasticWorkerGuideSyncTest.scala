@@ -73,7 +73,7 @@ class ElasticWorkerGuideSyncTest extends Test[Any]:
     assert(dir != null, s"Could not find repository root above $start")
     dir
 
-  "R613 R614 R615 R616 R617 R618 R619 published Scala examples in elastic-workers.md match ElasticWorkerGuideExamples verbatim" in {
+  "R613 R614 R615 R616 R617 R618 R619 R620 R621 R622 R623 published Scala examples in elastic-workers.md match ElasticWorkerGuideExamples verbatim" in {
     val root = findRepoRoot(Path.of("."))
     val guidePath = root.resolve("website/docs/journeys/elastic-workers.md")
     val fixturePath = root.resolve(

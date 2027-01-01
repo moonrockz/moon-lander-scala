@@ -9,6 +9,9 @@ import moonrockz.lander.testkit.{Waits, must}
 final class ElasticWorkerSteps extends ScalaDsl with EN:
   private def size(n: Int): PoolSize = must(PoolSize.of(n))
   private def ms(n: Int): TimeLimit = must(TimeLimit.ofMillis(n))
+  private def retries(n: Int): RetryCount = must(RetryCount.of(n))
+  private def missed(n: Int): MissedProbeLimit = must(MissedProbeLimit.of(n))
+  private def restartCount(n: Int): RestartCount = must(RestartCount.of(n))
   private def limits(pending: Int, waiters: Int): QueueLimits =
     must(QueueLimits.of(pending, waiters))
   private def slot(n: Int): SlotId = must(SlotId.of(n))
@@ -66,10 +69,56 @@ final class ElasticWorkerSteps extends ScalaDsl with EN:
       afterShutdownError: Option[ServiceCallError]
   )
 
+  private def countOf(n: Int): ActorCount =
+    var c = ActorCount.zero
+    var i = 0
+    while i < n do
+      c = c.increment
+      i += 1
+    c
+
+  final private case class CoalesceObservation(
+      sharedInvocationCount: ActorCount,
+      sharedReplyA: String,
+      sharedReplyB: String,
+      distinctReply: String,
+      shortExpiredPhase: Option[ExpiryPhase],
+      cancelledAllSkipped: Boolean
+  )
+
+  final private case class ProgressiveObservation(
+      orderedPartials: Vector[String],
+      finalReply: String,
+      lateAfterTimeoutCount: ActorCount,
+      timeoutPhase: Option[ExpiryPhase]
+  )
+
+  final private case class RetryObservation(
+      noRetryAttempts: ActorCount,
+      noRetryFailed: Boolean,
+      recoveredReply: String,
+      recoveredAttempts: ActorCount,
+      nonRetryableAttempts: ActorCount,
+      panicAttempts: ActorCount,
+      panicPreserved: Boolean,
+      deadlineExceededPhase: Option[ExpiryPhase]
+  )
+
+  final private case class HeartbeatObservation(
+      defaultLocalProbes: ActorCount,
+      killBeforeUnexpectedExit: Boolean,
+      replacementReply: Int,
+      replacementStarts: ActorCount
+  )
+
   private var policyObs = Option.empty[PolicyRendezvousObservation]
   private var elasticObs = Option.empty[ElasticHandoffObservation]
   private var superviseObs = Option.empty[SupervisionStopObservation]
   private var directoryObs = Option.empty[DirectoryObservation]
+  private var coalesceObs = Option.empty[CoalesceObservation]
+  private var progressiveObs = Option.empty[ProgressiveObservation]
+  private var retryObs = Option.empty[RetryObservation]
+  private var heartbeatObs = Option.empty[HeartbeatObservation]
 
   When(
     """I validate checked elastic policy bounds and select owners for 1008 keys across slot addition and removal"""
@@ -454,5 +503,426 @@ final class ElasticWorkerSteps extends ScalaDsl with EN:
     assert(obs.aliasedPoolError.exists(_.isInstanceOf[ServiceError.DuplicatePool]))
     assert(obs.unknownServiceError.exists(_.isInstanceOf[ServiceCallError.UnknownService]))
     assert(obs.afterShutdownError.contains(ServiceCallError.Pool(ManagedPoolError.Stopping)))
+  }
+
+  When(
+    """equivalent reads wait behind an active call on a coalescing pool alongside distinct contexts and independent expirations"""
+  ) { () =>
+    import kyo.AllowUnsafe.embrace.danger
+    coalesceObs = Some(
+      KyoApp.Unsafe
+        .runAndBlock(10.seconds) {
+          ActorTestClock.run { clock =>
+            Scope.run {
+              Abort
+                .run[Any] {
+                  for
+                    holdStarted <- Fiber.Promise.init[Unit, Any]
+                    holdRelease <- Fiber.Promise.init[Unit, Any]
+                    hold2Started <- Fiber.Promise.init[Unit, Any]
+                    hold2Release <- Fiber.Promise.init[Unit, Any]
+                    invoked <- AtomicRef.init(Vector.empty[String])
+                    pool <- Actors.managedPoolWithCoalescing[String, String](
+                      PoolSizing.Fixed(size(1)),
+                      DispatchPolicy.FirstAvailable,
+                      limits(4, 1),
+                      coalesce = (a, b) => a == b
+                    )(_ =>
+                      ManagedSession.inMemory[String, String]((_, req) =>
+                        invoked.updateAndGet(_ :+ req).andThen {
+                          req match
+                            case "hold" =>
+                              holdStarted.completeUnitDiscard.andThen(holdRelease.get).andThen("h1")
+                            case "hold2" =>
+                              hold2Started.completeUnitDiscard
+                                .andThen(hold2Release.get)
+                                .andThen("h2")
+                            case other => s"ok:$other"
+                        }
+                      )
+                    )
+                    active <- Fiber.init(pool.call("hold"))
+                    _ <- holdStarted.get
+                    r1 <- Fiber.init(pool.call("alice:v1"))
+                    _ <- await(pool.metrics.map(_.pending.value == 1))
+                    r2 <- Fiber.init(pool.call("alice:v1"))
+                    _ <- await(pool.metrics.map(_.pending.value == 2))
+                    shortDl <- Clock.deadline(10.millis)
+                    rExp <- Fiber.init(
+                      Abort.run[ManagedPoolError](pool.call("alice:v1", deadline = Some(shortDl)))
+                    )
+                    _ <- await(pool.metrics.map(_.pending.value == 3))
+                    rBob <- Fiber.init(pool.call("bob:v1"))
+                    _ <- await(pool.metrics.map(_.pending.value == 4))
+                    _ <- clock.advance(ms(10))
+                    expOut <- rExp.get
+                    _ <- holdRelease.completeUnitDiscard
+                    _ <- active.get
+                    a1 <- r1.get
+                    a2 <- r2.get
+                    bob <- rBob.get
+                    seenAfterFirst <- invoked.get
+
+                    // Cancelling ALL waiting recipients on a coalesced entry skips invocation completely.
+                    active2 <- Fiber.init(pool.call("hold2"))
+                    _ <- hold2Started.get
+                    c1 <- Fiber.init(Abort.run[ManagedPoolError](pool.call("cancelled-read")))
+                    _ <- await(pool.metrics.map(_.pending.value == 1))
+                    c2 <- Fiber.init(Abort.run[ManagedPoolError](pool.call("cancelled-read")))
+                    _ <- await(pool.metrics.map(_.pending.value == 2))
+                    _ <- c1.interruptAwait
+                    _ <- c2.interruptAwait
+                    _ <- await(pool.metrics.map(_.pending.value == 0))
+                    _ <- hold2Release.completeUnitDiscard
+                    _ <- active2.get
+                    seenFinal <- invoked.get
+                    _ <- pool.shutdown
+                  yield CoalesceObservation(
+                    sharedInvocationCount = countOf(seenAfterFirst.count(_ == "alice:v1")),
+                    sharedReplyA = a1,
+                    sharedReplyB = a2,
+                    distinctReply = bob,
+                    shortExpiredPhase = expOut.failure.toOption.collect {
+                      case ManagedPoolError.Expired(p) => p
+                    },
+                    cancelledAllSkipped = !seenFinal.contains("cancelled-read")
+                  )
+                }
+                .map(_.foldError(identity, e => throw new IllegalStateException(e.toString)))
+            }
+          }
+        }
+        .getOrThrow
+    )
+  }
+
+  Then(
+    """equivalent waiting reads share one invocation, distinct contexts stay separate, and cancelling the last shared reader skips invocation"""
+  ) { () =>
+    val obs = coalesceObs.getOrElse(throw new AssertionError("missing coalesce observation"))
+    assert(obs.sharedInvocationCount.value == 1)
+    assert(obs.sharedReplyA == "ok:alice:v1" && obs.sharedReplyB == "ok:alice:v1")
+    assert(obs.distinctReply == "ok:bob:v1")
+    assert(obs.shortExpiredPhase.contains(ExpiryPhase.Queued))
+    assert(obs.cancelledAllSkipped)
+  }
+
+  When(
+    """a progressive worker emits ordered partial updates before replying and another timed-out session emits a late buffered update"""
+  ) { () =>
+    import kyo.AllowUnsafe.embrace.danger
+    progressiveObs = Some(
+      KyoApp.Unsafe
+        .runAndBlock(10.seconds) {
+          ActorTestClock.run { clock =>
+            Scope.run {
+              Abort
+                .run[Any] {
+                  val partials1 = scala.collection.mutable.ArrayBuffer.empty[String]
+                  val partials2 = scala.collection.mutable.ArrayBuffer.empty[String]
+                  for
+                    capturedEmit <- Fiber.Promise.init[String => Unit, Any]
+                    p1 <- Actors.progressivePool[String, String, String](
+                      PoolSizing.Fixed(size(1)),
+                      DispatchPolicy.FirstAvailable,
+                      limits(2, 1)
+                    )(_ =>
+                      ProgressiveSession.inMemory[String, String, String]((_, req, emit) =>
+                        Sync.defer {
+                          emit(s"$req:step-1")
+                          emit(s"$req:step-2")
+                          emit(s"$req:step-3")
+                          s"$req:done"
+                        }
+                      )
+                    )
+                    reply1 <- p1.call(
+                      "build",
+                      onPartial = p => partials1.synchronized { val _ = partials1 += p }
+                    )
+                    _ <- p1.shutdown
+
+                    p2 <- Actors.progressivePool[String, String, String](
+                      PoolSizing.Fixed(size(1)),
+                      DispatchPolicy.FirstAvailable,
+                      limits(2, 1)
+                    )(_ =>
+                      ProgressiveSession.inMemory[String, String, String]((_, _, emit) =>
+                        Sync
+                          .defer(emit("before-timeout"))
+                          .andThen(capturedEmit.completeDiscard(Result.succeed(emit)))
+                          .andThen(Async.never)
+                      )
+                    )
+                    dl <- Clock.deadline(15.millis)
+                    slow <- Fiber.init(
+                      Abort.run[ManagedPoolError](
+                        p2.call(
+                          "slow",
+                          onPartial = p => partials2.synchronized { val _ = partials2 += p },
+                          deadline = Some(dl)
+                        )
+                      )
+                    )
+                    emit <- capturedEmit.get
+                    _ <- clock.advance(ms(15))
+                    out2 <- slow.get
+                    beforeLate <- Sync.defer(partials2.synchronized(partials2.length))
+                    _ <- Sync.defer(emit("after-timeout"))
+                    afterLate <- Sync.defer(partials2.synchronized(partials2.length))
+                    _ <- p2.shutdown
+                  yield ProgressiveObservation(
+                    orderedPartials = partials1.toVector,
+                    finalReply = reply1,
+                    lateAfterTimeoutCount = countOf(afterLate - beforeLate),
+                    timeoutPhase = out2.failure.toOption.collect {
+                      case ManagedPoolError.Expired(p) => p
+                    }
+                  )
+                  end for
+                }
+                .map(_.foldError(identity, e => throw new IllegalStateException(e.toString)))
+            }
+          }
+        }
+        .getOrThrow
+    )
+  }
+
+  Then(
+    """the caller receives ordered partial updates before the final reply and late post-terminal updates are dropped"""
+  ) { () =>
+    val obs = progressiveObs.getOrElse(throw new AssertionError("missing progressive observation"))
+    assert(obs.orderedPartials == Vector("build:step-1", "build:step-2", "build:step-3"))
+    assert(obs.finalReply == "build:done")
+    assert(obs.lateAfterTimeoutCount == ActorCount.zero)
+    assert(obs.timeoutPhase.contains(ExpiryPhase.Execution))
+  }
+
+  When(
+    """a call fails under default NoRetry and idempotent calls encounter transient, non-retryable, and panic failures under a deadline"""
+  ) { () =>
+    import kyo.AllowUnsafe.embrace.danger
+    val transientErr = new RuntimeException("transient")
+    val fatalErr = new IllegalArgumentException("fatal")
+    val panicErr = new IllegalStateException("bug")
+    val budget = must(RetryBudget.of(retries(2), Vector(ms(15), ms(30))))
+    val policy = RetryPolicy.Idempotent(
+      budget,
+      {
+        case ManagedPoolError.Failed(err) => err eq transientErr
+        case _ => false
+      }
+    )
+    retryObs = Some(
+      KyoApp.Unsafe
+        .runAndBlock(10.seconds) {
+          ActorTestClock.run { clock =>
+            Scope.run {
+              Abort
+                .run[Any] {
+                  for
+                    attempts <- AtomicInt.init(0)
+                    released <- AtomicInt.init(0)
+                    pool <- Actors.managedPool[String, String](
+                      PoolSizing.Fixed(size(1)),
+                      DispatchPolicy.FirstAvailable,
+                      limits(4, 1),
+                      spec = WorkerSpec.default.withRestartPolicy(RestartPolicy.Temporary)
+                    )(_ =>
+                      ManagedSession.inMemory[String, String](
+                        invoke = (_, req) =>
+                          attempts.incrementAndGet.map { n =>
+                            req match
+                              case "no-retry" => Abort.fail(transientErr)
+                              case "recover" =>
+                                if n == 1 then Abort.fail(transientErr) else s"recovered-$n"
+                              case "fatal" => Abort.fail(fatalErr)
+                              case "panic" => Abort.panic(panicErr)
+                              case "short-dl" => Abort.fail(transientErr)
+                              case other => other
+                          },
+                        release = () => released.incrementAndGet.unit
+                      )
+                    )
+                    // 1. Default NoRetry
+                    _ <- attempts.set(0)
+                    noRetryRes <- Abort.run[ManagedPoolError](pool.call("no-retry"))
+                    noRetryCount <- attempts.get
+                    _ <- await(released.get.map(_ == 1))
+
+                    // 2. Transient recovery within budget
+                    _ <- attempts.set(0)
+                    r2Start <- released.get
+                    recFiber <- Fiber.init(
+                      Abort.run[ManagedPoolError](pool.callWithRetry("recover", policy))
+                    )
+                    _ <- await(released.get.map(_ == r2Start + 1))
+                    _ <- clock.awaitPending()
+                    _ <- clock.advance(ms(15))
+                    recRes <- recFiber.get
+                    recCount <- attempts.get
+
+                    // 3. Non-retryable stops immediately
+                    _ <- attempts.set(0)
+                    r3Start <- released.get
+                    _ <- Abort.run[ManagedPoolError](pool.callWithRetry("fatal", policy))
+                    nonRetryCount <- attempts.get
+                    _ <- await(released.get.map(_ == r3Start + 1))
+
+                    // 4. Panic stops immediately without entering classifier
+                    _ <- attempts.set(0)
+                    r4Start <- released.get
+                    panicRes <- Abort.run[ManagedPoolError](pool.callWithRetry("panic", policy))
+                    panicCount <- attempts.get
+                    _ <- await(released.get.map(_ == r4Start + 1))
+
+                    // 5. Absolute deadline shorter than backoff fails with Expired(Queued)
+                    _ <- attempts.set(0)
+                    shortDl <- Clock.deadline(5.millis)
+                    dlRes <- Abort.run[ManagedPoolError](
+                      pool.callWithRetry("short-dl", policy, deadline = Some(shortDl))
+                    )
+                    _ <- pool.shutdown
+                  yield RetryObservation(
+                    noRetryAttempts = countOf(noRetryCount),
+                    noRetryFailed =
+                      noRetryRes.failure.contains(ManagedPoolError.Failed(transientErr)),
+                    recoveredReply = recRes.getOrElse(""),
+                    recoveredAttempts = countOf(recCount),
+                    nonRetryableAttempts = countOf(nonRetryCount),
+                    panicAttempts = countOf(panicCount),
+                    panicPreserved = panicRes.panic.contains(panicErr),
+                    deadlineExceededPhase = dlRes.failure.toOption.collect {
+                      case ManagedPoolError.Expired(p) => p
+                    }
+                  )
+                }
+                .map(_.foldError(identity, e => throw new IllegalStateException(e.toString)))
+            }
+          }
+        }
+        .getOrThrow
+    )
+  }
+
+  Then(
+    """NoRetry never replays, transient failures recover within budget and deadline, and non-retryable or panic failures stop immediately"""
+  ) { () =>
+    val obs = retryObs.getOrElse(throw new AssertionError("missing retry observation"))
+    assert(obs.noRetryAttempts.value == 1 && obs.noRetryFailed)
+    assert(obs.recoveredReply == "recovered-2" && obs.recoveredAttempts.value == 2)
+    assert(obs.nonRetryableAttempts.value == 1)
+    assert(obs.panicAttempts.value == 1 && obs.panicPreserved)
+    assert(obs.deadlineExceededPhase.contains(ExpiryPhase.Queued))
+  }
+
+  When(
+    """a default local pool runs alongside an opt-in probed remote pool whose idle session misses consecutive heartbeats"""
+  ) { () =>
+    import kyo.AllowUnsafe.embrace.danger
+    heartbeatObs = Some(
+      KyoApp.Unsafe
+        .runAndBlock(10.seconds) {
+          ActorTestClock.run { clock =>
+            Scope.run {
+              Abort
+                .run[Any] {
+                  val hb = HeartbeatSpec.of(ms(10), missed(2))
+                  val budget =
+                    must(RestartBudget.of(restartCount(3), ms(60_000), Vector(ms(5))))
+
+                  for
+                    localProbes <- AtomicInt.init(0)
+                    localPool <- Actors.managedPool[Int, Int](
+                      PoolSizing.Fixed(size(1)),
+                      DispatchPolicy.FirstAvailable,
+                      limits(2, 1)
+                    )(_ =>
+                      ManagedSession
+                        .inMemory[Int, Int]((_, n) => n)
+                        .map(_.withProbe(() => localProbes.incrementAndGet.unit))
+                    )
+                    _ <- localPool.call(1)
+                    _ <- clock.advance(ms(50))
+                    localProbeCount <- localProbes.get
+                    _ <- localPool.shutdown
+
+                    starts <- AtomicInt.init(0)
+                    remoteProbes <- AtomicInt.init(0)
+                    order <- AtomicRef.init(Vector.empty[String])
+                    exitSeen <- Fiber.Promise.init[Unit, Any]
+                    remotePool <- Actors.managedPool[Int, Int](
+                      PoolSizing.Fixed(size(1)),
+                      DispatchPolicy.FirstAvailable,
+                      limits(2, 1),
+                      spec = WorkerSpec.default.withRestartBudget(budget).withHeartbeat(hb),
+                      observe = Some {
+                        case WorkerEvent.UnexpectedExit(_, _) =>
+                          order
+                            .updateAndGet(_ :+ "unexpected-exit")
+                            .andThen(exitSeen.completeUnitDiscard)
+                        case _ => ()
+                      }
+                    ) { _ =>
+                      starts.incrementAndGet.map { gen =>
+                        Fiber.Promise.init[Unit, Any].map { exitGate =>
+                          ManagedSession
+                            .of[Int, Int](
+                              initialize = () => (),
+                              invoke = (_, n) => gen * 100 + n,
+                              close = () => exitGate.completeUnitDiscard,
+                              kill = () =>
+                                order
+                                  .updateAndGet(_ :+ "kill")
+                                  .andThen(exitGate.completeUnitDiscard),
+                              waitExit = () => exitGate.get
+                            )
+                            .withProbe(() =>
+                              if gen == 1 then
+                                remoteProbes.incrementAndGet
+                                  .andThen(Abort.fail(new RuntimeException("silent")))
+                              else ()
+                            )
+                        }
+                      }
+                    }
+                    _ <- remotePool.call(1)
+                    _ <- clock.awaitPending(must(MessageCount.of(2)))
+                    r0 <- clock.totalRegistered
+                    _ <- clock.advance(ms(10))
+                    // Wait for probe #1 timeout + next heartbeat registration (`J216-C15`, zero wall-clock sleeps).
+                    _ <- clock.awaitRegistered(r0.increment.increment)
+                    _ <- clock.advance(ms(10))
+                    _ <- exitSeen.get
+                    ord <- order.get
+                    _ <- await(remotePool.metrics.map(_.live.value == 0))
+                    _ <- clock.advance(ms(5))
+                    replacement <- remotePool.call(2)
+                    totalStarts <- starts.get
+                    _ <- remotePool.shutdown
+                  yield HeartbeatObservation(
+                    defaultLocalProbes = countOf(localProbeCount),
+                    killBeforeUnexpectedExit = ord == Vector("kill", "unexpected-exit"),
+                    replacementReply = replacement,
+                    replacementStarts = countOf(totalStarts)
+                  )
+                  end for
+                }
+                .map(_.foldError(identity, e => throw new IllegalStateException(e.toString)))
+            }
+          }
+        }
+        .getOrThrow
+    )
+  }
+
+  Then(
+    """the default pool sends zero probes and the probed pool kills the unresponsive session before emitting UnexpectedExit and starts a replacement on demand"""
+  ) { () =>
+    val obs = heartbeatObs.getOrElse(throw new AssertionError("missing heartbeat observation"))
+    assert(obs.defaultLocalProbes == ActorCount.zero)
+    assert(obs.killBeforeUnexpectedExit)
+    assert(obs.replacementReply == 202 && obs.replacementStarts.value == 2)
   }
 end ElasticWorkerSteps
