@@ -3,7 +3,11 @@ package moonrockz.lander.actors
 import kyo.*
 
 /** One scoped consumer per anonymous actor. */
-object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
+object Actors
+    extends ActorPlatform
+    with ManagedWorkerPlatform
+    with LocalCoordinator
+    with LocalRuntime:
   private[actors] def observation = None
   def events: RuntimeEvents < (Scope & Sync) =
     Scope.acquireRelease(Sync.defer(new EventHub))(_.close)
@@ -23,6 +27,18 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
       create: Int => WorkerSession[Q, A]
   ) =
     AvailableWorkers.scoped(size, limits, create)
+
+  def managedPool[Q, A](
+      sizing: PoolSizing,
+      dispatch: DispatchPolicy[Q],
+      limits: QueueLimits,
+      spec: WorkerSpec = WorkerSpec.default,
+      measure: Option[PoolMetrics => Unit] = None,
+      observe: Option[WorkerEvent => Unit < Sync] = None
+  )(
+      driver: SlotId => ManagedSession[Q, A] < (Async & Abort[Throwable])
+  ): ManagedPool[Q, A] < (Scope & Sync) =
+    ManagedWorkers.scoped(sizing, dispatch, limits, spec, measure, observe)(driver)
 
   private[actors] def spawn[S, M, E](
       initial: S,

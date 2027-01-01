@@ -2900,6 +2900,63 @@ explicit Scala decisions for marking `actors` as `ported`:
    constructors, `copy`, and `unapply(e): Some[TimeLimit]` extractor alongside
    `val primary: Option[Throwable]`.
 
+## J2.15 — Supervised elastic worker pools, rendezvous placement, and named service directories
+
+[The elastic workers journey](website/docs/journeys/elastic-workers.md) delivers
+slice 1 of 2 for the pinned [`actor-workers` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actor-workers/spec.md)
+(`R613`–`R619`), adding checked elastic and supervision domain types, pure
+`WorkerSupervisor` and `ManagedPoolState` state machines, scoped
+`ManagedPool[Q, A]` via the additive `ManagedWorkerPlatform` capability trait
+(mixed into `Actors`, leaving `ActorPlatform` source-compatible), portable
+unsigned 64-bit SplitMix64 rendezvous placement (`Membership`, `Rendezvous`),
+safe membership handoffs with key fencing, single-use `FirstAvailable` credits
+and independent growth, full managed bounded admission and single-authority
+`Clock.Deadline` timing, and isolated `ServiceDirectory[Q, A]` routing. Local
+`testFull` runs verify **138 actor unit/law/boundary tests** (34 suites) and
+**268 actor TCK tests** (10 suites) on each of JVM, Scala.js, and Scala Native,
+plus **55 JVM acceptance tests** (including 205 Cucumber-Scala scenarios and
+`ElasticWorkerGuideSyncTest`), 36 Playwright browser tests, and a clean
+Docusaurus/Scaladoc build (5,412 tests across 90 projects). These local Scala
+proofs sit alongside the unchanged 50-case shared MoonSpec comparison
+(`@case.j2.workers`).
+
+| Pinned `actor-workers` requirement (J2.15 slice) | Local requirements & executable Scala evidence (JVM, Scala.js, Scala Native + JVM BDD) |
+| --- | --- |
+| Supervised worker lifetimes & restart windows (buffered final reply, sliding restart window, unexpected idle exit, temporary startup failure, handshake timeout, `stopGrace` kill fallback) | `R613`: `WorkerSupervisorLaws`, `ManagedPoolBoundaryTest` (`J215-2`, `J215-3`), `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| Elastic pool supervision (bounds validation, sustained contention growth, cold-slot contention for both Atlas/Luna orders, no useful growth, failed growth rollback, idle retirement above minimum preserving `idleSince` across `Cold`) | `R614`: `RendezvousAndPolicyLaws`, `ManagedPoolStateLaws`, `RendezvousAndPolicyContract`, `ElasticWorkerContract` (`J215-7`, `J215-8`), `elastic_workers_and_service_pools.feature`. |
+| Rendezvous placement & portable unsigned 64-bit selection (1,008-key addition/removal law, pinned MoonBit FNV-1a vectors, lowest-ID tie-breaking, checked `SlotId` / `Membership`) | `R615`: `RendezvousAndPolicyLaws`, `RendezvousAndPolicyContract`, `elastic_workers_and_service_pools.feature`. |
+| Safe membership changes & key fencing (in-flight key fencing, priority ordering, cancellation, stale submission re-lookup, shutdown during resize settling all callers once) | `R616`: `ManagedPoolStateLaws`, `ManagedPoolBoundaryTest` (`J215-4`, `J215-5`), `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| Managed first-available credits & independent growth (single-use ready credits, duplicate/consumed command refusal/ignore, independent growth under sustained demand, cancelled running caller detaching without credit) | `R617`: `ManagedPoolStateLaws`, `ManagedPoolBoundaryTest` (`J215-5`), `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| Full managed admission, deadlines & queue limits (work limit, bounded producers + FIFO promotion, admission cutoff precedence, single-authority `Clock.Deadline`, expiry during startup/dispatch/handoff/execution, simultaneous reply vs deadline) | `R618`: `ManagedPoolBoundaryTest` (`J215-6`), `ElasticWorkerContract` (`J215-15`), `elastic_workers_and_service_pools.feature`. |
+| Isolated named service directories (`ServiceName`, `ServiceDirectory.of`, duplicate service & aliased pool rejection, unknown service rejection, overload isolation, clean shutdown) | `R619`: `RendezvousAndPolicyLaws`, `ServiceDirectoryContract` (`J215-9`), `ElasticWorkerGuideExamples`, `ElasticWorkerGuideSyncTest`, `elastic_workers_and_service_pools.feature`. |
+
+### Owner Rule 4 intentional strengthenings and remaining scope
+
+Under Rule 4 of the porting policy, the repository owner approved three explicit
+Scala design choices in J2.15:
+
+1. **Additive `ManagedWorkerPlatform` capability trait (`J215-12`):**
+   `managedPool(...)` lives on `ManagedWorkerPlatform` (mixed into `Actors`)
+   rather than modifying `ActorPlatform`, keeping existing external
+   `ActorPlatform` implementations 100% source-compatible (verified in
+   `ElasticWorkerContract`).
+2. **Explicit `ServiceError.DuplicatePool` rejection (`J215-9`):**
+   `ServiceDirectory.of` rejects distinct service names aliasing the same
+   `ManagedPool` instance with `ServiceError.DuplicatePool(existing, duplicate)`
+   (in addition to `ServiceError.DuplicateService`), strengthening service
+   admission and queue isolation into a construction-time invariant.
+3. **Typed `ManagedPoolError.TimedOut(TimeLimit)` & forward-compatible builders (`J215-10`):**
+   Per-call timeout failures carry the configured `TimeLimit` value
+   (`ManagedPoolError.TimedOut(limit)`), and `WorkerSpec` / `ManagedSession` use
+   private constructors with `with*` / `ManagedSession.of` / `inMemory` builders
+   so J2.16 additions preserve source compatibility.
+
+`actor-workers` stays `partial` in [openspec/port.yaml](openspec/port.yaml)
+until Wave J2.16 delivers the remaining four extension requirements from the
+pinned `actor-workers` specification: optional coalescing of waiting reads,
+`ProgressivePool` / `ProgressiveSession`, opt-in `RetryPolicy.Idempotent` with
+`RetryBudget`, and session `HeartbeatSpec` probes.
+
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 
 The [SignalR hub journey](website/docs/journeys/signalr.md) covers Slice J3.1

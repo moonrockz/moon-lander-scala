@@ -1,0 +1,3 @@
+package moonrockz.lander.actors.tck
+
+class RendezvousAndPolicyTest extends RendezvousAndPolicyContract
