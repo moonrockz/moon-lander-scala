@@ -212,8 +212,17 @@ logging: open file failed for files /var/log/acme/audit.log.lock (audit_001.log)
 ```
 
 A warning, such as a failed deletion of an old file, does not make the delivery fail. A host tells
-`Log delivery failed` or `Log maintenance failed` without the error text, which can hold a value of
-the program. Its complete function gets the report.
+`Log delivery failed` or `Log maintenance failed`, and then a line for each destination with the
+step that failed:
+
+```text
+Log delivery failed
+  file.audit: open file
+```
+
+It does not show the error text, which can hold a value of the program. The completion function of
+the host gets the whole report. [Log until the process ends](parent.md#log-until-the-process-ends)
+shows a host with a log session on each target.
 
 An OS write can outlive the caller's deadline. The JVM launcher exits 1 for failed
 delivery after success and preserves an earlier error. Successful close does not

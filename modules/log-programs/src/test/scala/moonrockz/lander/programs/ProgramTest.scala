@@ -12,7 +12,11 @@ class ProgramTest extends Test[Any]:
   "R613 each program is read back from its arguments" in {
     val shown = Scenario.values.toVector.map(Program.Show(_, logs))
     val owned = OwnerMode.values.toVector.map(Program.Own(_, logs, "from the owner"))
-    (shown ++ owned).foreach { program =>
+    val hosted = HostScenario.values.toVector.map(Program.Host(_, logs))
+    val completed = CompletionScenario.values.toVector.map(Program.Complete(_, logs))
+    val all = shown ++ owned ++ hosted ++ completed
+    assert(all.map(_.arguments.head).distinct.size == all.size)
+    all.foreach { program =>
       assert(Program.parse(program.arguments) == Result.succeed(program), program.toString)
     }
   }

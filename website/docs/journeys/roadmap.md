@@ -115,9 +115,11 @@ the failed operation, the file and the error text of each destination, and keeps
 a failed deletion of an old file apart from lost records. J1.25 runs the
 acceptance programs that have a log session and no host as processes on the
 JVM, on Node.js and on Scala Native, and on Linux a JVM writer and a Scala
-Native writer now stop each other. The acceptance programs with a host need a
-logging bridge for a host on Node.js and Scala Native. They are the next part of
-`logging-sinks`, and `host-lifecycle` follows.
+Native writer now stop each other. J1.26 connects a host to a log session on the
+JVM, on Node.js and on Scala Native, so the log of a program has its last hook
+and its fault before the process ends. Programs that get a real signal or read a
+configuration file are the next part of `logging-sinks`, and `host-lifecycle`
+follows.
 
 ## J2 — Compose in-process messaging
 

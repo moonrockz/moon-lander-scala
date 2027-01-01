@@ -16,6 +16,7 @@ object LogProgram:
   def main(arguments: Array[String]): Unit =
     import AllowUnsafe.embrace.danger
     val run = LogPrograms(Jvm).run(must(Program.parse(arguments.toVector)))
-    Sync.Unsafe
+    val code = Sync.Unsafe
       .evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity)))
       .getOrThrow
+    sys.exit(code.value)

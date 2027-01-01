@@ -2058,10 +2058,10 @@ the child process.
 | `on js, an ownership marker left by a crash stops only its file set` | R613 "an ownership marker left by a crash stops only its file set", on Node.js |
 | `a writer in another process stops a second one, and only until its process is killed` | R613, same name, for each pair of the JVM and Scala Native |
 | `public rolling files retain approved object properties and the array default` | R336 in `FileDeliveryContract` since J1.19, in the process of the test |
-| The other 20: hosted hooks, start failure, shutdown time limit, signals, completion, failed file with a host, probe and the configured host | Open. Each runs a host with a log session |
+| The other 20: hosted hooks, start failure, shutdown time limit, signals, completion, failed file with a host, probe and the configured host | Each runs a host with a log session. J1.26 has 14 of them, and 6 are open |
 
-The last row needs the pinned `hosting/logging` bridge. Scala has `ConfiguredHost` on the JVM, which covers a
-part of it, and nothing on Node.js and Scala Native. So `logging-sinks` stays `partial`.
+The last row needs the pinned `hosting/logging` bridge, which Scala has on each target since J1.26.
+`logging-sinks` stays `partial`.
 
 **A defect was found and removed.** On Linux a JVM writer and a Scala Native writer did not stop each
 other. `FileChannel.tryLock` takes a record lock, the Scala Native adapter took a `flock`, and the two do
@@ -2106,12 +2106,96 @@ second writer in the process of the owner is for it, and fails with that fault.
 Not covered by a test: a JVM writer and a Scala Native writer on macOS, because the Native tests of CI do
 not run there; the Node.js program on macOS runs in no slice; a kill during the write of a partial line; and a network file system.
 
+## J1.26 — Hosted log evidence
+
+`moon-lander-hosting-logging` runs a host with a log session on the JVM, Node.js and Scala Native. It
+ports the pinned package
+[`hosting/logging`](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/hosting/logging)
+with `LoggedHost`, and `ConfiguredHost` on the JVM now uses it. `modules/log-programs` has 28 more programs,
+and `HostProgramsContract` starts them as processes, one time for each target.
+
+These are the 20 pinned acceptance tests of a host that J1.25 left open.
+
+| Pinned acceptance test | State |
+| --- | --- |
+| `a hosted run logs every hook and drains before the driver ends the process` | R620, same name |
+| `the default report goes through the logger before the final drain` | R620, same name |
+| `a configuration failure before any hook still reaches the final drain` | R620, same name |
+| `a start failure still reaches the final drain` | R620, same name |
+| `a shutdown timeout skips hooks but not the final drain` | R620, same name |
+| `a failed file destination keeps the console and gives exit code 1` | R620, same name |
+| `the logger-only bridge forwards a consuming probe through its final drain` | R621, same name |
+| `post-close failure reports bypass the logger and signal codes survive sink failures` | R621, same name. The exit code differs, see below |
+| `hosted session close drains before telemetry and remains idempotent` | R622, same name |
+| `session-aware finalization drains after startup failure and skipped or timed-out stop hooks` | R622, same name |
+| `completion reports a pending signal before any hook or command` | R623, same name |
+| `completion retains real lifecycle outcomes and closes before reporting` | R623, same name |
+| `logger-only completion reports an early signal exactly once` | R623, in the first test of the completion. Scala has one entry point, and its factory always gets the session |
+| `omitting completion preserves empty stdout and final drain on early signals` | R623, same name |
+| `real parent signals stop a non-yielding logging worker and drain before telemetry` | Open. It needs a real signal |
+| `a first signal stops gracefully and the stop hook logs reach the outputs` | Open. It needs a real signal |
+| `a second signal still ends the process at once` | Open. It needs a real signal |
+| The three tests `config-driven host ...` | Open. They need a loader for the configuration file on Node.js and Scala Native |
+
+Differences from the pinned bridge:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| A run that a signal stopped ends with 130 or 143 | It ends with 0 | Owner decision of J3.4 |
+| A failed delivery after a signal keeps 130 or 143 | It gives 1 | The code was 0, and a failed delivery changes 0 to 1. The stop reason stays the signal |
+| Entry points with a logger and with a session | One entry point with the session | A session has the logger |
+| The factory is a plain function | It is an effect that can log, open resources and refuse to start | A log event is an effect in Kyo |
+| The shutdown limits of the programs are 100 and 200 ms | 2 seconds | On a busy computer the short limit ended before the hook that waits. The tests also see that the run came to that hook |
+| A report names the program and has the error text | It has neither | An error text can hold a value of the program. The completion function gets the whole report |
+| The host does not log its own events | It logs them in the category `host` | The JVM launcher did so since J1.5 |
+| The bridge compares the counts of the session before and after a fault, to see if the console took it | The session tells which destinations took it | Another event at the same time changes the counts too |
+| A console that fails while it writes the fault loses it | The host writes the fault to standard error after the close | The fault is the line that an operator needs most |
+
+**A defect was found and removed.** A fiber that was interrupted in the moment of a log event could stop the log
+of the whole program. The session had taken the gate of its sleeping writer and the fiber did not live to
+open it, so the writer slept until the process ended. The program `completion-timeout`, whose shutdown ends after
+20 ms, failed in 3 of 300 runs on Node.js. After the change it failed in none of 900. R624 in
+`DeliveryContract` shows it on each target with an interrupt at that exact step.
+
+Two changes for users of `ConfiguredHost` on the JVM: a fault that the default console shows comes one time on
+standard error and not two times, and `Log delivery failed` has a second line with the destination and
+the failed step.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `hostingLoggingJVM` | 15 passed | 15 passed |
+| `hostingLoggingJS` | 15 passed | 15 passed |
+| `hostingLoggingNative` | 15 passed | 15 passed |
+| `logProgramsJVM` | 39 passed | 40 passed |
+| `nodeLogPrograms` | 36 passed | 37 passed |
+| `nativeLogPrograms` | 41 passed | 42 passed |
+| `loggingJVM` | 316 passed | 316 passed |
+| `loggingJS` | 332 passed | not run |
+| `loggingNative` | 329 passed | 330 passed |
+| `loggingTckNative` | 86 passed | 85 passed |
+| `lander` | 78 passed | 78 passed |
+| `loggingTckJVM` | 29 passed | 29 passed |
+| `loggingTckJS` | 81 passed | 81 passed |
+| `acceptance` | 46 passed | not run |
+
+Seeded faults: 16 faults were put one at a time into `LoggedHost.scala`, `HostLog.scala`, `HostReports.scala` and
+`Session.scala`. Two of them failed no test at first. One made a run use the default shutdown limit, which only
+made the tests slower, and the other counted a destination that had refused a report as one that took it. A test
+was added for each, and now each fault fails at least one test.
+
+The tests start many programs at the same time. On Windows the last ones got no memory, because a JVM takes
+its first heap from the size of the machine. So the tests give each program a small heap. The programs also wait
+30 seconds for their last records and not 5, because on a busy computer one run of Linux needed longer.
+
+Not covered by a test: the programs on macOS with Scala Native and Node.js, because those slices of CI run only the
+JVM there; and a process that ends while standard error is stalled, which only the test with a controlled clock shows.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth and J1.25 is the thirteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth and J1.26 is the fourteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2122,7 +2206,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. | A logging bridge for a host on the JVM, Node.js and Scala Native, the 20 pinned acceptance tests of a host that need it, and a local scenario for each pinned scenario name. The shared-kit overload cases stay apart (rule 5). |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. | The other 6 acceptance tests of a host: three with a real signal and three with a configuration file, which need a loader on Node.js and Scala Native. Also a local scenario for each pinned scenario name. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 

@@ -17,10 +17,12 @@ object LogProgram:
     import AllowUnsafe.embrace.danger
     val process = js.Dynamic.global.process
     val arguments = process.argv.asInstanceOf[js.Array[String]].toVector.drop(2)
-    val run = LogPrograms(Node).run(must(Program.parse(arguments)))
+    // The process ends by itself, with this code, when its last write is done.
+    val run = LogPrograms(Node)
+      .run(must(Program.parse(arguments)))
+      .map(code => Sync.defer(process.exitCode = code.value))
     Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run)).unsafe.onComplete {
       case Result.Success(_) => ()
-      // The process ends by itself, with this code, when its last write is done.
       case failed =>
         process.exitCode = 1
         val _ = process.stderr.write(s"$failed\n")

@@ -3,6 +3,7 @@ package moonrockz.lander.logging
 import kyo.{
   Abort,
   Async,
+  AtomicRef,
   Clock,
   Duration,
   Emit,
@@ -17,6 +18,7 @@ import kyo.{
   <
 }
 import kyo.Fiber.Promise
+import moonrockz.lander.diagnostics.Diagnostic
 import scala.collection.immutable.Queue
 import scala.util.control.NonFatal
 
@@ -172,20 +174,35 @@ final class Session private (
       count(i)(_.taken)
       if failed(i) then lost(i)
     }
+
+  /** What came of one event.
+    *
+    * @param wake
+    *   the gate of the worker, when the worker waits
+    * @param failures
+    *   the destinations that could not render the event
+    * @param took
+    *   the destinations that the worker gives the event to
+    */
+  final private case class Admission(
+      wake: Option[Ack] = None,
+      failures: Vector[SinkFailure] = Vector.empty,
+      took: Vector[SinkTarget] = Vector.empty
+  )
   private def admit(
       event: LogEvent,
       time: Instant,
       rules: FilterRules,
       ack: Ack
-  ): (Option[Ack], Vector[SinkFailure]) =
+  ): Admission =
     val current = Thread.currentThread()
     synchronized {
       if activeThreads.contains(current) then
         report = report.copy(reentrant = report.reentrant + 1)
-        (None, Vector.empty)
+        Admission()
       else if !open then
         report = report.copy(rejected = report.rejected + 1)
-        (None, Vector.empty)
+        Admission()
       else
         val _ = activeThreads.add(current)
         try
@@ -206,30 +223,30 @@ final class Session private (
             .toVector
           val renderFailures = newFailures.result()
           if lines.isEmpty then
-            if renderFailures.isEmpty then (None, renderFailures)
+            if renderFailures.isEmpty then Admission(failures = renderFailures)
             else if count >= limits.events then
               report = report.copy(full = report.full + 1)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
             else
               accept(record, selected)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
           else
             val bytes = lines.iterator
               .map(_._2.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong)
               .sum
             if bytes > limits.record then
               report = report.copy(oversized = report.oversized + 1)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
             else if count >= limits.events || bytes > limits.bytes - usedBytes then
               report = report.copy(full = report.full + 1)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
             else
               accept(record, selected)
               pending = pending.enqueue(Work(record, lines, bytes, ack))
               last = Some(ack)
               count += 1
               usedBytes += bytes
-              (wake(), renderFailures)
+              Admission(wake(), renderFailures, lines.map((i, _) => outputs(i).target))
           end if
         finally
           val _ = activeThreads.remove(current)
@@ -295,22 +312,41 @@ final class Session private (
         open && outputs.indices.exists(i => eligible(i, category, level, rules))
       )
     }
-    def receive(event: LogEvent): Unit < Sync =
-      Session.activeSessions.get.map { active =>
-        if active.contains(Session.this) then
-          Sync.defer(Session.this.synchronized {
-            report = report.copy(reentrant = report.reentrant + 1)
-          })
-        else
-          for
-            rules <- filters.get
-            now <- Clock.now
-            ack <- Promise.init[Unit, Any]
-            outcome <- Sync.defer(admit(event, now, rules, ack))
-            _ <- signal(outcome._1)
-            _ <- Kyo.foreachDiscard(outcome._2)(notifyObserver)
-          yield ()
-      }
+    def receive(event: LogEvent): Unit < Sync = take(event).unit
+
+  private def take(event: LogEvent): Vector[SinkTarget] < Sync =
+    Session.activeSessions.get.map { active =>
+      if active.contains(this) then
+        Sync.defer(synchronized {
+          report = report.copy(reentrant = report.reentrant + 1)
+          Vector.empty
+        })
+      else
+        for
+          rules <- filters.get
+          now <- Clock.now
+          ack <- Promise.init[Unit, Any]
+          // These two are one step, so an interrupt of this fiber cannot come between them. `admit`
+          // takes the gate of the worker. If nobody opened it, the worker would sleep for good.
+          admission <- Sync.Unsafe.defer {
+            val taken = admit(event, now, rules, ack)
+            taken.wake.foreach(_.unsafe.completeUnitDiscard())
+            taken
+          }
+          _ <- Kyo.foreachDiscard(admission.failures)(notifyObserver)
+        yield admission.took
+    }
+
+  /** Log `record`, and give the destinations that took it. A destination that took a record can
+    * still fail to write it, which only its counts show.
+    */
+  private[lander] def offer(record: Diagnostic): Vector[SinkTarget] < Sync =
+    AtomicRef.init(Vector.empty[SinkTarget]).map { took =>
+      val receipt: Logger = new Logger:
+        override def enabled(level: Level) = logger.enabled(level)
+        def receive(event: LogEvent) = take(event).map(took.set)
+      receipt.diagnostic(record).andThen(took.get)
+    }
 
   /** The counts and faults now. */
   def status: Delivery < Sync = Sync.defer(synchronized(snapshot))
