@@ -1,6 +1,7 @@
 package moonrockz.lander.signalr.server
 
 import java.lang.management.ManagementFactory
+import java.net.{InetSocketAddress, ServerSocket}
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import kyo.{Hub as _, *}
@@ -668,6 +669,24 @@ class HubServerTest extends Test[Async]:
         ends._1.detail != "SocketTimeoutException" && ends._2.detail != "SocketTimeoutException"
       )
       assert(refused)
+  }
+
+  "R129 the port is free when the server scope has ended" in {
+    // The system releases the port a moment after the close of the listener. One stop can miss that
+    // moment, so this stops many servers.
+    val stops = 200
+    def takeAgain: Option[String] < Async =
+      Scope.run(serve().map(_.address.port)).map { port =>
+        scala.util
+          .Using(new ServerSocket())(_.bind(new InetSocketAddress("127.0.0.1", port)))
+          .failed
+          .toOption
+          .map(_.toString)
+      }
+    Kyo.foreach(Vector.fill(stops)(()))(_ => takeAgain).map { results =>
+      val held = results.flatten
+      assert(held.isEmpty, s"${held.size} of $stops: ${held.take(1)}")
+    }
   }
 
   "R130 a connection beyond the limit is closed with no response, and the first connection keeps working" in
