@@ -18,6 +18,11 @@ abstract class ProcessContract extends Test[Async]:
   /** The program of the target under test. */
   def program: Launcher
 
+  // By default twice as many tests run at once as the machine has processors, and each of these
+  // starts programs. They then wait for a processor or for memory until their time limits run out.
+  // Kyo RC7 knows no number between that and one test at a time.
+  override def config: RunConfig = super.config.sequential
+
   /** A line of `text` ends with each of `expected`, in this order. */
   final protected def assertSuffixes(text: String, expected: Vector[String])(using
       AssertScope

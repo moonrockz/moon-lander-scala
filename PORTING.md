@@ -2176,16 +2176,23 @@ the failed step.
 | `lander` | 78 passed | 78 passed |
 | `loggingTckJVM` | 29 passed | 29 passed |
 | `loggingTckJS` | 81 passed | 81 passed |
-| `acceptance` | 46 passed | not run |
+| `acceptance` | 48 passed | not run |
 
 Seeded faults: 16 faults were put one at a time into `LoggedHost.scala`, `HostLog.scala`, `HostReports.scala` and
 `Session.scala`. Two of them failed no test at first. One made a run use the default shutdown limit, which only
 made the tests slower, and the other counted a destination that had refused a report as one that took it. A test
 was added for each, and now each fault fails at least one test.
 
-The tests start many programs at the same time. On Windows the last ones got no memory, because a JVM takes
-its first heap from the size of the machine. So the tests give each program a small heap. The programs also wait
-30 seconds for their last records and not 5, because on a busy computer one run of Linux needed longer.
+The tests of a suite that start programs run one at a time. At first the test runner started up to 40 programs
+together. In CI on Windows 6 tests then failed, because programs waited for a processor until their time
+limits ran out. On a computer limited to two processors, 8 of the 41 tests of `nativeLogPrograms` failed that way,
+and none of them fails one at a time. The slowest test went from 59 to 7 seconds, and the time of the suite is the
+same. Each program also has a small heap, and waits 30 seconds for its last records and not 5.
+
+A Scala Native program on Windows sometimes ended with the code `0xC0000005` and no output, in 2 runs of the suite
+and in 1 of more than 1300 runs of that program alone. The cause is not proven. The same end comes when Windows
+refuses memory to the program during its start: with limits from 218 to 230 MB, 10 of 360 starts ended so. The program
+of `main` and the one of this slice each had no such end in 1000 runs, so nothing shows that this slice brought it.
 
 Not covered by a test: the programs on macOS with Scala Native and Node.js, because those slices of CI run only the
 JVM there; and a process that ends while standard error is stalled, which only the test with a controlled clock shows.
