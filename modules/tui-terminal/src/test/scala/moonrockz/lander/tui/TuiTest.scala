@@ -624,4 +624,94 @@ class TuiTest extends Test[Async]:
 
     checkPlain.andThen(checkSilent).andThen(checkNonTty).andThen(checkInteractive)
   }
+
+  "JEdit.clipboard R51 Action.Copy emits OSC 52 before quit/interrupt teardown in Interactive and never in Plain or Silent" in {
+    import moonrockz.lander.tui.app.{View as Ui, *}
+    enum Msg:
+      case Copy, Quit
+
+    val payload = ClipboardText.fromRaw("東京 🚀\nline 2")
+    val expectedFrame = Osc52.encodeCopy(ClipboardWrite(payload, ClipboardTarget.System)).raw
+    val program = App[Int, Msg](
+      0,
+      (s, m) =>
+        m match
+          case Msg.Copy => Action.Copy(s + 1, payload, ClipboardTarget.System)
+          case Msg.Quit => Action.Exit(s)
+      ,
+      s => Ui.text(s"Copies: $s"),
+      s => s >= 1,
+      s => View.line(s"Summary copies=$s"),
+      (_, k) =>
+        k match
+          case Key.Text('c') => Some(Msg.Copy)
+          case Key.Text('q') => Some(Msg.Quit)
+          case _ => None
+    )
+
+    // 1. Plain & Silent emit ZERO OSC 52 bytes even when poll triggers Action.Copy
+    var plainOut = ""
+    val checkPlain =
+      drive(program, Plain, fail("acquire"), v => plainOut = v.text)(Some(Msg.Copy)).map { end =>
+        assert(end == 1 && plainOut == "Summary copies=1" && !plainOut.contains("\u001b]52;"))
+      }
+    val checkSilent =
+      drive(program, Silent, fail("acquire"), _ => fail("silent summary"))(Some(Msg.Copy)).map {
+        end =>
+          assert(end == 1)
+      }
+
+    // 2. Interactive: [c, q] and [c, Ctrl+C] both flush OSC 52 BEFORE teardown disable sequences
+    def runInteractive(keys: String) =
+      Sync
+        .defer {
+          val out = new ByteArrayOutputStream()
+          val pump = NonBlocking.nonBlockingPumpInputStream(64)
+          val terminal = new DumbTerminal(pump, out)
+          terminal.setSize(new Size(40, 6))
+          (out, pump, terminal)
+        }
+        .flatMap { case (out, pump, terminal) =>
+          var restores = 0
+          Sync.acquireReleaseWith(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close())) {
+            writer =>
+              writer.write(keys.getBytes(UTF_8))
+              writer.flush()
+              drive(
+                program,
+                Interactive(Mono),
+                Some(new Device(terminal, () => restores += 1)),
+                _ => fail("summary"),
+                MouseTracking.All
+              )(None).map { end =>
+                val rendered = out.toString(UTF_8)
+                val oscIdx = rendered.indexOf(expectedFrame)
+                val tearIdx = rendered.indexOf(Screen.disableSequences(MouseTracking.All).raw)
+                assert(end == 1 && restores == 1)
+                assert(oscIdx >= 0 && tearIdx > oscIdx, s"oscIdx=$oscIdx tearIdx=$tearIdx")
+              }
+          }
+        }
+
+    // 3. Screen.writeOsc52 is a no-op outside ScreenState.Entered (before enter and after close)
+    val checkGuard = Sync.defer {
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(16)
+      val terminal = new DumbTerminal(pump, out)
+      val screen = new Screen(new Device(terminal, () => ()), Mono, MouseTracking.Off)
+      val oscFrame = Osc52.encodeCopy(ClipboardWrite(payload, ClipboardTarget.System))
+      screen.writeOsc52(oscFrame)
+      assert(out.size() == 0, "writeOsc52 must be a no-op in ScreenState.Acquired")
+      screen.close()
+      screen.writeOsc52(oscFrame)
+      assert(out.size() == 0, "writeOsc52 must be a no-op in ScreenState.Closed")
+      succeed
+    }
+
+    checkPlain
+      .andThen(checkSilent)
+      .andThen(checkGuard)
+      .andThen(runInteractive("cq"))
+      .andThen(runInteractive("c\u0003"))
+  }
 end TuiTest

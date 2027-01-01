@@ -27,10 +27,39 @@ final case class Input private (
     key match
       case Key.Left => at(index - 1)
       case Key.Right => at(index + 1)
+      case Key.Chord(KeyChord(ChordKey.Left, ChordModifiers.Ctrl | ChordModifiers.Alt)) |
+          Key.Chord(KeyChord(ChordKey.Alpha(Letter.B), ChordModifiers.Alt)) =>
+        at(
+          WordMotion
+            .previousBoundary(clusters, ClusterOffset.parse(index).getOrElse(ClusterOffset.zero))
+            .index
+        )
+      case Key.Chord(KeyChord(ChordKey.Right, ChordModifiers.Ctrl | ChordModifiers.Alt)) |
+          Key.Chord(KeyChord(ChordKey.Alpha(Letter.F), ChordModifiers.Alt)) =>
+        at(
+          WordMotion
+            .nextBoundary(clusters, ClusterOffset.parse(index).getOrElse(ClusterOffset.zero))
+            .index
+        )
       case Key.Home | Key.Ctrl(Control.A) => at(0)
       case Key.End | Key.Ctrl(Control.E) => at(clusters.size)
       case Key.Ctrl(Control.U) => Input(clusters.drop(index), 0, Columns(0))
       case Key.Ctrl(Control.K) => Input(clusters.take(index), index, caret)
+      case Key.Ctrl(Control.W) | Key.Chord(KeyChord(ChordKey.Backspace, ChordModifiers.Alt)) =>
+        val target =
+          WordMotion
+            .previousBoundary(clusters, ClusterOffset.parse(index).getOrElse(ClusterOffset.zero))
+            .index
+        val next = clusters.take(target) ++ clusters.drop(index)
+        Input(next, target, Columns(next.iterator.take(target).map(_.width.count).sum))
+      case Key.Chord(KeyChord(ChordKey.Alpha(Letter.D), ChordModifiers.Alt)) |
+          Key.Chord(KeyChord(ChordKey.Delete, ChordModifiers.Ctrl)) =>
+        val target =
+          WordMotion
+            .nextBoundary(clusters, ClusterOffset.parse(index).getOrElse(ClusterOffset.zero))
+            .index
+        val next = clusters.take(index) ++ clusters.drop(target)
+        Input(next, index, caret)
       case Key.Backspace if index > 0 => at(index - 1).edit(Key.Delete)
       case Key.Delete if index < clusters.size =>
         Input(clusters.take(index) ++ clusters.drop(index + 1), index, caret)
@@ -203,7 +232,19 @@ object Input:
   /** True for keys claimed by inline single-line editors (even when at start/end boundaries). */
   def isEditKey(key: Key): Boolean = key match
     case Key.Left | Key.Right | Key.Home | Key.End | Key.Backspace | Key.Delete => true
-    case Key.Ctrl(Control.A | Control.E | Control.U | Control.K) => true
+    case Key.Ctrl(Control.A | Control.E | Control.U | Control.K | Control.W) => true
+    case Key.Chord(
+          KeyChord(ChordKey.Left | ChordKey.Right, ChordModifiers.Ctrl | ChordModifiers.Alt)
+        ) =>
+      true
+    case Key.Chord(KeyChord(ChordKey.Delete, ChordModifiers.Ctrl)) => true
+    case Key.Chord(
+          KeyChord(
+            ChordKey.Backspace | ChordKey.Alpha(Letter.B | Letter.D | Letter.F),
+            ChordModifiers.Alt
+          )
+        ) =>
+      true
     case Key.Text(c) if Unicode.isKeyChar(c) => true
     case Key.Cluster(_) => true
     case _ => false

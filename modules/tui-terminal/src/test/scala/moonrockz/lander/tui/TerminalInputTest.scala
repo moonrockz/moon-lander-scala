@@ -210,6 +210,16 @@ class TerminalInputTest extends Test[Any]:
       )
     )
   }
+
+  "JEdit.clipboard R48 R51 decodeTilde decodes xterm modifyOtherKeys sequences for Ctrl+Shift+C, Ctrl+Shift+Z and Alt+C" in {
+    val src = new ScriptSource("\u001b[27;6;99~\u001b[27;6;122~\u001b[27;3;99~")
+    val k1 = TerminalInput.decodeOne(src)
+    val k2 = TerminalInput.decodeOne(src)
+    val k3 = TerminalInput.decodeOne(src)
+    assert(k1.contains(Event.Press(Key.chord(ChordKey.Alpha(Letter.C), ChordModifiers.ShiftCtrl))))
+    assert(k2.contains(Event.Press(Key.chord(ChordKey.Alpha(Letter.Z), ChordModifiers.ShiftCtrl))))
+    assert(k3.contains(Event.Press(Key.alt(ChordKey.Alpha(Letter.C)))))
+  }
 end TerminalInputTest
 
 class TerminalInputLaws extends PropertyTest[Any]:

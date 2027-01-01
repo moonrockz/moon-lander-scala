@@ -249,6 +249,49 @@ class SkinTest extends Test[Any]:
       toastFrame.lines.head.spans.exists(_.style.background == toastBg),
       s"expected toast border bg $toastBg in ${toastFrame.lines.head.spans}"
     )
+
+    // Role.Match in Kit.fuzzyPalette: honors match.bold = false in TOML, keeps Cyan bg on Theme.midnight selected row,
+    // and stays visibly distinct on Theme.dark selected rows
+    val palItems = Vector(Kit.PaletteItem("Commit message", ()))
+    val palSearch = Kit.Search("cm")
+    val palView = Kit.fuzzyPalette(Id("p"), palItems, palSearch)(_ => (), ())
+
+    val noBoldSkin = Theme
+      .fromSettings(Map("match.foreground" -> "magenta", "match.bold" -> "false"), Theme.dark)
+      .fold(err => fail(err), identity)
+    val noBoldRow =
+      show(palView, Viewport(Columns(24), Rows(5)), noBoldSkin).snapshot.frame.lines(2)
+    val noBoldMatch = noBoldRow.spans.find(_.text.value == "C").getOrElse(fail("C span"))
+    assert(
+      noBoldMatch.style.foreground.contains(Ink.Magenta) &&
+        !noBoldMatch.style.attributes(Attribute.Bold)
+    )
+
+    val midnightRow =
+      show(palView, Viewport(Columns(24), Rows(5)), Theme.midnight).snapshot.frame.lines(2)
+    val midMatch = midnightRow.spans.find(_.text.value == "C").getOrElse(fail("midnight C span"))
+    assert(
+      midMatch.style.background.contains(Ink.Cyan) && midMatch.style.attributes(
+        Attribute.Underline
+      ),
+      midMatch.style.toString
+    )
+
+    val darkRow = show(palView, Viewport(Columns(24), Rows(5)), Theme.dark).snapshot.frame.lines(2)
+    val darkMatch = darkRow.spans.find(_.text.value == "C").getOrElse(fail("dark C span"))
+    val darkPlain = darkRow.spans.find(_.text.value.contains("o")).getOrElse(fail("dark o span"))
+    assert(darkMatch.style != darkPlain.style, s"match=${darkMatch.style} plain=${darkPlain.style}")
+
+    // Empty Kit.textArea placeholder preserves Role.Input surface background across trailing padded cells
+    val emptyArea = Kit.textArea(Id("ta"), EditorState.empty(), placeholder = "Hint")(_ => ())
+    val taFrame = show(emptyArea, Viewport(Columns(16), Rows(3)), Theme.midnight).snapshot.frame
+    val row0Spans = taFrame.lines.head.spans.filter(_.text.value.nonEmpty)
+    assert(
+      row0Spans.head.text.value == "H" &&
+        row0Spans.tail.nonEmpty &&
+        row0Spans.tail.forall(_.style.background.contains(Ink.Cyan)),
+      s"expected Role.Input Cyan bg across trailing placeholder cells: $row0Spans"
+    )
   }
 end SkinTest
 

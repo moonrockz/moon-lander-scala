@@ -646,6 +646,16 @@ object Kit:
   ): View[M] =
     Forms.inlineInput(id, draft, placeholder, InputMask.Masked)(onEdit, onSubmit)
 
+  /** Grapheme-accurate multiline editor with word motion, selection, undo/redo and copy/cut. */
+  def textArea[M](
+      id: Id,
+      state: EditorState,
+      placeholder: String = "",
+      lineNumbers: LineNumbers = LineNumbers.Hidden,
+      tabPolicy: TabPolicy = TabPolicy.FocusTraversal
+  )(onEvent: EditorEvent => M): View[M] =
+    TextAreaView.draw(id, state, placeholder, lineNumbers, tabPolicy)(onEvent)
+
   /** Labeled form field wrapper with an optional mutually exclusive hint or validation error. */
   def field[M](
       label: String,
@@ -918,8 +928,18 @@ object Kit:
 
   final case class Command[+M](label: String, message: M)
 
+  /** Command entry for `Kit.fuzzyPalette` with optional right-aligned detail caption. */
+  final case class PaletteItem[+M](label: String, message: M, detail: Option[String] = None)
+
   /** The query and current command together define the palette cursor. */
   final case class Search(query: String = "", choice: Rows = Rows(0))
+
+  /** Ranked Unicode fuzzy command palette highlighting matched clusters via `Role.Match`. */
+  def fuzzyPalette[M](id: Id, items: Vector[PaletteItem[M]], search: Search)(
+      edit: Search => M,
+      dismiss: M
+  ): View[M] =
+    FuzzyPaletteView.draw(id, items, search)(edit, dismiss)
 
   /** Case-insensitive substring search. Printable keys and paste edit the query safely. */
   def palette[M](id: Id, commands: Vector[Command[M]], search: Search)(

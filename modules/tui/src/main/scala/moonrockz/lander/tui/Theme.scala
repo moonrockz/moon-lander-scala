@@ -143,7 +143,8 @@ object Theme:
         Divider -> Style.fg(Cyan).dim,
         Popover -> paper,
         PopoverFrame -> paper.fg(Blue),
-        Toast -> Style.fg(White).bg(Black)
+        Toast -> Style.fg(White).bg(Black),
+        Match -> Style.bold.underline
       )
     )
   end midnight
