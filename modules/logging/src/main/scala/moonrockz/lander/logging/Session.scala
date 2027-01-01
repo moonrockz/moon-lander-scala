@@ -78,6 +78,25 @@ object Destination:
   /** One step of a destination. A step that only runs effects is one too. */
   type Step = Unit < (Async & Abort[SinkFault] & Emit[SinkFault])
 
+/** The destinations of a session that took one record, by their position in its reports. Two
+  * destinations can have the same target. One that took a record can still fail to write it, which
+  * only the report of the session shows.
+  */
+final private[lander] class Receipt private[logging] (takers: Vector[(Int, SinkTarget)]):
+  /** The part for the destinations with `target`, or none when none of them took the record. */
+  def at(target: SinkTarget): Option[Receipt] =
+    Option(takers.filter(_._2 == target)).filter(_.nonEmpty).map(new Receipt(_))
+
+  /** True when one of these destinations wrote each record that it took. `delivery` is the final
+    * report of the session that gave this receipt.
+    */
+  def written(delivery: Delivery): Boolean = takers.exists { (i, _) =>
+    val counts = delivery.destinations(i).counts
+    counts.lost == 0 && counts.unsettled == 0
+  }
+private[lander] object Receipt:
+  val none: Receipt = new Receipt(Vector.empty)
+
 /** Admission, shutdown and sequence barriers share one short critical section. Only the worker
   * performs destination I/O, always outside that section.
   */
@@ -187,7 +206,7 @@ final class Session private (
   final private case class Admission(
       wake: Option[Ack] = None,
       failures: Vector[SinkFailure] = Vector.empty,
-      took: Vector[SinkTarget] = Vector.empty
+      took: Receipt = Receipt.none
   )
   private def admit(
       event: LogEvent,
@@ -246,7 +265,12 @@ final class Session private (
               last = Some(ack)
               count += 1
               usedBytes += bytes
-              Admission(wake(), renderFailures, lines.map((i, _) => outputs(i).target))
+              Admission(
+                wake(),
+                renderFailures,
+                Receipt(lines.map((i, _) => i -> outputs(i).target))
+              )
+            end if
           end if
         finally
           val _ = activeThreads.remove(current)
@@ -314,12 +338,12 @@ final class Session private (
     }
     def receive(event: LogEvent): Unit < Sync = take(event).unit
 
-  private def take(event: LogEvent): Vector[SinkTarget] < Sync =
+  private def take(event: LogEvent): Receipt < Sync =
     Session.activeSessions.get.map { active =>
       if active.contains(this) then
         Sync.defer(synchronized {
           report = report.copy(reentrant = report.reentrant + 1)
-          Vector.empty
+          Receipt.none
         })
       else
         for
@@ -337,11 +361,9 @@ final class Session private (
         yield admission.took
     }
 
-  /** Log `record`, and give the destinations that took it. A destination that took a record can
-    * still fail to write it, which only its counts show.
-    */
-  private[lander] def offer(record: Diagnostic): Vector[SinkTarget] < Sync =
-    AtomicRef.init(Vector.empty[SinkTarget]).map { took =>
+  /** Log `record`, and tell which destinations took it. */
+  private[lander] def offer(record: Diagnostic): Receipt < Sync =
+    AtomicRef.init(Receipt.none).map { took =>
       val receipt: Logger = new Logger:
         override def enabled(level: Level) = logger.enabled(level)
         def receive(event: LogEvent) = take(event).map(took.set)

@@ -60,6 +60,11 @@ class LoggedHostTest extends Test[Async]:
           Vector("Invalid command usage", "Log delivery failed", "  console: write")
       )
     }
+    // The second console is healthy, and its filter refuses the event.
+    "a console that fails for the report beside one that did not take it" in direct(io =>
+      HostLog(Vector(console(io), console(io, Some(FilterRules.fromLevel(Level.Critical)))), io)
+    )(Screen.init(text => !text.contains("ERR]")))
+      .map((code, count, lines) => assert(code == 2 && count == 1, lines.toString))
     "a session that a hook closed" in direct(
       io => HostLog(Vector(console(io)), io),
       session => child(_ => session.close.andThen(Abort.fail(HostedCommandError.Usage)))
@@ -83,7 +88,11 @@ class LoggedHostTest extends Test[Async]:
       took <- session.offer(HostReports.fault(Fault.Usage).head)
       _ <- session.close
       late <- session.offer(HostReports.fault(Fault.Usage).head)
-    yield assert(took == Vector(named("healthy")) && late.isEmpty, s"$took $late")
+    yield
+      val names = Vector("healthy", "failed", "strict")
+      assert(names.filter(name => took.at(named(name)).isDefined) == Vector("healthy"))
+      assert(names.forall(name => late.at(named(name)).isEmpty))
+    end for
   }
 
   "R620 standard error has JSON records only when a program asks for them" in {

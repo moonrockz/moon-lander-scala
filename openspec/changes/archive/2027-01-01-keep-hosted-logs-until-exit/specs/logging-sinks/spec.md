@@ -23,7 +23,7 @@ On the JVM, on Node.js and on Scala Native a host with a log session SHALL keep 
 
 #### Scenario: @j1.hosted-logs @R620 a fault goes directly to standard error when the console there does not show it
 
-- **WHEN** a command fails, and the session has no console, a console on standard output, a console whose filter refuses the event, a console that failed before or fails for that line, or a hook closed the session
+- **WHEN** a command fails, and the session has no console, a console on standard output, a console whose filter refuses the event, a console that failed before, a console that fails for that line alone or beside one whose filter refuses it, or a hook closed the session
 - **THEN** standard error has the fault one time, as it has with a healthy console on standard error
 
 #### Scenario: @j1.hosted-logs @R620 standard error has JSON records only when a program asks for them

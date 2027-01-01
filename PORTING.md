@@ -2163,9 +2163,9 @@ the failed step.
 
 | Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
 | --- | --- | --- |
-| `hostingLoggingJVM` | 15 passed | 15 passed |
-| `hostingLoggingJS` | 15 passed | 15 passed |
-| `hostingLoggingNative` | 15 passed | 15 passed |
+| `hostingLoggingJVM` | 16 passed | 16 passed |
+| `hostingLoggingJS` | 16 passed | 16 passed |
+| `hostingLoggingNative` | 16 passed | 16 passed |
 | `logProgramsJVM` | 39 passed | 40 passed |
 | `nodeLogPrograms` | 36 passed | 37 passed |
 | `nativeLogPrograms` | 41 passed | 42 passed |

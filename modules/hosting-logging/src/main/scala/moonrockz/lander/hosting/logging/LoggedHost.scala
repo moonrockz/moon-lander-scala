@@ -5,7 +5,7 @@ import moonrockz.lander.config.{KeyPath, Origin}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.diagnostics.Diagnostic
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.{Arg, Delivery, Logger, Session}
+import moonrockz.lander.logging.{Arg, Delivery, Logger, Receipt, Session}
 
 /** The program that a factory builds from its open session. */
 final case class Child[S](state: S, plan: ServicePlan[S], command: RunContext[S] => Work)
@@ -59,14 +59,14 @@ object LoggedHost:
     Enclosing.launch(source) { (control, wake) =>
       for
         session <- Session.open(log.destinations, log.rules, log.limits, log.observer)
-        entrusted <- AtomicRef.init(Vector.empty[Diagnostic])
+        entrusted <- AtomicRef.init(Vector.empty[Offer.Taken])
         reporting = Reporting(
           report = outcome =>
             Kyo
               .foreach(outcome.faults.flatMap(HostReports.fault))(offer(session, _))
               .map { offers =>
                 entrusted
-                  .set(offers.collect { case Offer.Taken(record) => record }.toVector)
+                  .set(offers.collect { case taken: Offer.Taken => taken }.toVector)
                   .andThen(log.direct(offers.collect { case Offer.Refused(record) =>
                     record
                   }.toVector))
@@ -75,7 +75,7 @@ object LoggedHost:
             for
               delivery <- session.close
               taken <- entrusted.get
-              unseen = if showed(delivery) then Vector.empty else taken
+              unseen = taken.filterNot(_.receipt.written(delivery)).map(_.record)
               _ <- log.direct(unseen ++ HostReports.delivery(delivery))
               end <- finalizeRun(
                 if !delivery.successful && code.value == 0 then Enclosing.code(1) else code
@@ -123,25 +123,17 @@ object LoggedHost:
 
   /** One report line after the logger had it. */
   private enum Offer:
-    /** The console of the session on standard error took it, and can still fail to write it. */
-    case Taken(record: Diagnostic)
+    /** A console of the session on standard error took it, and can still fail to write it. */
+    case Taken(record: Diagnostic, receipt: Receipt)
 
-    /** That console does not exist, failed before, or did not take the record. */
+    /** No such console took it: there is none, it failed before, or its filter refused it. */
     case Refused(record: Diagnostic)
 
-  /** Log `record`, and see if the console of the session on standard error took it. */
+  /** Log `record`, and see if a console of the session on standard error took it. */
   private def offer(session: Session, record: Diagnostic): Offer < Sync =
     session
       .offer(record)
-      .map(took =>
-        if took.contains(HostLog.stderr) then Offer.Taken(record) else Offer.Refused(record)
-      )
-
-  /** True when a console on standard error wrote each record that it took. */
-  private def showed(delivery: Delivery): Boolean =
-    delivery.destinations.exists(d =>
-      d.target == HostLog.stderr && d.counts.lost == 0 && d.counts.unsettled == 0
-    )
+      .map(_.at(HostLog.stderr).fold(Offer.Refused(record))(Offer.Taken(record, _)))
 
   /** Log one event of the host, in the category `host`. */
   private[lander] def record(logger: Logger, event: HostEvent): Unit < Sync =

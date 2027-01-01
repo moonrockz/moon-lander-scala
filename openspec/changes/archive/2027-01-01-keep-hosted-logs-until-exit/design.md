@@ -15,9 +15,10 @@ to start. It cannot wait. Waiting belongs to a start hook, which a stop request 
 
 ## HLG-3. Who shows a fault
 
-The session tells which destinations took a report. When its console on standard error took it, the host
-waits for the close. If that console lost a record, the host writes the report itself. In each other
-case the host writes it at once.
+The session gives a receipt for each report, which holds the destinations that took it. When a console on
+standard error is one of them, the host waits for the close. If each such console lost a record, the host
+writes the report itself. In each other case the host writes it at once. The receipt holds positions and not
+only targets, because two consoles can write to standard error.
 
 **Rejected:** the counts of the session before and after the report, as the pinned bridge has it. An event of another fiber at the same
 time changes them too, and a report that a filter refused could then count as shown.
