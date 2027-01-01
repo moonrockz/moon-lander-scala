@@ -25,7 +25,7 @@
 
 ### UNI-1. Pinned Unicode 18.0.0 grapheme and display-width engine
 
-- **Call** Generate compact sorted range tables (`UnicodeData.scala`) in `modules/tui` from SHA-256-verified Unicode `18.0.0` UCD files (`EastAsianWidth.txt`, `GraphemeBreakProperty.txt`, `emoji-data.txt`, `DerivedGeneralCategory.txt`) via `scripts/unicode/GenerateTui.scala` (covered by `scripts/unicode/LICENSE.txt`). **Owner** `tui`.
+- **Call** Generate compact sorted range tables (`UnicodeData.scala`) in `modules/tui` from SHA-256-verified Unicode `18.0.0` UCD files (`EastAsianWidth.txt`, `GraphemeBreakProperty.txt`, `emoji-data.txt`, `DerivedGeneralCategory.txt`, `PropList.txt`) via `scripts/unicode/GenerateTui.scala` (covered by `scripts/unicode/LICENSE.txt`). **Owner** `tui`.
 - **Rationale:** Matches `scripts/unicode/Generate.scala`'s existing Unicode `18.0.0` pin, avoids hand-authored table drift, and guarantees identical results across JVM, Scala.js and Scala Native without JVM-only ICU/BreakIterator dependencies.
 - **Fast path & performance:** `PrintableCells.sanitize` runs a zero-allocation ASCII check (`0x20 <= c <= 0x7E`) first. Pure ASCII strings return directly without copying or table lookups; `width`, `take`, and `drop` stay O(1)/direct-substring on ASCII runs. Non-ASCII lookups use binary search over packed primitive `Array[Int]` range endpoints.
 - **Domain types (Plain type gate):**
@@ -193,8 +193,8 @@
 ### GAL-1. Gallery extension
 
 - **Call** Extend `Gallery.Sample` with `Sample.Layout` (key `8`) and `Sample.Scroll` (key `9`), keeping `Gallery.Screen` as one sum type where `Idle` prevents modal stacking. **Owner** `tuiDemo`.
-  - `Example.Showcase(justify: Justify, wrap: Wrap)` — responsive multilingual dashboard (`東京基地`, `Estación Madrid`, `Résumé`, `🚀`, `e\u0301`) with weighted/percent/fit cards, `Insets`, `j` (cycle `Justify`) and `w` (cycle `Wrap`).
-  - `Example.Viewport(scroll: ScrollState, axes: ScrollAxes, bars: ScrollbarPolicy)` — scrollable multilingual briefing and wide telemetry report with `a` (cycle `ScrollAxes`, resetting inactive axis to 0), `b` (cycle `ScrollbarPolicy`), and scroll keys.
+  - `Example.Showcase(justify: Justify, wrap: Wrap, scroll: ScrollState)` — responsive multilingual dashboard (`東京基地`, `Estación Madrid`, `Résumé`, `🚀`, `e\u0301`) with weighted/percent/fit cards, `Insets`, `a` (cycle `Justify`) and `w` (cycle `Wrap`).
+  - `Example.Scroller(scroll: ScrollState, axes: ScrollAxes, bars: ScrollbarPolicy)` — scrollable multilingual briefing and wide telemetry report with `a` (cycle `ScrollAxes`, calling `scroll.forAxes(nextAxes)` so inactive axes reset to zero), `b` (cycle `ScrollbarPolicy`), and scroll keys.
 
 ## Risks / Trade-offs
 

@@ -1,6 +1,6 @@
 # Explore the component gallery
 
-Try seven interactive examples in a single terminal. Each preview uses the
+Try nine interactive examples in a single terminal. Each preview uses the
 same controls you can compose in your own application. The station readings,
 transfer and edits are all simulated.
 
@@ -33,6 +33,8 @@ straight to a preview, or press **/**, type part of its name and press **Enter**
 | **5** | [Tabs and input](terminal-workspaces.md) | Switch between Pilot and Craft with **[** and **]**. Press **Enter** to edit, then **Enter** to save or **Esc** to cancel. |
 | **6** | [Diff viewer](terminal-workspaces.md) | Jump between changes with **[** and **]**. Use the arrows to scroll or pan. |
 | **7** | [Menu](terminal-menus.md) | Press **Enter**, move **Right** to Jump, then choose a preview. |
+| **8** | [Layout](terminal-layout.md) | Cycle justification with **a** and Unicode wrapping with **w**. Resize to see cards reflow. |
+| **9** | [Scroll](terminal-layout.md) | Scroll with arrows or **PgUp**/**PgDn**, switch axes with **a**, and cycle scrollbars with **b**. |
 
 Changing examples resets the previous fixture. Switching focus or themes
 keeps its state. Press **q** to quit. While a dialog, menu, search or editor

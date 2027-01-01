@@ -94,14 +94,33 @@ class GalleryTest extends Test[Any]:
     assert(menu.press(Key.Escape).snapshot == open('7').snapshot)
   }
 
-  "R28 JGallery.browse each example stays reachable and bounded on resize" in {
+  "R36 JLayout.explore layout and scroll examples cycle modes and stay display-column bounded" in {
+    val layout = open('8')
+    assert(layout.text.contains("東京基地") && layout.text.contains("Estación"))
+    val wrapped = layout.press(Key.Text('a')).press(Key.Text('w'))
+    assert(wrapped.text.contains("SpaceAround") && wrapped.text.contains("Character"), wrapped.text)
+
+    val scroll = open('9')
+    assert(scroll.text.contains("Axes: Vertical") && scroll.text.contains("東京基地"))
+    val bottom = scroll.press(Key.End)
+    assert(bottom.text.contains("Mission briefing ready"), bottom.text)
+    val horiz = bottom.press(Key.Text('a'))
+    assert(horiz.text.contains("Axes: Horizontal") && horiz.text.contains("Offset: (0, 0)"))
+    val both = horiz.press(Key.Text('a')).press(Key.Right).press(Key.Right)
+    assert(both.text.contains("Axes: Both") && both.text.contains("Offset: (2, 0)"))
+    assert(both.snapshot.frame.lines.forall(_.width.count <= wide.columns.count))
+    val barsOff = both.press(Key.Text('b')).press(Key.Text('b'))
+    assert(!barsOff.text.contains("┃") && !barsOff.text.contains("━"))
+  }
+
+  "R28 R36 JGallery.browse each example stays reachable and bounded on resize" in {
     Gallery.Sample.values.foreach { sample =>
       val app = open(('1' + sample.ordinal).toChar)
       for size <- Seq(wide, narrow, Viewport(Columns(6), Rows(2)), Viewport(Columns(1), Rows(1))) do
         val small = app.resize(size)
         assert(small.focus.contains(Id("preview")) && small.conflicts.isEmpty, sample.toString)
-        assert(small.text.linesIterator.size <= size.rows.count)
-        assert(small.text.linesIterator.forall(_.length <= size.columns.count))
+        assert(small.snapshot.frame.lines.size <= size.rows.count)
+        assert(small.snapshot.frame.lines.forall(_.width.count <= size.columns.count))
         assert(small.press(Key.Tab).focus.contains(Id("catalog")))
     }
     succeed

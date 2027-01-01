@@ -17,6 +17,9 @@ object Gallery:
     case Patch
         extends Sample("Diff viewer", "Kit.viewer", "[ ] jump to hunk   Arrows scroll or pan")
     case Actions extends Sample("Menu", "Kit.menuBar", "Enter open   Arrows browse   Esc back")
+    case Layout
+        extends Sample("Layout", "View.hstack + vstack", "a justify   w wrap   Up/Down scroll")
+    case Scroll extends Sample("Scroll", "Kit.scroll", "Arrows scroll   a axes   b scrollbars")
 
     def description: String = this match
       case Stations => "Ground stations   /   Select a row for link details"
@@ -26,6 +29,8 @@ object Gallery:
       case Profile => "Flight crew   /   Change the pilot or craft name"
       case Patch => "Config.scala   /   Review the proposed changes"
       case Actions => "Open Gallery for themes or Jump for examples"
+      case Layout => "Multilingual dashboard   /   Unicode cells, bounds and wrapping"
+      case Scroll => "Telemetry feed   /   1D and 2D scrolling with scrollbars"
 
     def initial: Example = this match
       case Stations => Example.Report(Station.Goldstone)
@@ -35,6 +40,8 @@ object Gallery:
       case Profile => Example.Form(Field.Pilot, Map.empty)
       case Patch => Example.Diff(Review.File.Config.patch)
       case Actions => Example.Bar
+      case Layout => Example.Showcase(Justify.SpaceBetween, Wrap.Word, ScrollState())
+      case Scroll => Example.Scroller(ScrollState(), ScrollAxes.Vertical, ScrollbarPolicy.Auto)
   end Sample
 
   enum Band:
@@ -99,6 +106,9 @@ object Gallery:
     case Form(field: Field, edits: Map[Field, String]) extends Example(Sample.Profile)
     case Diff(document: Document) extends Example(Sample.Patch)
     case Bar extends Example(Sample.Actions)
+    case Showcase(justify: Justify, wrap: Wrap, scroll: ScrollState) extends Example(Sample.Layout)
+    case Scroller(scroll: ScrollState, axes: ScrollAxes, bars: ScrollbarPolicy)
+        extends Example(Sample.Scroll)
 
   final class Idle private (val example: Example)
   object Idle:
@@ -302,6 +312,140 @@ object Gallery:
             button
           )
         case _ => Kit.menuBar(bar)(button)
+    case Example.Showcase(justify, wrap, scroll) =>
+      val nextJustify = Justify.values((justify.ordinal + 1) % Justify.values.length)
+      val nextWrap = Wrap.values((wrap.ordinal + 1) % Wrap.values.length)
+      val p38 = Percent.parse(38).fold(sys.error, identity)
+      val badges = View
+        .hstack(gap = Columns(1), justify = justify)(
+          View.styled(" 東京基地 ", Style.bold.fg(Ink.Black).bg(Ink.Cyan)).fitWidth,
+          View.styled(" Estación ", Style.bold.fg(Ink.Black).bg(Ink.Yellow)).fitWidth,
+          View.styled(" 🚀 LIVE ", Style.bold.fg(Ink.Black).bg(Ink.Green)).fitWidth
+        )
+        .fitHeight
+      val briefing = View
+        .paragraph(
+          "Uplink nominal across 東京基地, Estación Madrid and Cafe\u0301 relay.\nWide CJK glyphs, combining accents and 🚀 emoji wrap cleanly by display width.",
+          wrap
+        )
+        .pad(Insets.symmetric(horizontal = Columns(1)))
+        .border("東京 — Résumé")
+      val metrics = View
+        .vstack()(
+          View
+            .hstack()(
+              View.text("Justify", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text(justify.toString, Tone.Active).fitWidth
+            )
+            .fitHeight,
+          View
+            .hstack()(
+              View.text("Wrap", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text(wrap.toString, Tone.Success).fitWidth
+            )
+            .fitHeight,
+          View
+            .hstack()(
+              View.text("Flags", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text("\ud83c\uddef\ud83c\uddf5 \ud83c\uddea\ud83c\uddf8").fitWidth
+            )
+            .fitHeight,
+          View
+            .hstack()(
+              View.text("Unicode", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text("18.0.0", Tone.Heading).fitWidth
+            )
+            .fitHeight
+        )
+        .pad(Insets.symmetric(horizontal = Columns(1)))
+        .border("Metrics")
+        .fitHeight
+      val cards = View.responsive { area =>
+        if area.columns.count >= 44 then
+          View
+            .hstack(gap = Columns(1))(
+              briefing.fillWidth(Weight.two).minWidth(Columns(18)),
+              metrics.percentWidth(p38).minWidth(Columns(16))
+            )
+            .fitHeight
+        else View.vstack(gap = Rows(1))(briefing.fitHeight, metrics.fitHeight).fitHeight
+      }
+      val dashboard = View.vstack(gap = Rows(1))(badges, cards)
+      Kit
+        .scroll(preview, scroll, ScrollAxes.Vertical, ScrollbarPolicy.Auto)(dashboard)(next =>
+          Change(Example.Showcase(justify, wrap, next))
+        )
+        .shortcuts(
+          Shortcut(Key.Text('a'), "Justify", Change(Example.Showcase(nextJustify, wrap, scroll))),
+          Shortcut(Key.Text('w'), "Wrap", Change(Example.Showcase(justify, nextWrap, scroll)))
+        )
+    case Example.Scroller(scroll, axes, bars) =>
+      val nextAxes = ScrollAxes.values((axes.ordinal + 1) % ScrollAxes.values.length)
+      val nextBars = ScrollbarPolicy.values((bars.ordinal + 1) % ScrollbarPolicy.values.length)
+      val statusRow = View
+        .hstack(gap = Columns(2))(
+          View.text(s"Axes: $axes", Tone.Active).fitWidth,
+          View.text(s"Bars: $bars", Tone.Success).fitWidth,
+          View
+            .text(s"Offset: (${scroll.offset.x.count}, ${scroll.offset.y.count})", Tone.Hint)
+            .fitWidth
+        )
+        .fitHeight
+      val telemetryRows = Vector(
+        ("東京基地", "Ka-26GHz", "-64 dBm", "🚀 Nominal — orbital relay synchronized"),
+        ("Estación Madrid", "Ka-26GHz", "-71 dBm", "✓ Locked — downlink buffer 94%"),
+        ("Canberra DSN", "X-8GHz", "-78 dBm", "✓ Locked — carrier tracking steady"),
+        ("Svalbard SvalSat", "S-2GHz", "-85 dBm", "⚠ Polar pass — high elevation handoff"),
+        ("Résumé Relay", "X-8GHz", "-69 dBm", "✓ Cafe\u0301 checksum verified"),
+        ("宇宙センター", "Ka-26GHz", "-66 dBm", "🛰️ Telemetry frame 4096 archived")
+      )
+      val telemetryTable = Table(
+        telemetryRows,
+        Vector(
+          Table.Column[(String, String, String, String)]("Station", _._1),
+          Table.Column[(String, String, String, String)]("Band", _._2),
+          Table.Column[(String, String, String, String)]("Signal", _._3).align(Alignment.Right),
+          Table.Column[(String, String, String, String)]("Notes", _._4)
+        )
+      ).withTheme(TableTheme.rounded)
+      val logLines = Vector(
+        "00:01  東京基地 acquired Ka-band carrier (-64 dBm)",
+        "00:02  Estación Madrid synchronized frame clock",
+        "00:03  Verified Cafe\u0301 checksum across 3 shards",
+        "00:04  🚀 Telemetry burst 4096 received cleanly",
+        "00:05  宇宙センター confirmed archive replication",
+        "00:06  Svalbard polar handoff scheduled in 120s",
+        "00:07  All ground stations within thermal bounds",
+        "00:08  Mission briefing ready for operator review"
+      ).map(text => View.text(text))
+      val content = View.vstack(gap = Rows(1))(
+        View.paragraph(
+          "Scroll composed multilingual views along vertical, horizontal or both axes. Press a to switch axes and b to cycle scrollbar policy.",
+          Wrap.Word,
+          Tone.Hint
+        ),
+        View.block(telemetryTable.render(Viewport(Columns(78), Rows(12)))),
+        View.vstack()(logLines*).fitHeight
+      )
+      val scroller = Kit
+        .scroll(preview, scroll, axes, bars)(content)(next =>
+          Change(Example.Scroller(next, axes, bars))
+        )
+        .shortcuts(
+          Shortcut(
+            Key.Text('a'),
+            "Axes",
+            Change(Example.Scroller(scroll.forAxes(nextAxes), nextAxes, bars))
+          ),
+          Shortcut(Key.Text('b'), "Bars", Change(Example.Scroller(scroll, axes, nextBars)))
+        )
+      View.responsive(size =>
+        if size.rows.count < 3 then scroller else View.vstack()(statusRow, scroller)
+      )
   end control
 
   private def body(screen: Screen): View[Msg] =
@@ -315,7 +459,8 @@ object Gallery:
       val content = control(screen)
       val hint = View.text(" " + item.hint, Tone.Active)
       if size.rows.count < 5 then content
-      else if size.rows.count >= 13 && size.columns.count > item.description.length then
+      else if size.rows.count >= 13 && size.columns.count > Line.plain(item.description).width.count
+      then
         View.column(View.text(" " + item.description, Tone.Heading), View.text(""), content, hint)
       else View.column(content, hint)
     }
@@ -329,11 +474,10 @@ object Gallery:
     val header = View
       .canvas { size =>
         val badge = s" ${s.palette.label} "
+        val badgeW = Line.plain(badge).width.count
         Block(
           Vector(
-            Line.plain(" " + title).pad(Columns(size.columns.count - badge.length)) ++ Line.plain(
-              badge
-            )
+            Line.plain(" " + title).pad(Columns(size.columns.count - badgeW)) ++ Line.plain(badge)
           )
         )
       }

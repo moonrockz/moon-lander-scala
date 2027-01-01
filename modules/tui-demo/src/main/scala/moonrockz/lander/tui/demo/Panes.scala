@@ -119,7 +119,7 @@ object Panes:
             if !details then text
             else
               text
-                .pad(Columns(area.columns.count - info.length - 3)) ++ Line.plain(
+                .pad(Columns(area.columns.count - Line.plain(info).width.count - 3)) ++ Line.plain(
                 info + " ",
                 text.tone
               )

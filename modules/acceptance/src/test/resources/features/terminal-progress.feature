@@ -104,3 +104,18 @@ Feature: Watch work without interfering with scripts
   Scenario: Keep gallery output out of machine streams
     When I capture the gallery with machine output
     Then the fixture emits no UI output
+
+  @JLayout.unicode @JLayout.wrap @R31 @R32 @R35
+  Scenario: Wrap and align multilingual text without breaking terminal columns
+    When I lay out a multilingual panel with wide CJK glyphs, accents, emoji and escapes
+    Then control escapes are neutralized and every wrapped or bordered line fits display columns
+
+  @JLayout.compose @JLayout.scroll @R33 @R34
+  Scenario: Compose a constrained layout inside a scrollable container
+    When I scroll a responsive multilingual dashboard across vertical and two-axis modes
+    Then scroll offsets clamp cleanly, scrollbars stay bounded and inactive axes reset to zero
+
+  @JLayout.explore @R36
+  Scenario: Explore the multilingual layout and scroll examples in the gallery
+    When I open the layout and scroll previews in the interactive gallery
+    Then both previews cycle their modes cleanly and remain bounded down to one cell

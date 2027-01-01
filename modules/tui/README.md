@@ -29,7 +29,7 @@ mise exec -- java @target/tui.args
 
 Run `mise exec -- java @target/tui.args --gallery` to try the
 [component gallery](../../website/docs/journeys/terminal-gallery.md).
-Use `1` through `7` to jump to an example, `t` to switch themes and `Esc`
+Use `1` through `9` to jump to an example, `t` to switch themes and `Esc`
 to return to the list.
 
 Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
@@ -68,6 +68,9 @@ Press **m** or **F9** in the pane example to open [keyboard menus](../../website
   access, terminal cleanup and platform limits.
 - [Compose an app](../../website/docs/journeys/terminal-apps.md) with
   `App[S, M]`, `View[M]`, `Kit.table` and `Tui.runApp`.
+- [Unicode text, layout and scrolling](../../website/docs/journeys/terminal-layout.md)
+  with grapheme display widths, wrapping, `View.hstack`/`vstack`/`gridWith`,
+  `Insets`, and `Kit.scroll`.
 - [Create a dashboard and data grid](../../website/docs/journeys/terminal-grids.md)
   with `View.grid` and `Kit.grid`. The app decides whether to persist edits.
 - [Read the fixture](../tui-demo/src/main/scala/moonrockz/lander/tui/demo/Toolchain.scala)

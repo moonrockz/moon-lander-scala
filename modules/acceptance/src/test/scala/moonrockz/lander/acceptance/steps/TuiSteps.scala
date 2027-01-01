@@ -412,3 +412,100 @@ final class PaneSteps extends ScalaDsl with EN:
     assert(screen.text.contains(">+test.log") && screen.press(Key.Text('q')).stopped)
   }
 end PaneSteps
+
+final class LayoutScrollSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{View as Block, *}
+  import moonrockz.lander.tui.app.{View as Ui, *}
+  import moonrockz.lander.tui.demo.Gallery
+
+  private var unicodeFrame = Block.empty
+  private var scrollLog = Vector.empty[Boolean]
+  private var galleryChecks = Vector.empty[Boolean]
+
+  When("I lay out a multilingual panel with wide CJK glyphs, accents, emoji and escapes") { () =>
+    val view = Ui
+      .vstack(gap = Rows(1))(
+        Ui.paragraph(
+          "東京基地 \u001b[2J Cafe\u0301 🚀 relay\nEstación Madrid ready",
+          Wrap.Word,
+          Tone.Normal
+        ),
+        Ui.line(Line.plain("東京基地 🚀 telemetry", Tone.Active), Overflow.Ellipsis())
+      )
+      .pad(Insets.symmetric(horizontal = Columns(1)))
+      .border("東京 — Résumé")
+    val app =
+      App[Unit, Unit]((), (_, _) => Action.Continue(()), _ => view, _ => true, _ => Block.empty)
+    unicodeFrame = TestApp(app, Viewport(Columns(24), Rows(9))).snapshot.frame
+  }
+
+  Then("control escapes are neutralized and every wrapped or bordered line fits display columns") {
+    () =>
+      assert(!unicodeFrame.text.contains('\u001b'), unicodeFrame.text)
+      assert(unicodeFrame.text.contains("東京基地") && unicodeFrame.text.contains("🚀"))
+      assert(unicodeFrame.text.contains("…"))
+      assert(unicodeFrame.lines.size <= 9)
+      assert(unicodeFrame.lines.forall(_.width.count <= 24))
+  }
+
+  When("I scroll a responsive multilingual dashboard across vertical and two-axis modes") { () =>
+    final case class Model(scroll: ScrollState, axes: ScrollAxes)
+    val content = Ui.vstack(gap = Rows(1))(
+      Ui.hstack(gap = Columns(1), justify = Justify.SpaceBetween)(
+        Ui.text("東京基地").fitWidth,
+        Ui.text("🚀 LIVE").fitWidth
+      ),
+      Ui.paragraph("Multilingual 東京基地 telemetry and Estación Madrid status.", Wrap.Word),
+      Ui.text("Wide: " + ("東京" * 12)),
+      Ui.vstack()((1 to 8).map(i => Ui.text(s"Event $i — Résumé"))*)
+    )
+    val app = App[Model, Model](
+      Model(ScrollState(), ScrollAxes.Both),
+      (_, next) => Action.Continue(next),
+      m => Kit.scroll(Id("feed"), m.scroll, m.axes)(content)(s => m.copy(scroll = s)),
+      _ => true,
+      _ => Block.empty
+    )
+    val size = Viewport(Columns(22), Rows(6))
+    val panned = (1 to 10).foldLeft(TestApp(app, size).press(Key.End))((a, _) => a.press(Key.Right))
+    val vertical = panned.send(panned.state.copy(axes = ScrollAxes.Vertical)).press(Key.Up)
+    val tiny = vertical.resize(Viewport(Columns(1), Rows(1)))
+    scrollLog = Vector(
+      panned.state.scroll.offset.x.count > 0 && panned.state.scroll.offset.y.count > 0,
+      panned.snapshot.frame.lines.forall(_.width == Columns(22)),
+      vertical.state.scroll.offset.x == Columns(0),
+      tiny.focus.contains(Id("feed")) && tiny.snapshot.frame.lines.forall(_.width.count <= 1)
+    )
+  }
+
+  Then("scroll offsets clamp cleanly, scrollbars stay bounded and inactive axes reset to zero") {
+    () =>
+      assert(scrollLog.nonEmpty && scrollLog.forall(identity), scrollLog)
+  }
+
+  When("I open the layout and scroll previews in the interactive gallery") { () =>
+    val wide = Viewport(Columns(86), Rows(20))
+    val start = TestApp(Gallery.app, wide)
+    val layout = start.press(Key.Text('8')).press(Key.Text('a')).press(Key.Text('w'))
+    val layoutTiny = layout.resize(Viewport(Columns(1), Rows(1)))
+    val scroll = start.press(Key.Text('9')).press(Key.End)
+    val horiz = scroll.press(Key.Text('a')).press(Key.Text('b'))
+    val both = horiz.press(Key.Text('a')).press(Key.Right)
+    val scrollTiny = both.resize(Viewport(Columns(1), Rows(1)))
+    galleryChecks = Vector(
+      layout.text.contains("東京基地") && layout.text.contains("Character"),
+      layoutTiny.focus.contains(Id("preview")) &&
+        layoutTiny.snapshot.frame.lines.forall(_.width.count <= 1),
+      horiz.text.contains("Axes: Horizontal") && horiz.text.contains("Bars: Always") &&
+        horiz.text.contains("Offset: (0, 0)"),
+      both.text.contains("Axes: Both") && both.text.contains("Offset: (1, 0)") &&
+        both.snapshot.frame.lines.forall(_.width.count <= 86),
+      scrollTiny.focus.contains(Id("preview")) &&
+        scrollTiny.snapshot.frame.lines.forall(_.width.count <= 1)
+    )
+  }
+
+  Then("both previews cycle their modes cleanly and remain bounded down to one cell") { () =>
+    assert(galleryChecks.nonEmpty && galleryChecks.forall(identity), galleryChecks)
+  }
+end LayoutScrollSteps
