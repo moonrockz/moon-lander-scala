@@ -1,7 +1,7 @@
 package moonrockz.lander.programs
 
 import kyo.{ExitCode as _, Stream as _, *}
-import moonrockz.lander.hosting.ExitCode
+import moonrockz.lander.hosting.{ExitCode, SignalSource}
 import moonrockz.lander.logging.*
 import moonrockz.lander.testkit.must
 import scala.util.control.NoStackTrace
@@ -13,6 +13,12 @@ trait Machine[P]:
   /** A new file system port. One port serves one writer. */
   def files: FileIo[P]
   def locate(directory: LogDirectory): P
+
+  /** The signals that the system sends to the process. */
+  def signals: SignalSource
+
+  /** Tell the parent that the program now waits for a signal. */
+  def ready: Unit < Async = say("ready")
 
   /** The destination of a file set, for each level when it has no filter of its own. */
   final def file(
@@ -60,6 +66,8 @@ final class LogPrograms[P](machine: Machine[P]):
     case Program.Host(scenario, directory) => HostPrograms(machine).run(scenario, directory)
     case Program.Complete(scenario, directory) =>
       CompletionPrograms(machine).run(scenario, directory)
+    case Program.Configure(scenario, directory) =>
+      ConfiguredPrograms(machine).run(scenario, directory)
     case Program.Own(mode, directory, message) => own(mode, directory, message).andThen(success)
     case Program.Show(scenario, directory) =>
       val shown = scenario match

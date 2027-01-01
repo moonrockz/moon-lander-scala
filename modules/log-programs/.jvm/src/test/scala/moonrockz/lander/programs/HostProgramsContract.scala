@@ -3,6 +3,7 @@ package moonrockz.lander.programs
 import java.nio.file.{Files, Path}
 import kyo.{Path as _, *}
 import kyo.test.*
+import moonrockz.lander.hosting.SignalKind
 import moonrockz.lander.logging.FileFormat
 
 /** The tests of `tests/logging-sinks-acceptance` of `moonrockz/moon-lander` whose program runs a
@@ -16,13 +17,30 @@ abstract class HostProgramsContract extends ProcessContract:
   import HostProgramsContract.*
   import ProcessContract.*
 
+  /** The signals that the program can receive on Linux and macOS. */
+  def signals: Vector[SignalKind] = SignalKind.values.toVector
+
+  /** The program for a command that polls and never gives up its thread. */
+  def poller: Launcher = program
+
   private def host(scenario: HostScenario, directory: Path, code: Int)(using
       AssertScope
-  ): Ran < Async =
-    program.run(Program.Host(scenario, portable(directory))).map { ran =>
-      assert(ran.code == code, ran.toString)
-      ran
-    }
+  ): Ran < Async = meet(program, scenario, directory, code)(_ => ())
+
+  /** As `host`, and do `steps` with the started program before its end. */
+  private def meet(launcher: Launcher, scenario: HostScenario, directory: Path, code: Int)(
+      steps: Running => Unit < Async
+  )(using AssertScope): Ran < Async =
+    Scope
+      .run {
+        launcher
+          .start(Program.Host(scenario, portable(directory)))
+          .map(running => steps(running).andThen(running.ended))
+      }
+      .map { ran =>
+        assert(ran.code == code, ran.toString)
+        ran
+      }
 
   private def blocked(directory: Path): Path =
     Files.writeString(directory.resolve("blocker"), "a file, not a directory\n")
@@ -239,6 +257,67 @@ abstract class HostProgramsContract extends ProcessContract:
   do
     s"R623 omitting completion preserves empty stdout and final drain on early signals: ${scenario.name}" in
       completed(scenario, 0, None)
+
+  // Windows cannot send a signal to one process. The tests of R364 show its console events.
+  if !windows then
+    "R625 a first signal stops gracefully and the stop hook logs reach the outputs" in
+      Kyo.foreachDiscard(signals) { kind =>
+        inDirectory { directory =>
+          meet(program, HostScenario.Wait, directory, 0) { running =>
+            running.await("INF] ready").andThen(running.signal(kind))
+          }.map { ran =>
+            assertLogged(ran, directory, startHooks ++ Vector("INF] ready") ++ stopHooks)
+            assert(!ran.out.contains("command must be cancelled"), ran.out)
+            assertNoOwner(directory)
+          }
+        }
+      }
+
+    "R625 a second signal still ends the process at once" in
+      Kyo.foreachDiscard(signals) { kind =>
+        inDirectory { directory =>
+          meet(program, HostScenario.SlowStop, directory, kind.haltStatus) { running =>
+            for
+              _ <- running.await("INF] ready")
+              _ <- running.signal(kind)
+              _ <- running.await("INF] slow")
+              _ <- running.signal(kind)
+            yield ()
+          }.map { ran =>
+            assert(!ran.out.contains("b.stop.end") && !ran.out.contains("hook=a.stopped"), ran.out)
+          }
+        }
+      }
+
+    "R625 real parent signals stop a non-yielding logging worker and drain before telemetry" in
+      Kyo.foreachDiscard(Vector(SignalKind.Interrupt, SignalKind.Terminate)) { kind =>
+        inDirectory { directory =>
+          meet(poller, HostScenario.SessionPoll, directory, 0) { running =>
+            running.await("ready").andThen(running.signal(kind))
+          }.map { ran =>
+            val owner = poller match
+              case _: Launcher.NodeWorker => Vector("owner-listeners=intact")
+              case _ => Vector.empty
+            assertSuffixes(
+              ran.out,
+              Vector(
+                "diagnostic=stop",
+                s"reason=Signal($kind)",
+                "polled=true",
+                "diagnostic=closed",
+                "telemetry=flushed-after-drain",
+                "telemetry=stop"
+              ) ++ owner
+            )
+            assertSuffixes(
+              read(directory, "session", FileFormat.Text),
+              Vector("INF] command", "INF] diagnostic.last")
+            )
+            assertNoOwner(directory)
+          }
+        }
+      }
+  end if
 end HostProgramsContract
 
 object HostProgramsContract:

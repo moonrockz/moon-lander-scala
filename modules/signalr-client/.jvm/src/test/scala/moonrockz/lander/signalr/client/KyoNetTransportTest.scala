@@ -10,7 +10,8 @@ import javax.net.ssl.{KeyManagerFactory, SSLContext}
 import kyo.*
 import kyo.net.{NetPlatform, NetTlsConfig}
 import kyo.test.*
-import moonrockz.lander.signalr.{AccessToken, HubUrl, SignalRTimeDefaults, SizeLimit}
+import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.signalr.{AccessToken, HubUrl, SizeLimit}
 import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
 import moonrockz.lander.testkit.{OwnThread, must}
 
@@ -30,7 +31,7 @@ class KyoNetTransportTest extends Test[Async]:
   private val token: AccessToken = Tokens.access("t-ana")
 
   private def tlsTransport(trust: NetTlsConfig): KyoNetTransport =
-    new KyoNetTransport(SignalRTimeDefaults.CloseGrace, SizeLimit.DefaultWebSocketMessage, trust)
+    new KyoNetTransport(PatientClose, SizeLimit.DefaultWebSocketMessage, trust)
 
   /** Open, read the fragmented message, close, and give what the server saw. */
   private def exchange(
@@ -51,7 +52,7 @@ class KyoNetTransportTest extends Test[Async]:
     serve(plainListener())(fragmentedSession).map { served =>
       Abort
         .run[TransportFailure](
-          exchange(new KyoNetTransport(), url("http", served.port), served)
+          exchange(new KyoNetTransport(PatientClose), url("http", served.port), served)
         )
         .map { result =>
           val (first, last, seen) = must(result)
@@ -249,6 +250,11 @@ class KyoNetTransportTest extends Test[Async]:
 end KyoNetTransportTest
 
 object KyoNetTransportTest:
+  /** The close wait of a case that is not about that wait. A busy machine with few processors can
+    * need more than the 5 seconds of the default before the client writes its Close frame.
+    */
+  private val PatientClose: TimeLimit = Limits.seconds(60)
+
   /** Marks the end of the input of the client in what a session saw. It is no opcode. */
   val EndOfInput: Int = -1
 

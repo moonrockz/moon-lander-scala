@@ -1,6 +1,6 @@
 package moonrockz.lander.hosting
 
-import kyo.*
+import kyo.{ExitCode as _, *}
 import moonrockz.lander.config.{ConfigDecoder, ConfigError, KeyPath, LayeredSnapshot, Origin}
 import moonrockz.lander.core.{AppName, TimeLimit}
 

@@ -54,18 +54,25 @@ object Host extends Host with DiscoveryHost:
           warning.fold[Bound[A] < (S & Abort[ConfigError])](load(o))(s => note(s).map(_ => load(o)))
         )(command)
 
-  /** Parse deployment selection without announcing readiness. */
+  /** Parse deployment selection without announcing readiness.
+    *
+    * @param overrides
+    *   the options of the application and the configuration key that each of them sets. Each option
+    *   takes one value, at most one time.
+    */
   def select(
       args: Vector[String],
-      options: DiscoveryOptions
+      options: DiscoveryOptions,
+      overrides: Map[OverrideOption, KeyPath] = Map.empty
   ): Either[Exit, (DiscoveryOptions, Option[String])] =
-    Arguments.parse(args, true).map { selected =>
+    Arguments.parse(args, true, overrides).map { selected =>
       val resolved = options.copy(
         primary =
           if selected.primary == Selection.ImplicitFile then options.primary else selected.primary,
         environment = selected.environment.orElse(options.environment),
         selection = if selected.selection == SelectionMode.Unspecified then options.selection
-        else selected.selection
+        else selected.selection,
+        overrides = options.overrides ++ selected.overrides
       )
       if options.profiles.isEmpty && selected.selection != SelectionMode.Unspecified then
         (

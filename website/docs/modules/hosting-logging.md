@@ -27,6 +27,12 @@ def report(app: AppName, log: HostLog): RunResult < Async =
 `HostLog.of` makes one from logging settings. The host closes the log before
 `run` returns, so a launcher can end the process with the selected code.
 
+## Read the settings from a file
+
+`ConfiguredHost` loads the configuration before it opens the log, and takes
+options such as `--log-level` that set one key. Follow
+[Take the log settings from a file](../journeys/parent.md#take-the-log-settings-from-a-file).
+
 Follow [Log until the process ends](../journeys/parent.md#log-until-the-process-ends)
 for signals, faults and failed outputs. See [hosting](hosting.md) for service
 lifetimes and [logging](logging.md) for events and outputs.

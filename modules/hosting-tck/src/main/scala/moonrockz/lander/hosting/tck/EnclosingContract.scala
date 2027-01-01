@@ -1,6 +1,6 @@
 package moonrockz.lander.hosting.tck
 
-import kyo.*
+import kyo.{ExitCode as _, *}
 import kyo.test.*
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*

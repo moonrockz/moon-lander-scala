@@ -31,6 +31,9 @@ final private class HostPrograms[P](machine: Machine[P]):
     case HostScenario.SessionSkipped => session(directory, Closing.Skipped)
     case HostScenario.SessionTimedStop => session(directory, Closing.TimedStop)
     case HostScenario.SessionSignal => session(directory, Closing.Signal)
+    case HostScenario.Wait => hosted(directory, Variant.Wait)
+    case HostScenario.SlowStop => hosted(directory, Variant.SlowStop)
+    case HostScenario.SessionPoll => session(directory, Closing.Poll)
 
   private def log(console: Destination, directory: LogDirectory, stem: Stem): HostLog =
     HostLog(
@@ -42,8 +45,16 @@ final private class HostPrograms[P](machine: Machine[P]):
   /** Two services whose hooks log their names. */
   private def hosted(directory: LogDirectory, variant: Variant): ExitCode < Async =
     val limit = if variant == Variant.Timeout then ShortLimit else Shutdown.default
+    val signals = variant match
+      case Variant.Wait | Variant.SlowStop => machine.signals
+      case _ => SignalSource.Quiet
     LoggedHost
-      .run(app("logging-host"), log(plainConsole, directory, Stems.host), timeout = limit) { open =>
+      .run(
+        app("logging-host"),
+        log(plainConsole, directory, Stems.host),
+        signals,
+        timeout = limit
+      ) { open =>
         val logger = open.logger
         def hook(name: String, more: Work = ()): Hook[Unit] =
           _ => logger.info("hook={Name}", Arg(name)).andThen(more)
@@ -64,11 +75,21 @@ final private class HostPrograms[P](machine: Machine[P]):
         val b = service(
           "b",
           Phase.Stopping -> hook("b.stopping"),
-          Phase.Stop -> hook("b.stop", if variant == Variant.Timeout then slow else ()),
+          Phase.Stop -> hook(
+            "b.stop",
+            variant match
+              case Variant.Timeout | Variant.SlowStop => slow
+              case _ => ()
+          ),
           Phase.Stopped -> hook("b.stopped")
         )
         val command: Work = variant match
           case Variant.Usage => Abort.fail(HostedCommandError.Usage)
+          case Variant.Wait | Variant.SlowStop =>
+            logger
+              .info("ready")
+              .andThen(Async.sleep(LongWait))
+              .andThen(logger.info("command must be cancelled"))
           case _ => logger.info("command")
         if variant == Variant.ConfigFailure then
           Abort.fail(Fault.Configuration(ConfigError.LoadFailed))
@@ -119,10 +140,11 @@ final private class HostPrograms[P](machine: Machine[P]):
       case _ => Shutdown.default
     for
       pending <- PendingSignal.init
+      sawStop <- Fiber.Promise.init[Unit, Any]
       result <- LoggedHost.run(
         app("session-host"),
         log(console, directory, Stems.session),
-        SignalSource.External(pending),
+        if closing == Closing.Poll then machine.signals else SignalSource.External(pending),
         timeout = limit
       ) { open =>
         val logger = open.logger
@@ -148,6 +170,9 @@ final private class HostPrograms[P](machine: Machine[P]):
             for
               _ <- say("diagnostic=stop")
               _ <- sayReason(ctx)
+              _ <-
+                if closing == Closing.Poll then sawStop.get.andThen(say("polled=true"))
+                else Kyo.unit
               _ <- logger.info("diagnostic.last")
               _ <- if closing == Closing.TimedStop then Async.sleep(LongWait) else Kyo.unit
               first <- open.close
@@ -177,9 +202,14 @@ final private class HostPrograms[P](machine: Machine[P]):
           plan(services*),
           ctx =>
             logger.info("command").andThen {
-              if closing == Closing.Signal then
-                pending.raise(SignalKind.Terminate).andThen(poll(ctx))
-              else ()
+              closing match
+                case Closing.Signal => pending.raise(SignalKind.Terminate).andThen(poll(ctx))
+                case Closing.Poll =>
+                  // The stop also interrupts this fiber, maybe between the loop and its record.
+                  Async.uninterruptible(
+                    machine.ready.andThen(poll(ctx)).andThen(sawStop.completeUnitDiscard)
+                  )
+                case _ => ()
             }
         )
       }
@@ -190,7 +220,7 @@ final private class HostPrograms[P](machine: Machine[P]):
   /** The telemetry finds each accepted record written, when the hook before it closed the session.
     */
   private def stopTelemetry(open: Session, closing: Closing): Unit < Async = closing match
-    case Closing.Ordered | Closing.LateFailure | Closing.Signal =>
+    case Closing.Ordered | Closing.LateFailure | Closing.Signal | Closing.Poll =>
       open.status.map { report =>
         hold(report.phase == SessionPhase.Closed && report.failures.isEmpty, report)
         hold(report.destinations.forall(_.counts.confirmed == report.accepted), report)
@@ -206,11 +236,11 @@ end HostPrograms
 private object HostPrograms:
   /** What is not clean in a run of the two services. */
   enum Variant derives CanEqual:
-    case Clean, Usage, ConfigFailure, StartFailure, Timeout
+    case Clean, Usage, ConfigFailure, StartFailure, Timeout, Wait, SlowStop
 
   /** When the session of a run closes, and what goes wrong around it. */
   enum Closing derives CanEqual:
-    case Ordered, LateFailure, StartFailure, Skipped, TimedStop, Signal
+    case Ordered, LateFailure, StartFailure, Skipped, TimedStop, Signal, Poll
 
   object Stems:
     val host: Stem = must(Stem.parse("host"))

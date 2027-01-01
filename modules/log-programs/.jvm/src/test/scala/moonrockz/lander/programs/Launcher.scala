@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.Path
 import java.util.concurrent.{CompletableFuture, TimeUnit}
 import kyo.{Async, Scope, Sync, <}
+import moonrockz.lander.hosting.SignalKind
 import moonrockz.lander.logging.tck.OwnershipRule
 import moonrockz.lander.testkit.OwnThread
 import scala.jdk.CollectionConverters.*
@@ -14,6 +15,9 @@ enum Launcher(val label: String, val ownership: OwnershipRule) derives CanEqual:
   case Jvm(classpath: String) extends Launcher("JVM", OwnershipRule.Lock)
   case Node(script: Path) extends Launcher("Node.js", OwnershipRule.Marker)
   case Native(executable: Path) extends Launcher("Scala Native", OwnershipRule.Lock)
+
+  /** The program in a worker thread, whose parent thread has the signals of the process. */
+  case NodeWorker(script: Path) extends Launcher("Node.js worker", OwnershipRule.Marker)
 
   private def command: Vector[String] = this match
     case Jvm(classpath) =>
@@ -26,6 +30,7 @@ enum Launcher(val label: String, val ownership: OwnershipRule) derives CanEqual:
       (java +: memory) ++ Vector(kyo, "-cp", classpath, "moonrockz.lander.programs.LogProgram")
     case Node(script) => Vector("node", script.toString)
     case Native(executable) => Vector(executable.toString)
+    case NodeWorker(script) => Vector("node", "-e", Launcher.WorkerParent, script.toString)
 
   /** Start `program` in a process of its own, which ends with the scope at the latest. */
   def start(program: Program): Running < (Sync & Scope) =
@@ -43,6 +48,30 @@ enum Launcher(val label: String, val ownership: OwnershipRule) derives CanEqual:
   def run(program: Program): Ran < Async = Scope.run(start(program).map(_.ended))
 end Launcher
 
+object Launcher:
+  /** Puts each signal into the shared memory of the worker, and prints at the end if its listeners
+    * are still the only ones.
+    */
+  private val WorkerParent = """
+    const {Worker} = require("node:worker_threads");
+    const [program, ...argv] = process.argv.slice(1);
+    const signal = new Int32Array(new SharedArrayBuffer(4));
+    const owners = {
+      SIGINT: () => Atomics.store(signal, 0, 1),
+      SIGTERM: () => Atomics.store(signal, 0, 2)
+    };
+    for (const [name, listener] of Object.entries(owners)) process.on(name, listener);
+    const worker = new Worker(program, {argv, workerData: {signal}});
+    worker.on("error", error => { throw error; });
+    worker.on("message", line => console.log(line));
+    worker.on("exit", code => {
+      const intact = Object.entries(owners).every(([name, listener]) =>
+        process.listeners(name).length === 1 && process.listeners(name)[0] === listener);
+      if (intact) console.log("owner-listeners=intact");
+      process.exitCode = code;
+    });
+  """
+
 /** What a program left when it ended. Each text has the line ends of the program. */
 final case class Ran(code: Int, out: String, err: String)
 
@@ -53,8 +82,27 @@ final class Running private[programs] (process: Process, name: String):
   private val err = new Output(process.getErrorStream)
 
   /** The first line of the standard output, or none when the program ended with no line. */
-  def firstLine: Option[String] < Async =
-    OwnThread.run(out.firstLine.get(LimitSeconds, TimeUnit.SECONDS))
+  def firstLine: Option[String] < Async = OwnThread.run(out.line(_ => true))
+
+  /** Wait for a line of the standard output that ends with `end`. */
+  def await(end: String): Unit < Async = OwnThread.run {
+    if out.line(_.endsWith(end)).isEmpty then
+      throw new IllegalStateException(s"$name ended with no line $end: ${out.all()}${err.all()}")
+  }
+
+  /** Send a signal of the system to the program. Windows cannot send one to a single process. */
+  def signal(kind: SignalKind): Unit < Async = OwnThread.run {
+    val option = kind match
+      case SignalKind.Interrupt => "-INT"
+      case SignalKind.Terminate => "-TERM"
+      case SignalKind.Quit => "-QUIT"
+    val sender = new ProcessBuilder("kill", option, process.pid.toString).start()
+    try
+      if !sender.waitFor(LimitSeconds, TimeUnit.SECONDS) || sender.exitValue() != 0 then
+        throw new IllegalStateException(s"kill $option did not reach $name")
+    finally
+      val _ = sender.destroyForcibly()
+  }
 
   /** Wait for the end of the program. */
   def ended: Ran < Async = OwnThread.run {
@@ -85,28 +133,48 @@ object Running:
     * for long.
     */
   final private class Output(stream: InputStream):
-    val firstLine = new CompletableFuture[Option[String]]
+    // The monitor of `read` guards it, and tells about each new part and about the end.
+    private val read = new StringBuilder
     private val text = new CompletableFuture[String]
     private val body: Runnable = () =>
       try
         val reader = new InputStreamReader(stream, UTF_8)
-        val read = new StringBuilder
         val part = new Array[Char](8192)
         var count = reader.read(part)
         while count >= 0 do
-          read.appendAll(part, 0, count)
-          if !firstLine.isDone && part.iterator.take(count).contains('\n') then
-            val _ = firstLine.complete(read.toString.linesIterator.nextOption())
+          read.synchronized {
+            read.appendAll(part, 0, count)
+            read.notifyAll()
+          }
           count = reader.read(part)
-        val _ = firstLine.complete(None)
-        val _ = text.complete(read.toString)
+        read.synchronized {
+          val _ = text.complete(read.toString)
+          read.notifyAll()
+        }
       catch
         case error: Throwable =>
-          val _ = firstLine.completeExceptionally(error)
-          val _ = text.completeExceptionally(error)
+          read.synchronized {
+            val _ = text.completeExceptionally(error)
+            read.notifyAll()
+          }
     private val thread = new Thread(body, "log-program-output")
     thread.setDaemon(true)
     thread.start()
+
+    /** The first complete line that `wanted` accepts, or none when the output ended without it. */
+    def line(wanted: String => Boolean): Option[String] =
+      val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(LimitSeconds)
+      @scala.annotation.tailrec
+      def search(): Option[String] =
+        val complete = read.take(read.lastIndexOf("\n") + 1).toString
+        val found = complete.linesIterator.find(wanted)
+        if found.isDefined || text.isDone then found
+        else
+          val rest = TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())
+          if rest <= 0 then throw new IllegalStateException(s"no such line in time: $read")
+          read.wait(rest)
+          search()
+      read.synchronized(search())
 
     def all(): String = text.get(LimitSeconds, TimeUnit.SECONDS)
   end Output
