@@ -261,6 +261,10 @@ On the JVM, the server SHALL bind a TCP address and serve HTTP/1.1 requests and 
 - **WHEN** the scope of a bound server ends while two clients are connected
 - **THEN** the listener stops, and both TCP connections end
 
+#### Scenario: @j32.drain @R129 Port of a server that ended
+- **WHEN** the scope of a bound server has ended, and a program binds the same address at once
+- **THEN** the bind succeeds
+
 ### Requirement: R130 Slow HTTP clients and the connection limit
 
 The listener SHALL serve at most its connection limit (default 1000) of TCP connections and SHALL close a connection beyond the limit at accept. If a client does not send its next complete request, or does not take the next 64 KiB of a response or the next WebSocket message, within the handshake timeout, then the listener SHALL close that connection without waiting for it, so that it holds no place of the limit. A response that the listener wrote in full SHALL reach a client that reads it late.
