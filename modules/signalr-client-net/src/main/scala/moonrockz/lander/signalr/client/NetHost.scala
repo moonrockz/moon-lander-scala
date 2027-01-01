@@ -36,12 +36,12 @@ private[client] object NetHost:
   enum Ring derives CanEqual:
     case Ready, Missing
 
-  /** The name of a backend as `kyo-net` takes it: it compares the text as it is. */
+  /** The name of a backend as `kyo-net` takes it: it compares the text as it is. `Unknown` is a
+    * name that `kyo-net` does not know: it then chooses as if the program named none. It holds no
+    * text, so a name that `kyo-net` knows cannot pass as an unknown one.
+    */
   enum NamedBackend derives CanEqual:
-    case Unnamed, Epoll, IoUring, Kqueue
-
-    /** `kyo-net` knows no such backend, and chooses one as if the program named none. */
-    case Unknown(text: String)
+    case Unnamed, Epoll, IoUring, Kqueue, Unknown
 
   object NamedBackend:
     def of(text: String): NamedBackend = text match
@@ -49,7 +49,7 @@ private[client] object NetHost:
       case "epoll" => Epoll
       case "io_uring" => IoUring
       case "kqueue" => Kqueue
-      case other => Unknown(other)
+      case _ => Unknown
 
   /** Which name decides. `kyo-net` reads it one time, when it loads, and a later change of the
     * property has no effect.
@@ -109,7 +109,7 @@ private[client] object NetHost:
     case NamedBackend.IoUring | NamedBackend.Kqueue =>
       Present(KyoNetTransport.UnsupportedBackend)
     // `kyo-net` takes the best backend that it finds.
-    case NamedBackend.Unnamed | NamedBackend.Unknown(_) =>
+    case NamedBackend.Unnamed | NamedBackend.Unknown =>
       ring match
         case Ring.Missing => Absent
         case Ring.Ready => Present(KyoNetTransport.UnsupportedBackend)

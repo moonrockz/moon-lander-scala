@@ -105,14 +105,13 @@ enum Ring:
   case Ready, Missing
 
 enum NamedBackend:
-  case Unnamed, Epoll, IoUring, Kqueue
-  case Unknown(text: String)
+  case Unnamed, Epoll, IoUring, Kqueue, Unknown
 
 def judge(backend: NamedBackend, ring: => Ring): Maybe[TransportFailure] = backend match
   case Epoll => Absent
   case IoUring | Kqueue => Present(refused)
   // `kyo-net` takes the best backend that it finds.
-  case Unnamed | Unknown(_) => if ring == Ring.Missing then Absent else Present(refused)
+  case Unnamed | Unknown => if ring == Ring.Missing then Absent else Present(refused)
 ```
 
 Which name decides is a state of its own, `Deciding`: `Open(chosen)` before `kyo-net` loaded and `Settled(read)` after it. One function reads it, so the chosen name cannot be judged where the read one decides.

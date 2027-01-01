@@ -1,11 +1,12 @@
 package moonrockz.lander.signalr.client
 
-import java.net.{InetAddress, ServerSocket, SocketTimeoutException}
+import java.net.SocketTimeoutException
 import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kyo.*
 import kyo.net.{Connection, NetTlsConfig}
+import moonrockz.lander.signalr.HubUrl
 import moonrockz.lander.testkit.{OwnThread, must}
 import scala.scalanative.meta.LinktimeInfo
 import scala.scalanative.unsafe.*
@@ -62,7 +63,7 @@ class KyoNetTransportTest extends KyoNetTransportContract:
             .get
         }
       )(bound => Sync.Unsafe.defer(bound.close()))
-    yield TlsServed(listener.port, head)
+    yield TlsServed(url("https", listener.port), head)
   end serveTls
 
   /** Open over TLS with the trust files of OpenSSL, and give the first event and what the server
@@ -73,7 +74,7 @@ class KyoNetTransportTest extends KyoNetTransportContract:
       served <- serveTls(identity)
       result <- Abort.run[TransportFailure](
         Scope.run(
-          new KyoNetTransport().open(url("https", served.port), Some(token)).map(_.receive)
+          new KyoNetTransport().open(served.address, Some(token)).map(_.receive)
         )
       )
     yield (result, served.head.get())
@@ -108,17 +109,18 @@ class KyoNetTransportTest extends KyoNetTransportContract:
       }
   else
     "R613 a system without a backend of this client refuses negotiate and the open, and makes no connection" in {
-      val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
-      server.setSoTimeout(200)
-      val address = url("http", server.getLocalPort)
       val refused = Result.fail(TransportFailure.Unreachable("UnsupportedNetBackend"))
       for
+        server <- Scope.acquireRelease(Sync.defer(RawServer.plainListener()))(server =>
+          Sync.defer(server.close())
+        )
+        _ <- Sync.defer(server.setSoTimeout(200))
+        address = url("http", server.getLocalPort)
         negotiated <- Abort.run[TransportFailure](
           new KyoNetTransport().negotiate(address, Some(token))
         )
         opened <- Abort.run[TransportFailure](new KyoNetTransport().open(address, Some(token)))
         accepted <- OwnThread.run(scala.util.Try(server.accept()))
-        _ <- Sync.defer(server.close())
       yield
         assert(negotiated == refused && opened == refused)
         assert(accepted.failed.toOption.exists(_.isInstanceOf[SocketTimeoutException]))
@@ -127,8 +129,10 @@ class KyoNetTransportTest extends KyoNetTransportContract:
 end KyoNetTransportTest
 
 object KyoNetTransportTest:
-  /** A server over TLS that runs: its port, and the request head that it read, or nothing. */
-  final case class TlsServed(port: Int, head: AtomicReference[String])
+  /** A server over TLS that runs: the URL of its hub, and the request head that it read, or
+    * nothing.
+    */
+  final case class TlsServed(address: HubUrl, head: AtomicReference[String])
 
   /** A certificate that signs itself, and its key, as PEM files. */
   final case class Identity(certificate: Path, key: Path)
@@ -154,8 +158,17 @@ object KyoNetTransportTest:
     finally Files.delete(errors)
   end openssl
 
-  private def identity(directory: Path, name: String, subject: String): Identity =
-    val made = Identity(directory.resolve(s"$name.pem"), directory.resolve(s"$name.key"))
+  /** The servers of the tests: the name of the files and of the certificate, and the host that the
+    * certificate is for, as OpenSSL writes it.
+    */
+  private enum Holder(val name: String, val host: String):
+    case Trusted extends Holder("trusted", "IP:127.0.0.1")
+    case OtherHost extends Holder("other", "DNS:other.test")
+    case Unknown extends Holder("unknown", "IP:127.0.0.1")
+
+  private def identity(directory: Path, of: Holder): Identity =
+    val made =
+      Identity(directory.resolve(s"${of.name}.pem"), directory.resolve(s"${of.name}.key"))
     val _ = openssl(
       Array.empty,
       "req",
@@ -166,9 +179,9 @@ object KyoNetTransportTest:
       "-days",
       "2",
       "-subj",
-      s"/CN=$name",
+      s"/CN=${of.name}",
       "-addext",
-      s"subjectAltName=$subject",
+      s"subjectAltName=${of.host}",
       "-keyout",
       made.key.toString,
       "-out",
@@ -186,9 +199,9 @@ object KyoNetTransportTest:
     val directory = Files.createTempDirectory("signalr-client-tls")
     directory.toFile.deleteOnExit()
     val made = Identities(
-      trusted = identity(directory, "trusted", "IP:127.0.0.1"),
-      otherHost = identity(directory, "other", "DNS:other.test"),
-      unknown = identity(directory, "unknown", "IP:127.0.0.1")
+      trusted = identity(directory, Holder.Trusted),
+      otherHost = identity(directory, Holder.OtherHost),
+      unknown = identity(directory, Holder.Unknown)
     )
     val bundle = directory.resolve("bundle.pem")
     val _ = Files.writeString(

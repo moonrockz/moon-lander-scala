@@ -30,6 +30,12 @@ class NetHostTest extends Test[Async]:
     )
   }
 
+  "R613 each name that kyo-net knows has its own case, and only another text is unknown" in {
+    val names = Vector("", "epoll", "io_uring", "kqueue").map(NamedBackend.of)
+    assert(names == NamedBackend.values.toVector.filter(_ != NamedBackend.Unknown))
+    assert(Vector("Epoll", " epoll", "nio").forall(NamedBackend.of(_) == NamedBackend.Unknown))
+  }
+
   "R613 a name that decides by itself does not ask the machine" in {
     def asked: Ring = throw new IllegalStateException("asked")
     assert(NetHost.judge(NamedBackend.Epoll, asked) == Absent)

@@ -3747,17 +3747,17 @@ Each row ran on 2027-01-01 with no failure.
 
 | Check | Windows ARM64 development machine | Linux ARM64 under WSL (Ubuntu 26.04) | CI |
 | --- | --- | --- | --- |
-| `signalrClientNetNative` | Does not link there | 16 | Linux x64 in the job `Scala Native (protocols)`; macOS ARM64: 8, with the refusal in the place of the cases that connect |
+| `signalrClientNetNative` | Does not link there | 17 | Linux x64 in the job `Scala Native (protocols)`; macOS ARM64: 9, with the refusal in the place of the cases that connect |
 | `signalrCompatNative` | Does not link there | 58 | Linux x64 in the same job; macOS ARM64: 58 |
 | `mise run check:signalr-backend` | Not for this system | 3 of 3 with a ring, 3 of 3 without | Linux x64: 3 of 3 with a ring, 3 of 3 without |
 | `mise run check:signalr` | 16 of 16 pairs, 3 of 3 silent runs, 3 of 3 signal runs; 3 signal runs and 4 native runs not run | `ours-native` and `silent-native`: 19 scenarios and 3 checks | Linux x64: 19 of 19 pairs, 4 of 4 silent runs, 6 of 6 signal runs. macOS ARM64: 16 of 16, 3 of 3, 6 of 6, and 4 native runs not run |
 | `mise run test:jvm`, with `acceptance` | 1,935 tests in 33 projects | | Linux x64: 1,865 in 32 projects, before the merge of #96 and #98 |
 | `mise run test:js` | 1,804 tests in 32 projects | | |
-| `mise run test:native:protocols` | 841 tests in 15 projects, without the two that do not link, before that merge | | Linux x64: 915 in 17 projects, before that merge |
+| `mise run test:native:protocols` | 841 tests in 15 projects, without the two that do not link, before that merge | | Linux x64: 915 in 17 projects, before that merge and without the last test of `NetHostTest` |
 
 The CI run is 53149420036 at the commit `c4bdaca`. In it `ours-native` passed 19 scenarios,
 `aspnet10-native` 17 and `aspnet11-native` 18, as the JVM pairs do. The macOS tests of the
-two Scala Native projects ran one time, in run 53149415995 on a branch for this purpose.
+two Scala Native projects ran on a branch for this purpose, last in run 53158455821.
 No job of CI repeats them, because the macOS machines are few.
 
 ### Mutations
