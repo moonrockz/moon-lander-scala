@@ -1398,6 +1398,165 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
       }
     }
 
+  // --- PR #107 review: deadline comparison on a clock that never stands still ---
+
+  "J216-C11 compares a retry target with the request deadline on the live clock" in
+    Sync.Unsafe.defer {
+      val live = Clock.live.unsafe
+      val clock = new ActorClock(Clock.live, None)
+      def after(delay: Duration): Clock.Deadline = live.deadline(delay).safe
+      val request = after(1.hour)
+      assert(!clock.backoffExceedsDeadline(after(30.minutes), Some(request)))
+      assert(clock.backoffExceedsDeadline(after(2.hours), Some(request)))
+      assert(clock.backoffExceedsDeadline(after(30.minutes), Some(after(Duration.Zero))))
+      assert(!clock.backoffExceedsDeadline(after(30.minutes), None))
+      assert(!clock.backoffExceedsDeadline(after(30.minutes), Some(after(Duration.Infinity))))
+    }
+
+  // --- PR #107 review: natural exit while the cleanup of a probe is open ---
+
+  "J216-C2 natural exit during a probe keeps the slot owned until the probe cleanup ends" in ActorTestClock
+    .run { clock =>
+      check {
+        val spec = WorkerSpec.default
+          .withRestartPolicy(RestartPolicy.Temporary)
+          .withHeartbeat(HeartbeatSpec.of(ms(20), missed(2)))
+
+        // A bounded live wait: it can only miss a fault, and it can never fail correct code.
+        def endsSoon[A](fiber: Fiber[A, Any]): Boolean < Async =
+          Clock.let(Clock.live)(Async.sleep(50.millis)).andThen(fiber.done)
+
+        def heldProbe(
+            entered: Fiber.Promise[Unit, Any],
+            cleanupEntered: Fiber.Promise[Unit, Any],
+            cleanupRelease: Fiber.Promise[Unit, Any]
+        ): () => Unit < (Async & Abort[Throwable]) = () =>
+          Scope.run(
+            Scope
+              .acquireRelease(Sync.defer(()))(_ =>
+                Async.uninterruptible(
+                  cleanupEntered.completeUnitDiscard.andThen(cleanupRelease.get)
+                )
+              )
+              .andThen(entered.completeUnitDiscard.andThen(Async.never))
+          )
+
+        // Stop the first session while its probe runs, then hold the cleanup of that probe open.
+        def exitDuringProbe(
+            launches: AtomicInt,
+            cleanupRelease: Fiber.Promise[Unit, Any]
+        ): ManagedPool[Int, Int] < (Async & Scope & Abort[Any]) =
+          for
+            probeEntered <- Fiber.Promise.init[Unit, Any]
+            cleanupEntered <- Fiber.Promise.init[Unit, Any]
+            firstExit <- Fiber.Promise.init[Unit, Any]
+            pool <- ManagedWorkers.scoped[Int, Int](
+              PoolSizing.Fixed(size(1)),
+              DispatchPolicy.FirstAvailable,
+              limits(2, 1),
+              spec,
+              None,
+              None,
+              ManagedPoolHooks.none
+            ) { _ =>
+              for
+                launch <- launches.incrementAndGet
+                later <- Fiber.Promise.init[Unit, Any]
+                exit = if launch == 1 then firstExit else later
+              yield ManagedSession
+                .of[Int, Int](
+                  initialize = () => (),
+                  invoke = (_, n) => n,
+                  close = () => exit.completeUnitDiscard,
+                  kill = () => exit.completeUnitDiscard,
+                  waitExit = () => exit.get
+                )
+                .withProbe(heldProbe(probeEntered, cleanupEntered, cleanupRelease))
+            }
+            _ <- pool.call(1)
+            _ <- clock.awaitPending(must(MessageCount.of(2)))
+            _ <- clock.advance(ms(20))
+            _ <- probeEntered.get
+            _ <- firstExit.completeUnitDiscard
+            _ <- cleanupEntered.get
+          yield pool
+
+        val shutdownWaits =
+          for
+            launches <- AtomicInt.init(0)
+            release <- Fiber.Promise.init[Unit, Any]
+            pool <- exitDuringProbe(launches, release)
+            stop <- Fiber.init(pool.shutdown)
+            stoppedEarly <- endsSoon(stop)
+            _ <- release.completeUnitDiscard
+            _ <- stop.get
+          yield assert(!stoppedEarly)
+
+        val replacementWaits =
+          for
+            launches <- AtomicInt.init(0)
+            release <- Fiber.Promise.init[Unit, Any]
+            pool <- exitDuringProbe(launches, release)
+            next <- Fiber.init(Abort.run[ManagedPoolError](pool.call(2)))
+            answeredEarly <- endsSoon(next)
+            launchedEarly <- launches.get
+            _ <- release.completeUnitDiscard
+            reply <- next.get
+            launched <- launches.get
+            _ <- pool.shutdown
+          yield
+            assert(!answeredEarly && launchedEarly == 1)
+            assert(reply == Result.succeed(2) && launched == 2)
+
+        // A call cancels the probe, then the session exits before that call can start.
+        val shutdownWaitsForUnstartedCall =
+          for
+            probeEntered <- Fiber.Promise.init[Unit, Any]
+            cleanupEntered <- Fiber.Promise.init[Unit, Any]
+            release <- Fiber.Promise.init[Unit, Any]
+            exit <- Fiber.Promise.init[Unit, Any]
+            exitSeen <- Fiber.Promise.init[Unit, Any]
+            pool <- ManagedWorkers.scoped[Int, Int](
+              PoolSizing.Fixed(size(1)),
+              DispatchPolicy.FirstAvailable,
+              limits(2, 1),
+              spec,
+              None,
+              None,
+              new ManagedPoolHooks(beforeNaturalExitCommit = _ => exitSeen.completeUnitDiscard)
+            ) { _ =>
+              ManagedSession
+                .of[Int, Int](
+                  initialize = () => (),
+                  invoke = (_, n) => n,
+                  close = () => exit.completeUnitDiscard,
+                  kill = () => exit.completeUnitDiscard,
+                  waitExit = () => exit.get
+                )
+                .withProbe(heldProbe(probeEntered, cleanupEntered, release))
+            }
+            _ <- pool.call(1)
+            _ <- clock.awaitPending(must(MessageCount.of(2)))
+            _ <- clock.advance(ms(20))
+            _ <- probeEntered.get
+            waiting <- Fiber.init(Abort.run[ManagedPoolError](pool.call(2)))
+            _ <- cleanupEntered.get
+            _ <- exit.completeUnitDiscard
+            _ <- exitSeen.get
+            _ <- endsSoon(waiting)
+            stop <- Fiber.init(pool.shutdown)
+            stoppedEarly <- endsSoon(stop)
+            _ <- release.completeUnitDiscard
+            _ <- stop.get
+            reply <- waiting.get
+          yield
+            assert(!stoppedEarly)
+            assert(reply == Result.fail(ManagedPoolError.Stopping))
+
+        shutdownWaits.andThen(replacementWaits).andThen(shutdownWaitsForUnstartedCall)
+      }
+    }
+
   // --- J216-C14: Promoted recipient self-cancellation, multi-waiter FIFO retry, and beforeProbeInvoke race ---
 
   "J216-C14 cancelling a promoted recipient on queued/reserved work, multi-waiter FIFO retry order, and beforeProbeInvoke revocation" in ActorTestClock

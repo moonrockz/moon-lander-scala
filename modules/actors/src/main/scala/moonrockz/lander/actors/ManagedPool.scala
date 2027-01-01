@@ -232,6 +232,15 @@ final private[actors] class ManagedPoolImpl[Q, A](
         consumed: CreditOrder,
         active: ActiveInvocation
     )
+
+    /** The idle session ended by itself, and the cleanup of its cancelled probe is still open. The
+      * slot stays owned until `probeFence` completes, so shutdown waits and no replacement starts.
+      */
+    case ExitedWhileProbing(
+        generation: SessionGeneration,
+        consumed: CreditOrder,
+        probeFence: SharedSignal[Unit]
+    )
     case TearingDown(
         generation: SessionGeneration,
         consumed: CreditOrder,
@@ -246,6 +255,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
       case Spawning(g, _, _, _, _) => g
       case Live(g, _, _, _, _, _, _) => g
       case ExitedWhileBusy(g, _, _) => g
+      case ExitedWhileProbing(g, _, _) => g
       case TearingDown(g, _, _, _) => g
       case Closed => SessionGeneration.initial
 
@@ -255,6 +265,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
       case Spawning(_, c, _, _, _) => c
       case Live(_, c, _, _, _, _, _) => c
       case ExitedWhileBusy(_, c, _) => c
+      case ExitedWhileProbing(_, c, _) => c
       case TearingDown(_, c, _, _) => c
       case Closed => CreditOrder.initial
   end SlotSessionState
@@ -271,13 +282,14 @@ final private[actors] class ManagedPoolImpl[Q, A](
     def hasSessionOrSpawn: Boolean = sessionState match
       case _: SlotSessionState.PendingLaunch | _: SlotSessionState.Spawning |
           _: SlotSessionState.Live | _: SlotSessionState.ExitedWhileBusy |
-          _: SlotSessionState.TearingDown =>
+          _: SlotSessionState.ExitedWhileProbing | _: SlotSessionState.TearingDown =>
         true
       case _ => false
 
     def hasReapableOwner: Boolean = sessionState match
       case _: SlotSessionState.Spawning | _: SlotSessionState.Live |
-          _: SlotSessionState.ExitedWhileBusy | _: SlotSessionState.TearingDown =>
+          _: SlotSessionState.ExitedWhileBusy | _: SlotSessionState.ExitedWhileProbing |
+          _: SlotSessionState.TearingDown =>
         true
       case _ => false
   end SlotRuntime
@@ -2405,6 +2417,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
                     case NaturalExitOutcome.HandledAsBusy =>
                       ()
                     case NaturalExitOutcome.HandledAsIdle(_) =>
+                      onProbeFenceClosedLocked(slotId, gen, out)
                       exitComplete.completeDiscard(())
                     case NaturalExitOutcome.NotNatural | NaturalExitOutcome.AlreadyTearingDown(_) =>
                       slotRt.sessionState match
@@ -2553,7 +2566,9 @@ final private[actors] class ManagedPoolImpl[Q, A](
           slotRt.sessionState = SlotSessionState.ExitedWhileBusy(g, c, active)
           NaturalExitOutcome.HandledAsBusy
         case SlotSessionState.Live(g, c, _, _, _, None, _) if g == gen =>
-          slotRt.sessionState = SlotSessionState.Empty(g, c)
+          slotRt.sessionState = probeFence match
+            case Some(fence) => SlotSessionState.ExitedWhileProbing(g, c, fence)
+            case None => SlotSessionState.Empty(g, c)
           phase match
             case open: LivePoolPhase.Open =>
               val lane = open.lanes(slotId.value)
@@ -2592,7 +2607,8 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 case _ => ()
               reconcileLocked(open, now, out)
             case stopping: LivePoolPhase.Stopping =>
-              onReapCompletedLocked(stopping, slotId)
+              // An open probe fence keeps the slot owned. `onProbeFenceClosedLocked` reaps it.
+              if probeFence.isEmpty then onReapCompletedLocked(stopping, slotId)
             case LivePoolPhase.Stopped => ()
           end match
           NaturalExitOutcome.HandledAsIdle(probeFence)
@@ -2602,6 +2618,24 @@ final private[actors] class ManagedPoolImpl[Q, A](
           NaturalExitOutcome.AlreadyTearingDown(None)
       (outcome, out.toVector)
     }
+
+  /** Release a slot that `ExitedWhileProbing` still owns. The supervisor already recorded the exit,
+    * so this step only frees the slot and lets the pool start a replacement or finish its stop.
+    */
+  private def onProbeFenceClosedLocked(
+      slotId: SlotId,
+      gen: SessionGeneration,
+      out: scala.collection.mutable.ArrayBuffer[SideEffect]
+  )(using AllowUnsafe): Unit =
+    val slotRt = slotRuntimes(slotId.value)
+    slotRt.sessionState match
+      case SlotSessionState.ExitedWhileProbing(g, c, _) if g == gen =>
+        slotRt.sessionState = SlotSessionState.Empty(g, c)
+        phase match
+          case open: LivePoolPhase.Open => reconcileLocked(open, clock.nowWorkerTime, out)
+          case stopping: LivePoolPhase.Stopping => onReapCompletedLocked(stopping, slotId)
+          case LivePoolPhase.Stopped => ()
+      case _ => ()
 
   private def onSlotTeardownFinishedLocked(
       slotId: SlotId,
@@ -2700,6 +2734,8 @@ final private[actors] class ManagedPoolImpl[Q, A](
                     case s: SlotSessionState.Spawning =>
                       slotRt.sessionState = s.copy(consumed = res.credit.order)
                     case s: SlotSessionState.ExitedWhileBusy =>
+                      slotRt.sessionState = s.copy(consumed = res.credit.order)
+                    case s: SlotSessionState.ExitedWhileProbing =>
                       slotRt.sessionState = s.copy(consumed = res.credit.order)
                     case s: SlotSessionState.TearingDown =>
                       slotRt.sessionState = s.copy(consumed = res.credit.order)
@@ -2834,13 +2870,13 @@ final private[actors] class ManagedPoolImpl[Q, A](
       active: ActiveInvocation
   ): Unit < Async =
     val work = active.work
+    def probeClosed: Unit < Async = active.probeFence.fold[Unit < Async](())(_.await)
     val invokeEffect: InvokeRace < Async =
       active.startGate.await.map {
         case false => InvokeRace.AbortedBeforeStart
         case true =>
           // Wait for any cancelled in-flight heartbeat probe to finish before touching session adapter (`J216-A11`).
-          val waitProbe: Unit < Async = active.probeFence.fold[Unit < Async](())(_.await)
-          waitProbe.andThen {
+          probeClosed.andThen {
             val callTimedOut = new SharedSignal[Unit]
             clock
               .schedule(spec.callTimeout.toKyoDuration)(
@@ -2877,7 +2913,11 @@ final private[actors] class ManagedPoolImpl[Q, A](
                 true
               case _ => false)
           active.startGate.completeDiscard(stillAuthorized)
-        }.andThen(invokeFiber.getResult).map { fiberResult =>
+        }.andThen(
+          // An interrupted or refused call can end before the probe cleanup does. The commit below can
+          // release the slot, so it also waits for that cleanup (`J216-C2`).
+          invokeFiber.getResult.map(result => probeClosed.andThen(result))
+        ).map { fiberResult =>
           commitAndDispatch {
             val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
             val now = clock.nowWorkerTime

@@ -2,7 +2,7 @@ package moonrockz.lander.eventing
 
 import kyo.*
 import moonrockz.eventing.*
-import moonrockz.lander.actors.*
+import moonrockz.lander.actors.{RetryPolicy as _, *}
 
 enum TerminalBehavior:
   case KeepAlive, StopAfterReply

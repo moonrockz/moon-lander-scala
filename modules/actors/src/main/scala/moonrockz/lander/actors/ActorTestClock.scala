@@ -308,28 +308,24 @@ private[actors] class ActorClock(val underlying: Clock, val control: Option[Acto
         }
   end sleepUntilDeadlines
 
-  /** Coherently compare an absolute `backoffTarget` against an optional request `deadline` using
-    * one monotonic snapshot so an advance within the valid retry window never spuriously exceeds
-    * the deadline (`J216-C11`).
+  /** Compare an absolute `backoffTarget` with an optional request `deadline`.
+    *
+    * The order of the two reads is the contract. Time moves forward between them, so the second
+    * read can only make the backoff look shorter. A target inside the request window is thus never
+    * refused (`J216-C11`). A target that passes the deadline by less than the time between the
+    * reads can be accepted. The caller then sleeps until the earlier of the two deadlines and
+    * reports the expiry there. Do not wait for two equal clock readings: a live clock may never
+    * give them.
     */
   def backoffExceedsDeadline(
       backoffTarget: Clock.Deadline,
       requestDeadline: Option[Clock.Deadline]
   )(using AllowUnsafe): Boolean =
-    requestDeadline match
-      case None => false
-      case Some(reqDl) =>
-        var done = false
-        var exceeded = false
-        while !done do
-          val before = underlying.unsafe.nowMonotonic()
-          val reqRem = reqDl.unsafe.timeLeft()
-          val backoffRem = backoffTarget.unsafe.timeLeft()
-          val after = underlying.unsafe.nowMonotonic()
-          if before == after then
-            exceeded = reqRem <= Duration.Zero || backoffRem >= reqRem
-            done = true
-        exceeded
+    requestDeadline.exists { request =>
+      val requestLeft = request.unsafe.timeLeft()
+      val backoffLeft = backoffTarget.unsafe.timeLeft()
+      requestLeft <= Duration.Zero || backoffLeft >= requestLeft
+    }
 
   private def runWithClock(effect: => Unit < Async): Unit < Async =
     Clock.let(underlying)(ActorTestClock.current.let(control)(effect))
