@@ -5,9 +5,19 @@ import kyo.test.*
 import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.logging.LogDirectory
 import moonrockz.lander.testkit.must
+import scala.compiletime.testing.typeCheckErrors
 
 class ProgramTest extends Test[Any]:
   private val logs = must(LogDirectory.fromAbsolute(must(AbsolutePath.parse("/var/logs"))))
+
+  "R623 the counts of a run only go up from nothing, one step at a time" in {
+    import CompletionPrograms.Tally
+    val ran = Tally.empty.hook.hook.command
+    assert(Tally.empty.hooks == 0 && Tally.empty.commands == 0)
+    assert(ran.hooks == 2 && ran.commands == 1)
+    assert(typeCheckErrors("new CompletionPrograms.Tally(-1, 0)").nonEmpty)
+    assert(typeCheckErrors("CompletionPrograms.Tally.empty.hook").isEmpty)
+  }
 
   "R613 each program is read back from its arguments" in {
     val shown = Scenario.values.toVector.map(Program.Show(_, logs))

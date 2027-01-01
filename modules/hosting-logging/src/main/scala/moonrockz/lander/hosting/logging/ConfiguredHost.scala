@@ -57,7 +57,7 @@ object ConfiguredHost:
     def say(stream: Stream, text: String): Unit < Async =
       Abort
         .run[Timeout](
-          Async.timeout(HostLog.DirectLimit)(console.write(stream, text + "\n").unit)
+          Async.timeout(HostLog.DirectLimit)(console.write(stream, text).unit)
         )
         .unit
 
@@ -67,7 +67,7 @@ object ConfiguredHost:
       val reporting = Reporting(
         _ =>
           Kyo.foreachDiscard(Preflight.notice(exit, usage, format).toVector)(notice =>
-            say(notice.stream, notice.text)
+            say(notice.stream, notice.output)
           ),
         finalizeRun,
         (outcome, code) => complete(outcome, code, None)
@@ -95,7 +95,7 @@ object ConfiguredHost:
           case Right((options, warning)) =>
             val noted = Kyo.foreachDiscard(
               warning.filter(_ => format == DirectFormat.Text).toVector
-            )(say(Stream.Stderr, _))
+            )(text => say(Stream.Stderr, text + "\n"))
             noted.andThen(Abort.run[ConfigError](load(options))).map {
               case Result.Success(ready) => hosted(ready)
               case Result.Failure(error) => refused(Exit.ConfigurationFailed(error))

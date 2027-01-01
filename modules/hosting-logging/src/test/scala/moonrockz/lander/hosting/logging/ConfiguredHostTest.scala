@@ -4,9 +4,11 @@ import kyo.{ExitCode as _, Stream as _, *}
 import kyo.test.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.{AppName, TimeLimit}
+import moonrockz.lander.diagnostics.Canonical
 import moonrockz.lander.hosting.*
 import moonrockz.lander.logging.*
 import moonrockz.lander.testkit.must
+import scala.compiletime.testing.typeCheckErrors
 
 class ConfiguredHostTest extends Test[Async]:
   import ConfiguredHostTest.*
@@ -51,6 +53,18 @@ class ConfiguredHostTest extends Test[Async]:
       assert(lines.size == 2 && lines.forall(_.startsWith("{")), seen.toString)
       assert(lines(0).contains("config.control") && lines(1).contains("command.usage"))
     }
+
+  "R628 no text for people can be written as a record" in {
+    val failed = ConfigError.File("acme.toml", FileProblem.InvalidToml)
+    for exit <- Vector(Exit.Usage, Exit.ConfigurationFailed(failed), Exit.CommandFailed) do
+      Preflight.notice(exit, "Usage: acme", DirectFormat.JsonLines) match
+        case Some(notice: Preflight.Notice.Records) =>
+          val lines = notice.output.linesIterator.toVector
+          assert(lines == notice.records.map(Canonical.encode), exit.toString)
+        case other => fail(s"$exit gives $other")
+    assert(typeCheckErrors("""Preflight.Notice.Records("Command failed")""").nonEmpty)
+    assert(typeCheckErrors("""Preflight.Notice.Records(Vector.empty)""").isEmpty)
+  }
 
   "R628 an ignored profile selection is a note before the run" in
     run(Vector("--profiles", "metrics")).map { seen =>

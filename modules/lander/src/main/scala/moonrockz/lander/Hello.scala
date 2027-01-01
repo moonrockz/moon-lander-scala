@@ -1,11 +1,11 @@
 package moonrockz.lander
 
-import kyo.{Stream as _, System as _, *}
+import kyo.{System as _, *}
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
 import moonrockz.lander.hosting.logging.{LoggedHost, Preflight}
-import moonrockz.lander.logging.{Logger, Session, Stream}
+import moonrockz.lander.logging.{Logger, Session}
 import java.nio.file.Path
 
 /** Small JVM application with a strict text greeting and a single command. */
@@ -74,10 +74,10 @@ object Launcher:
     finish(app, discovery, exit)
 
   private def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
-    Preflight.notice(exit, Preflight.usage(app, discovery), Reports.format).foreach { notice =>
-      notice.stream match
-        case Stream.Stdout => println(notice.text)
-        case Stream.Stderr => Reports.report(notice.text)
+    Preflight.notice(exit, Preflight.usage(app, discovery), Reports.format).foreach {
+      case Preflight.Notice.Help(usage) => println(usage)
+      case Preflight.Notice.Problem(text) => System.err.println(text)
+      case Preflight.Notice.Records(records) => Reports.write(records)
     }
     exit match
       case Exit.Success | Exit.Help => 0

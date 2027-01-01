@@ -20,16 +20,8 @@ object Reports:
   private[lander] def format: DirectFormat =
     if machine then DirectFormat.JsonLines else DirectFormat.Text
 
-  /** Write one report to standard error. Its records have the line end of JSON Lines on each
-    * system.
-    */
-  private[lander] def report(text: String): Unit =
-    if machine then
-      System.err.write((text + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8))
-      System.err.flush()
-    else System.err.println(text)
-
-  private def write(records: Vector[Diagnostic]): Unit = records.foreach { record =>
+  /** Write records to standard error, each with the line end of JSON Lines on each system. */
+  private[lander] def write(records: Vector[Diagnostic]): Unit = records.foreach { record =>
     System.err.write(format.line(record).getBytes(java.nio.charset.StandardCharsets.UTF_8))
     System.err.flush()
   }

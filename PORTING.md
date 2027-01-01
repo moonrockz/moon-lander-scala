@@ -2246,10 +2246,10 @@ comes, and refuses a directory before it reads. R627 shows both on that target.
 | `hostingTckJVM` | 62 passed | 62 passed |
 | `hostingTckJS` | 62 passed | 62 passed |
 | `hostingTckNative` | 62 passed | 62 passed |
-| `hostingLoggingJVM` | 32 passed | 32 passed |
-| `hostingLoggingJS` | 32 passed | 32 passed |
-| `hostingLoggingNative` | 32 passed | 32 passed |
-| `logProgramsJVM` | 44 passed | 48 passed |
+| `hostingLoggingJVM` | 33 passed | 33 passed |
+| `hostingLoggingJS` | 33 passed | 33 passed |
+| `hostingLoggingNative` | 33 passed | 33 passed |
+| `logProgramsJVM` | 45 passed | 49 passed |
 | `nodeLogPrograms` | 41 passed | 45 passed |
 | `nativeLogPrograms` | 46 passed | 50 passed |
 | `lander` | 78 passed | 78 passed |

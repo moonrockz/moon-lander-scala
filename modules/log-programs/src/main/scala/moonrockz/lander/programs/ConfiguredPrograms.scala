@@ -71,8 +71,7 @@ final private class ConfiguredPrograms[P](machine: Machine[P]):
   private def signal(directory: LogDirectory): ExitCode < Async =
     for
       pending <- PendingSignal.init
-      hooks <- AtomicInt.init
-      commands <- AtomicInt.init
+      tally <- AtomicRef.init(CompletionPrograms.Tally.empty)
       closed <- AtomicRef.init(Option.empty[SessionPhase])
       code <- hosted(
         directory,
@@ -80,25 +79,17 @@ final private class ConfiguredPrograms[P](machine: Machine[P]):
         SignalSource.External(pending),
         (outcome, code, _) =>
           for
-            count <- hooks.get
-            commanded <- commands.get
+            ran <- tally.get
             phase <- closed.get
-            _ <- machine.say(
-              CompletionPrograms.record(
-                outcome,
-                code,
-                count,
-                commanded,
-                phase.contains(SessionPhase.Closed)
-              )
-            )
+            _ <- machine.say(CompletionPrograms.record(outcome, code, ran, phase))
           yield ()
       ) { open =>
         val diagnostic = service(
           "diagnostic",
-          Phase.Start -> (_ => hooks.incrementAndGet.unit),
+          Phase.Start -> (_ => tally.updateAndGet(_.hook).unit),
           Phase.Stop -> (_ =>
-            hooks.incrementAndGet
+            tally
+              .updateAndGet(_.hook)
               .andThen(open.close)
               .map(report => closed.set(Some(report.phase)))
           )
@@ -110,7 +101,8 @@ final private class ConfiguredPrograms[P](machine: Machine[P]):
               (),
               plan(diagnostic),
               _ =>
-                commands.incrementAndGet
+                tally
+                  .updateAndGet(_.command)
                   .andThen(open.logger.info("command.running"))
                   .andThen(pending.raise(SignalKind.Interrupt))
                   .andThen(Async.sleep(LongWait))
