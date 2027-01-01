@@ -576,8 +576,14 @@ class RunnerTest extends Test[Async]:
       "silent-quiet-timeout"
     )
     val inBun =
-      Launches.of(planOf(new Asked.Silent(OurClient.Js(JsHost.Bun), checks)), layout, key, 60.seconds)
-    val onJvm = Launches.of(planOf(new Asked.Silent(OurClient.Jvm, checks)), layout, key, 60.seconds)
+      Launches.of(
+        planOf(new Asked.Silent(OurClient.Js(JsHost.Bun), checks)),
+        layout,
+        key,
+        60.seconds
+      )
+    val onJvm =
+      Launches.of(planOf(new Asked.Silent(OurClient.Jvm, checks)), layout, key, 60.seconds)
     assert(inBun.server.command.last == "moonrockz.lander.signalr.compat.SilentProgram")
     assert(inBun.client(ready).command == Vector("bun", linked) ++ arguments)
     assert(

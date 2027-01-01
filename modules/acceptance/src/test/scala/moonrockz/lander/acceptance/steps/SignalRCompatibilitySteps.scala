@@ -459,8 +459,9 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   ) { () =>
     assert(Judge.exitOf(suiteResults) != 0)
     val lines = suiteResults.flatMap(Judge.reportOf(_))
+    // The runs of the Scala Native client fail too, and a scenario of R614 judges them.
     assert(
-      lines.filter(_.startsWith("FAIL ")) ==
+      lines.filter(line => line.startsWith("FAIL ") && !line.contains("-native: ")) ==
         Run.signals.map(run =>
           s"FAIL ${run.name}: the signal run did not run: " +
             "the task read Linux, and the runner read macOS"

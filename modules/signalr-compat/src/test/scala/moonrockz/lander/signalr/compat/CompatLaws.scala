@@ -155,7 +155,7 @@ class CompatLaws extends PropertyTest[Any]:
     assert(
       Run.silent.map(_.name) == Vector("silent-jvm", "silent-native", "silent-node", "silent-bun")
     )
-    assert(Run.all.length == 25 && Run.all.map(_.name).distinct.length == 25)
+    assert(Run.all.length == 29 && Run.all.map(_.name).distinct.length == 29)
     assert(Run.pairs.map(_.name) == Pair.all.map(_.name))
     assert(Run.all.forall(run => Run.named(run.name) == Some(run)))
     assert(Run.named("silent-chromium").isEmpty)

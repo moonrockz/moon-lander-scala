@@ -29,7 +29,8 @@ Parse the endpoint with `HubUrl.parse` and share the [method definition](signalr
 with the server. The calculator handler returns 3. Handle `ClientError`
 at the application boundary.
 
-Supply `KyoNetTransport` on the JVM or `FetchTransport` on Scala.js.
-On Native, implement `ClientTransport` and tie the socket release to its
-acquiring scope. See [the network example](../journeys/signalr-network.md)
+Supply `KyoNetTransport` on the JVM or `FetchTransport` on Scala.js. On Scala
+Native for Linux and macOS, [signalr-client-net](signalr-client-net.md) has
+`KyoNetTransport`. Elsewhere, implement `ClientTransport` and tie the socket
+release to its acquiring scope. See [the network example](../journeys/signalr-network.md)
 and [compatibility checks](../journeys/signalr-compatibility.md).
