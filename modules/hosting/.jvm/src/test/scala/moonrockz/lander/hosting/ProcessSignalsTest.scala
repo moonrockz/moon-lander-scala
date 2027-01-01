@@ -5,6 +5,9 @@ import kyo.test.*
 import sun.misc.SignalHandler
 
 class ProcessSignalsTest extends Test[Async]:
+  // One lease has the signals of the whole process, so two leaves at the same time refuse each other.
+  override def config: RunConfig = super.config.sequential
+
   "R41 exclusive ownership, partial rollback, full restoration and reacquisition" in {
     var current = Map("INT" -> SignalHandler.SIG_DFL, "TERM" -> SignalHandler.SIG_DFL)
     val initial = current
