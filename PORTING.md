@@ -3676,6 +3676,142 @@ Parity of `signalr-compatibility` stays `partial`. The open points are the 24 pa
 the source against sixteen here, a second server, the terminate runs on Windows, and the
 scenario name of J3.4.
 
+## J3.6 — the client on Scala Native
+
+The source has a native client and runs its native pairs on Linux and macOS. This slice
+gives `moon-lander-signalr-client` a network on Scala Native: the new module
+`moon-lander-signalr-client-net` with `KyoNetTransport` for Linux. The suite gets three
+pairs (`ours-native`, `aspnet10-native`, `aspnet11-native`) and the silent run
+`silent-native`, so it has nineteen pairs and four silent runs. The
+[module guide](website/docs/modules/signalr-client-net.md) tells how to link a program,
+and the [network guide](website/docs/journeys/signalr-network.md#the-client-transport-on-scala-native)
+how the transport behaves.
+
+### Where the client runs
+
+| System | The client | The suite |
+| --- | --- | --- |
+| Linux | Runs, on `epoll` | The four native runs run |
+| macOS | Refuses negotiate and the open with the cause `UnsupportedNetBackend`, and makes no connection | The four native runs are not run, with Kyo issue 2283 as the reason |
+| Windows | Does not link: `kyo-net` has no Scala Native backend there, and its C sources need `sys/socket.h` | The four native runs are not run, with the reason |
+
+A run that did not run is not counted as passed. `--require-signal-runs` of J3.5 is now
+`--require-runs`, because it names the system for the native runs too.
+
+**macOS.** The published `kyo-net_native0.5_3` 1.0.0-RC7 holds stubs in the place of its
+`kqueue` bindings, because Kyo generates them on Linux, which has no `sys/event.h`. So no
+Scala Native program opens a connection on macOS with it. The program of this port links
+there with the OpenSSL of Homebrew, and then each connection fails. This is
+[getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283), and
+[getkyo/kyo#2292](https://github.com/getkyo/kyo/pull/2292) is open for it. The owner
+decided on 2027-01-01 to ship the client for Linux and to add macOS with the Kyo release
+that holds the fix. The client refuses macOS by itself and does not ask `kyo-net`, so a
+new version of Kyo cannot turn macOS on with no evidence here. To turn it on, change
+`NetHost.transport`, `ClientPlan.of`, the link condition in `build.sbt` and the tests that
+name macOS, and run the suite there.
+
+**Windows.** [Issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99) tracks
+it. The source has no native pairs on Windows.
+
+### The network backend
+
+`kyo-net` prefers `io_uring` on a Linux machine that has it. A close there keeps the
+descriptor of a connection whose peer does not read: with 8 MiB queued it was still open
+after 3 seconds in 3 of 3 runs, and `epoll` freed it within 300 ms in 3 of 3. So the
+client takes `epoll`. `kyo-net` chooses one time for a process, and a program can have
+used it before, so the rule has three parts (R613):
+
+- When nothing chose a backend, the client names `epoll` before `kyo-net` loads.
+- When `kyo-net` read its name already, that name decides. Where it read none, `io_uring`
+  decides: if it can run on this machine or the process holds one, the client refuses.
+- A refused name does not load `kyo-net`.
+
+`judge` is the pure rule, and a table tests it. Each case of R613 needs a process of its
+own, so the native client program has a self-check, `mise run check:signalr-backend`, with
+expected outcomes that are written down and do not come from `judge`. CI runs it on a
+machine with a ring and on one without.
+
+### Differences from the source
+
+- macOS has no native run yet (see above).
+- The module is one of its own. `kyo-http` and `kyo-net` bring C sources that need
+  OpenSSL, and a program that uses the connection core only must not get them.
+- The trusted certificates on Scala Native are the files of OpenSSL and of the system, and
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` add to them (R154).
+- The suite still has no server on Scala Native. It is the next slice, and with it the 24
+  pairs of the source.
+
+### Where it ran (rule 3)
+
+Each row ran on 2027-01-01 with no failure.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL (Ubuntu 26.04) | CI |
+| --- | --- | --- | --- |
+| `signalrClientNetNative` | Does not link there | 16 | Linux x64 in the job `Scala Native (protocols)`; macOS ARM64: 8, with the refusal in the place of the cases that connect |
+| `signalrCompatNative` | Does not link there | 58 | Linux x64 in the same job; macOS ARM64: 58 |
+| `mise run check:signalr-backend` | Not for this system | 3 of 3 with a ring, 3 of 3 without | Linux x64: 3 of 3 with a ring, 3 of 3 without |
+| `mise run check:signalr` | 16 of 16 pairs, 3 of 3 silent runs, 3 of 3 signal runs; 3 signal runs and 4 native runs not run | `ours-native` and `silent-native`: 19 scenarios and 3 checks | Linux x64: 19 of 19 pairs, 4 of 4 silent runs, 6 of 6 signal runs. macOS ARM64: 16 of 16, 3 of 3, 6 of 6, and 4 native runs not run |
+| `mise run test:jvm`, with `acceptance` | 1,935 tests in 33 projects | | Linux x64: 1,865 in 32 projects, before the merge of #96 and #98 |
+| `mise run test:js` | 1,804 tests in 32 projects | | |
+| `mise run test:native:protocols` | 841 tests in 15 projects, without the two that do not link, before that merge | | Linux x64: 915 in 17 projects, before that merge |
+
+The CI run is 53149420036 at the commit `c4bdaca`. In it `ours-native` passed 19 scenarios,
+`aspnet10-native` 17 and `aspnet11-native` 18, as the JVM pairs do. The macOS tests of the
+two Scala Native projects ran one time, in run 53149415995 on a branch for this purpose.
+No job of CI repeats them, because the macOS machines are few.
+
+### Mutations
+
+Each was caught by the named test or check and then taken back:
+
+| Mutation | Caught by |
+| --- | --- |
+| The client accepts `io_uring` | `check:signalr-backend --ring ready`: `after-http` and `io-uring` |
+| The probe of the ring always says no | Not a fault of its own: `after-http` is still refused, because the process holds a ring |
+| A project is missing from the Scala Native list of a task | The CI contract in `scripts/ci`, "every Scala Native project runs in exactly one half" |
+| A native run has a plan on macOS | `CompatLaws` R614, `ReportTest` R614 "macOS", the `@j36.report` scenario for macOS |
+| macOS gets the reason of Windows | `CompatLaws` R614, `ReportTest` R614 "macOS", the same scenario |
+
+### What the reviews found
+
+An adversarial review of the proposal found that it did not hold at first. What it
+changed, before any code:
+
+- The design judged one name in each case. A program that used `kyo-http` first would
+  have run on `io_uring`. The rule now knows which name decides.
+- The design said that a program can limit its trust with `SSL_CERT_FILE`. It cannot: the
+  variable adds certificates only.
+- The self-check took its expected outcomes from `judge`, which it tests. They are
+  written down now.
+- Two cases of R613 would never have run in CI, because that job has liburing. The
+  self-check now runs in two jobs.
+- A refused native run would have been counted as a signal run. Native runs have a type
+  and a count of their own.
+
+An independent review of the code gave 14 findings. All are closed:
+
+- The backend name was a `String`, and `judge` took a name that `kyo-net` no longer read.
+  The name now has a type, and a state says which one decides.
+- The exit code of the self-check was an `Int`, so a failed case could end with 0. The end
+  of a program is an enum now.
+- The self-check passed its HTTP case when no HTTP call had happened. It now proves the
+  call first.
+- The probe of the ring can say no when the process reached a limit. A ring that the
+  process holds now decides too.
+- TLS on macOS had no evidence. The client does not run there now.
+
+### What is not proven
+
+- musl and a Linux system other than Ubuntu.
+- A limit of locked memory that makes the ring probe fail on an old kernel. The check of
+  the rings that the process holds covers it by design, and no such machine ran it.
+- A failed TLS handshake leaves its TCP connection open, as on the JVM (J3.3 stage A).
+
+`signalr-client` and `signalr-compatibility` stay `partial`. The open points are the
+native client on macOS, the 24 pairs of the source against nineteen here, a second server
+on Scala Native, the terminate runs on Windows, and the scenario name of J3.4. A native
+client on Windows would go further than the source.
+
 ## J4.1 — Authorization evidence
 
 The [authorization journey](website/docs/journeys/authorization.md) ports the pinned

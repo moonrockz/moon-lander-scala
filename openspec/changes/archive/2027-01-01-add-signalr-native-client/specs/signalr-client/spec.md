@@ -46,7 +46,7 @@ The client SHALL run on the JVM, on Scala.js, and on Scala Native for Linux. On 
 - **THEN** each scenario that the pair supports passes
 
 #### Scenario: @j36.native @R151 Program with the connection core only
-- **WHEN** a Scala Native program uses the connection core with a transport of its own on Linux, macOS or Windows
+- **WHEN** a Scala Native program uses the connection core with a transport of its own on Linux or Windows
 - **THEN** it builds and links without OpenSSL and without the network modules of Kyo
 
 ## ADDED Requirements
