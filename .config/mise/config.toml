@@ -20,7 +20,7 @@ node = "24.14.1"
 # The peers of the SignalR compatibility suite (`mise run check:signalr`): the .NET SDKs build and
 # run the ASP.NET Core hub and the .NET client for both runtimes, and Bun runs the official
 # JavaScript client beside Node.js. The first SDK is the one that signalr-peers/dotnet/global.json
-# names. Only the `signalr` job of CI installs them.
+# names. Only the SignalR jobs of CI install them.
 dotnet = ["11.0.101", "10.0.405"]
 bun = "1.4.5"
 

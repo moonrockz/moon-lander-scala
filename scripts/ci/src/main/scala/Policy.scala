@@ -3,9 +3,12 @@ package moonrockz.ci
 import kyo.Result
 
 enum Slice:
-  case Linux, Windows, Macos, Js, Native, WindowsNative, Tck, Browser, Signalr
+  case Linux, Windows, Macos, Js, Native, WindowsNative, Tck, Browser, Signalr, SignalrMacos,
+    SignalrWindows
   def name: String = this match
     case WindowsNative => "windows-native"
+    case SignalrMacos => "signalr-macos"
+    case SignalrWindows => "signalr-windows"
     case _ => toString.toLowerCase(java.util.Locale.ROOT)
 
 enum Decision:
@@ -36,12 +39,16 @@ object Policy:
       // Main links the native test programs from scratch and keeps them for later PRs. It also
       // runs the SignalR peers, so a change that no path rule saw cannot break them for long.
       case "push" => List("native", "signalr")
+      // No path rule and no push selects these two: their machines are few, and a pull request
+      // would wait for them. The nightly run finds what a pull request without their labels broke.
+      case "schedule" => List("signalr-macos", "signalr-windows")
       case _ => Nil
     if event == "workflow_dispatch" && tokens.exists(t => t != "full" && !names.contains(t)) then
       Result.fail(CiError("Unknown CI slice. Choose " + (names :+ "full").mkString(", ")))
     else
       val requested = tokens.toSet + "linux"
       Result.succeed(Selection(slices.filter(s => requested("full") || requested(s.name)).toSet))
+  end select
 
   def browserInput(path: String): Boolean =
     List(
