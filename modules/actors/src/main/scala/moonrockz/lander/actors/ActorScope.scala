@@ -116,6 +116,9 @@ private[actors] object LocalActorScope:
   private[actors] trait LocalPendingStart[M] extends PendingStart[M]:
     def triggerCancelSync: Unit < Sync
 
+    /** How far the start came. A test reads here that an abort is in. */
+    def announcement: Announcement < Sync
+
   final private[actors] class Hooks(
       val onReserved: ActorAddress => Unit < Sync = _ => (),
       val beforeLaunch: () => Unit < Sync = () => (),
@@ -604,6 +607,9 @@ private[actors] object LocalActorScope:
                             Sync.Unsafe.defer(
                               abortFrom(AbortOrigin.CallerCancelled, CancelPolicy.Always)
                             )
+
+                          def announcement: Announcement < Sync =
+                            Sync.Unsafe.defer(inbox.currentAnnouncement)
 
                           def cancel: Unit < Async =
                             triggerCancelSync.andThen(settled.uninterruptible.map(_.get).unit)

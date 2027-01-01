@@ -3,6 +3,7 @@ package moonrockz.lander.actors
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
+import moonrockz.lander.testkit.Waits.eventually
 import moonrockz.lander.testkit.must
 
 /** Deterministic race and boundary tests closing J213-1 through J213-6 and J213-C1 through C9. */
@@ -198,6 +199,12 @@ class ActorScopeBoundaryTest extends Test[Async]:
         _ <- atAnnounce.get
         stopper <- Fiber.init(if origin == AbortOrigin.ScopeClosed then impl.close
         else pending.cancel)
+        // The start goes on only after the abort is in. Without this order the start can win, and
+        // then there is no abort to test.
+        atHandoff <- pending match
+          case local: LocalActorScope.LocalPendingStart[Int] =>
+            eventually(local.announcement)(_ == Announcement.Aborted(origin))
+          case other => fail(s"The scope gave another pending start: $other")
         _ <- proceedAnnounce.completeUnitDiscard
         _ <- stopper.get
         awaitOutcome <- Abort.run[StartError | Throwable](pending.await)
@@ -206,6 +213,7 @@ class ActorScopeBoundaryTest extends Test[Async]:
         addr <- reservedAddr.get
       yield
         assert(addr.isDefined)
+        assert(atHandoff == Announcement.Aborted(origin))
         if origin == AbortOrigin.ScopeClosed then
           assert(awaitOutcome.failure.contains(StartError.ScopeClosed))
         else assert(awaitOutcome.isFailure)
