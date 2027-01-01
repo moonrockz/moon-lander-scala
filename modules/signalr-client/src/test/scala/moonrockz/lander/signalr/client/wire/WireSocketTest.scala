@@ -3,13 +3,31 @@ package moonrockz.lander.signalr.client.wire
 import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
-import moonrockz.lander.signalr.{AccessToken, Base64, HubUrl, SizeLimit, Utf8}
-import moonrockz.lander.signalr.client.{ClientSocket, ClientSocketEvent, TransportFailure}
+import moonrockz.lander.signalr.{
+  AccessToken,
+  Base64,
+  HandshakeResponse,
+  HubMessage,
+  HubUrl,
+  SizeLimit,
+  Utf8
+}
+import moonrockz.lander.signalr.client.{
+  ClientOptions,
+  ClientSocket,
+  ClientSocketEvent,
+  ClientTransport,
+  CloseCause,
+  CloseInfo,
+  HubConnection,
+  NegotiateHttpResponse,
+  TransportFailure
+}
 import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
 import moonrockz.lander.signalr.wire.{CloseCode, WebSocketWire}
 import moonrockz.lander.signalr.wire.WebSocketWire.Decoded
 import moonrockz.lander.testkit.must
-import moonrockz.lander.testkit.Waits.eventually
+import moonrockz.lander.testkit.Waits.{ends, eventually}
 
 /** The client WebSocket over a link that the test holds the server side of (`R141`, `R152`). */
 class WireSocketTest extends Test[Async]:
@@ -457,6 +475,57 @@ class WireSocketTest extends Test[Async]:
         _ <- socket.close
         closed <- link.isClosed
       yield assert(closed)
+    }
+
+  /** A hub connection over `link`, whose server accepted the handshake. */
+  private def connected(link: MemoryLink): HubConnection < (Scope & Async) =
+    val transport = new ClientTransport:
+      val headerAuthorization: Boolean = true
+      def negotiate(
+          url: HubUrl,
+          bearer: Option[AccessToken]
+      ): NegotiateHttpResponse < (Async & Abort[TransportFailure]) =
+        Abort.fail(TransportFailure.NotOpened)
+      def open(
+          url: HubUrl,
+          bearer: Option[AccessToken]
+      ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
+        WireSocket.open(link, url, bearer, Sevens, closeWait, Big)
+    for
+      _ <- link.serverSends(switched)
+      _ <- link.serverSends(text(HandshakeResponse.Accepted.toFrame.text))
+      started <- Abort.run(
+        HubConnection.connect(url, options = ClientOptions(skipNegotiation = true))(using transport)
+      )
+      connection = must(started)
+    yield connection
+  end connected
+
+  "R141 a connection that the server ends with a Close message reports its end when the Close frame of the server comes, before the close wait" in
+    Clock.withTimeControl { control =>
+      val restart = HubMessage.Close(Some("restart"), allowReconnect = true)
+      for
+        link <- MemoryLink.init
+        connection <- connected(link)
+        waiter <- Fiber.init(connection.closed)
+        _ <- link.serverSends(text(restart.toFrame.text))
+        // The client writes its handshake request and then its Close frame.
+        frames <- eventually(clientFrames(link))(_.exists(_._1 == WebSocketWire.Close))
+        early <- waiter.done
+        _ <- link.serverSends(closeFrame(CloseCode.Normal))
+        // The clock stands still, so a connection that sits out the close wait does not end here.
+        ended <- ends(waiter)
+        // Such a connection ends now, and the test fails and does not hang.
+        _ <- control.advance(closeWait.toKyoDuration, Duration.Zero)
+        info <- waiter.get
+        freed <- link.isClosed
+      yield
+        assert(frames.lastOption.exists(_._1 == WebSocketWire.Close))
+        assert(!early)
+        assert(ended)
+        assert(info == CloseInfo(CloseCause.ServerClosed, Some("restart"), allowReconnect = true))
+        assert(freed)
+      end for
     }
 
   "R141 a close code is a number that a Close frame may hold, so an opcode and the no-status mark are none" in {
