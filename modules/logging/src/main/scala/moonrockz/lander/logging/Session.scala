@@ -58,7 +58,9 @@ object SinkName:
   *   ones alone: `Abort.fail` with the fault, or any raised exception. `Emit.value` gives a fault
   *   that does not stop it, such as a failed deletion of an old file.
   * @param close
-  *   Close the destination, one time. Its faults are as those of `write`.
+  *   Close the destination, one time. Its faults are as those of `write`, and a `CloseFile` fault
+  *   stops the destination also when `Emit.value` gives it. So a later step of the close, such as
+  *   the release of the ownership, can still give its fault.
   * @param rules
   *   the filter of this destination, or none for the filter of the session
   */
@@ -147,6 +149,8 @@ final class Session private (
     update(i)(_.stopped(fault))
     SinkFailure(outputs(i).target, fault)
   }
+  private def halt(i: Int, fault: SinkFault): Unit < Sync =
+    Sync.defer(stop(i, fault)).map(notifyObserver)
   private def warn(i: Int, fault: SinkFault): Unit < Sync =
     Sync
       .defer(synchronized(update(i)(_.copy(warning = Some(fault)))))
@@ -312,13 +316,12 @@ final class Session private (
   def status: Delivery < Sync = Sync.defer(synchronized(snapshot))
 
   /** Run a step of the destination `i`. It gives true when the step had no stopping fault. */
-  private def attempt(i: Int, operation: SinkOperation)(
+  private def attempt(i: Int, operation: SinkOperation, emitted: SinkFault => Unit < Sync)(
       step: => Destination.Step
   ): Boolean < Async =
-    def stopped(fault: SinkFault): Boolean < Sync =
-      Sync.defer(stop(i, fault)).map(notifyObserver).andThen(false)
+    def stopped(fault: SinkFault): Boolean < Sync = halt(i, fault).andThen(false)
     Abort
-      .run[SinkFault](Emit.runForeach[SinkFault](Async.defer(step))(warn(i, _)))
+      .run[SinkFault](Emit.runForeach[SinkFault](Async.defer(step))(emitted))
       .map {
         case Result.Success(_) => true
         case Result.Failure(fault) => stopped(fault)
@@ -331,9 +334,10 @@ final class Session private (
         Sync.defer(synchronized(failed(i))).map { alreadyFailed =>
           if alreadyFailed then Sync.defer(lost(i))
           else
-            attempt(i, SinkOperation.Write)(outputs(i).write(work.record, line)).map { wrote =>
-              if wrote then Sync.defer(synchronized(count(i)(_.wrote)))
-              else Sync.defer(lost(i))
+            attempt(i, SinkOperation.Write, warn(i, _))(outputs(i).write(work.record, line)).map {
+              wrote =>
+                if wrote then Sync.defer(synchronized(count(i)(_.wrote)))
+                else Sync.defer(lost(i))
             }
         }
       }
@@ -375,7 +379,13 @@ final class Session private (
           .ensure(
             Kyo
               .foreachDiscard(outputs.indices)(i =>
-                attempt(i, SinkOperation.CloseFile)(outputs(i).close()).unit
+                attempt(
+                  i,
+                  SinkOperation.CloseFile,
+                  fault =>
+                    if fault.operation == SinkOperation.CloseFile then halt(i, fault)
+                    else warn(i, fault)
+                )(outputs(i).close()).unit
               )
               .map(_ => finished.completeUnitDiscard)
           )

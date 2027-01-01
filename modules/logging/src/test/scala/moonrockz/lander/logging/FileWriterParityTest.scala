@@ -200,8 +200,8 @@ class FileWriterParityTest extends Test[Async]:
           report.observed == Vector(
             SinkFailure(acme, busy),
             SinkFailure(target("other.log"), refused),
-            SinkFailure(acme, held),
-            SinkFailure(acme, unclosed)
+            SinkFailure(acme, unclosed),
+            SinkFailure(acme, held)
           )
         )
         assert(
@@ -213,6 +213,46 @@ class FileWriterParityTest extends Test[Async]:
           )
         )
         assert(!report.delivery.successful)
+    }
+    "A file set that stopped keeps the release as its latest warning after a failed close (pinned source)" in {
+      for
+        fs <- MemoryFiles.init
+        _ <- fs.add("/logs", Folder)
+        _ <- fs.update(
+          _.copy(
+            writeBudget = Some(0),
+            failRemove = Map("acme.log.lock" -> "EPERM"),
+            failClose = Map("acme-20261027.log" -> "EIO")
+          )
+        )
+        report <- run(fs, Vector(sink()), held = true)(_.session.logger.info("lost"))
+      yield
+        val acme = target("acme.log")
+        val full =
+          SinkFault(SinkOperation.Write, None, "ENOSPC: no space left on device (after 0 bytes)")
+        val unclosed = SinkFault(SinkOperation.CloseFile, None, "EIO")
+        val held =
+          SinkFault(SinkOperation.ReleaseOwnership, Some("/logs/acme.log.lock"), "EPERM")
+        assert(
+          report.delivery.destinations ==
+            Vector(DestinationReport(acme, SinkCounts(0, 1, 0), Some(full), Some(held)))
+        )
+        assert(report.observed == Vector(full, unclosed, held).map(SinkFailure(acme, _)))
+    }
+    "A failed release is a warning of a healthy file set (pinned source)" in {
+      for
+        fs <- MemoryFiles.init
+        _ <- fs.add("/logs", Folder)
+        _ <- fs.update(_.copy(failRemove = Map("acme.log.lock" -> "EPERM")))
+        report <- run(fs, Vector(sink()), held = true)(_.session.logger.info("kept"))
+      yield
+        val held =
+          SinkFault(SinkOperation.ReleaseOwnership, Some("/logs/acme.log.lock"), "EPERM")
+        assert(
+          report.delivery.destinations ==
+            Vector(DestinationReport(target("acme.log"), SinkCounts(1, 0, 0), None, Some(held)))
+        )
+        assert(report.delivery.successful)
     }
     "A write that fails after a retention fault reports the two faults (pinned source)" in {
       for

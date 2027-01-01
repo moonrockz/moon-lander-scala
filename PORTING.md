@@ -2002,21 +2002,29 @@ A defect was found and removed. The close of a session interrupts its writer at 
 fault of the close of a destination after that changed the later reports of the session. Now the
 destinations of a report are final when the close gave it (R609).
 
+The review of the pull request found another one, before the merge. The warning of a file set that had
+failed before was the failed close of its file, and it hid a failed release after it. The faults of a
+close now come in their order, as upstream (R344 "A file set that stopped keeps the release as its
+latest warning after a failed close").
+
 | Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
 | --- | --- | --- |
-| `loggingJVM` | 314 passed | not run |
-| `loggingJS` | 330 passed | not run |
+| `loggingJVM` | 316 passed | not run |
+| `loggingJS` | 332 passed | not run |
 | `loggingTckJVM` | 28 passed | not run |
 | `loggingTckJS` | 80 passed | not run |
 | `lander` | 78 passed | not run |
 | `hostingTckJVM` | 62 passed | not run |
 | `acceptance` | 34 passed | not run |
-| `loggingNative` | 327 passed | 328 passed |
+| `loggingNative` | 329 passed | 330 passed |
 | `loggingTckNative` | 85 passed | 83 passed |
 
 Seeded faults: 25 faults were put one at a time into `Session.scala`, `Report.scala`,
 `FileWriter.scala`, `Console.scala`, `Reports.scala` and `ConfiguredHost.scala`, and ran on the JVM.
 Each fails at least one test. Five of them did not compile in their first form and ran in another one.
+Two more were put into the close of a destination after the review correction, and each fails a test. One of
+them passed first: no leaf had a failed release as the only fault of a file set. R344 "A failed release
+is a warning of a healthy file set" is for it.
 
 A program must change when it reads the old report: `Session.close` gives a `Delivery`, `LogClose`,
 `closeSnapshot`, `Operation`, `FileFault`, `FileFaultException` and `ConsoleFaultException` are gone,

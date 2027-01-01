@@ -20,6 +20,9 @@ and a raised exception would lose the warnings before it.
 A destination stops one time. A later fault, such as a close after a failed write, is the latest
 warning. Upstream puts the release of the ownership in the same place.
 
+An abort ends a step, and the release comes after a failed close of the file. So a close gives each
+fault with `Emit` in its order, and `CloseFile` stops the destination there, as upstream.
+
 ## REP-4. Counts stay in three parts
 
 Upstream adds the abandoned records to `undelivered`. Scala keeps `lost` and `unsettled` apart,

@@ -131,6 +131,16 @@ The file writer SHALL reach the file system only through `FileIo[P]`: make a dir
 - **WHEN** a session writes two events to `acme` with `KeepNewest(1)`, where the deletion of `acme-20261020.log` fails with `EBUSY`, the close of `acme-20261027.log` fails with `EIO` and the release fails with `EPERM`, and to `other`, where the open of `other-20261027.log` fails with `EACCES`
 - **THEN** `acme` has 2 confirmed records, the failure `CloseFile` and the warning `ReleaseOwnership`, `other` has 2 lost records and the failure `OpenFile` with its file name, the observer gets each of the four faults one time, and the messages name the two failures before the warning
 
+#### Scenario: @j1.file-fail @R344 A file set that stopped keeps the release as its latest warning after a failed close (pinned source)
+
+- **WHEN** the disk has no space for the one record of `acme`, and then the close of `acme-20261027.log` fails with `EIO` and the release fails with `EPERM`
+- **THEN** `acme` has 1 lost record, the failure `Write` and the warning `ReleaseOwnership`, and the observer gets the faults in the order `Write`, `CloseFile`, `ReleaseOwnership`
+
+#### Scenario: @j1.file-fail @R344 A failed release is a warning of a healthy file set (pinned source)
+
+- **WHEN** a session writes one event to `acme`, and the release at the close fails with `EPERM`
+- **THEN** `acme` has 1 confirmed record, no failure and the warning `ReleaseOwnership`, and the delivery is a success
+
 #### Scenario: @j1.file-fail @R344 A write that fails after a retention fault reports the two faults (pinned source)
 
 - **WHEN** a session writes one event to `acme` with `KeepNewest(1)`, where the deletion of `acme-20261020.log` fails with `EBUSY` and the disk has no space for the record

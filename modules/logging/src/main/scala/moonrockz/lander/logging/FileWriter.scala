@@ -314,21 +314,19 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
     * file, stop the destination. Each other fault is a warning.
     */
   def destination: Destination =
-    def report(warnings: Vector[SinkFault], fault: Option[SinkFault]): Destination.Step =
-      Kyo
-        .foreachDiscard(warnings)(Emit.value(_))
-        .andThen(fault match
-          case Some(stopping) => Abort.fail(stopping)
-          case None => ())
+    def emit(faults: Vector[SinkFault]): Unit < Emit[SinkFault] =
+      Kyo.foreachDiscard(faults)(Emit.value(_))
     Destination(
       target,
       settings.render,
-      (_, text) => write(text).map(written => report(written.warnings, written.fault)),
-      () =>
-        close.map { faults =>
-          val (stopping, warnings) = faults.partition(_.operation == SinkOperation.CloseFile)
-          report(warnings, stopping.headOption)
+      (_, text) =>
+        write(text).map { written =>
+          emit(written.warnings).andThen(written.fault match
+            case Some(stopping) => Abort.fail(stopping)
+            case None => ())
         },
+      // The release comes after a failed close of the file, so no fault can end the step.
+      () => close.map(emit),
       settings.filter
     )
   end destination
