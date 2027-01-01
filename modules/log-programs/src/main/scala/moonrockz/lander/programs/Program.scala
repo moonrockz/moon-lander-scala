@@ -73,6 +73,15 @@ enum HostScenario(val name: String) derives CanEqual:
 
   /** As `SessionOrdered`, after a signal from the reader of a parent. */
   case SessionSignal extends HostScenario("session-signal")
+
+  /** The command waits for a signal of the process. */
+  case Wait extends HostScenario("host-wait")
+
+  /** As `Wait`, and the `stop` hook of the service `b` does not end in time. */
+  case SlowStop extends HostScenario("host-slow-stop")
+
+  /** As `SessionOrdered`, with a command that only polls until a signal of the process comes. */
+  case SessionPoll extends HostScenario("session-poll")
 end HostScenario
 
 /** How a run ends whose completion function prints the result. */

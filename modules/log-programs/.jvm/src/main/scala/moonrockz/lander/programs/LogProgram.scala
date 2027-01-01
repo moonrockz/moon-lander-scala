@@ -3,6 +3,7 @@ package moonrockz.lander.programs
 import java.nio.file.Path
 import kyo.*
 import moonrockz.lander.JvmLogging
+import moonrockz.lander.hosting.{ProcessSignals, SignalSource}
 import moonrockz.lander.logging.{ConsoleIo, FileIo, LogDirectory}
 import moonrockz.lander.testkit.must
 
@@ -12,6 +13,7 @@ object LogProgram:
     def console: ConsoleIo = JvmLogging.consoleIo
     def files: FileIo[Path] = JvmLogging.fileIo()
     def locate(directory: LogDirectory): Path = Path.of(directory.value)
+    def signals: SignalSource = SignalSource.Installed(ProcessSignals.platform)
 
   def main(arguments: Array[String]): Unit =
     import AllowUnsafe.embrace.danger
