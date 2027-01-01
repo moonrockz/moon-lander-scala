@@ -331,12 +331,14 @@ object Toolchain:
         .getOrElse(sys.error("terminal demo failed"))
     end runFixture
 
-    if args.contains("--settings") then
-      val options = args.toVector.filterNot(_ == "--settings")
+    def runTickedFixture[S, M](flag: "--settings" | "--commit", base: Theme, tickMsg: M)(
+        fixture: Theme => App[S, M]
+    ): Unit =
+      val options = args.toVector.filterNot(_ == flag)
       if options.contains("--table") then
         if output != Output.Machine then System.err.println("Choose one terminal example.")
         sys.exit(2)
-      val themed = Settings.application(load(options, Settings.app.theme))
+      val themed = fixture(load(options, base))
       enum TickSchedule:
         case Idle
         case Active(nextTickNanos: Long)
@@ -344,7 +346,7 @@ object Toolchain:
       val idleGapNanos = 500_000_000L
       val schedule =
         new java.util.concurrent.atomic.AtomicReference[TickSchedule](TickSchedule.Idle)
-      val pollTick: Option[Settings.Msg] < Sync =
+      val pollTick: Option[M] < Sync =
         if output != Output.Auto then None
         else
           Sync.defer {
@@ -358,7 +360,7 @@ object Toolchain:
                 None
               case TickSchedule.Active(due) if now >= due =>
                 schedule.set(TickSchedule.Active(now + intervalNanos))
-                Some(Settings.Msg.Tick)
+                Some(tickMsg)
               case TickSchedule.Active(_) =>
                 None
           }
@@ -368,9 +370,17 @@ object Toolchain:
             .initUnscoped(Tui.runApp(themed, output, color)(pollTick))
             .map(_.block(Duration.Infinity))
         )
-        .getOrElse(sys.error("settings demo failed"))
-      return
-    end if
+        .getOrElse(sys.error("terminal demo failed"))
+    end runTickedFixture
+
+    if args.contains("--commit") then
+      return runTickedFixture("--commit", CommitEditor.app.theme, CommitEditor.Msg.Tick)(
+        CommitEditor.application
+      )
+    if args.contains("--settings") then
+      return runTickedFixture("--settings", Settings.app.theme, Settings.Msg.Tick)(
+        Settings.application
+      )
     if args.contains("--gallery") then
       return runFixture("--gallery", Gallery.app.theme)(Gallery.application)
     if args.contains("--panes") then

@@ -29,7 +29,7 @@ mise exec -- java @target/tui.args
 
 Run `mise exec -- java @target/tui.args --gallery` to try the
 [component gallery](../../website/docs/journeys/terminal-gallery.md).
-Use `1` through `9`, `0`, `f` and `p` to jump to an example, `t` to switch themes and `Esc`
+Use `1` through `9`, `0`, `f`, `p`, `e` and `z` to jump to an example, `t` to switch themes and `Esc`
 to return to the list.
 
 Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
@@ -67,6 +67,11 @@ with inline form fields, masked passwords, anchored select dropdowns,
 cards, badges, deterministic spinners, clickable toasts and help popovers.
 See [Forms, chrome, feedback and popovers](../../website/docs/journeys/terminal-component-kit.md).
 
+Try `--commit` for a simulated Conventional Commit composer with a
+grapheme-accurate multiline `Kit.textArea`, bounded undo/redo history,
+ranked Unicode `Kit.fuzzyPalette` and sanitized OSC 52 clipboard copy.
+See [Multiline editing, undo/redo, fuzzy search and clipboard](../../website/docs/journeys/terminal-editing.md).
+
 Press **m** or **F9** in the pane example to open [keyboard menus](../../website/docs/journeys/terminal-menus.md), including checked commands and submenus.
 
 ## Build a workflow
@@ -86,6 +91,9 @@ Press **m** or **F9** in the pane example to open [keyboard menus](../../website
   with `Kit.textField`, `Kit.passwordField`, `Kit.select`, `Kit.multiSelect`,
   `Kit.radioGroup`, `Kit.toggle`, `Kit.checkbox`, `Kit.card`, `Kit.badge`,
   `Kit.statusBar`, `Kit.spinner`, `Kit.alert`, `View.withToasts` and `View.popover`.
+- [Multiline editing, undo/redo, fuzzy search and clipboard](../../website/docs/journeys/terminal-editing.md)
+  with `TextBuffer`, `EditorState`, `Kit.textArea`, `History`, `Fuzzy`,
+  `Kit.fuzzyPalette`, `ClipboardText`, `Action.Copy` and `Osc52`.
 - [Create a dashboard and data grid](../../website/docs/journeys/terminal-grids.md)
   with `View.grid` and `Kit.grid`. The app decides whether to persist edits.
 - [Read the fixture](../tui-demo/src/main/scala/moonrockz/lander/tui/demo/Toolchain.scala)

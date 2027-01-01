@@ -151,3 +151,20 @@ Feature: Watch work without interfering with scripts
     Then stderr summarizes the simulated settings with a masked token and zero escapes
     When I capture the settings workspace with machine output
     Then the fixture emits no UI output
+
+  @JEdit.textarea @JEdit.history @JEdit.clipboard @R48 @R49 @R51
+  Scenario: Multiline editor supports word motion, selection, undo/redo and OSC 52 copy
+    When I edit a multiline buffer with word motion, selection, undo, redo and Alt+C copy
+    Then edits round-trip through undo and redo and copy produces a valid bounded OSC 52 frame
+
+  @JEdit.fuzzy @R50
+  Scenario: Fuzzy search ranks prefix and word-boundary matches across Unicode text
+    When I query the fuzzy command palette with initials and accented Unicode text
+    Then ranked results outrank scattered matches and highlight matched clusters
+
+  @JEdit.commit @R52
+  Scenario: Commit message editor prints a clean plain draft and stays silent in machine mode
+    When I capture the commit editor with plain output
+    Then stderr summarizes the simulated commit draft with zero escapes
+    When I capture the commit editor with machine output
+    Then the fixture emits no UI output

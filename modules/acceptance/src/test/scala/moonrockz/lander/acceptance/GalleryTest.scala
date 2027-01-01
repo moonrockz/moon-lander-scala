@@ -193,4 +193,27 @@ class GalleryTest extends Test[Any]:
     val popClosed = popOpen.click(Columns(0), Rows(0))
     assert(!popClosed.text.contains("Anchored popover"))
   }
+
+  "R48 R49 R50 R51 R52 JEdit.commit gallery Editor and Fuzzy examples exercise textArea, undo/redo, copy and fuzzyPalette" in {
+    // Editor ('e'): multiline edit, undo/redo, select all + Alt+C copy emits Action.Copy
+    val ed = open('e')
+    assert(ed.focus.contains(Id("preview") / Id("area")))
+    val typed = ed.press(Key.Enter).press(Key.Text('q')).press(Key.Text('k'))
+    assert(!typed.stopped && typed.text.contains("qk"))
+    val undone = typed.press(Key.Ctrl(Control.Z))
+    assert(!undone.text.contains("qk"))
+    val redone = undone.press(Key.Ctrl(Control.Y))
+    assert(redone.text.contains("qk"))
+    val copied = redone.press(Key.Ctrl(Control.A)).press(Key.alt(ChordKey.Alpha(Letter.C)))
+    assert(copied.clipboard.exists(_.text.text.contains("qk")))
+    assert(copied.text.contains("Copied"))
+
+    // Fuzzy ('z'): open fuzzyPalette, search 'café' against NFD 'Cafe\u0301' and pick match
+    val fz = open('z')
+    assert(fz.focus.contains(Id("preview") / Id("open-fuzzy")))
+    val pal = fz.press(Key.Enter)
+    assert(pal.focus.contains(Id("fuzzy-pal")))
+    val picked = pal.paste("café").press(Key.Enter)
+    assert(picked.text.contains("Inspect Cafe\u0301 checksum"), picked.text)
+  }
 end GalleryTest

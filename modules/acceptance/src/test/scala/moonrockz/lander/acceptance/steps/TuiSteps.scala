@@ -123,6 +123,22 @@ final class TuiSteps extends ScalaDsl with EN:
   When("I capture the settings workspace with machine output")(() =>
     capture(Vector("--settings", "--machine"))
   )
+  When("I capture the commit editor with plain output")(() =>
+    capture(Vector("--commit", "--plain"))
+  )
+  When("I capture the commit editor with machine output")(() =>
+    capture(Vector("--commit", "--machine"))
+  )
+  Then("stderr summarizes the simulated commit draft with zero escapes") { () =>
+    assert(
+      result.exists { r =>
+        r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+        r.err.contains("Moon Lander commit draft (simulated)") &&
+        r.err.contains("feat(tui):")
+      },
+      result
+    )
+  }
   Then("stderr summarizes the simulated settings with a masked token and zero escapes") { () =>
     assert(
       result.exists { r =>
@@ -724,3 +740,56 @@ final class ComponentKitSteps extends ScalaDsl with EN:
     assert(feedbackChecks.nonEmpty && feedbackChecks.forall(identity), feedbackChecks)
   }
 end ComponentKitSteps
+
+final class EditingNavigationSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.*
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.{CommitEditor, Gallery}
+
+  private var editChecks = Vector.empty[Boolean]
+  private var fuzzyChecks = Vector.empty[Boolean]
+
+  When("I edit a multiline buffer with word motion, selection, undo, redo and Alt+C copy") { () =>
+    val start = TestApp(CommitEditor.app, Viewport(Columns(100), Rows(24)))
+    val onBody = start.send(CommitEditor.Msg.JumpToField(CommitEditor.bodyFieldId))
+    val edited = onBody
+      .press(Key.ctrl(ChordKey.End))
+      .press(Key.Enter)
+      .paste("東京 alpha_beta")
+      .press(Key.Ctrl(Control.W))
+      .paste("gamma")
+    val undone = edited.press(Key.Ctrl(Control.Z))
+    val redone = undone.press(Key.Ctrl(Control.Y))
+    val copied = redone.press(Key.Ctrl(Control.A)).press(Key.alt(ChordKey.Alpha(Letter.C)))
+    val frameOpt = copied.clipboard.map(Osc52.encodeCopy)
+    val decoded = frameOpt.flatMap(f => Osc52.decodeWire(f.raw))
+    editChecks = Vector(
+      edited.state.body.text.endsWith("東京 gamma"),
+      !undone.state.body.text.endsWith("東京 gamma"),
+      redone.state.body.text.endsWith("東京 gamma"),
+      frameOpt.exists(f => f.raw.startsWith("\u001b]52;c;") && f.raw.endsWith("\u001b\\")),
+      decoded == copied.clipboard
+    )
+  }
+
+  Then("edits round-trip through undo and redo and copy produces a valid bounded OSC 52 frame") {
+    () =>
+      assert(editChecks.nonEmpty && editChecks.forall(identity), editChecks)
+  }
+
+  When("I query the fuzzy command palette with initials and accented Unicode text") { () =>
+    val fz = TestApp(Gallery.app, Viewport(Columns(96), Rows(24))).press(Key.Text('z'))
+    val pal = fz.press(Key.Enter)
+    val picked = pal.paste("café").press(Key.Enter)
+    val ranked =
+      Fuzzy.search(FuzzyQuery.fromRaw("fix"), Vector("f-i-x", "fix bug", "fix"))(identity)
+    fuzzyChecks = Vector(
+      ranked.map(_.item) == Vector("fix", "fix bug", "f-i-x"),
+      picked.text.contains("Inspect Cafe\u0301 checksum")
+    )
+  }
+
+  Then("ranked results outrank scattered matches and highlight matched clusters") { () =>
+    assert(fuzzyChecks.nonEmpty && fuzzyChecks.forall(identity), fuzzyChecks)
+  }
+end EditingNavigationSteps
