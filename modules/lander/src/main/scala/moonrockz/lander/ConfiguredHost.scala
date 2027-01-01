@@ -5,7 +5,7 @@ import kyo.{ExitCode as _, System as _, *}
 import moonrockz.lander.config.{Bound, ConfigError, DiscoveryOptions, LayeredSnapshot}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.{Destination, Logger, LoggingSettings, LogClose, Session}
+import moonrockz.lander.logging.{Delivery, Destination, Logger, LoggingSettings, Session}
 
 final case class Configured[A](
     settings: Bound[A],
@@ -13,7 +13,12 @@ final case class Configured[A](
     logging: LoggingSettings[Path]
 )
 final case class Child[S](state: S, plan: ServicePlan[S], command: RunContext[S] => Work)
-type ConfiguredComplete = (Outcome, ExitCode, LogClose) => Unit < (Async & Abort[ReportingError])
+
+/** Receives the result of a run and the final report of its log session. A run that ended before it
+  * opened a session has no report.
+  */
+type ConfiguredComplete =
+  (Outcome, ExitCode, Option[Delivery]) => Unit < (Async & Abort[ReportingError])
 
 /** JVM selection and reporting for a child whose process belongs to the caller. */
 object ConfiguredHost:
@@ -62,7 +67,7 @@ object ConfiguredHost:
       val reporting = Reporting(
         _ => Sync.defer { val _ = Launcher.finish(app, true, exit) },
         finalizeRun,
-        (o, c) => complete(o, c, LogClose.NoSession)
+        (o, c) => complete(o, c, None)
       )
       Enclosing.launch(source, Some(cause)) { (control, _) =>
         control.outcome.map(o => reporting.finish(o))
@@ -77,16 +82,12 @@ object ConfiguredHost:
           val reporting = Reporting(
             report = o => Kyo.foreachDiscard(o.faults)(fault => report(fault, session.logger)),
             finalizeRun = code =>
-              session.closeSnapshot.map { close =>
-                if !close.successful then
-                  Reports.report(
-                    "Log delivery failed",
-                    Vector(Reports.diagnostic("logging.delivery", "Log delivery failed"))
-                  )
+              session.close.map { close =>
+                Reports.delivery(close)
                 finalizeRun(if !close.successful && code.value == 0 then Enclosing.code(1)
                 else code)
               },
-            complete = (o, c) => session.closeSnapshot.map(snapshot => complete(o, c, snapshot))
+            complete = (o, c) => session.close.map(delivery => complete(o, c, Some(delivery)))
           )
           val outcome: Outcome < (Scope & Async) = factory(ready.settings.value, session) match
             case Result.Success(child) =>

@@ -178,7 +178,7 @@ abstract class FileIoContract[P] extends Test[Async] with RealFiles[P]:
           end <- read(root, "acme.log")
         yield
           assert(one == clean)
-          val markerPath = second.target.stripPrefix("files ")
+          val markerPath = second.target.text.stripPrefix("files ")
           assert(markerPath.endsWith(marker))
           Vector(refused, again, third).foreach { written =>
             assert(written.warnings.isEmpty)
@@ -186,7 +186,10 @@ abstract class FileIoContract[P] extends Test[Async] with RealFiles[P]:
             assert(written.fault.flatMap(_.subject) == Some(markerPath))
             assert(written.fault.exists(_.detail.nonEmpty))
           }
-          assert(report.failures == Vector(SinkFailure(sinkName, Operation.Write)))
+          assert(
+            report.failures == refused.fault.toVector.map(SinkFailure(second.target, _)),
+            report.failures.toString
+          )
           // The refused writers changed nothing.
           assert(entries == Some(Vector("acme.log", marker)))
           assert(held == Map("acme.log" -> Some("first\n")))
@@ -247,7 +250,7 @@ abstract class FileIoContract[P] extends Test[Async] with RealFiles[P]:
               assert(refused.warnings.isEmpty)
               assert(refused.fault.map(_.operation) == Some(SinkOperation.AcquireOwnership))
               assert(
-                refused.fault.flatMap(_.subject) == Some(stale.target.stripPrefix("files "))
+                refused.fault.flatMap(_.subject) == Some(stale.target.text.stripPrefix("files "))
               )
               assert(refused.fault.exists(_.detail.nonEmpty))
               assert(none.isEmpty)

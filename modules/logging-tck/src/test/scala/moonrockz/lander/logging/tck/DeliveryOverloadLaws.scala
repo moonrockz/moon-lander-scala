@@ -41,6 +41,7 @@ class DeliveryOverloadLaws extends PropertyTest[Async]:
 
   private def sinkName(raw: String)(using Frame): SinkName =
     must(SinkName.parse(raw))
+  private def custom(raw: String)(using Frame): SinkTarget = SinkTarget.Custom(sinkName(raw))
 
   "R76 multi-sink overload conservation, FIFO order and bounds" - forAll(caseGen) { scenario =>
     Scope.run {
@@ -50,12 +51,12 @@ class DeliveryOverloadLaws extends PropertyTest[Async]:
         secondSeq <- AtomicRef.init(Vector.empty[Long])
         secondWrites <- AtomicInt.init
         healthy = Destination(
-          sinkName("healthy"),
+          custom("healthy"),
           _.event.message,
           (r, line) => healthyDelivered.updateAndGet(_ :+ (r.sequence, line.length)).unit
         )
         second = Destination(
-          sinkName("second"),
+          custom("second"),
           _.event.message,
           (r, _) =>
             (if r.sequence == 1 then release.get else Kyo.unit).andThen {
@@ -79,7 +80,7 @@ class DeliveryOverloadLaws extends PropertyTest[Async]:
           session.logger.receive(LogEvent.bind(Level.Information, None, msg, Vector.empty))
         }
         _ <- release.completeUnitDiscard
-        snapshot <- session.closeSnapshot
+        snapshot <- session.close
         _ <- Kyo.foreachDiscard(1 to scenario.postCloseCount) { _ =>
           session.logger.receive(LogEvent.bind(Level.Information, None, "late", Vector.empty))
         }
@@ -92,7 +93,7 @@ class DeliveryOverloadLaws extends PropertyTest[Async]:
         assert(sSeq == sSeq.sorted && sSeq.distinct == sSeq)
         assert(sSeq.forall(hSeq.contains))
         snapshot match
-          case LogClose.Acknowledged(d, counts) =>
+          case d if d.phase == SessionPhase.Closed =>
             assert(hSeq == (1L to d.accepted).toVector)
             assert(d.accepted <= scenario.eventLimit.toLong)
             assert(hDelivered.forall((_, len) => len.toLong * 2L <= scenario.recordBytes.toLong))
@@ -104,8 +105,8 @@ class DeliveryOverloadLaws extends PropertyTest[Async]:
                 afterClose.rejected + afterClose.reentrant ==
                 expectedOpenAttempts + scenario.postCloseCount.toLong
             )
-            val hc = counts(sinkName("healthy"))
-            val sc = counts(sinkName("second"))
+            val hc = d.counts(sinkName("healthy"))
+            val sc = d.counts(sinkName("second"))
             assert(hc.confirmed == d.accepted && hc.lost == 0 && hc.unsettled == 0)
             assert(sc.confirmed + sc.lost + sc.unsettled == d.accepted)
             assert(sc.unsettled == 0 && sc.confirmed == sSeq.size.toLong)

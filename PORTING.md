@@ -208,9 +208,9 @@ modifying the locked 33-case shared kit (`conformance/lock.json`).
 
 Documented Scala divergences from the pinned MoonBit session:
 
-1. **Per-sink timeout accounting:** Scala `LogClose.TimedOut` reports `SinkCounts(confirmed, lost, unsettled)` separately so callers distinguish confirmed destination failures (`lost`) from deadline-interrupted records (`unsettled`), preserving `confirmed + lost + unsettled == admitted`. Upstream folds abandoned records into `DestinationReport.undelivered`.
-2. **Deadline freeze boundary:** Scala freezes `LogClose.TimedOut` at exact `limits.deadline` (preserving R47's virtual-clock boundary), whereas upstream adds up to 1,000 ms post-cancel grace (`500ms + 500ms`).
-3. **Success predicate:** Scala `Delivery.successful` treats `failures`, `timedOut`, `full`, and `oversized` as unsuccessful (preserving existing host exit codes) while excluding `reentrant`; upstream `SessionReport::delivery_failed()` excludes all admission drops and retention failures.
+1. **Per-sink timeout accounting:** Scala reports `SinkCounts(confirmed, lost, unsettled)` separately so callers distinguish confirmed destination failures (`lost`) from deadline-interrupted records (`unsettled`), preserving `confirmed + lost + unsettled == admitted`. Upstream folds abandoned records into `DestinationReport.undelivered`.
+2. **Deadline freeze boundary:** Scala freezes the report of a close that timed out at exact `limits.deadline` (preserving R47's virtual-clock boundary), whereas upstream adds up to 1,000 ms post-cancel grace (`500ms + 500ms`).
+3. **Success predicate:** Scala `Delivery.successful` treats `failures`, `timedOut`, `full`, and `oversized` as unsuccessful (preserving existing host exit codes) while excluding `reentrant`; upstream `SessionReport::delivery_failed()` excludes all admission drops. Since J1.24 both exclude a retention failure.
 
 Missing shared-kit reference cases (recorded independently of the Scala virtual-time tests):
 multi-sink bounded overload recovery, second-destination stall timeout, failed-sink byte relief,
@@ -919,18 +919,15 @@ the failure texts. `MemoryFiles` in the tests of `moon-lander-logging` is the pi
 an in-memory directory with regular files, directories and links, failures on request, and a
 record of each step that the writer calls. As in `FakeFs`, the marker file is the ownership.
 
-A pinned test reads the `SessionReport`. The Scala session report has no typed failure yet, so
-a leaf reads the same facts from two places: the delivery counts of the session, and the
-`FileFault` values of the `FileFaultException` that the destination raises. A wrapper around
-the destination notes them.
+A pinned test reads the `SessionReport`. Since J1.24 a leaf reads the same facts from the `Delivery`
+of the session.
 
-One leaf asserts a value that differs from the pinned test (rule 4). The difference belongs to a
-part of `logging-sinks` that is still open, and it is not in the file writer. J1.23 ended the other:
+Until then two leaves asserted a value that differs from the pinned test (rule 4). None does now:
 
-| Pinned test | Upstream asserts | The Scala leaf asserts | Open part |
-| --- | --- | --- | --- |
-| `file sinks respect include_context for Text and include context in JSONL v1 and v2` | The text line has `{Target=native RequestId=req-7}` | The same since J1.23. Before, the line had no braces | None |
-| `a deletion failure is reported and the active file keeps the event` | `report.delivery_failed()` is false, because the pinned report keeps a retention failure apart from a failed delivery | The delivery has the one failure `Operation.Retention`, no undelivered record and no timeout. `Delivery.successful` is false. | The session report. The J1.10 section lists this difference of the success test. |
+| Pinned test | Upstream asserts | The Scala leaf asserts |
+| --- | --- | --- |
+| `file sinks respect include_context for Text and include context in JSONL v1 and v2` | The text line has `{Target=native RequestId=req-7}` | The same since J1.23. Before, the line had no braces |
+| `a deletion failure is reported and the active file keeps the event` | `report.delivery_failed()` is false, because the pinned report keeps a retention failure apart from a failed delivery | The same since J1.24: `Delivery.successful` is true, and the deletion is a warning. Before, it was a failure |
 
 The three tests of
 [`runtime/ownership_wbtest.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/runtime/ownership_wbtest.mbt)
@@ -1002,7 +999,8 @@ Code changes:
   signatures.
 - **The session.** `Session.scala` has no change. The destination maps a fault that stops a
   write to a failed write, a retention fault to a failed maintenance step and the faults of
-  the close to a failed close. The message of the exception has the text of each fault.
+  the close to a failed close. The message of the exception has the text of each fault. J1.24
+  replaces this mapping.
 - **The contract.** `FileIoContract` in `moon-lander-logging-tck` has nine leaves for an
   adapter whose ownership is a lock of the operating system. `moon-lander` has a test
   dependency on `moon-lander-logging-tck`.
@@ -1078,19 +1076,12 @@ Behavior that follows upstream and differs from `RollingWriter`, beyond the eigh
 - **The text of a refused ownership.** It is `another writer has the lock`. It was
   `file set already owned`.
 
-Differences from the pinned writer and its session that remain (rule 4). The slice that ports
-the session report decides each:
+Differences from the pinned writer and its session that this slice left. J1.24 removes each:
 
-- **A retention fault of a write that then fails.** The pinned session records the retention
-  failure and the write failure. The Scala session stops a destination after a failed write
-  and calls no maintenance step, so it records one `Operation.Write`. The exception of that
-  write has the text of the retention fault and of the stopping fault, in that order. R344 "A
-  write that fails after a retention fault raises the two faults in one exception" asserts
-  it.
-- **The faults of a close.** The pinned report has `CloseFile` as the failure of the
-  destination and `ReleaseOwnership` in the place of a retention failure. The Scala session
-  records one `Operation.Close` for the two, and the exception has each text.
-- **The two leaves above** whose expected value differs from the pinned test.
+- **A retention fault of a write that then fails.** The report has the two faults, as upstream.
+- **The faults of a close.** `CloseFile` is the failure of the destination, and
+  `ReleaseOwnership` is its warning, as upstream.
+- **The two leaves above** have the expected value of the pinned test.
 
 Not covered by a test:
 
@@ -1113,9 +1104,7 @@ Pinned rows that this slice does not port:
   `tests/logging-sinks-scenarios`, `tests/logging-sinks-program` and
   `tests/logging-owner-program`. No test of this slice starts a second process for a file
   set, and no test kills a writer.
-- **The typed failure of a session.** The pinned `SessionReport` has a `SinkFailure` with a
-  `SinkOperation`. The Scala report keeps `Operation.Write`, `Operation.Close` and
-  `Operation.Retention`.
+- **The typed failure of a session.** J1.24 adds it.
 - **The `Drain` operation.** `SinkOperation.Drain` exists with its text, and the writer never
   gives it.
 - **The console sink and the text formats.** J1.23 adds them.
@@ -1229,10 +1218,10 @@ Differences in API shape that remain:
 | `FileOutput::new` takes a clock function | `FileOutput(settings, io)` reads `kyo.Clock` | The clock of a Kyo effect. A test sets it with `Clock.withTimeControl`. |
 | An open file has `write` and `close` | `OpenFile` has `write`, `wholeLines` and `close` | The Scala rule for a broken JSON Lines file. The writer reads the end of a file only for that rule. |
 | `remove_file(path)` and `open_append(path)` | `removeFile(directory, name: LogFileName)` and `openAppend(directory, name: LogFileName)` | An adapter cannot be asked for a name that the file set does not own. |
-| `SinkFailure` with an operation, a target, a subject and a detail | `FileFault(operation, subject, detail)` and `message(target)` | The Scala `SinkFailure` is a type of `Session.scala`, which this slice does not change. |
+| `SinkFailure` with an operation, a target, a subject and a detail | `SinkFailure(target, fault)` with `SinkFault(operation, subject, detail)` since J1.24 | A step of a destination gives the fault, and the session adds the target. |
 | `FileOutput::write(text, warn)` with a callback for a warning | `write(text): Written(warnings, fault)` | A returned value has the order of the faults and needs no mutable callback. |
-| `FileOutput::close()` gives `Array[SinkFailure]` | `close: Vector[FileFault]` | Immutable collections. |
-| A `SinkFailure` in the `SessionReport` | `FileFaultException` with `target` and `faults`, which the destination raises | The session records a failed write, close or maintenance step. The message has each fault text. |
+| `FileOutput::close()` gives `Array[SinkFailure]` | `close: Vector[SinkFault]` | Immutable collections. |
+| A `SinkFailure` in the `SessionReport` | A `DestinationReport` in the `Delivery` since J1.24 | None. |
 | The target functions `file_io()` of `files.native.mbt` and `files.js.mbt` | `JvmLogging.fileIo()` in `moon-lander`, one value for one writer | The JVM adapter keeps what it learned about the directory. Scala.js and Scala Native have no adapter. |
 | None | `FileSet.after(name)` | The Scala rule for a broken JSON Lines file. |
 | None | `FileIoContract[P]` in `moon-lander-logging-tck` | A reusable test suite for an adapter. |
@@ -1555,7 +1544,7 @@ Not covered by a test:
   `tests/logging-owner-program`, which start processes.
 
 Status. `openspec/port.yaml` keeps `logging-sinks` at `partial`: the typed failure of the
-session report, the console sink and the text formats are open (J1.23 adds the last two). `object-json-properties`
+session report, the console sink and the text formats are open (J1.23 and J1.24 add them). `object-json-properties`
 changes to `ported`. The five rules of "What `ported` means" for it:
 
 | Rule | State |
@@ -1942,7 +1931,6 @@ Differences that remain:
 | None | On the JVM, Auto writes styles only on standard output | Java does not tell about standard error. |
 | None | A write that fails on the JVM has the text `the stream reports an error` | `PrintStream` keeps no reason. |
 | `write_diagnostic` writes one line outside each session | `ConsoleIo.write` does this | One function serves both. |
-| The failure of a write has the error text in the report | The report has the console and `Operation.Write`. `ConsoleFaultException` has the text | The typed session failure is open. |
 
 | Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
 | --- | --- | --- |
@@ -1976,14 +1964,74 @@ it, and a control character is `\xNN` and not `\uNNNN`. U+2028 and U+2029 stay a
 upstream. `Format.line`, the short line of `logging`, did not change.
 
 Not covered by a test: a write that waits for a reader longer than the close of the session, the
-pinned acceptance programs, Bun, and a console of Windows before Windows 10.
+pinned acceptance programs, Bun, and a console of Windows before Windows 10. CI runs Scala Native on
+Linux and Windows only, so no test of the Scala Native console ran on macOS.
+
+## J1.24 — Session report evidence
+
+Before J1.24 the report of a session had the name of a failed destination and `Write`, `Close` or
+`Retention`. Now it has what the pinned
+[`report.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/report.mbt)
+has: for each destination its target, its counts, the fault that stopped it and its latest retention
+or release fault, each with the operation, the subject and the error text.
+
+| Pinned source | Scala | Evidence |
+| --- | --- | --- |
+| `SinkOperation`, `SinkTarget` and their texts | The same cases, and `SinkOperation.Render` | R344 "Each sink operation has its text", R609 |
+| `SinkFailure` and its `message()` | `SinkFailure(target, SinkFault(operation, subject, detail))` | R344 "A fault message names the operation, the target, the subject and the detail" |
+| `DestinationReport` with `failure` and `retention_failure` | `DestinationReport` with `failure` and `warning` | R609, R344 "The report keeps the fault that stopped a file set apart from its latest warning" |
+| `SessionReport` with `closed` and `drain_timed_out`, and `TimeoutBeforeClose` | `Delivery` with one `SessionPhase` | R609 "the phase follows the session, and only a drain that timed out is overdue" |
+| `delivery_failed()` without retention failures | `successful` without warnings | R347 "a deletion failure is reported and the active file keeps the event", R609 |
+| `failure_messages()` in the order failures, retention failures, timeout | `messages` in that order | R344, R47 "one bounded snapshot for concurrent closers" |
+| The test `reports count drops and delivery failures, and name each failure` | No leaf has its name. The leaves above assert each fact, from real sessions, because only a session makes a report | R47, R344, R609 |
+
+Differences that remain:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| A report can be made by a program, with a check of its counts and of its timeout | Only a session makes a `Delivery` and a `DestinationReport` | A report that contradicts itself cannot be made, so there is no error for one |
+| `undelivered` | `lost` and `unsettled` | See the J1.10 section |
+| `queue_full`, `oversized`, `closed`, `reentrant` in `DropCounts` | `full`, `oversized`, `rejected`, `reentrant` in `Delivery`. `full` and `oversized` make `successful` false | See the J1.10 section |
+| `drain` has no time limit and gives a `Bool` | `drain` has the time limit of the session and gives a `Delivery`, with the phase `Overdue` when the limit came first | The caller sees the counts of that moment |
+| A callback for a warning | A step of a destination has the effect `Emit[SinkFault]` for a warning and `Abort[SinkFault]` for the fault that stops it | One step says both |
+| No operation for a renderer | `SinkOperation.Render` | A renderer of a Scala program can raise |
+| `Files` has the directory and the file set | `SinkTarget.Files` has the sink name and the path of the marker | The report needs no type of the file system port |
+| None | A host tells `Log maintenance failed` with the code `logging.maintenance`, without the error text | An error text can hold a value of the program |
+
+A defect was found and removed. The close of a session interrupts its writer at the time limit, and a
+fault of the close of a destination after that changed the later reports of the session. Now the
+destinations of a report are final when the close gave it (R609).
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `loggingJVM` | 314 passed | not run |
+| `loggingJS` | 330 passed | not run |
+| `loggingTckJVM` | 28 passed | not run |
+| `loggingTckJS` | 80 passed | not run |
+| `lander` | 78 passed | not run |
+| `hostingTckJVM` | 62 passed | not run |
+| `acceptance` | 34 passed | not run |
+| `loggingNative` | 327 passed | 328 passed |
+| `loggingTckNative` | 85 passed | 83 passed |
+
+Seeded faults: 25 faults were put one at a time into `Session.scala`, `Report.scala`,
+`FileWriter.scala`, `Console.scala`, `Reports.scala` and `ConfiguredHost.scala`, and ran on the JVM.
+Each fails at least one test. Five of them did not compile in their first form and ran in another one.
+
+A program must change when it reads the old report: `Session.close` gives a `Delivery`, `LogClose`,
+`closeSnapshot`, `Operation`, `FileFault`, `FileFaultException` and `ConsoleFaultException` are gone,
+a `Destination` takes a `SinkTarget` and has no `maintain`, and the complete function of a configured
+host gets `Option[Delivery]`. A failed deletion of an old log file does not give exit code 1 any more.
+
+Not covered by a test: the time between the interrupt of a file step and its end (see J1.18), and a
+session that closes two destinations with the same sink name in different states.
 
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
-J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth and J1.23
-is the eleventh. The table records a reading of the pinned specifications against `main` at `9057624`. The
+J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
+is the eleventh and J1.24 is the twelfth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -1994,7 +2042,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. | A fuller failure type of a session, the pinned acceptance programs and the shared-kit overload cases. |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. | The pinned acceptance programs and the shared-kit overload cases. |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -2065,6 +2113,8 @@ Decisions the owner must make before the slice that needs them:
 - **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
   The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
   `partial`.
+- **Exit code after a failed deletion of an old log file.** J1.24 takes the upstream rule: the
+  failure is a warning and the exit code does not change. It was 1. The owner confirms the rule.
 
 Shared-kit cases for hosting and for sink overload cannot be added here. Moon-Lander owns
 the kit, and its runner does not export the hosting or managed-delivery packages. Rule 5

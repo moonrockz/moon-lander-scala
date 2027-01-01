@@ -5,6 +5,7 @@ import kyo.{Async, Instant, Scope, Sync, Clock}
 import kyo.test.*
 import moonrockz.lander.config.ConfigNode
 import moonrockz.lander.config.ConfigValue.*
+import moonrockz.lander.diagnostics.Severity
 import moonrockz.lander.logging.*
 import moonrockz.lander.testkit.must
 import scala.util.Using
@@ -137,7 +138,8 @@ class FileDeliveryTest extends Test[Async]:
       _ <- session.logger.info("blocked")
       end <- session.close
     yield
-      assert(end.failures.nonEmpty)
+      assert(end.failures.map(_.operation) == Vector(SinkOperation.OpenFile))
+      assert(Reports.notes(end).map(_.code.value) == Vector("logging.delivery"))
       assert(Files.readString(dir.resolve("unrelated")) == "keep")
       assert(Files.readString(dir.resolve("audit.jsonl")).contains("original"))
   }
@@ -154,7 +156,15 @@ class FileDeliveryTest extends Test[Async]:
       _ <- session.logger.info("c")
       result <- session.close
     yield
-      assert(result.written == 3 && result.failures.map(_.operation) == Vector(Operation.Retention))
+      // A retention fault is a warning, so the delivery is a success.
+      assert(result.written == 3 && result.successful)
+      assert(result.warnings.map(_.operation) == Vector(SinkOperation.DeleteOldFile))
+      assert(result.messages.exists(_.endsWith("cannot delete")), result.messages.toString)
+      // The host tells it as a warning and without the error text.
+      assert(
+        Reports.notes(result).map(note => (note.code.value, note.severity, note.message)) ==
+          Vector(("logging.maintenance", Severity.Warning, "Log maintenance failed"))
+      )
       assert(ujson.read(Files.readString(dir.resolve("audit_002.jsonl")))("message").str == "c")
   }
   "R34 keep files outside the supported period and count a directory with an owned name at restart" in Scope
@@ -198,7 +208,7 @@ class FileDeliveryTest extends Test[Async]:
       end <- restart.close
     yield
       // The period has no name after the largest sequence number, so no file opens.
-      assert(end.failures.map(_.operation) == Vector(Operation.Write))
+      assert(end.failures.map(_.operation) == Vector(SinkOperation.PlanFile))
       assert(Files.readString(dir.resolve("audit.jsonl")) == "old\n")
       assert(Files.readString(dir.resolve("audit_2147483647.jsonl")) == "full\n")
       // The writer took the ownership before the plan failed, so the marker is the third entry.

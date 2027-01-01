@@ -17,7 +17,7 @@ When a session receives events, it SHALL capture time once, preserve order, limi
 
 ### Requirement: R34 Finalize the selected destinations
 
-The host SHALL close the session after its last event even on failure. Delivery faults SHALL turn success into exit 1 and preserve earlier failures. Drain SHALL wait for the accepted prefix. Explicit sink filters SHALL override inherited live rules. The JVM adapter SHALL reject ambiguous stems and duplicate normalized file sets and avoid following links during rotation.
+The host SHALL close the session after its last event even on failure. A failed delivery SHALL turn success into exit 1 and preserve earlier failures, and a warning SHALL not. Drain SHALL wait for the accepted prefix. Explicit sink filters SHALL override inherited live rules. The JVM adapter SHALL reject ambiguous stems and duplicate normalized file sets and avoid following links during rotation.
 
 #### Scenario: @j1.drain @R34 Account for all selected outputs
 
@@ -29,6 +29,11 @@ The host SHALL close the session after its last event even on failure. Delivery 
 - **WHEN** the command succeeds but the final write fails
 - **THEN** the process reports a delivery fault and returns 1
 
+#### Scenario: @j1.drain @R34 Failed maintenance
+
+- **WHEN** the command succeeds, each record is written and the deletion of an old file fails
+- **THEN** the process returns 0 and tells `Log maintenance failed` as the warning `logging.maintenance`, without the error text
+
 ### Requirement: R76 Multi-sink bounded overload and byte-budget isolation
 
 When one destination stalls or fails under queue limits while another stays healthy, the session SHALL stay non-blocking, keep `enabled` true, drop newest overflow to `full`, count oversized separately, stop charging queue bytes for failed destinations, and report exact non-negative per-sink `SinkCounts` on close.
@@ -36,21 +41,21 @@ When one destination stalls or fails under queue limits while another stays heal
 #### Scenario: @j1.overload @R76 Stalled sink fills queue alongside healthy sibling and recovers before deadline
 
 - **WHEN** destination A stalls on the first event while destination B is healthy, additional events exceed the count or byte limit, an oversized event arrives, and destination A then releases before the drain deadline
-- **THEN** both destinations receive the exact accepted prefix in identical capture sequence order, newest overflow events are counted in `full`, the oversized event is counted in `oversized`, and `closeSnapshot` returns `LogClose.Acknowledged` with zero unsettled records per destination
+- **THEN** both destinations receive the exact accepted prefix in identical capture sequence order, newest overflow events are counted in `full`, the oversized event is counted in `oversized`, and `close` gives the phase `Closed` with zero unsettled records per destination
 
 #### Scenario: @j1.overload @R76 Second destination stalls under overload until close deadline
 
-- **WHEN** healthy destination A writes the first event, destination B stalls on the first event, additional events fill the queue and overflow, and `closeSnapshot` reaches `limits.deadline`
-- **THEN** `closeSnapshot` returns `LogClose.TimedOut` at the virtual deadline with destination A reporting `confirmed = 1` and `unsettled = accepted - 1`, destination B reporting `confirmed = 0` and `unsettled = accepted`, and overflow events counted in `Delivery.full`
+- **WHEN** healthy destination A writes the first event, destination B stalls on the first event, additional events fill the queue and overflow, and `close` reaches `limits.deadline`
+- **THEN** `close` gives the phase `TimedOut` at the virtual deadline with destination A reporting `confirmed = 1` and `unsettled = accepted - 1`, destination B reporting `confirmed = 0` and `unsettled = accepted`, and overflow events counted in `Delivery.full`
 
 #### Scenario: @j1.overload @R76 Failed sink frees byte budget and preserves per-sink conservation
 
 - **WHEN** a destination fails during write or render under tight byte limits (including while an earlier write is in flight or when all selected sinks fail in render) while a sibling destination stays healthy
-- **THEN** the failed destination stops consuming queue byte budget for later events, healthy siblings continue delivering within their own byte budget, `confirmed + lost + unsettled == admitted` holds with `unsettled >= 0`, and lost events are recorded in `Delivery.undelivered`
+- **THEN** the failed destination stops consuming queue byte budget for later events, healthy siblings continue delivering within their own byte budget, `confirmed + lost + unsettled == admitted` holds with `unsettled >= 0`, and lost events are in `Delivery.lost`
 
 ### Requirement: R77 Reentrant logging guard and failure observer isolation
 
-`Session.open` SHALL accept an optional Kyo-effectful failure observer invoked outside the session lock on each new `SinkFailure` without raising. Any same-thread reentrant log attempt from a renderer, error formatter, or failure observer SHALL be rejected without blocking concurrent threads, counted in `Delivery.reentrant`, and excluded from `Delivery.successful` failure flips.
+`Session.open` SHALL accept an optional Kyo-effectful failure observer invoked outside the session lock on each new `SinkFailure`, also for a warning, without raising. Any same-thread reentrant log attempt from a renderer, error formatter, or failure observer SHALL be rejected without blocking concurrent threads, counted in `Delivery.reentrant`, and excluded from `Delivery.successful` failure flips.
 
 #### Scenario: @j1.reentrant @R77 Observer logs back into the failing session
 
@@ -64,7 +69,7 @@ When one destination stalls or fails under queue limits while another stays heal
 
 ### Requirement: R78 Immediate post-timeout drain and independent parity record
 
-After `Session.close` or `Session.closeSnapshot` finishes with `TimedOut`, any concurrent or later `Session.drain` SHALL return immediately with `timedOut = true` instead of waiting for another deadline. Multi-sink overload behavior SHALL be verified in `logging-tck` with Kyo virtual time, and upstream comparison plus missing shared-kit cases SHALL be recorded independently of `conformance/lock.json`.
+After `Session.close` finishes with the phase `TimedOut`, any concurrent or later `Session.drain` SHALL return immediately with `timedOut = true` instead of waiting for another deadline. Multi-sink overload behavior SHALL be verified in `logging-tck` with Kyo virtual time, and upstream comparison plus missing shared-kit cases SHALL be recorded independently of `conformance/lock.json`.
 
 #### Scenario: @j1.drain @R78 Concurrent and subsequent drains return immediately on timed-out close
 
@@ -397,12 +402,12 @@ The rolling values and the plan SHALL be one portable source for JVM, Scala.js a
 
 ### Requirement: R344 One file system port and a typed fault
 
-The file writer SHALL reach the file system only through `FileIo[P]`: make a directory, take the ownership, open, list and remove. IF a step fails, THEN it SHALL give an error text and SHALL NOT raise, and the writer SHALL give a `FileFault` of the `SinkOperation`, the subject and the detail, with the message `logging: <operation> failed for <target>[ (<subject>)]: <detail>`. The session SHALL record a stopping fault as `Write`, a close fault as `Close` and a retention fault as `Retention`.
+The file writer SHALL reach the file system only through `FileIo[P]`: make a directory, take the ownership, open, list and remove. IF a step fails, THEN it SHALL give an error text and SHALL NOT raise, and the writer SHALL give a `SinkFault` of the `SinkOperation`, the subject and the detail. The message of its `SinkFailure` SHALL be `logging: <operation> failed for <target>[ (<subject>)]: <detail>`.
 
 #### Scenario: @j1.file-fail @R344 Each sink operation has its text (pinned source)
 
 - **WHEN** a caller reads the text of each `SinkOperation` in the order of the cases
-- **THEN** the texts are `create directory`, `acquire ownership`, `list directory`, `plan file`, `open file`, `write`, `close file`, `release ownership`, `delete old file` and `drain`
+- **THEN** the texts are `create directory`, `acquire ownership`, `list directory`, `plan file`, `open file`, `write`, `close file`, `release ownership`, `delete old file`, `render` and `drain`
 
 #### Scenario: @j1.file-fail @R344 A fault message names the operation, the target, the subject and the detail (pinned source)
 
@@ -424,15 +429,15 @@ The file writer SHALL reach the file system only through `FileIo[P]`: make a dir
 - **WHEN** a session with the daily file sets `plain`, `withctx` with context, `jsonone` in JSON Lines and `jsontwo` in JSON Lines with named properties takes `Built {Target}` with `wasm` below the properties `Target=native` and `RequestId=req-7`
 - **THEN** `plain-20261027.log` has no `RequestId`, `withctx-20261027.log` has `Target=native RequestId=req-7`, `jsonone-20261027.jsonl` has the three properties in order, and `jsontwo-20261027.jsonl` has `"Target":"wasm"`, `"RequestId":"req-7"` and `"duplicateProperties":{"Target":["native","wasm"]}`
 
-#### Scenario: @j1.file-fail @R344 The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only)
+#### Scenario: @j1.file-fail @R344 The report keeps the fault that stopped a file set apart from its latest warning (pinned source)
 
 - **WHEN** a session writes two events to `acme` with `KeepNewest(1)`, where the deletion of `acme-20261020.log` fails with `EBUSY`, the close of `acme-20261027.log` fails with `EIO` and the release fails with `EPERM`, and to `other`, where the open of `other-20261027.log` fails with `EACCES`
-- **THEN** the failures are `Retention` and `Close` for `file.acme.log` and `Write` for `file.other.log`, the counts are 2 confirmed for `acme` and 2 lost for `other`, the retention fault is raised one time, and each raised `FileFaultException` has the message of its faults, one line for each fault
+- **THEN** `acme` has 2 confirmed records, the failure `CloseFile` and the warning `ReleaseOwnership`, `other` has 2 lost records and the failure `OpenFile` with its file name, the observer gets each of the four faults one time, and the messages name the two failures before the warning
 
-#### Scenario: @j1.file-fail @R344 A write that fails after a retention fault raises the two faults in one exception (Scala only)
+#### Scenario: @j1.file-fail @R344 A write that fails after a retention fault reports the two faults (pinned source)
 
 - **WHEN** a session writes one event to `acme` with `KeepNewest(1)`, where the deletion of `acme-20261020.log` fails with `EBUSY` and the disk has no space for the record
-- **THEN** the session records one `Write` failure for `file.acme.log` and 1 lost record, and the one raised `FileFaultException` has the message of the `delete old file` fault on its first line and the message of the `write` fault with `ENOSPC: no space left on device (after 0 bytes)` on its second line
+- **THEN** `acme` has 1 lost record, the failure `Write` with `ENOSPC: no space left on device (after 0 bytes)` and the warning `DeleteOldFile` with `EBUSY`, and the observer gets the warning before the failure
 
 #### Scenario: @j1.file-fail @R344 each step gives an error text for a failure and raises nothing
 
@@ -491,7 +496,7 @@ WHEN a file set receives no record, the writer SHALL create no directory, marker
 #### Scenario: @j1.file-own @R345 a second writer fails while the first one is active, and works after it (adapted from ownership_wbtest.mbt)
 
 - **WHEN** a first writer on an adapter under `FileIoContract` wrote `first`, and a second writer, a session and a third writer write to the same file set, and then the first writer writes `more` and closes, and a later writer writes `fourth`
-- **THEN** each refused write fails with `AcquireOwnership` and the path of the marker, the session records a `Write` failure, the directory holds only `acme.log` with `first` and the marker, the close of a refused writer releases nothing, and at the end `acme.log` holds `first`, `more` and `fourth`
+- **THEN** each refused write fails with `AcquireOwnership` and the path of the marker, the session records an `AcquireOwnership` failure, the directory holds only `acme.log` with `first` and the marker, the close of a refused writer releases nothing, and at the end `acme.log` holds `first`, `more` and `fourth`
 
 #### Scenario: @j1.file-own @R345 a lock file without an owner does not stop the next writer (adapted from ownership_wbtest.mbt)
 
@@ -664,7 +669,7 @@ WHEN an open succeeds, also the first open after a restart, the writer SHALL del
 #### Scenario: @j1.file-retain @R347 a deletion failure is reported and the active file keeps the event (pinned test)
 
 - **WHEN** `/logs` holds the files of 2026-10-20, 21 and 22, the deletion of `acme-20261020.log` fails with `EBUSY: resource busy`, and a session with `KeepNewest(2)` takes the event `kept`
-- **THEN** `/logs` holds `acme-20261020.log`, `acme-20261022.log` and `acme-20261027.log` with the line of `kept`, the warning is `DeleteOldFile` with the subject `acme-20261020.log`, the session records one `Retention` failure, and no record is lost
+- **THEN** `/logs` holds `acme-20261020.log`, `acme-20261022.log` and `acme-20261027.log` with the line of `kept`, the warning is `DeleteOldFile` with the subject `acme-20261020.log`, the delivery is a success, and no record is lost
 
 #### Scenario: @j1.file-retain @R347 retention leaves links, directories, unrelated files and other sets (pinned test)
 
@@ -1123,7 +1128,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on t
 #### Scenario: @j1.files-deliver @R353 Concurrent owner: a second session fails, removes no marker and changes no file
 
 - **WHEN** a first session writes `first` to the daily set `acme` and drains, a second session on the same set takes `second` and `again` and closes, the first takes `more` and closes, and a third session takes `third`
-- **THEN** the second session accepted `second`, and also `again` when it came before the failure, has one `Write` failure for `file.acme`, and counts each accepted event as lost and none as confirmed, the directory holds `acme-20261027.log` and `acme.log.lock` while the first session is active, and the file holds `first`, `more` and `third` at the end
+- **THEN** the second session accepted `second`, and also `again` when it came before the failure, has one `AcquireOwnership` failure for `file.acme`, and counts each accepted event as lost and none as confirmed, the directory holds `acme-20261027.log` and `acme.log.lock` while the first session is active, and the file holds `first`, `more` and `third` at the end
 
 #### Scenario: @j1.files-deliver @R353 A file without a lock: a marker with no owner does not stop the session
 
@@ -1133,7 +1138,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on t
 #### Scenario: @j1.files-deliver @R353 A stale ownership marker stops the session, and the marker and the files stay
 
 - **WHEN** the rule is `Marker`, the directory holds `acme.log.lock` with `left by a crash` and `acme-20261027.log` with `old`, and a session takes `after the crash` and `again`
-- **THEN** the session accepted `after the crash`, and also `again` when it came before the failure, has one `Write` failure for `file.acme` and counts each accepted event as lost, the directory holds the same two entries, the file holds only `old`, and the marker holds `left by a crash`
+- **THEN** the session accepted `after the crash`, and also `again` when it came before the failure, has one `AcquireOwnership` failure for `file.acme` and counts each accepted event as lost, the directory holds the same two entries, the file holds only `old`, and the marker holds `left by a crash`
 
 #### Scenario: @j1.files-deliver @R353 Restart after a clean close continues the newest file and truncates nothing
 
@@ -1148,7 +1153,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on t
 #### Scenario: @j1.files-deliver @R353 A new roll cannot open: the write fails, and retention deletes nothing
 
 - **WHEN** a session with a size limit of 4 bytes and 1 file kept takes `kept` and drains, a directory takes the name `acme_001.log`, and the session takes `lost`
-- **THEN** the session has one `Write` failure for `file.acme` and the counts 1 confirmed and 1 lost, `acme.log` holds `kept`, and the directory `acme_001.log` stays
+- **THEN** the session has one `OpenFile` failure for `file.acme` with the subject `acme_001.log` and the counts 1 confirmed and 1 lost, `acme.log` holds `kept`, and the directory `acme_001.log` stays
 
 #### Scenario: @j1.files-deliver @R353 A truncated JSON Lines tail is not continued (Scala only)
 
@@ -1290,7 +1295,7 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on t
 #### Scenario: @j1.console @R606 a console without a reader stops, and another destination goes on
 
 - **WHEN** no reader is left for standard error, and a session with a console and a second destination logs two events
-- **THEN** the report has one `Write` failure and 2 undelivered records for the console, the second destination has both events, and the process goes on
+- **THEN** the report has one `Write` failure with the text of the platform and 2 lost records for the console, the second destination has both events, and the process goes on
 
 ### Requirement: R607 The console of Node.js
 
@@ -1334,3 +1339,32 @@ On Scala Native, `NativeConsole.consoleIo` SHALL write to the standard streams o
 
 - **WHEN** a text of 1 MiB goes to a pipe with a slow reader, which is nonblocking on a POSIX platform
 - **THEN** the write succeeds and the reader gets each byte in its order
+
+### Requirement: R609 A typed report for each destination
+
+`Session.status`, `drain` and `close` SHALL give a `Delivery` with the `SessionPhase` and one `DestinationReport` for each destination: its `SinkTarget`, its counts, the fault that stopped it and its latest warning. A fault SHALL have the `SinkOperation`, the subject and the error text. A warning SHALL not stop the destination and SHALL not make the delivery fail. A fault after the one that stopped the destination SHALL be a warning.
+
+#### Scenario: @j1.report @R609 a warning does not stop a destination, and the report keeps the latest one
+
+- **WHEN** a destination writes three records and gives a `DeleteOldFile` warning for the first and another one for the second
+- **THEN** it has 3 confirmed records, no failure and the second warning, the observer gets the two warnings, the delivery is a success, and its one message names the operation, the destination, the file and the error text
+
+#### Scenario: @j1.report @R609 a typed failure stops one destination and keeps its warning, its subject and its text
+
+- **WHEN** a destination gives a warning and then fails its first write with a subject and a text, a second destination is healthy, and the session takes two events
+- **THEN** the first has 2 lost records, that failure and that warning, the second has 2 confirmed records, and the delivery is not a success
+
+#### Scenario: @j1.report @R609 a close that fails stops a healthy destination, and is a warning after an earlier failure
+
+- **WHEN** two destinations fail their close with `CloseFile`, and one of them failed its write before
+- **THEN** the healthy one has 1 confirmed record and the failure `CloseFile`, and the other one keeps its `Write` failure and has the warning `CloseFile`
+
+#### Scenario: @j1.report @R609 the phase follows the session, and only a drain that timed out is overdue
+
+- **WHEN** a write waits while a drain reaches its time limit, and then the session closes and the write completes
+- **THEN** the status is `Open`, the result of the drain is `Overdue` and the status after it is `Open` again, the status is `Closing` during the close, and the close and a later drain give the same report with `Closed`
+
+#### Scenario: @j1.report @R609 a fault after a close that timed out does not change the report
+
+- **WHEN** a write never ends, the close reaches its time limit and interrupts the writer, the close of the destination then fails, and one more event comes
+- **THEN** the observer gets the `CloseFile` fault, the status equals the report of the close with the phase `TimedOut`, and after the event only the count of rejected events is higher

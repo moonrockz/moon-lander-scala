@@ -112,7 +112,7 @@ final class NamedPropertiesSteps extends ScalaDsl with EN:
           _ <- kyo.Kyo.foreachDiscard(events)((template, values) =>
             session.logger.info(template, values*)
           )
-          closed <- session.closeSnapshot
+          closed <- session.close
         yield closed
       }
     }

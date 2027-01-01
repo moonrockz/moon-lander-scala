@@ -172,8 +172,8 @@ first open after a restart.
   files.
 - A file that the set does not own, a directory and a link stay.
 - When an open fails, the writer deletes nothing.
-- When a deletion fails, the record is still written. The session records a
-  retention failure, and the destination stays healthy.
+- When a deletion fails, the record is still written. The report of the
+  session has a warning, and the destination stays healthy.
 
 ## Read a failure
 
@@ -193,7 +193,7 @@ def twoRecords(settings: FileSettings[Path]): Vector[String] < Async =
     closed <- output.close
   yield
     val faults = first.fault.toVector ++ second.fault.toVector ++ closed
-    faults.map(_.message(output.target))
+    faults.map(SinkFailure(output.target, _).message)
 ```
 
 `write` takes one rendered record with its line feed. Its result has the
@@ -201,7 +201,7 @@ fault that stopped the write, if any, and the retention faults of this
 write, which do not stop the writer. `close` closes the open file, releases
 the ownership and gives each fault.
 
-A `FileFault` has an operation, a subject and a detail:
+A `SinkFault` has an operation, a subject and a detail:
 
 | Operation | Text | Subject |
 | --- | --- | --- |
@@ -215,7 +215,7 @@ A `FileFault` has an operation, a subject and a detail:
 | `ReleaseOwnership` | `release ownership` | The path of the marker |
 | `DeleteOldFile` | `delete old file` | The file name |
 
-`message(target)` gives a text for people:
+`SinkFailure(target, fault).message` gives a text for people:
 
 ```text
 logging: open file failed for files /var/log/acme/audit.log.lock (audit_001.log): not a regular log file
@@ -225,14 +225,13 @@ The writer changes its state only after a step succeeded. A failed open
 keeps the earlier file name, and a failed write does not count its bytes. A
 part of a record is not written a second time.
 
-In a session, a fault that stops a write is a failed write of the
-destination, and the destination stops. The faults of the close are a failed
-close. A retention fault is a failed maintenance step, and the destination
-stays healthy. `Delivery.failures` has the `SinkFailure` with
-`Operation.Write`, `Operation.Close` or `Operation.Retention`. The message
-of the `FileFaultException` that the destination raises has the text of each
-fault. When a write fails after its retention gave a fault, the session
-records one failed write, and that message has the two texts.
+In a session, a fault that stops a write is the failure of the destination,
+and the destination stops. A retention fault is a warning, and the destination
+stays healthy. At the close, a failed `CloseFile` is a failure and a failed
+`ReleaseOwnership` is a warning. `Delivery.failures` and `Delivery.warnings`
+have these faults with their destination. When a write fails after its
+retention gave a fault, the report has the two. A program that wrote each
+record ends with its own exit code although an old file could not be deleted.
 
 ## A different file system
 
@@ -315,11 +314,8 @@ The pinned test file
 [`runtime/files_wbtest.mbt`](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/logging-hosting-async/runtime/files_wbtest.mbt)
 has 17 tests. `FileWriterParityTest` has one test for each, with the name of
 the upstream test, its fixture values and its expected values, on an
-in-memory file system with failures on request. One expected value differs.
-A retention fault is one of the failures of the delivery, where upstream
-reports it apart from a failed delivery. The session report is later work. The
-suite is a portable source for
-the JVM, Scala.js and Scala Native. `FileWriterLaws` compares generated runs
+in-memory file system with failures on request. The suite is a portable source
+for the JVM, Scala.js and Scala Native. `FileWriterLaws` compares generated runs
 with rolls, restarts and a clock that moves back with a model directory.
 `FileIoContract` has three tests adapted from the upstream ownership tests.
 The JVM adapter, the Node.js adapter and the Scala Native adapter each pass
@@ -330,7 +326,7 @@ One rule is a Scala addition: a JSON Lines file with a broken last line is
 not continued. The writer reads the end of a file only for that rule, so it
 reads no text file.
 
-`logging-sinks` stays `partial` in `openspec/port.yaml`. The session report
-has no typed failure yet. The J1.19 record names each tested system. A second JVM checks the marker lock
+`logging-sinks` stays `partial` in `openspec/port.yaml`. The pinned
+acceptance programs are open. The J1.19 record names each tested system. A second JVM checks the marker lock
 after a failed release. No test starts competing Node.js or Native writers
 in different processes.

@@ -44,10 +44,6 @@ trait ConsoleIo:
     */
   def write(stream: Stream, text: String): Result[String, Unit] < Async
 
-/** A console write that failed. `detail` is the error text of the platform. */
-final class ConsoleFaultException(val stream: Stream, val detail: String)
-    extends Exception(s"write failed for the console $stream: $detail")
-
 object ConsoleOutput:
   /** The session destination of a console on `io`. The theme is selected one time, here, from the
     * settings, the terminal of the stream and the environment.
@@ -58,12 +54,13 @@ object ConsoleOutput:
       case Color.Never => Theme.Plain
       case Color.Auto | Color.Always => settings.renderTheme(io.terminal(stream), io.hint)
     Destination(
-      SinkName.console,
+      SinkTarget.Console(stream),
       record => Format.console(record, theme, settings.context),
       (_, text) =>
         io.write(stream, text).map {
           case Result.Success(_) => ()
-          case Result.Failure(detail) => Abort.panic(new ConsoleFaultException(stream, detail))
+          case Result.Failure(detail) =>
+            Abort.fail(SinkFault(SinkOperation.Write, None, detail))
           case Result.Panic(error) => Abort.panic(error)
         },
       rules = settings.filter

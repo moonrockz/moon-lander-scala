@@ -143,15 +143,9 @@ object Launcher:
                 session.logger.diagnostic(Reports.diagnostic("command.failed", "Command failed"))
               else Sync.defer(())
               finalError.map(_ => session.close).map { result =>
-                if result.successful then status
-                else
-                  Reports.report(
-                    "Log delivery failed",
-                    Vector(Reports.diagnostic("logging.delivery", "Log delivery failed"))
-                  )
-                  if status == 0 then 1 else status
+                Reports.delivery(result)
+                if !result.successful && status == 0 then 1 else status
               }
-          end match
         }
     }
     Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity))).getOrElse(1)

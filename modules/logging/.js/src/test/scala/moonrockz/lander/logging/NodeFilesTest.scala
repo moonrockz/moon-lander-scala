@@ -40,7 +40,7 @@ class NodeFilesTest extends Test[Async]:
         assert(listed.failure.contains(reason) && owned.failure.contains(reason))
         assert(opened.failure.contains(reason) && removed.failure.contains(reason))
         assert(
-          written.fault == Some(FileFault(SinkOperation.CreateDirectory, Some(logs.value), reason))
+          written.fault == Some(SinkFault(SinkOperation.CreateDirectory, Some(logs.value), reason))
         )
         assert(!made)
       end for
@@ -265,14 +265,14 @@ class NodeFilesTest extends Test[Async]:
           assert(one.fault.isEmpty && closed.isEmpty)
           assert(
             two.fault == Some(
-              FileFault(SinkOperation.Write, None, "Error: ENOSPC: no space left (after 1 bytes)")
+              SinkFault(SinkOperation.Write, None, "Error: ENOSPC: no space left (after 1 bytes)")
             ),
             two.toString
           )
           // A write that the module stops before its first byte has no byte count.
           assert(
             three.fault == Some(
-              FileFault(SinkOperation.Write, None, "Error: ENOSPC: no space left")
+              SinkFault(SinkOperation.Write, None, "Error: ENOSPC: no space left")
             ),
             three.toString
           )
@@ -289,7 +289,7 @@ class NodeFilesTest extends Test[Async]:
       yield
         assert(
           written.fault == Some(
-            FileFault(SinkOperation.Write, None, "short log write (after 3 bytes)")
+            SinkFault(SinkOperation.Write, None, "short log write (after 3 bytes)")
           ),
           written.toString
         )

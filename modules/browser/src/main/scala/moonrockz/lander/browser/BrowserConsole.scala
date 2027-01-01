@@ -33,7 +33,9 @@ object BrowserConsole:
 
   def destination(context: Boolean = false): Destination =
     Destination(
-      SinkName.parse("browser-console").getOrElse(sys.error("invalid sink name")),
+      SinkTarget.Custom(
+        SinkName.parse("browser-console").getOrElse(sys.error("invalid sink name"))
+      ),
       record => ConsolePayload.render(record, context),
       (record, line) => emit(record.event.level, line)
     )

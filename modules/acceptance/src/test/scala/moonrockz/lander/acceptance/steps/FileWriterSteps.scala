@@ -101,7 +101,7 @@ final class FileWriterSteps extends ScalaDsl with EN:
   When("a log session of the file writer opens and closes with no event") { () =>
     val closed = runAsync {
       Scope.run {
-        Session.open(Vector(JvmLogging.file(current))).map(_.closeSnapshot)
+        Session.open(Vector(JvmLogging.file(current))).map(_.close)
       }
     }
     assert(closed.successful, closed.toString)
@@ -138,7 +138,7 @@ final class FileWriterSteps extends ScalaDsl with EN:
   Then("the last write of the file writer {string} failed with the message:") {
     (name: String, expected: String) =>
       val marker = logs.resolve(current.files.markerName).toString
-      val message = last(name).fault.map(_.message(writer(name).target))
+      val message = last(name).fault.map(SinkFailure(writer(name).target, _).message)
       assert(message == Some(expected.trim.replace("<marker>", marker)), message.toString)
       assert(last(name).warnings.isEmpty, last(name).toString)
   }

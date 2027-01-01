@@ -1,6 +1,6 @@
 package moonrockz.lander.logging
 
-import kyo.{Abort, AtomicRef, Async, Clock, Fiber, Instant, Kyo, Result, Scope, Sync, <}
+import kyo.{Abort, AtomicRef, Async, Clock, Emit, Fiber, Instant, Kyo, Result, Scope, Sync, <}
 import kyo.test.*
 import moonrockz.lander.logging.FileFormat.{JsonLines, Text}
 import moonrockz.lander.logging.MemoryKind.{Folder, Link, Regular}
@@ -31,22 +31,33 @@ class FileWriterParityTest extends Test[Async]:
           "CloseFile=close file",
           "ReleaseOwnership=release ownership",
           "DeleteOldFile=delete old file",
+          "Render=render",
           "Drain=drain"
         )
       )
     "A fault message names the operation, the target, the subject and the detail (pinned source)" in {
       for fs <- MemoryFiles.init
       yield
-        val named = FileFault(SinkOperation.Write, Some("acme-20261027.log"), "disk full")
+        val target = SinkTarget.Files(sinkName("audit"), "/logs/acme.log.lock")
+        val named = SinkFault(SinkOperation.Write, Some("acme-20261027.log"), "disk full")
         assert(
-          named.message("files /logs/acme.log.lock") ==
+          SinkFailure(target, named).message ==
             "logging: write failed for files /logs/acme.log.lock (acme-20261027.log): disk full"
         )
-        val bare = FileFault(SinkOperation.CloseFile, None, "EIO")
-        assert(bare.message("stderr") == "logging: close file failed for stderr: EIO")
+        val bare = SinkFault(SinkOperation.CloseFile, None, "EIO")
+        assert(
+          SinkFailure(SinkTarget.Console(Stream.Stderr), bare).message ==
+            "logging: close file failed for stderr: EIO"
+        )
+        assert(
+          SinkFailure(SinkTarget.Custom(sinkName("telemetry")), bare).message ==
+            "logging: close file failed for custom telemetry: EIO"
+        )
         // The target of a writer is the word `files` and the path of its marker.
-        assert(FileOutput(sink(), fs.io).target == "files /logs/acme.log.lock")
-        assert(FileOutput(sink(format = JsonLines), fs.io).target == "files /logs/acme.jsonl.lock")
+        assert(FileOutput(sink(), fs.io).target.text == "files /logs/acme.log.lock")
+        assert(
+          FileOutput(sink(format = JsonLines), fs.io).target.text == "files /logs/acme.jsonl.lock"
+        )
     }
     "The first record calls each step of the port in the pinned order (pinned source)" in direct() {
       _ =>
@@ -151,7 +162,7 @@ class FileWriterParityTest extends Test[Async]:
         assert(named.contains(""""RequestId":"req-7""""))
         assert(named.contains(""""duplicateProperties":{"Target":["native","wasm"]}"""))
     }
-    "The session records a stopping fault as a write, a retention fault as retention and a close fault as a close (Scala only)" in {
+    "The report keeps the fault that stopped a file set apart from its latest warning (pinned source)" in {
       for
         fs <- MemoryFiles.init
         _ <- fs.add("/logs", Folder)
@@ -171,38 +182,39 @@ class FileWriterParityTest extends Test[Async]:
             yield ()
         }
       yield
-        val first = SinkName.file(sinkName("acme.log"))
-        val second = SinkName.file(sinkName("other.log"))
+        val acme = target("acme.log")
+        val busy = SinkFault(SinkOperation.DeleteOldFile, Some("acme-20261020.log"), "EBUSY")
+        val held =
+          SinkFault(SinkOperation.ReleaseOwnership, Some("/logs/acme.log.lock"), "EPERM")
+        val unclosed = SinkFault(SinkOperation.CloseFile, None, "EIO")
+        val refused = SinkFault(SinkOperation.OpenFile, Some("other-20261027.log"), "EACCES")
         assert(
-          report.delivery.failures.toSet == Set(
-            SinkFailure(first, Operation.Retention),
-            SinkFailure(first, Operation.Close),
-            SinkFailure(second, Operation.Write)
+          report.delivery.destinations == Vector(
+            // The release at the close came after the deletion, so it is the latest warning.
+            DestinationReport(acme, SinkCounts(2, 0, 0), Some(unclosed), Some(held)),
+            DestinationReport(target("other.log"), SinkCounts(0, 2, 0), Some(refused), None)
           )
         )
-        assert(report.counts("acme.log") == SinkCounts(2, 0, 0))
-        assert(report.counts("other.log") == SinkCounts(0, 2, 0))
-        // The retention fault of the first record is raised one time, not again for the second.
+        // The observer gets each fault one time. The second record deletes nothing.
         assert(
-          report.raised.map(_._1).sorted(using Ordering.by[Operation, Int](_.ordinal)) ==
-            Vector(Operation.Write, Operation.Close, Operation.Retention)
-        )
-        // Each exception has the text of its faults, one line for each fault.
-        assert(
-          report.raised.map((operation, error) => operation -> error.getMessage).toSet == Set(
-            Operation.Retention ->
-              "logging: delete old file failed for files /logs/acme.log.lock (acme-20261020.log): EBUSY",
-            Operation.Close ->
-              ("logging: close file failed for files /logs/acme.log.lock: EIO\n" +
-                "logging: release ownership failed for files /logs/acme.log.lock " +
-                "(/logs/acme.log.lock): EPERM"),
-            Operation.Write ->
-              "logging: open file failed for files /logs/other.log.lock (other-20261027.log): EACCES"
+          report.observed == Vector(
+            SinkFailure(acme, busy),
+            SinkFailure(target("other.log"), refused),
+            SinkFailure(acme, held),
+            SinkFailure(acme, unclosed)
           )
         )
-        assert(report.raised.forall((_, error) => error.target.startsWith("files /logs/")))
+        assert(
+          report.delivery.messages == Vector(
+            "logging: close file failed for files /logs/acme.log.lock: EIO",
+            "logging: open file failed for files /logs/other.log.lock (other-20261027.log): EACCES",
+            "logging: release ownership failed for files /logs/acme.log.lock " +
+              "(/logs/acme.log.lock): EPERM"
+          )
+        )
+        assert(!report.delivery.successful)
     }
-    "A write that fails after a retention fault raises the two faults in one exception (Scala only)" in {
+    "A write that fails after a retention fault reports the two faults (pinned source)" in {
       for
         fs <- MemoryFiles.init
         _ <- fs.add("/logs", Folder)
@@ -212,21 +224,15 @@ class FileWriterParityTest extends Test[Async]:
         )
         report <- run(fs, Vector(sink(retention = keep(1))))(_.session.logger.info("lost"))
       yield
-        // The session runs no maintenance step after a failed write, so it records one failure.
+        val acme = target("acme.log")
+        val busy = SinkFault(SinkOperation.DeleteOldFile, Some("acme-20261020.log"), "EBUSY")
+        val full =
+          SinkFault(SinkOperation.Write, None, "ENOSPC: no space left on device (after 0 bytes)")
         assert(
-          report.delivery.failures ==
-            Vector(SinkFailure(SinkName.file(sinkName("acme.log")), Operation.Write))
+          report.delivery.destinations ==
+            Vector(DestinationReport(acme, SinkCounts(0, 1, 0), Some(full), Some(busy)))
         )
-        assert(report.counts("acme.log") == SinkCounts(0, 1, 0))
-        assert(
-          report.raised.map((operation, error) => operation -> error.getMessage) == Vector(
-            Operation.Write ->
-              ("logging: delete old file failed for files /logs/acme.log.lock " +
-                "(acme-20261020.log): EBUSY\n" +
-                "logging: write failed for files /logs/acme.log.lock: " +
-                "ENOSPC: no space left on device (after 0 bytes)")
-          )
-        )
+        assert(report.observed == Vector(SinkFailure(acme, busy), SinkFailure(acme, full)))
     }
   }
 
@@ -273,7 +279,7 @@ class FileWriterParityTest extends Test[Async]:
         assert(text == Some("old\n"))
         assert(
           report.stopping == Vector(
-            FileFault(
+            SinkFault(
               SinkOperation.AcquireOwnership,
               Some("/logs/acme.log.lock"),
               "EEXIST: file already exists"
@@ -281,7 +287,7 @@ class FileWriterParityTest extends Test[Async]:
           )
         )
         assert(report.counts("acme.log") == SinkCounts(0, 2, 0))
-        assert(report.delivery.undelivered == Map(SinkName.file(sinkName("acme.log")) -> 2L))
+        assert(report.delivery.lost == 2L)
     }
     "two formats in one directory keep their own markers and files (pinned test)" in {
       for
@@ -325,10 +331,11 @@ class FileWriterParityTest extends Test[Async]:
         output = FileOutput(sink(), fs.io)
         destination = output.destination
         closed <- output.close
-        _ <- destination.close()
-        _ <- destination.maintain()
+        (warnings, end) <- Emit.run[SinkFault](Abort.run[SinkFault](destination.close()))
         state <- fs.state
-      yield assert(closed.isEmpty && state.calls.isEmpty && state.entries.isEmpty)
+      yield
+        assert(closed.isEmpty && warnings.isEmpty && end.isSuccess)
+        assert(state.calls.isEmpty && state.entries.isEmpty)
     }
   }
 
@@ -723,7 +730,7 @@ class FileWriterParityTest extends Test[Async]:
         assert(names == Vector("acme-20261021.log", "acme-20261027.log"))
         assert(
           report.stopping == Vector(
-            FileFault(
+            SinkFault(
               SinkOperation.OpenFile,
               Some("acme-20261027_001.log"),
               "EACCES: permission denied"
@@ -749,20 +756,16 @@ class FileWriterParityTest extends Test[Async]:
         assert(report.stopping.isEmpty)
         assert(
           report.warnings == Vector(
-            FileFault(
+            SinkFault(
               SinkOperation.DeleteOldFile,
               Some("acme-20261020.log"),
               "EBUSY: resource busy"
             )
           )
         )
-        // The session records the retention fault and no lost record.
-        assert(
-          report.delivery.failures ==
-            Vector(SinkFailure(SinkName.file(sinkName("acme.log")), Operation.Retention))
-        )
+        // The pinned `report.delivery_failed()` is false.
+        assert(report.delivered && report.delivery.successful)
         assert(report.counts("acme.log") == SinkCounts(1, 0, 0))
-        assert(report.delivery.undelivered.isEmpty && !report.delivery.timedOut)
     }
     "retention leaves links, directories, unrelated files and other sets (pinned test)" in {
       for
@@ -871,7 +874,7 @@ class FileWriterParityTest extends Test[Async]:
         yield
           assert(
             first == FileOutput.Written(
-              Vector(FileFault(SinkOperation.ListDirectory, Some("/logs"), "EIO: listing failed")),
+              Vector(SinkFault(SinkOperation.ListDirectory, Some("/logs"), "EIO: listing failed")),
               None
             )
           )
@@ -917,7 +920,7 @@ class FileWriterParityTest extends Test[Async]:
         assert(text == Some("2026-10-27"))
         assert(
           report.stopping == Vector(
-            FileFault(
+            SinkFault(
               SinkOperation.Write,
               None,
               "ENOSPC: no space left on device (after 10 bytes)"
@@ -938,11 +941,11 @@ class FileWriterParityTest extends Test[Async]:
         assert(
           report.stopping ==
             Vector(
-              FileFault(SinkOperation.CreateDirectory, Some("/logs"), "EACCES: permission denied")
+              SinkFault(SinkOperation.CreateDirectory, Some("/logs"), "EACCES: permission denied")
             )
         )
         assert(
-          report.raised.map((_, error) => error.getMessage) == Vector(
+          report.delivery.messages == Vector(
             "logging: create directory failed for files /logs/acme.log.lock (/logs): " +
               "EACCES: permission denied"
           )
@@ -1081,8 +1084,8 @@ class FileWriterParityTest extends Test[Async]:
         yield
           assert(
             first == Vector(
-              FileFault(SinkOperation.CloseFile, None, "EIO: close failed"),
-              FileFault(
+              SinkFault(SinkOperation.CloseFile, None, "EIO: close failed"),
+              SinkFault(
                 SinkOperation.ReleaseOwnership,
                 Some("/logs/acme.log.lock"),
                 "EPERM: not permitted"
@@ -1183,7 +1186,7 @@ object FileWriterParityTest:
       subject: Option[String],
       detail: String
   ): FileOutput.Written =
-    FileOutput.Written(Vector.empty, Some(FileFault(operation, subject, detail)))
+    FileOutput.Written(Vector.empty, Some(SinkFault(operation, subject, detail)))
 
   def sinkName(text: String): SinkName =
     must(SinkName.parse(text))
@@ -1211,60 +1214,26 @@ object FileWriterParityTest:
   /** A session of a test, its clock and the gate of its writers. */
   final class Run(val session: Session, val time: Clock.TimeControl)
 
-  /** What a test saw of a session: the result of the close and each exception that a destination
-    * raised, with the step that raised it.
+  /** The target of the file set with the sink name `file.<sink>` in `/logs`. */
+  def target(sink: String): SinkTarget =
+    SinkTarget.Files(SinkName.file(sinkName(sink)), s"/logs/$sink.lock")
+
+  /** What a test saw of a session: the report of the close and each failure that the observer got,
+    * in order.
     */
-  final case class Report(closed: LogClose, raised: Vector[(Operation, FileFaultException)]):
-    def delivery: Delivery = closed match
-      case LogClose.Acknowledged(delivery, _) => delivery
-      case other => sys.error(s"expected an acknowledged close, got $other")
-
+  final case class Report(delivery: Delivery, observed: Vector[SinkFailure]):
     /** The counts of the destination `file.<sink>`. */
-    def counts(sink: String): SinkCounts = closed match
-      case LogClose.Acknowledged(_, counts) => counts(SinkName.file(sinkName(sink)))
-      case other => sys.error(s"expected an acknowledged close, got $other")
+    def counts(sink: String): SinkCounts = delivery.counts(SinkName.file(sinkName(sink)))
 
-    private def faults(step: Operation): Vector[FileFault] =
-      raised.collect { case (operation, error) if operation == step => error.faults }.flatten
+    /** The faults that stopped a file set. */
+    def stopping: Vector[SinkFault] = delivery.failures.map(_.fault)
 
-    /** The faults that stopped a write. */
-    def stopping: Vector[FileFault] = faults(Operation.Write)
-
-    /** The retention faults. */
-    def warnings: Vector[FileFault] = faults(Operation.Retention)
+    /** The faults that stopped no file set, each one. */
+    def warnings: Vector[SinkFault] =
+      observed.filterNot(delivery.failures.contains).map(_.fault)
 
     /** True when no destination failed and no record was lost, as `!delivery_failed()` upstream. */
-    def delivered: Boolean =
-      delivery.failures.isEmpty && delivery.undelivered.isEmpty && !delivery.timedOut
-  end Report
-
-  /** A destination that notes each exception of `destination` and raises it again. With a gate, a
-    * write waits until the test opens the gate, so the session accepts each event of the test
-    * before the first write.
-    */
-  def watched(
-      destination: Destination,
-      raised: AtomicRef[Vector[(Operation, FileFaultException)]],
-      gate: Fiber.Promise[Unit, Any]
-  ): Destination =
-    def noted(step: Operation)(body: Unit < Async): Unit < Async =
-      Abort.run[Throwable](body).map {
-        case Result.Success(_) => ()
-        case Result.Failure(error) => note(step, error)
-        case Result.Panic(error) => note(step, error)
-      }
-    def note(step: Operation, error: Throwable): Unit < Sync =
-      val seen: Unit < Sync = error match
-        case fault: FileFaultException => raised.updateAndGet(_ :+ (step -> fault)).unit
-        case _ => ()
-      seen.andThen(Abort.panic(error))
-    destination.copy(
-      write =
-        (record, text) => noted(Operation.Write)(gate.get.andThen(destination.write(record, text))),
-      close = () => noted(Operation.Close)(destination.close()),
-      maintain = () => noted(Operation.Retention)(destination.maintain())
-    )
-  end watched
+    def delivered: Boolean = stopping.isEmpty && delivery.lost == 0 && !delivery.timedOut
 
   /** Run `body` with a session of file destinations over `fs`, at the time `start`, then close the
     * session. With `held`, no destination writes before `body` ends.
@@ -1282,15 +1251,20 @@ object FileWriterParityTest:
           _ <- time.set(start)
           gate <- Fiber.Promise.init[Unit, Any]
           _ <- if held then Kyo.unit else gate.completeUnitDiscard
-          raised <- AtomicRef.init(Vector.empty[(Operation, FileFaultException)])
+          observed <- AtomicRef.init(Vector.empty[SinkFailure])
+          // A write waits for the gate, so the session accepts each event before the first write.
+          gated = files.map(FileOutput.destination(_, fs.io)).map { file =>
+            file.copy(write = (record, text) => gate.get.andThen(file.write(record, text)))
+          }
           session <- Session.open(
-            files.map(file => watched(FileOutput.destination(file, fs.io), raised, gate)),
-            rules
+            gated,
+            rules,
+            observer = failure => observed.updateAndGet(_ :+ failure).unit
           )
           _ <- body(new Run(session, time)).unit
           _ <- gate.completeUnitDiscard
-          closed <- session.closeSnapshot
-          seen <- raised.get
+          closed <- session.close
+          seen <- observed.get
         yield Report(closed, seen)
       }
     }

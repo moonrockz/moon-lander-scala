@@ -170,9 +170,12 @@ nested categories, level switches, fan-out and the category prefix rules.
 
 Use `Session.open` under Kyo `Scope`. Give each output a distinct name with
 `SinkName.parse`. Pass an optional `observer: SinkFailure => Unit < Sync` to observe
-new destination failures (`Render`, `Write`, `Close`, or `Retention`) outside the
-session lock without polling. A custom `Destination` renders a
-captured record synchronously and writes asynchronously. Keep renderers
+each new failure and warning of a destination outside the
+session lock without polling. A custom `Destination` has the target
+`SinkTarget.Custom(name)`. It renders a
+captured record synchronously and writes asynchronously. Its write stops the
+destination with `Abort.fail(SinkFault(...))` or any raised exception, and gives a
+fault that does not stop it with `Emit.value(SinkFault(...))`. Keep renderers
 pure and fast. The session orders records, charges all selected UTF-8
 payloads and includes the in-flight record. The defaults allow 1,024 events,
 8 MiB total and 1 MiB per record. Configure these with `logging.queue.max_events`,
@@ -184,9 +187,34 @@ destination stops receiving writes and stops consuming queue byte budget so heal
 siblings continue delivering in sequence order.
 
 `drain` waits for the accepted prefix and returns immediately with `timedOut = true`
-if `close` or `closeSnapshot` already timed out. `close` and `closeSnapshot` stop
-admission, bound waiting at `drain_limit` (default `5s`), and report exact per-sink
-`SinkCounts(confirmed, lost, unsettled)` alongside writes, drops, faults and timeout.
+if `close` already timed out. `close` stops
+admission, bounds waiting at `drain_limit` (default `5s`), and gives the final
+`Delivery`. `status` gives one at any time.
+
+### Read the report of a session
+
+```scala
+import moonrockz.lander.logging.Delivery
+
+def summary(report: Delivery): Vector[String] =
+  val sinks = report.destinations.map { sink =>
+    s"${sink.target.text}: ${sink.counts.confirmed} written, ${sink.counts.lost} lost"
+  }
+  sinks ++ report.messages
+```
+
+Each `DestinationReport` has exact `SinkCounts(confirmed, lost, unsettled)`, the `failure` that
+stopped the destination and its latest `warning`. A fault has the operation, the file name and the
+error text, for example:
+
+```text
+logging: open file failed for files /var/log/acme/audit.log.lock (audit_001.log): not a regular log file
+```
+
+A warning, such as a failed deletion of an old file, does not make the delivery fail. A host tells
+`Log delivery failed` or `Log maintenance failed` without the error text, which can hold a value of
+the program. Its complete function gets the report.
+
 An OS write can outlive the caller's deadline. The JVM launcher exits 1 for failed
 delivery after success and preserves an earlier error. Successful close does not
 guarantee crash durability.

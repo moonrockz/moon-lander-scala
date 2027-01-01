@@ -4,7 +4,7 @@ import kyo.{ExitCode as _, *}
 import kyo.test.*
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.{Delivery, Destination, Session, SinkName}
+import moonrockz.lander.logging.{Delivery, Destination, Session, SinkName, SinkTarget}
 import moonrockz.lander.testkit.must
 
 /** The completion scenarios of the pinned `enclosing-host-controls` specification, with a real log
@@ -13,7 +13,7 @@ import moonrockz.lander.testkit.must
   */
 class CompletionTest extends Test[Async]:
   private val app = must(AppName.parse("completion"))
-  private val sink = must(SinkName.parse("completion"))
+  private val sink = SinkTarget.Custom(must(SinkName.parse("completion")))
   private def name(raw: String) = must(ServiceName.parse(raw))
   private def exit(n: Int): ExitCode = must(ExitCode.from(n))
   private def never: Unit < Async = Fiber.never.map(_.get)

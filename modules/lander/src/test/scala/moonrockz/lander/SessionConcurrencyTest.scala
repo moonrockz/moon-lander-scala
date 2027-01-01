@@ -20,12 +20,12 @@ class SessionConcurrencyTest extends Test[Async]:
       producerFinished <- Fiber.Promise.init[Boolean, Any]
       healthyOut <- AtomicRef.init(Vector.empty[String])
       bad = Destination(
-        name("bad"),
+        SinkTarget.Custom(name("bad")),
         _.event.message,
         (_, _) => Sync.defer(sys.error("boom"))
       )
       healthy = Destination(
-        name("healthy"),
+        SinkTarget.Custom(name("healthy")),
         _.event.message,
         (_, line) => healthyOut.updateAndGet(_ :+ line).unit
       )

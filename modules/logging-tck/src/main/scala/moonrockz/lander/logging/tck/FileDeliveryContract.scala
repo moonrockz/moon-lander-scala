@@ -51,11 +51,11 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
   /** Open a session on the file sets, write, and close. */
   private def session(files: Vector[FileSettings[P]], rules: FilterRules = FilterRules())(
       write: Session => Any < Async
-  ): LogClose < (Async & Scope) =
+  ): Delivery < (Async & Scope) =
     for
       opened <- open(files, rules)
       _ <- write(opened).unit
-      closed <- opened.closeSnapshot
+      closed <- opened.close
     yield closed
 
   /** The close of a session that took two events and whose only file set could not open.
@@ -64,14 +64,15 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
     * the file set can fail before that event or after it. An event that comes after the failure has
     * no destination and is not accepted. Each accepted event is lost.
     */
-  private def assertRefused(closed: LogClose, target: SinkName)(using AssertScope): Unit =
-    closed match
-      case LogClose.Acknowledged(delivery, counts) =>
-        assert(delivery.accepted == 1L || delivery.accepted == 2L, delivery.toString)
-        assert(delivery.failures == Vector(SinkFailure(target, Operation.Write)))
-        assert(delivery.undelivered == Map(target -> delivery.accepted), delivery.toString)
-        assert(counts == Map(target -> SinkCounts(0, delivery.accepted, 0)), counts.toString)
-      case other => fail(s"expected an acknowledged close, got $other")
+  private def assertRefused(closed: Delivery, target: SinkName)(using AssertScope): Unit =
+    assert(closed.phase == SessionPhase.Closed)
+    assert(closed.accepted == 1L || closed.accepted == 2L, closed.toString)
+    assert(
+      closed.failures.map(f => f.target.name -> f.operation) ==
+        Vector(target -> SinkOperation.AcquireOwnership),
+      closed.toString
+    )
+    assert(closed.counts == Map(target -> SinkCounts(0, closed.accepted, 0)), closed.toString)
 
   /** The entries of `directory` whose name starts with `prefix` and ends with `suffix`, in the
     * order of their names, with the text of each one.
@@ -123,7 +124,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
     )
 
   /** The pinned program `object_properties`: four events with a drain after the second. */
-  private def pinnedProgram(directory: P): LogClose < (Async & Scope) =
+  private def pinnedProgram(directory: P): Delivery < (Async & Scope) =
     session(pinnedSets(directory)) { opened =>
       val logger = opened.logger
       for
@@ -162,17 +163,15 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
         named <- files(root, "named", ".jsonl")
         legacy <- files(root, "array", ".jsonl")
       yield
-        closed match
-          case LogClose.Acknowledged(delivery, counts) =>
-            assert(delivery.accepted == 4L && delivery.successful, delivery.toString)
-            assert(delivery.totalDropped == 0L)
-            assert(
-              counts.map((name, count) => name.value -> count) == Map(
-                "file.array" -> SinkCounts(4, 0, 0),
-                "file.named" -> SinkCounts(4, 0, 0)
-              )
-            )
-          case other => fail(s"expected an acknowledged close, got $other")
+        assert(closed.phase == SessionPhase.Closed)
+        assert(closed.accepted == 4L && closed.successful, closed.toString)
+        assert(closed.totalDropped == 0L)
+        assert(
+          closed.counts.map((name, count) => name.value -> count) == Map(
+            "file.array" -> SinkCounts(4, 0, 0),
+            "file.named" -> SinkCounts(4, 0, 0)
+          )
+        )
         // Each record rolls the file, and each file holds one whole record with its line feed.
         Vector(named, legacy).foreach { written =>
           assert(written.size == 4, written.map(_._1).mkString(","))
@@ -364,7 +363,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
             Option.when(directory.value == s"${base.value}/logs")(child(root, "logs"))
           }
           .getOrElse(fail("TOML did not bind"))
-      def configuredSession(root: P, env: Map[String, String]): LogClose < (Async & Scope) =
+      def configuredSession(root: P, env: Map[String, String]): Delivery < (Async & Scope) =
         val bound = configured(root, env)
         for
           opened <- Session.open(
@@ -373,7 +372,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
             bound.limits
           )
           _ <- write(opened)
-          closed <- opened.closeSnapshot
+          closed <- opened.close
         yield closed
       def write(opened: Session) = opened.logger
         .category("morphir.build")
@@ -477,7 +476,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
           _ <- time.set(nextDay)
           _ <- opened.logger.withProperty("Index", 7).info("record {Number}", Arg(7))
           _ <- opened.logger.withProperty("Index", 8).info("record {Number}", Arg(8))
-          closed <- opened.closeSnapshot
+          closed <- opened.close
           first <- files(root, "acme-20261027", ".jsonl")
           second <- files(root, "acme-20261028", ".jsonl")
           all <- names(root)
@@ -523,7 +522,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
         _ <- opened.drain
         _ <- time.set(fixture)
         _ <- opened.logger.info("back on day 27")
-        closed <- opened.closeSnapshot
+        closed <- opened.close
         all <- names(root)
         text <- read(root, "acme-20261028.log")
       yield
@@ -586,7 +585,7 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
           held <- names(root)
           during <- read(root, "acme-20261027.log")
           _ <- first.logger.info("more")
-          closed <- first.closeSnapshot
+          closed <- first.close
           released <- names(root)
           third <- session(acme(root))(_.logger.info("third"))
           last <- names(root)
@@ -740,17 +739,19 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
         // A directory takes the next name after the first open, so no listing shows it.
         _ <- putDirectory(root, "acme_001.log")
         _ <- opened.logger.info("lost")
-        closed <- opened.closeSnapshot
+        closed <- opened.close
         end <- texts(root, "acme.log.lock")
       yield
-        closed match
-          case LogClose.Acknowledged(delivery, counts) =>
-            assert(delivery.failures == Vector(SinkFailure(fileSink("acme"), Operation.Write)))
-            assert(
-              counts.map((name, count) => name.value -> count) ==
-                Map("file.acme" -> SinkCounts(1, 1, 0))
-            )
-          case other => fail(s"expected an acknowledged close, got $other")
+        assert(closed.phase == SessionPhase.Closed)
+        assert(
+          closed.failures.map(f => (f.target.name, f.operation, f.fault.subject)) ==
+            Vector((fileSink("acme"), SinkOperation.OpenFile, Some("acme_001.log"))),
+          closed.toString
+        )
+        assert(
+          closed.counts.map((name, count) => name.value -> count) ==
+            Map("file.acme" -> SinkCounts(1, 1, 0))
+        )
         assert(
           end == Map("acme.log" -> Some(line("kept")), "acme_001.log" -> None),
           end.toString
@@ -820,9 +821,9 @@ object FileDeliveryContract:
   private def fileCount(files: Int): RetainedFileCount =
     must(RetainedFileCount.count(files))
 
-  private def accepted(closed: LogClose): Long = closed match
-    case LogClose.Acknowledged(delivery, _) => delivery.accepted
-    case other => sys.error(s"expected an acknowledged close, got $other")
+  private def accepted(closed: Delivery): Long =
+    if closed.phase == SessionPhase.Closed then closed.accepted
+    else sys.error(s"expected a closed session, got $closed")
 
   /** Each line of a JSON Lines text, decoded. */
   private def decoded(text: String): Vector[ujson.Value] =

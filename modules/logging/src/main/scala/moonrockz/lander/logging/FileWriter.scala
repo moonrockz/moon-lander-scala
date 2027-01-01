@@ -1,61 +1,8 @@
 package moonrockz.lander.logging
 
 import java.util.concurrent.atomic.AtomicReference
-import kyo.{Abort, Async, Clock, Kyo, Result, Sync, <}
+import kyo.{Abort, Async, Clock, Emit, Kyo, Result, Sync, <}
 import scala.util.control.NoStackTrace
-
-/** The operation of a destination that failed. */
-enum SinkOperation(val text: String):
-  /** Create the log directory. */
-  case CreateDirectory extends SinkOperation("create directory")
-
-  /** Take the ownership of a file set. */
-  case AcquireOwnership extends SinkOperation("acquire ownership")
-
-  /** List the log directory. */
-  case ListDirectory extends SinkOperation("list directory")
-
-  /** Plan the next file of a file set. */
-  case PlanFile extends SinkOperation("plan file")
-
-  /** Open a log file. */
-  case OpenFile extends SinkOperation("open file")
-
-  /** Write a record. */
-  case Write extends SinkOperation("write")
-
-  /** Close a log file. */
-  case CloseFile extends SinkOperation("close file")
-
-  /** Release the ownership of a file set after a normal close. */
-  case ReleaseOwnership extends SinkOperation("release ownership")
-
-  /** Delete an old file of the file set. */
-  case DeleteOldFile extends SinkOperation("delete old file")
-
-  /** Wait for the accepted records in a final drain. */
-  case Drain extends SinkOperation("drain")
-end SinkOperation
-
-/** One failure of a file destination.
-  *
-  * @param operation
-  *   the operation that failed
-  * @param subject
-  *   the path or the file name that the operation used, if any
-  * @param detail
-  *   the text of the error
-  */
-final case class FileFault(operation: SinkOperation, subject: Option[String], detail: String):
-  /** Text for people, for example
-    * `logging: write failed for files /logs/acme.log.lock (acme-20261027.log): disk full`.
-    *
-    * @param target
-    *   the destination, for example `files /logs/acme.log.lock`
-    */
-  def message(target: String): String =
-    val named = subject.fold("")(text => s" ($text)")
-    s"logging: ${operation.text} failed for $target$named: $detail"
 
 /** An open log file, as the file writer sees it. */
 trait OpenFile:
@@ -127,18 +74,6 @@ end FileIo
   */
 final private[logging] class Refused(val text: String) extends Exception(text) with NoStackTrace
 
-/** A failed step of a file destination, as the session sees it: the session takes a failed write,
-  * close or maintenance step as a failure of the destination. The message has the text of each
-  * fault on its own line.
-  *
-  * @param target
-  *   the destination, for example `files /logs/acme.log.lock`
-  * @param faults
-  *   the faults of the step, one or more
-  */
-final class FileFaultException private[logging] (val target: String, val faults: Vector[FileFault])
-    extends Exception(faults.map(_.message(target)).mkString("\n"))
-
 /** The writer of one file set, the same on each target. It opens nothing before the first record.
   * It follows the rolling plan with the writer clock, runs the retention after each open, and
   * changes its state only after a step of the file system succeeds. Only one fiber at a time calls
@@ -151,8 +86,9 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
   private val files = settings.files
   private val cell = new AtomicReference(State(RollingState(files), None, None))
 
-  /** The destination for a fault message: `files` and the path of the ownership marker. */
-  val target: String = "files " + io.path(directory, files.markerName)
+  /** The destination in a report. */
+  val target: SinkTarget =
+    SinkTarget.Files(settings.name, io.path(directory, files.markerName))
 
   private def state: State < Sync = Sync.defer(cell.get())
 
@@ -162,12 +98,12 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
     }
 
   private def stopped(operation: SinkOperation, subject: Option[String], detail: String): Written =
-    Written(Vector.empty, Some(FileFault(operation, subject, detail)))
+    Written(Vector.empty, Some(SinkFault(operation, subject, detail)))
 
   /** Create the directory and take the ownership of the file set, one time. This fails while
     * another writer owns the set.
     */
-  private def acquire: Option[FileFault] < Async =
+  private def acquire: Option[SinkFault] < Async =
     state.map { current =>
       current.ownership match
         case Some(claim) => claim.releaseFault
@@ -179,7 +115,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
                   change(_.copy(ownership = Some(Claim(ownership, None)))).andThen(None)
                 case failed =>
                   Some(
-                    FileFault(
+                    SinkFault(
                       SinkOperation.AcquireOwnership,
                       Some(io.path(directory, files.markerName)),
                       FileOutput.detail(failed)
@@ -188,7 +124,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
               }
             case failed =>
               Some(
-                FileFault(
+                SinkFault(
                   SinkOperation.CreateDirectory,
                   Some(io.path(directory)),
                   FileOutput.detail(failed)
@@ -200,7 +136,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
   /** Delete the old files that the retention selects, after `active` opened. A failure here is a
     * warning and does not stop the writer.
     */
-  private def retain(active: LogFileName): Vector[FileFault] < Async =
+  private def retain(active: LogFileName): Vector[SinkFault] < Async =
     settings.retention match
       case Retention.KeepAll => Vector.empty
       case keep: Retention.KeepNewest =>
@@ -209,10 +145,10 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
             Kyo
               .foreach(files.retention(keep, listing, active)) { name =>
                 io.removeFile(directory, name).map {
-                  case Result.Success(_) => Vector.empty[FileFault]
+                  case Result.Success(_) => Vector.empty[SinkFault]
                   case failed =>
                     Vector(
-                      FileFault(
+                      SinkFault(
                         SinkOperation.DeleteOldFile,
                         Some(name.value),
                         FileOutput.detail(failed)
@@ -223,7 +159,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
               .map(_.toVector.flatten)
           case failed =>
             Vector(
-              FileFault(
+              SinkFault(
                 SinkOperation.ListDirectory,
                 Some(io.path(directory)),
                 FileOutput.detail(failed)
@@ -270,7 +206,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
     }
 
   /** Close the open file, if any. The writer drops the file also when the close fails. */
-  private def closeHandle: Option[FileFault] < Async =
+  private def closeHandle: Option[SinkFault] < Async =
     state.map { current =>
       current.handle match
         case None => None
@@ -278,16 +214,16 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
           change(_.copy(handle = None)).andThen(handle.close).map {
             case Result.Success(_) => None
             case failed =>
-              Some(FileFault(SinkOperation.CloseFile, None, FileOutput.detail(failed)))
+              Some(SinkFault(SinkOperation.CloseFile, None, FileOutput.detail(failed)))
           }
     }
 
   /** Append `text` to the open file, and count its bytes in the rolling state. */
-  private def append(text: String, bytes: ByteCount, warnings: Vector[FileFault]): Written < Async =
+  private def append(text: String, bytes: ByteCount, warnings: Vector[SinkFault]): Written < Async =
     state.map { current =>
       current.handle match
         case None =>
-          Written(warnings, Some(FileFault(SinkOperation.Write, None, "no file is open")))
+          Written(warnings, Some(SinkFault(SinkOperation.Write, None, "no file is open")))
         case Some(handle) =>
           handle.write(text).map {
             case Result.Success(_) =>
@@ -296,7 +232,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
             case failed =>
               Written(
                 warnings,
-                Some(FileFault(SinkOperation.Write, None, FileOutput.detail(failed)))
+                Some(SinkFault(SinkOperation.Write, None, FileOutput.detail(failed)))
               )
           }
     }
@@ -353,7 +289,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
     * failed release, writes return the release fault until a later close succeeds. A close with no
     * open file and no ownership does nothing.
     */
-  def close: Vector[FileFault] < Async =
+  def close: Vector[SinkFault] < Async =
     closeHandle.map { closed =>
       state.map { current =>
         current.ownership match
@@ -363,7 +299,7 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
               case Result.Success(_) =>
                 change(_ => State(RollingState(files), None, None)).andThen(closed.toVector)
               case failed =>
-                val fault = FileFault(
+                val fault = SinkFault(
                   SinkOperation.ReleaseOwnership,
                   Some(io.path(directory, files.markerName)),
                   FileOutput.detail(failed)
@@ -374,32 +310,26 @@ final class FileOutput[P] private (settings: FileSettings[P], io: FileIo[P]):
       }
     }
 
-  /** The session destination of this writer. The session knows only a failed step, so a fault that
-    * stops a write and each fault of the close raise a `FileFaultException`. The retention faults
-    * of a write that succeeded raise from the maintenance step, which the session records as
-    * `Operation.Retention` and which does not stop the destination. The session runs no maintenance
-    * step after a failed write, so the exception of a failed write has the retention faults of that
-    * write before the fault that stopped it.
+  /** The session destination of this writer. A fault that stops a write, and a failed close of the
+    * file, stop the destination. Each other fault is a warning.
     */
   def destination: Destination =
-    val pending = new AtomicReference(Vector.empty[FileFault])
-    def raise(faults: Vector[FileFault]): Unit < Sync =
-      if faults.isEmpty then () else Abort.panic(new FileFaultException(target, faults))
+    def report(warnings: Vector[SinkFault], fault: Option[SinkFault]): Destination.Step =
+      Kyo
+        .foreachDiscard(warnings)(Emit.value(_))
+        .andThen(fault match
+          case Some(stopping) => Abort.fail(stopping)
+          case None => ())
     Destination(
-      settings.name,
+      target,
       settings.render,
-      (_, text) =>
-        write(text).map { written =>
-          written.fault match
-            case Some(fault) => raise(written.warnings :+ fault)
-            case None =>
-              Sync.defer {
-                val _ = pending.updateAndGet(held => held ++ written.warnings)
-              }
+      (_, text) => write(text).map(written => report(written.warnings, written.fault)),
+      () =>
+        close.map { faults =>
+          val (stopping, warnings) = faults.partition(_.operation == SinkOperation.CloseFile)
+          report(warnings, stopping.headOption)
         },
-      () => close.map(raise),
-      settings.filter,
-      () => Sync.defer(pending.getAndSet(Vector.empty)).map(raise)
+      settings.filter
     )
   end destination
 end FileOutput
@@ -413,10 +343,10 @@ object FileOutput:
     * @param fault
     *   the fault that stopped the write, or none when the file has the record
     */
-  final case class Written(warnings: Vector[FileFault], fault: Option[FileFault])
+  final case class Written(warnings: Vector[SinkFault], fault: Option[SinkFault])
 
   /** A failed release leaves a handle for a retry, but no proof of exclusive access. */
-  final private case class Claim(owner: Ownership, releaseFault: Option[FileFault])
+  final private case class Claim(owner: Ownership, releaseFault: Option[SinkFault])
 
   /** The state of a writer: the rolling state, the ownership and the open file. */
   final private case class State(
