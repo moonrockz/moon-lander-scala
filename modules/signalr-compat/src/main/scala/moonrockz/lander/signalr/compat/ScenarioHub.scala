@@ -105,9 +105,16 @@ object ScenarioHub:
   val endless: HubMethod[String, Int] =
     HubMethod.stream(method("endless"), Arguments.args1(Codec.string), Codec.int)
 
-  /** `slow(text)` waits for a minute, and remembers the text when it ends. */
+  /** `slow(text)` remembers `started(text)`, waits for a minute, and remembers the text when it
+    * ends.
+    */
   val slow: HubMethod[String, Unit] =
     HubMethod.call(method("slow"), Arguments.args1(Codec.string), Codec.unit)
+
+  /** What `slow(text)` remembers when it starts. A cancel before that ends a call that never ran,
+    * and such a call remembers nothing.
+    */
+  def started(text: String): String = s"started-$text"
 
   /** A group name on the wire is a text, and only a valid one decodes. */
   private val groupName: Codec[GroupName] =
@@ -229,7 +236,11 @@ object ScenarioHub:
         // The text is remembered when the stream ends, which only a cancel does.
         Sync.ensure(memory.record(text))(next(1))
       }
-      b7 <- b6.on(slow)((_, text) => Sync.ensure(memory.record(text))(Async.sleep(60.seconds)))
+      b7 <- b6.on(slow) { (_, text) =>
+        Sync.ensure(memory.record(text)) {
+          memory.record(started(text)).andThen(Async.sleep(60.seconds))
+        }
+      }
       b8 <- b7.on(join)((context, group) => context.groups.add(context.connectionId, group))
       b9 <- b8.on(toOthers)((context, text) => context.clients.others.send(note, text))
       b10 <- b9.on(toGroup) { case (context, (group, text)) =>

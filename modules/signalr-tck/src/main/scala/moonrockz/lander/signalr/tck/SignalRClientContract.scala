@@ -467,21 +467,36 @@ abstract class SignalRClientContract extends Test[Async] with Assertions:
         served <- serve(probe)
         connection <- connectTo(served)
         taken <- AtomicInt.init(0)
-        // One item for each step, so the count says how far the client read the stream.
+        opened <- Fiber.Promise.init[Unit, Any]
+        answered <- Fiber.Promise.init[Unit, Any]
+        released <- Fiber.Promise.init[Int, Any]
+        take = (item: Int) => taken.incrementAndGet.andThen(Emit.value(Chunk(item)))
+        // The source has one item before the answer and no end of items after it, so only the client
+        // can end it. A client that does not stop it never releases it.
         endless = Stream[Int, Async] {
-          Loop(1) { next =>
-            taken.incrementAndGet.andThen(Emit.value(Chunk(next))).andThen(Loop.continue(next + 1))
+          Sync.ensure(taken.get.map(count => released.completeDiscard(Result.succeed(count)))) {
+            opened.completeUnitDiscard
+              .andThen(take(1))
+              .andThen(answered.uninterruptible.map(_.get))
+              .andThen(Loop(2)(next => take(next).andThen(Loop.continue(next + 1))))
           }
         }
-        refused <- Abort.run[ClientError](connection.invoke(ChatSample.refuseUpload, (), endless))
-        _ <- settle()
-        first <- taken.get
-        _ <- settle()
-        second <- taken.get
+        calling <- Fiber.init(
+          Abort.run[ClientError](connection.invoke(ChatSample.refuseUpload, (), endless))
+        )
+        // The hub refuses only after the source opened. Without that order the client can end the
+        // call before it opens the source, and then there is nothing to release.
+        _ <- opened.get
+        _ <- probe.release
+        refused <- calling.get
+        _ <- answered.completeUnitDiscard
+        atRelease <- released.get
         after <- call(connection.invoke(ChatSample.add, (1, 2)))
       yield
         assert(refused == Result.fail(ClientError.HubError("no uploads here")))
-        assert(first == second)
+        // The caller gets the answer before the producer ends, so the producer can take one more
+        // item, which the client does not send.
+        assert(atRelease <= 2)
         assert(after == 3)
     }
 

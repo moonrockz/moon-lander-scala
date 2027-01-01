@@ -38,7 +38,9 @@ final class ChatProbe private (
       }
     }
 
-  /** Number of `hold`, `holdResult`, and `ticks` handlers that started and wait for the release. */
+  /** Number of `hold`, `holdResult`, `ticks`, `gated` and `refuseUpload` handlers that started and
+    * wait for the release.
+    */
   def held: Int < Sync = heldRef.get
 
   /** Number of held handlers that were interrupted before the release. */
@@ -193,7 +195,8 @@ object ChatSample:
   val total: UploadMethod[Int, Int, Int] =
     UploadMethod.call(method("total"), Arguments.args1(Codec.int), Codec.int, Codec.int)
 
-  /** `refuseUpload()` with an upload stream fails at once and reads no item. */
+  /** `refuseUpload()` with an upload stream waits for the release, then fails, and reads no item.
+    */
   val refuseUpload: UploadMethod[Unit, Int, Unit] =
     UploadMethod.call(method("refuseUpload"), Arguments.args0, Codec.int, Codec.unit)
 
@@ -301,7 +304,7 @@ object ChatSample:
             read(start)
       }
       b18 <- b17.on(refuseUpload.method)((_, _) =>
-        Abort.fail(HubFailure.HubError("no uploads here"))
+        probe.hold.andThen(Abort.fail(HubFailure.HubError("no uploads here")))
       )
       built <- b18
         .onConnected { context =>
