@@ -158,7 +158,14 @@ name conflicts.
 adds automatic request responders, serialized heterogeneous services, typed
 send-only destinations, scoped publish/subscribe topics, structured sibling
 supervision, bounded cumulative cleanup, and full 90-scenario `actors` parity.
-`actors` is ported; workers and eventing bridges remain partial.
+`actors` is ported.
+[J2.15 — Scale supervised worker pools and route named services](elastic-workers.md)
+adds supervised `ManagedPool`s (`ManagedWorkerPlatform`), per-slot restart
+budgets and idle retirement, elastic scaling with portable unsigned 64-bit
+rendezvous placement, safe membership handoffs with key fencing, full managed
+bounded admission and deadlines, and isolated `ServiceDirectory` routing.
+`actor-workers` stays partial pending J2.16 (coalescing, progressive pools,
+idempotent retries, and session heartbeats); eventing bridges also remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

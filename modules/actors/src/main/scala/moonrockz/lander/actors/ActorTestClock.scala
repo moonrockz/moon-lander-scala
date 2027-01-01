@@ -4,7 +4,12 @@ import kyo.*
 import moonrockz.lander.core.TimeLimit
 
 /** Ordered actor deadlines on top of Kyo's virtual time. Use a fresh control per test. */
-final class ActorTestClock private (control: Clock.TimeControl, turn: Meter):
+final class ActorTestClock private (
+    control: Clock.TimeControl,
+    turn: Meter,
+    underlyingClock: Clock,
+    monoOrigin: Duration
+):
   private var calendar = new Timeline[Alarm]
   private type Observer = Fiber.Promise[Unit, Any]
   private var observers = Map.empty[Observer, MessageCount]
@@ -37,6 +42,58 @@ final class ActorTestClock private (control: Clock.TimeControl, turn: Meter):
     work.foreach(_.add(alarm, ScriptDeadline.after(this, delay)))
     alarm
   }
+  private[actors] def registerDelay(delay: Duration)(using AllowUnsafe): Alarm =
+    synchronized(install(delay))
+
+  private def coherentRemaining(
+      deadline: Clock.Deadline
+  )(using AllowUnsafe): Duration =
+    // Read `(controlElapsed, timeLeft)` from the same monotonic instant so concurrent
+    // `advanceBy` between `calendar.step` and `control.set` cannot shift the target (`J215-C10`).
+    var done = false
+    var result = Duration.Zero
+    while !done do
+      val before = underlyingClock.unsafe.nowMonotonic()
+      val left = deadline.unsafe.timeLeft()
+      val after = underlyingClock.unsafe.nowMonotonic()
+      if before == after then
+        if left <= Duration.Zero then result = Duration.Zero
+        else
+          val controlElapsed = before.minusOrZero(monoOrigin)
+          val absTarget = controlElapsed + left
+          result = absTarget.minusOrZero(calendar.now)
+        done = true
+    result
+  end coherentRemaining
+
+  private[actors] def registerDeadline(
+      deadline: Clock.Deadline
+  )(using AllowUnsafe): Option[Alarm] =
+    synchronized {
+      val rem = coherentRemaining(deadline)
+      if rem <= Duration.Zero then None
+      else Some(install(rem))
+    }
+
+  /** Register one alarm for the earliest of two optional `Clock.Deadline`s using a single coherent
+    * monotonic snapshot (`J215-6`, `J215-C10`).
+    */
+  private[actors] def registerDeadlines(
+      first: Option[Clock.Deadline],
+      second: Option[Clock.Deadline]
+  )(using AllowUnsafe): Option[Alarm] =
+    synchronized {
+      val remOpt: Option[Duration] = (first, second) match
+        case (Some(a), Some(b)) => Some(coherentRemaining(a).min(coherentRemaining(b)))
+        case (Some(a), None) => Some(coherentRemaining(a))
+        case (None, Some(b)) => Some(coherentRemaining(b))
+        case (None, None) => None
+      remOpt.flatMap { rem =>
+        if rem <= Duration.Zero then None
+        else Some(install(rem))
+      }
+    }
+
   private[actors] def registerAt(deadline: Duration)(using AllowUnsafe): Option[Alarm] =
     synchronized {
       val rem = deadline.minusOrZero(calendar.now)
@@ -94,12 +151,17 @@ object ActorTestClock:
   def run[A, S](body: ActorTestClock => A < S): A < (S & Sync) =
     Clock.let(Clock.live) {
       Clock.withTimeControl { control =>
-        Meter.useMutex(false) { turn =>
-          val clock = new ActorTestClock(control, turn)
-          current.let(Some(clock))(body(clock))
+        Clock.use { controlledClock =>
+          Sync.Unsafe.defer(controlledClock.unsafe.nowMonotonic()).map { origin =>
+            Meter.useMutex(false) { turn =>
+              val clock = new ActorTestClock(control, turn, controlledClock, origin)
+              current.let(Some(clock))(body(clock))
+            }
+          }
         }
       }
     }
+end ActorTestClock
 
 /** Only the clock wakes a registration. Its owner releases it on completion or cancellation. */
 final private[actors] class Alarm(clock: ActorTestClock)(using AllowUnsafe):
@@ -117,6 +179,133 @@ private[actors] class ActorClock(val underlying: Clock, val control: Option[Acto
   def beginRead(left: WaitRemaining)(using AllowUnsafe): ReadWindow = control match
     case Some(test) => test.registerRead(left)
     case None => ReadWindow(readTime, left, None)
+  def sleepFor(delay: Duration): Unit < Async =
+    if delay <= Duration.Zero then ()
+    else
+      control match
+        case None => Clock.let(underlying)(Async.sleep(delay))
+        case Some(clock) =>
+          Sync.acquireReleaseWith(Sync.Unsafe.defer(clock.registerDelay(delay)))(alarm =>
+            Sync.defer(alarm.release())
+          )(_.await)
+
+  /** Sleep until the earliest of the supplied `Clock.Deadline`s expires, registering atomically
+    * under `ActorTestClock`'s monitor so concurrent advances cannot create a read-then-register gap
+    * (`J215-6`).
+    */
+  def sleepUntilDeadlines(
+      first: Option[Clock.Deadline],
+      second: Option[Clock.Deadline]
+  ): Unit < Async =
+    def minRemaining(using AllowUnsafe): Duration = (first, second) match
+      case (Some(a), Some(b)) => a.unsafe.timeLeft().min(b.unsafe.timeLeft())
+      case (Some(a), None) => a.unsafe.timeLeft()
+      case (None, Some(b)) => b.unsafe.timeLeft()
+      case (None, None) => Duration.Zero
+
+    control match
+      case None =>
+        Clock.let(underlying) {
+          Sync.Unsafe.defer(minRemaining).map { rem =>
+            if rem <= Duration.Zero then () else Async.sleep(rem)
+          }
+        }
+      case Some(clock) =>
+        Sync.acquireReleaseWith(Sync.Unsafe.defer(clock.registerDeadlines(first, second)))(opt =>
+          Sync.defer(opt.foreach(_.release()))
+        ) {
+          case None => ()
+          case Some(alarm) => alarm.await
+        }
+  end sleepUntilDeadlines
+
+  /** Register a delayed callback. On `ActorTestClock`, the `Alarm` is registered synchronously
+    * before this `Sync` effect returns so subsequent `advance` calls never miss it. Interrupting
+    * the returned fiber cancels only the pending wait and never aborts an already-fired callback.
+    */
+  def schedule(delay: Duration)(onFire: => Unit < Async): Fiber[Unit, Any] < Sync =
+    if delay <= Duration.Zero then Fiber.initUnscoped(onFire).andThen(Fiber.unit)
+    else
+      control match
+        case None =>
+          Fiber.initUnscoped(
+            Clock.let(underlying)(Async.sleep(delay)).andThen(Fiber.initUnscoped(onFire).unit)
+          )
+        case Some(clock) =>
+          Sync.Unsafe.defer(clock.registerDelay(delay)).map { alarm =>
+            Fiber.initUnscoped(
+              Sync
+                .ensure(Sync.defer(alarm.release()))(alarm.await)
+                .andThen(Fiber.initUnscoped(onFire).unit)
+            )
+          }
+
+  /** Register a callback for the earliest of two optional `Clock.Deadline`s. On `ActorTestClock`,
+    * registration happens synchronously under the clock monitor before returning (`J215-6`).
+    * Interrupting the returned fiber cancels only the pending wait.
+    */
+  def scheduleDeadlines(
+      first: Option[Clock.Deadline],
+      second: Option[Clock.Deadline]
+  )(onFire: => Unit < Async): Fiber[Unit, Any] < Sync =
+    def minRemaining(using AllowUnsafe): Duration = (first, second) match
+      case (Some(a), Some(b)) => a.unsafe.timeLeft().min(b.unsafe.timeLeft())
+      case (Some(a), None) => a.unsafe.timeLeft()
+      case (None, Some(b)) => b.unsafe.timeLeft()
+      case (None, None) => Duration.Zero
+
+    control match
+      case None =>
+        Fiber.initUnscoped(
+          Clock.let(underlying) {
+            Sync.Unsafe.defer(minRemaining).map { rem =>
+              if rem <= Duration.Zero then Fiber.initUnscoped(onFire).unit
+              else Async.sleep(rem).andThen(Fiber.initUnscoped(onFire).unit)
+            }
+          }
+        )
+      case Some(clock) =>
+        Sync.Unsafe.defer(clock.registerDeadlines(first, second)).map {
+          case None => Fiber.initUnscoped(onFire).andThen(Fiber.unit)
+          case Some(alarm) =>
+            Fiber.initUnscoped(
+              Sync
+                .ensure(Sync.defer(alarm.release()))(alarm.await)
+                .andThen(Fiber.initUnscoped(onFire).unit)
+            )
+        }
+    end match
+  end scheduleDeadlines
+
+  /** Register a callback for an absolute monotonic `WorkerTime`. Computing remaining time inside
+    * `ActorTestClock`'s monitor guarantees that an intervening `advance` never shifts a timer into
+    * the future. Interrupting the returned fiber cancels only the pending wait.
+    */
+  def scheduleAt(target: WorkerTime)(onFire: => Unit < Async): Fiber[Unit, Any] < Sync =
+    control match
+      case None =>
+        Fiber.initUnscoped(
+          Clock.let(underlying) {
+            Sync.Unsafe.defer(nowWorkerTime.remainingUntil(target)).map { rem =>
+              if rem <= Duration.Zero then Fiber.initUnscoped(onFire).unit
+              else Async.sleep(rem).andThen(Fiber.initUnscoped(onFire).unit)
+            }
+          }
+        )
+      case Some(clock) =>
+        Sync.Unsafe.defer(clock.registerAt(target.toMillis.millis)).map {
+          case None => Fiber.initUnscoped(onFire).andThen(Fiber.unit)
+          case Some(alarm) =>
+            Fiber.initUnscoped(
+              Sync
+                .ensure(Sync.defer(alarm.release()))(alarm.await)
+                .andThen(Fiber.initUnscoped(onFire).unit)
+            )
+        }
+
+  def nowWorkerTime(using AllowUnsafe): WorkerTime =
+    WorkerTime.ofMillis(readTime.toMillis)
+
   def awaitReadExpiry(deadline: ReadDeadline)(expire: => Unit < Sync): Unit < Async =
     Clock
       .let(underlying)(Clock.nowMonotonic.map(now => Async.sleep(deadline.remaining(now))))

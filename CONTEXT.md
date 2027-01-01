@@ -33,6 +33,10 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Gather report** | Completion status and one outcome per branch in submission order. |
 | **Fan-out limit** | Maximum concurrent branches for one coordination run. |
 | **Worker slot** | One fixed position with at most one active session call. Routed pools queue by slot. First-available pools share the two FIFO priority tiers. |
+| **Managed worker pool (`ManagedPool[Q, A]`)** | Supervised, fixed or elastic pool of `ManagedSession` workers with per-slot restart budgets, backoff, idle retirement, bounded admission, single-authority deadlines, and clean shutdown (`ManagedWorkerPlatform`). |
+| **Rendezvous placement (`Membership`, `Rendezvous`)** | Portable unsigned 64-bit SplitMix64 highest-random-weight mapping from `KeyHash` to `SlotId` with lowest-ID tie-breaking, moving only keys owned by an added or removed slot. |
+| **Key fencing** | Safe handoff invariant that holds queued work for a key while an in-flight call for that same key settles on its previous slot after a membership revision change. |
+| **Service directory (`ServiceDirectory[Q, A]`)** | Immutable registry mapping unique checked `ServiceName`s to distinct, isolated `ManagedPool` instances without sharing queues, permits, or slots. |
 | **First-available dispatch** | Assignment of the next independent job to the session that has been ready longest. |
 | **Queue limits** | Separate pool-wide bounds for pending calls awaiting dispatch and blocked producers awaiting admission. |
 | **Scheduled send** | A scope-owned send. Cancellation stops future admissions and keeps already admitted messages. |
