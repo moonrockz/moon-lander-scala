@@ -128,9 +128,9 @@ capabilities:
       the session report has the operation, the subject and the error text of each failed destination
       and keeps a retention failure apart (R609). Since J1.26 a host keeps its log session open until
       its faults are reported, on the JVM, Node.js and Scala Native (R620 to R624), with 14 of the 20
-      pinned acceptance tests of a host. Open are the three tests with a real signal, the three
-      with a configuration file, the shared-kit overload cases, and a local scenario for some
-      pinned scenario names.
+      pinned acceptance tests of a host. Since J1.27 the other six pass, with real signals and with
+      configuration files on each target (R625 to R628). Open are the shared-kit overload cases
+      and a local scenario for some pinned scenario names.
     wave: J1
     modules:
       - moon-lander-logging
@@ -168,8 +168,9 @@ capabilities:
       Ordered service lifetimes on JVM, JS and Native. See enclosing-host-controls for parent
       ownership and process signals. A signal is a stop reason and never a status: a stop with
       no fault ends with 0, as ASP.NET Core does, where the source ends with 130 or 143 (owner
-      decision, PORTING.md J3.4). The command line model, host environment inputs and an entry
-      point for each target remain open.
+      decision, PORTING.md J3.4). Since J1.27 an option of the command line can set a
+      configuration value on each target (R626). The rest of the command line model, host
+      environment inputs and an entry point for each target remain open.
     wave: J1
     modules:
       - moon-lander-hosting

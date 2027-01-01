@@ -73,6 +73,15 @@ enum HostScenario(val name: String) derives CanEqual:
 
   /** As `SessionOrdered`, after a signal from the reader of a parent. */
   case SessionSignal extends HostScenario("session-signal")
+
+  /** The command waits for a signal of the process. */
+  case Wait extends HostScenario("host-wait")
+
+  /** As `Wait`, and the `stop` hook of the service `b` does not end in time. */
+  case SlowStop extends HostScenario("host-slow-stop")
+
+  /** As `SessionOrdered`, with a command that only polls until a signal of the process comes. */
+  case SessionPoll extends HostScenario("session-poll")
 end HostScenario
 
 /** How a run ends whose completion function prints the result. */
@@ -103,6 +112,20 @@ enum CompletionScenario(val name: String) derives CanEqual:
   case UnreportedTerminate extends CompletionScenario("completion-default-term")
 end CompletionScenario
 
+/** A program whose settings and log session come from `acme.toml` in its directory. */
+enum ConfiguredScenario(val name: String) derives CanEqual:
+  /** The argument `--help`. */
+  case Help extends ConfiguredScenario("configured-help")
+
+  /** No argument, for a file that the program must refuse. */
+  case Bad extends ConfiguredScenario("configured-bad")
+
+  /** The argument `--log-level Debug`, and one event of that level. */
+  case CommandLine extends ConfiguredScenario("configured-cli")
+
+  /** A signal from the reader of a parent while the command runs. */
+  case Signal extends ConfiguredScenario("configured-signal")
+
 /** What an owner of the file set `acme` does after its first record. */
 enum OwnerMode(val name: String) derives CanEqual:
   /** Write records until somebody ends the process. */
@@ -120,6 +143,8 @@ enum Program derives CanEqual:
   case Host(scenario: HostScenario, directory: LogDirectory)
   case Complete(scenario: CompletionScenario, directory: LogDirectory)
 
+  case Configure(scenario: ConfiguredScenario, directory: LogDirectory)
+
   /** Write `message` as the first record, and print how that went. */
   case Own(mode: OwnerMode, directory: LogDirectory, message: String)
 
@@ -128,7 +153,9 @@ enum Program derives CanEqual:
     case Show(scenario, directory) => Vector(scenario.name, directory.value)
     case Host(scenario, directory) => Vector(scenario.name, directory.value)
     case Complete(scenario, directory) => Vector(scenario.name, directory.value)
+    case Configure(scenario, directory) => Vector(scenario.name, directory.value)
     case Own(mode, directory, message) => Vector(mode.name, directory.value, message)
+end Program
 
 object Program:
   /** Why arguments are no program. */
@@ -146,7 +173,8 @@ object Program:
   private val inDirectory: Map[String, LogDirectory => Program] =
     (Scenario.values.map(s => s.name -> (Show(s, _: LogDirectory))) ++
       HostScenario.values.map(s => s.name -> (Host(s, _: LogDirectory))) ++
-      CompletionScenario.values.map(s => s.name -> (Complete(s, _: LogDirectory)))).toMap
+      CompletionScenario.values.map(s => s.name -> (Complete(s, _: LogDirectory))) ++
+      ConfiguredScenario.values.map(s => s.name -> (Configure(s, _: LogDirectory)))).toMap
 
   def parse(arguments: Vector[String]): Result[Invalid, Program] = arguments match
     case Vector(name, path) =>

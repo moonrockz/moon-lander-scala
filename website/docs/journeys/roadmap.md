@@ -117,8 +117,10 @@ acceptance programs that have a log session and no host as processes on the
 JVM, on Node.js and on Scala Native, and on Linux a JVM writer and a Scala
 Native writer now stop each other. J1.26 connects a host to a log session on the
 JVM, on Node.js and on Scala Native, so the log of a program has its last hook
-and its fault before the process ends. Programs that get a real signal or read a
-configuration file are the next part of `logging-sinks`, and `host-lifecycle`
+and its fault before the process ends. J1.27 lets a host take
+its log settings from a file and from options such as `--log-level` on each of
+them, and sends real signals to the programs. A local scenario for each other
+pinned scenario is the next part of `logging-sinks`, and `host-lifecycle`
 follows.
 
 ## J2 — Compose in-process messaging

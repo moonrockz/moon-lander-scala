@@ -23,8 +23,7 @@ final private class CompletionPrograms[P](machine: Machine[P]):
       limits = LogPrograms.patient
     )
     for
-      hooks <- AtomicInt.init
-      commands <- AtomicInt.init
+      tally <- AtomicRef.init(Tally.empty)
       progress <- AtomicRef.init(Progress.Before)
       pending <- PendingSignal.of(early(scenario))
       result <- LoggedHost.run(
@@ -32,13 +31,13 @@ final private class CompletionPrograms[P](machine: Machine[P]):
         log,
         SignalSource.External(pending),
         timeout = limit,
-        complete = complete(scenario, hooks, commands, progress)
+        complete = complete(scenario, tally, progress)
       ) { open =>
         val logger = open.logger
         val telemetry = service(
           "telemetry",
           Phase.Start -> (_ =>
-            hooks.incrementAndGet.andThen(logger.info("telemetry.start")).andThen {
+            tally.updateAndGet(_.hook).andThen(logger.info("telemetry.start")).andThen {
               if scenario == Startup then
                 pending.raise(SignalKind.Terminate).andThen(Async.sleep(100.millis))
               else ()
@@ -54,7 +53,8 @@ final private class CompletionPrograms[P](machine: Machine[P]):
         val diagnostic = service(
           "diagnostic",
           Phase.Start -> (_ =>
-            hooks.incrementAndGet
+            tally
+              .updateAndGet(_.hook)
               .andThen(progress.set(Progress.DiagnosticStarted))
               .andThen(logger.info("diagnostic.start"))
           ),
@@ -68,7 +68,7 @@ final private class CompletionPrograms[P](machine: Machine[P]):
           )
         )
         val command: RunContext[Unit] => Work = _ =>
-          commands.incrementAndGet.andThen(logger.info("command")).andThen {
+          tally.updateAndGet(_.command).andThen(logger.info("command")).andThen {
             scenario match
               case Running =>
                 Sync.ensure(logger.info("command.cleanup")) {
@@ -90,24 +90,19 @@ final private class CompletionPrograms[P](machine: Machine[P]):
 
   private def complete(
       scenario: CompletionScenario,
-      hooks: AtomicInt,
-      commands: AtomicInt,
+      tally: AtomicRef[Tally],
       progress: AtomicRef[Progress]
   ): LoggedComplete = scenario match
     case UnreportedInterrupt | UnreportedTerminate => (_, _, _) => ()
     case _ =>
       (outcome, code, report) =>
         for
-          started <- hooks.get
-          commanded <- commands.get
+          ran <- tally.get
           end <- progress.get
           _ = hold(report.phase == SessionPhase.Closed && report.failures.isEmpty, report)
           _ = hold(report.destinations.forall(_.counts.confirmed == report.accepted), report)
           _ = hold(end != Progress.DiagnosticStarted || scenario == ShutdownTimeout, report)
-          _ <- say(
-            s"""{"reason":"${reason(outcome)}","exit_code":${code.value},"hooks":$started,""" +
-              s""""commands":$commanded,"closed":true}"""
-          )
+          _ <- say(record(outcome, code, ran, Some(report.phase)))
           _ <- scenario match
             case ReporterFailure | ReporterFailureInterrupt | ReporterFailureTerminate =>
               Abort.fail(ReportingError.Failed)
@@ -130,7 +125,31 @@ private object CompletionPrograms:
       Some(SignalKind.Terminate)
     case _ => None
 
-  def reason(outcome: Outcome): String = outcome.reason match
+  /** The hooks and the commands that a run started. It counts up from nothing, so a count is never
+    * below zero, and one count cannot be given in place of the other.
+    */
+  final class Tally private (val hooks: Int, val commands: Int):
+    def hook: Tally = new Tally(hooks + 1, commands)
+    def command: Tally = new Tally(hooks, commands + 1)
+
+  object Tally:
+    val empty: Tally = new Tally(0, 0)
+
+  /** The line that a completion function prints.
+    *
+    * @param session
+    *   the last phase of the log session that the program saw
+    */
+  def record(
+      outcome: Outcome,
+      code: ExitCode,
+      ran: Tally,
+      session: Option[SessionPhase]
+  ): String =
+    s"""{"reason":"${reason(outcome)}","exit_code":${code.value},"hooks":${ran.hooks},""" +
+      s""""commands":${ran.commands},"closed":${session.contains(SessionPhase.Closed)}}"""
+
+  private def reason(outcome: Outcome): String = outcome.reason match
     case StopReason.Completed => "completed"
     case StopReason.Requested => "requested"
     case StopReason.Embedder => "embedder"

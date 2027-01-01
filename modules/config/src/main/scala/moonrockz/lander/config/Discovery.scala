@@ -3,13 +3,18 @@ package moonrockz.lander.config
 import kyo.Result
 import moonrockz.lander.core.AppName
 
-/** Enable policies independently. An absent policy leaves its keys available to the application. */
+/** Enable policies independently. An absent policy leaves its keys available to the application.
+  *
+  * @param overrides
+  *   the values of the command line. A later one wins over an earlier one for the same key.
+  */
 final case class DiscoveryOptions(
     primary: Selection = Selection.ImplicitFile,
     environments: Option[EnvironmentPolicy] = None,
     environment: Option[EnvironmentName] = None,
     profiles: Option[ProfilePolicy] = None,
-    selection: SelectionMode = SelectionMode.Unspecified
+    selection: SelectionMode = SelectionMode.Unspecified,
+    overrides: Vector[Override] = Vector.empty
 ):
   /** Surrounding layers cannot select profiles, even when read before the primary. */
   private[config] def overlay(
@@ -231,7 +236,8 @@ object Discovery extends DiscoveryProvider:
         }
       case Nil =>
         val env = if profiles.isDefined then input.env - variable else input.env
-        Environment.layers(app.envPrefix, env).flatMap { variables =>
+        Environment.layers(app.envPrefix, env).flatMap { environmentLayers =>
+          val variables = environmentLayers ++ options.overrides.map(Environment.layer)
           def reserved(entry: (Origin, Value)): Boolean = entry._2 match
             case Value.Table(fields) => profiles.isDefined && fields.contains("profiles")
             case _ => false
