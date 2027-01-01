@@ -2058,7 +2058,7 @@ the child process.
 | `on js, an ownership marker left by a crash stops only its file set` | R613 "an ownership marker left by a crash stops only its file set", on Node.js |
 | `a writer in another process stops a second one, and only until its process is killed` | R613, same name, for each pair of the JVM and Scala Native |
 | `public rolling files retain approved object properties and the array default` | R336 in `FileDeliveryContract` since J1.19, in the process of the test |
-| The other 20: hosted hooks, start failure, shutdown time limit, signals, completion, failed file with a host, probe and the configured host | Each runs a host with a log session. J1.26 has 14 of them, and 6 are open |
+| The other 20: hosted hooks, start failure, shutdown time limit, signals, completion, failed file with a host, probe and the configured host | Each runs a host with a log session. J1.26 has 14 of them and J1.27 has the other 6 |
 
 The last row needs the pinned `hosting/logging` bridge, which Scala has on each target since J1.26.
 `logging-sinks` stays `partial`.
@@ -2132,10 +2132,10 @@ These are the 20 pinned acceptance tests of a host that J1.25 left open.
 | `completion retains real lifecycle outcomes and closes before reporting` | R623, same name |
 | `logger-only completion reports an early signal exactly once` | R623, in the first test of the completion. Scala has one entry point, and its factory always gets the session |
 | `omitting completion preserves empty stdout and final drain on early signals` | R623, same name |
-| `real parent signals stop a non-yielding logging worker and drain before telemetry` | Open. It needs a real signal |
-| `a first signal stops gracefully and the stop hook logs reach the outputs` | Open. It needs a real signal |
-| `a second signal still ends the process at once` | Open. It needs a real signal |
-| The three tests `config-driven host ...` | Open. They need a loader for the configuration file on Node.js and Scala Native |
+| `real parent signals stop a non-yielding logging worker and drain before telemetry` | R625, same name, since J1.27 |
+| `a first signal stops gracefully and the stop hook logs reach the outputs` | R625, same name, since J1.27 |
+| `a second signal still ends the process at once` | R625, same name, since J1.27 |
+| The three tests `config-driven host ...` | R628, since J1.27, which adds a loader for the configuration file on Node.js and Scala Native |
 
 Differences from the pinned bridge:
 
@@ -2197,12 +2197,78 @@ of `main` and the one of this slice each had no such end in 1000 runs, so nothin
 Not covered by a test: the programs on macOS with Scala Native and Node.js, because those slices of CI run only the
 JVM there; and a process that ends while standard error is stalled, which only the test with a controlled clock shows.
 
+## J1.27 — Configured host evidence
+
+A host takes its settings from a configuration file and the command line on the JVM, Node.js and
+Scala Native. `ConfigFiles` in `moon-lander-hosting` reads the files, `Override` in
+`moon-lander-config` holds a value of the command line, and `ConfiguredHost` in
+`moon-lander-hosting-logging` opens the log session from them. The JVM `ConfiguredHost` of
+`moon-lander` now calls the shared one.
+
+These are the 6 pinned acceptance tests of a host that J1.26 left open.
+
+| Pinned acceptance test | Scala |
+| --- | --- |
+| `real parent signals stop a non-yielding logging worker and drain before telemetry` | R625, same name |
+| `a first signal stops gracefully and the stop hook logs reach the outputs` | R625, same name |
+| `a second signal still ends the process at once` | R625, same name |
+| `config-driven host keeps --help, malformed file, and invalid logging config side-effect-free` | R628, same name |
+| `config-driven host applies CLI --log-level override and drains JSONL v2 files` | R628, same name |
+| `config-driven host preserves running signal exit code, early hosted close, and completion` | R628 "config-driven host preserves running signal, early hosted close, and completion". The exit code differs, see below |
+
+R626 has the values of the command line and R627 has the files.
+
+Differences from the pinned host:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| A run that a signal stopped ends with 130 or 143 | It ends with 0. A second signal still gives 130 or 143 | Owner decision of J3.4 |
+| An option has an action: flag, count, value or list | An option takes one text, one time | No open scenario of `logging-sinks` needs the others. They belong to the command line model of `host-lifecycle` |
+| A value of an option is a text, unless the option has a parser | It becomes a value by the rules for a variable, so `8080` is a whole number | A Scala decoder reads no number from a text |
+| `OverrideOption` refuses the 6 names that find the configuration | It also refuses `help` and `version`, and each text that is no lowercase name | The host reads `help` itself, and `version` is kept for it. Upstream leaves the other names to its argument parser |
+| On Node.js a file with malformed UTF-8 is read with replacement characters | It is refused on each target | The value would change without a word |
+
+The JVM programs keep their own TOML parser, tomlj. The portable parser reads the files on Node.js and
+Scala Native.
+
+`kyo.Path` has two limits on Scala Native on Windows. An absent file fails with a general error, and a
+directory reads as an empty file. `ConfigFiles` looks for the name in the directory listing when such an error
+comes, and refuses a directory before it reads. R627 shows both on that target.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `configJVM` | 59 passed | 59 passed |
+| `configJS` | 59 passed | 59 passed |
+| `configNative` | 59 passed | 59 passed |
+| `hostingJVM` | 25 passed | 25 passed |
+| `hostingJS` | 33 passed | 33 passed |
+| `hostingNative` | 30 passed | 30 passed |
+| `hostingTckJVM` | 62 passed | 62 passed |
+| `hostingTckJS` | 62 passed | 62 passed |
+| `hostingTckNative` | 62 passed | 62 passed |
+| `hostingLoggingJVM` | 32 passed | 32 passed |
+| `hostingLoggingJS` | 32 passed | 32 passed |
+| `hostingLoggingNative` | 32 passed | 32 passed |
+| `logProgramsJVM` | 44 passed | 48 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 50 passed |
+| `lander` | 78 passed | 78 passed |
+| `acceptance` | 52 passed | 59 passed |
+
+Seeded faults: 22 faults were put one at a time into `Override.scala`, `Discovery.scala`, `Environment.scala`,
+`Arguments.scala`, `Host.scala`, `ConfigFiles.scala`, `Preflight.scala` and `ConfiguredHost.scala`. One failed no
+test at first: an option took the next option as its value, and the test ended as wrong usage for a different
+reason. Two rows were added, and now each fault fails at least one test.
+
+Not covered by a test: the three tests with a real signal on Windows, where a program cannot send a signal to
+one other process. The console events of Windows have their own test since J1.21.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth and J1.26 is the fourteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth and J1.27 is the fifteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2213,7 +2279,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. | The other 6 acceptance tests of a host: three with a real signal and three with a configuration file, which need a loader on Node.js and Scala Native. Also a local scenario for each pinned scenario name. The shared-kit overload cases stay apart (rule 5). |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. | A local scenario for each pinned scenario name. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -2279,8 +2345,9 @@ Decisions the owner must make before the slice that needs them:
 - **First or last write.** `ServicePlan.run` keeps the first application exit code and the
   first signal. Upstream keeps the last of each.
 - **Command line.** Upstream requires subcommands, application options, `--version`,
-  `--isolated`, `--project` and argument overrides. Port the argument model, or define a
-  smaller one and record the rest as a difference.
+  `--isolated`, `--project` and argument overrides. J1.27 has argument overrides with one text
+  value for each option. Port the rest of the argument model, or define a smaller one and record
+  the rest as a difference.
 - **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
   The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
   `partial`.

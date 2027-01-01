@@ -66,6 +66,8 @@ final class LogPrograms[P](machine: Machine[P]):
     case Program.Host(scenario, directory) => HostPrograms(machine).run(scenario, directory)
     case Program.Complete(scenario, directory) =>
       CompletionPrograms(machine).run(scenario, directory)
+    case Program.Configure(scenario, directory) =>
+      ConfiguredPrograms(machine).run(scenario, directory)
     case Program.Own(mode, directory, message) => own(mode, directory, message).andThen(success)
     case Program.Show(scenario, directory) =>
       val shown = scenario match

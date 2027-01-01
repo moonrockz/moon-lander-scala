@@ -157,7 +157,7 @@ def serve(
 
 On the JVM the settings have the type `LoggingSettings[java.nio.file.Path]`, and the
 last two arguments are `JvmLogging.consoleIo` and `() => JvmLogging.fileIo()`.
-`ConfiguredHost` below also reads the settings from a file.
+The next section reads the settings from a file.
 
 - The factory can log, open a resource that lives as long as the run, and refuse
   to start with `Abort.fail(fault)`. Put work that waits into a start hook.
@@ -175,10 +175,69 @@ last two arguments are `JvmLogging.consoleIo` and `() => JvmLogging.fileIo()`.
 `HostLog` takes `DirectFormat.JsonLines` for a program that keeps standard
 error for JSON diagnostics. Then no log text goes to standard error.
 
+## Take the log settings from a file
+
+`ConfiguredHost` of `moon-lander-hosting-logging` reads the arguments and the
+configuration first, and then opens the log that they describe. It runs on the
+JVM, on Node.js and on Scala Native.
+
+```scala
+import kyo.*
+import moonrockz.lander.config.*
+import moonrockz.lander.core.{AbsolutePath, AppName}
+import moonrockz.lander.hosting.*
+import moonrockz.lander.hosting.logging.*
+import moonrockz.lander.logging.*
+
+def serve(
+    app: AppName,
+    args: Vector[String],
+    root: AbsolutePath,
+    env: Map[String, String],
+    logLevel: OverrideOption, // OverrideOption.parse("log-level")
+    loggingLevel: KeyPath // KeyPath.parse("logging.level")
+): RunResult < Async =
+  // On Node.js: NodeConsole.consoleIo and NodeFiles.fileIo().
+  val console = NativeConsole.consoleIo
+  ConfiguredHost.run(app, args, DiscoveryOptions(), console, Map(logLevel -> loggingLevel)) {
+    options =>
+      for
+        files <- ConfigFiles.discover(root, app, options, env)
+        section = files.root.section(LoggingSettings.defaultPath)
+        logging <- Abort.get(LoggingSettings.bind(section, root)(Some(_)))
+      yield Configured(Bound((), Map.empty), Shutdown.default, logging)
+  }(HostLog.of(_, console, () => NativeFiles.fileIo())) { (_, session) =>
+    Child((), ServicePlan.empty[Unit], _ => session.logger.debug("working"))
+  }
+```
+
+With `acme.toml` in the directory `root`, the program `acme` now answers:
+
+| Arguments | Result |
+| --- | --- |
+| none | The log has the levels and outputs of `acme.toml` |
+| `--log-level Debug` | As before, with debug events. The option wins over the file and the variables |
+| `--config other.toml` | The settings of that file, which must exist |
+| `--help` | The usage with `--log-level`, and exit code 0. No file is read |
+| `--log-level` | The usage on standard error, and exit code 2 |
+
+A file that cannot be used, or a wrong key in it, ends the run with exit code 2 and
+one line on standard error that names the file or the key. Such a run makes no log
+file. The completion function then gets no report of a log session.
+
+A value of the command line has the rules of an environment variable, so `8080` is
+a number and `true` is a flag. Write `--port=-1` for a value that starts with a
+hyphen. An application cannot declare an option that the host reads itself, such as
+`config` or `profiles`.
+
+`ConfigFiles` reads TOML. It also reads the files of an environment and of profiles
+when the discovery options turn them on.
+
 ## Launch a configured JVM child
 
-Use `ConfiguredHost.run` with the app, arguments, directory and discovery
-options. Supply a binding function that returns `Configured[A]` with
+On the JVM `moonrockz.lander.ConfiguredHost.run` takes the directory and the
+environment itself. Use it with the app, arguments, directory and discovery
+options, and with `overrides` for options of your own. Supply a binding function that returns `Configured[A]` with
 settings, their origins, a shutdown limit and JVM logging settings.
 The factory receives the bound value and session and returns a
 `Child[S]` with initial state, service plan and command, or a typed fault.

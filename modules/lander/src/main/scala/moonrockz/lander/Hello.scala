@@ -1,11 +1,11 @@
 package moonrockz.lander
 
-import kyo.{System as _, *}
+import kyo.{Stream as _, System as _, *}
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
-import moonrockz.lander.hosting.logging.LoggedHost
-import moonrockz.lander.logging.{Logger, Session}
+import moonrockz.lander.hosting.logging.{LoggedHost, Preflight}
+import moonrockz.lander.logging.{Logger, Session, Stream}
 import java.nio.file.Path
 
 /** Small JVM application with a strict text greeting and a single command. */
@@ -73,33 +73,16 @@ object Launcher:
     })
     finish(app, discovery, exit)
 
-  private[lander] def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
-    val extra =
-      if discovery then " [--environment NAME] [--profiles LIST ... | --no-profiles]" else ""
-    val usage = s"Usage: ${app.value} [--config PATH | --config=PATH | -h | --help]$extra"
+  private def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
+    Preflight.notice(exit, Preflight.usage(app, discovery), Reports.format).foreach { notice =>
+      notice.stream match
+        case Stream.Stdout => println(notice.text)
+        case Stream.Stderr => Reports.report(notice.text)
+    }
     exit match
-      case Exit.Success => 0
-      case Exit.Help =>
-        println(usage)
-        0
-      case Exit.InvalidOption(error) =>
-        Reports.report(error.message, Reports.configuration(error))
-        Reports.report(usage, Vector(Reports.diagnostic("command.usage", usage)))
-        2
-      case Exit.Usage =>
-        Reports.report(usage, Vector(Reports.diagnostic("command.usage", usage)))
-        2
-      case Exit.ConfigurationFailed(error) =>
-        Reports.report(error.message, Reports.configuration(error))
-        2
-      case Exit.CommandFailed =>
-        Reports.report(
-          "Command failed",
-          Vector(Reports.diagnostic("command.failed", "Command failed"))
-        )
-        1
-    end match
-  end finish
+      case Exit.Success | Exit.Help => 0
+      case Exit.InvalidOption(_) | Exit.Usage | Exit.ConfigurationFailed(_) => 2
+      case Exit.CommandFailed => 1
 
   /** Load and validate once. Opening the optional session occurs before the first source event. */
   def configured[A](app: AppName, args: Vector[String], options: DiscoveryOptions, base: Path)(

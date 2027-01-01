@@ -19,8 +19,15 @@ object Reports:
   private[lander] def machine: Boolean = sys.env.get("MOON_LANDER_DIAGNOSTICS").contains("jsonl")
   private[lander] def format: DirectFormat =
     if machine then DirectFormat.JsonLines else DirectFormat.Text
-  private[lander] def report(legacy: String, records: => Vector[Diagnostic]): Unit =
-    if machine then write(records) else System.err.println(legacy)
+
+  /** Write one report to standard error. Its records have the line end of JSON Lines on each
+    * system.
+    */
+  private[lander] def report(text: String): Unit =
+    if machine then
+      System.err.write((text + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      System.err.flush()
+    else System.err.println(text)
 
   private def write(records: Vector[Diagnostic]): Unit = records.foreach { record =>
     System.err.write(format.line(record).getBytes(java.nio.charset.StandardCharsets.UTF_8))

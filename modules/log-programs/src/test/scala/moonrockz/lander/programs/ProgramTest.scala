@@ -14,7 +14,8 @@ class ProgramTest extends Test[Any]:
     val owned = OwnerMode.values.toVector.map(Program.Own(_, logs, "from the owner"))
     val hosted = HostScenario.values.toVector.map(Program.Host(_, logs))
     val completed = CompletionScenario.values.toVector.map(Program.Complete(_, logs))
-    val all = shown ++ owned ++ hosted ++ completed
+    val configured = ConfiguredScenario.values.toVector.map(Program.Configure(_, logs))
+    val all = shown ++ owned ++ hosted ++ completed ++ configured
     assert(all.map(_.arguments.head).distinct.size == all.size)
     all.foreach { program =>
       assert(Program.parse(program.arguments) == Result.succeed(program), program.toString)

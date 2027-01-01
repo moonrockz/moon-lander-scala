@@ -1,6 +1,6 @@
 package moonrockz.lander.hosting
 
-import kyo.*
+import kyo.{ExitCode as _, *}
 
 trait StopToken:
   def stopRequested: Boolean < Sync

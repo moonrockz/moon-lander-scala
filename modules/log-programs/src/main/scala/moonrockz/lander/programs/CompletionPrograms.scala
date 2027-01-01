@@ -105,8 +105,7 @@ final private class CompletionPrograms[P](machine: Machine[P]):
           _ = hold(report.destinations.forall(_.counts.confirmed == report.accepted), report)
           _ = hold(end != Progress.DiagnosticStarted || scenario == ShutdownTimeout, report)
           _ <- say(
-            s"""{"reason":"${reason(outcome)}","exit_code":${code.value},"hooks":$started,""" +
-              s""""commands":$commanded,"closed":true}"""
+            record(outcome, code, started, commanded, closed = true)
           )
           _ <- scenario match
             case ReporterFailure | ReporterFailureInterrupt | ReporterFailureTerminate =>
@@ -130,7 +129,18 @@ private object CompletionPrograms:
       Some(SignalKind.Terminate)
     case _ => None
 
-  def reason(outcome: Outcome): String = outcome.reason match
+  /** The line that a completion function prints. */
+  def record(
+      outcome: Outcome,
+      code: ExitCode,
+      hooks: Int,
+      commands: Int,
+      closed: Boolean
+  ): String =
+    s"""{"reason":"${reason(outcome)}","exit_code":${code.value},"hooks":$hooks,""" +
+      s""""commands":$commands,"closed":$closed}"""
+
+  private def reason(outcome: Outcome): String = outcome.reason match
     case StopReason.Completed => "completed"
     case StopReason.Requested => "requested"
     case StopReason.Embedder => "embedder"

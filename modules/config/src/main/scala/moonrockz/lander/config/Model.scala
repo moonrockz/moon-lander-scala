@@ -209,6 +209,9 @@ enum Origin:
   case File(path: String)
   case Environment(variable: String)
 
+  /** A command line option that sets a value. */
+  case Argument(option: OverrideOption)
+
   /** The source name follows the pinned configuration API. */
   def source: String = this match
     case Explicit => "none"
@@ -216,6 +219,7 @@ enum Origin:
     case Defaults => "defaults"
     case File(path) => path
     case Environment(_) => "environment"
+    case Argument(_) => "overrides"
 
   def label: String = this match
     case Explicit => "none"
@@ -223,6 +227,7 @@ enum Origin:
     case Defaults => "defaults"
     case File(path) => s"file $path"
     case Environment(variable) => s"environment $variable"
+    case Argument(option) => s"option ${option.flag}"
 end Origin
 
 /** Choose the optional application file or require the specified path. */
