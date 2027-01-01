@@ -273,8 +273,8 @@ object Verdict:
 
   def of(pair: Pair, failures: Vector[Failure]): Verdict = of(Run.OfPair(pair), failures)
 
-/** A system with runs of its own: signal runs, and on Linux and macOS the runs of the Scala Native
-  * client. `word` names it for `--require-runs`, and `title` in a sentence of a report.
+/** A system with runs of its own: signal runs, and on Linux the runs of the Scala Native client.
+  * `word` names it for `--require-runs`, and `title` in a sentence of a report.
   */
 enum SuiteSystem(val word: String, val title: String) derives CanEqual:
   case Linux extends SuiteSystem("linux", "Linux")
@@ -391,8 +391,13 @@ object NativeRun:
   * one outside this package.
   */
 enum NativeNotRun derives CanEqual:
-  /** `kyo-net` has no backend for the system of the runner. */
+  /** `kyo-net` has no Scala Native backend for the system of the runner. */
   case NoBackend private[compat] (run: NativeRun)
+
+  /** macOS: the published `kyo-net` 1.0.0-RC7 holds stubs in the place of its `kqueue` bindings, so
+    * no Scala Native program opens a connection there. A Kyo release has to end this case.
+    */
+  case BlockedByKyo private[compat] (run: NativeRun)
 
   /** The task read `expected`, and the runner read `found`. This one is a failure. */
   case OtherSystem private[compat] (run: NativeRun, expected: SuiteSystem, found: SuiteHost)
@@ -400,11 +405,14 @@ enum NativeNotRun derives CanEqual:
   /** The run that did not run. */
   def asked: Asked.Listed = this match
     case NoBackend(run) => run.asked
+    case BlockedByKyo(run) => run.asked
     case OtherSystem(run, _, _) => run.asked
 
   /** The reason, for a line of the report. */
   def text: String = this match
-    case NoBackend(_) => "the Scala Native client has a network backend on Linux and macOS only"
+    case NoBackend(_) => "Kyo has no network backend for Scala Native on this system"
+    case BlockedByKyo(_) =>
+      "Kyo opens no connection from Scala Native on macOS yet (getkyo/kyo#2283)"
     case OtherSystem(_, expected, found) =>
       s"the task read ${expected.title}, and the runner read ${found.title}"
 end NativeNotRun
@@ -428,8 +436,8 @@ object ClientPlan:
           case Some(system) => Left(NativeNotRun.OtherSystem(run, system, host))
           case None =>
             host match
-              case SuiteHost.Known(SuiteSystem.Linux | SuiteSystem.MacOs) =>
-                Right(ClientPlan(asked))
+              case SuiteHost.Known(SuiteSystem.Linux) => Right(ClientPlan(asked))
+              case SuiteHost.Known(SuiteSystem.MacOs) => Left(NativeNotRun.BlockedByKyo(run))
               case SuiteHost.Known(SuiteSystem.Windows) | SuiteHost.Other =>
                 Left(NativeNotRun.NoBackend(run))
 end ClientPlan
@@ -597,7 +605,8 @@ object Judge:
       case SuiteResult.NativeDidNotRun(notRun) =>
         val name = notRun.asked.run.name
         notRun match
-          case NativeNotRun.NoBackend(_) => Vector(s"not run $name: ${notRun.text}")
+          case NativeNotRun.NoBackend(_) | NativeNotRun.BlockedByKyo(_) =>
+            Vector(s"not run $name: ${notRun.text}")
           case NativeNotRun.OtherSystem(_, _, _) =>
             Vector(s"FAIL $name: the native run did not run: ${notRun.text}")
 
@@ -620,7 +629,7 @@ object Judge:
     case SuiteResult.NativeDidNotRun(notRun) =>
       notRun match
         case NativeNotRun.OtherSystem(_, _, _) => Some(Missed.Refused)
-        case NativeNotRun.NoBackend(_) => Some(Missed.NotRun)
+        case NativeNotRun.NoBackend(_) | NativeNotRun.BlockedByKyo(_) => Some(Missed.NotRun)
     case SuiteResult.SignalNotRun(_) | SuiteResult.Ran(_, _) => None
 
   /** The last line of a report with the pairs, the silent runs and the signal runs of `results`,

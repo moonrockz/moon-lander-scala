@@ -2,7 +2,7 @@ name: Run the SignalR peers
 description: >-
   Run the SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes,
   the official JavaScript client in Node.js and Bun, the Scala.js client in Node.js, Bun and
-  Chromium, and on Linux and macOS the Scala Native client.
+  Chromium, and on Linux the Scala Native client.
 runs:
   using: composite
   steps:

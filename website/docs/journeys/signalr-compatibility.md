@@ -16,8 +16,8 @@ mise run check:signalr
 
 The task needs the two .NET SDKs and Bun that `.config/mise/config.toml` pins.
 `mise install` installs them. The task itself installs the JavaScript packages
-and the Chromium of Playwright, and links the Scala.js client. On Linux and
-macOS it also links the Scala Native client, which needs Clang and the OpenSSL
+and the Chromium of Playwright, and links the Scala.js client. On Linux
+it also links the Scala Native client, which needs Clang and the OpenSSL
 headers. `mise run check`
 does not run the suite; CI runs it for a change of a SignalR module and for
 each push to `main`.
@@ -29,7 +29,7 @@ A pair is one server and one client, and at least one of them is ours.
 | Pair | Server | Client |
 | --- | --- | --- |
 | `ours-jvm` | Moon-Lander `HubServer` | Moon-Lander client, JVM |
-| `ours-native` | Moon-Lander `HubServer` | Moon-Lander client, Scala Native on Linux and macOS |
+| `ours-native` | Moon-Lander `HubServer` | Moon-Lander client, Scala Native on Linux |
 | `ours-node`, `ours-bun` | Moon-Lander `HubServer` | Moon-Lander client, Scala.js in Node.js and in Bun |
 | `ours-chromium` | Moon-Lander `HubServer` | Moon-Lander client, Scala.js in a page of Chromium |
 | `dotnet10-client` | Moon-Lander `HubServer` | .NET client 10.0.14 on a .NET 10 runtime |
@@ -41,10 +41,13 @@ A pair is one server and one client, and at least one of them is ours.
 
 These are nineteen pairs. Our server runs on the JVM.
 
-The Scala Native client runs on Linux and macOS, because `kyo-net` has no
-Scala Native backend for Windows. On Windows the report lists its three pairs
-and its silent run as not run. They do not count as passed and do not fail the
-task. On Linux the task first checks, in a process for each case, which network
+The Scala Native client runs on Linux only. On macOS the published `kyo-net`
+1.0.0-RC7 opens no connection from Scala Native
+([getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283)), and for Windows
+it has no Scala Native backend
+([issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99)). On these
+two systems the report lists its three pairs and its silent run as not run. They
+do not count as passed and do not fail the task. On Linux the task first checks, in a process for each case, which network
 backend the client takes (`mise run check:signalr-backend`).
 
 The Scala.js client is one linked script, `signalr-peers/scala-js/linked/main.js`.
@@ -64,7 +67,7 @@ code of our server in it.
 | Run | Client |
 | --- | --- |
 | `silent-jvm` | Moon-Lander client, JVM |
-| `silent-native` | Moon-Lander client, Scala Native on Linux and macOS |
+| `silent-native` | Moon-Lander client, Scala Native on Linux |
 | `silent-node`, `silent-bun` | Moon-Lander client, Scala.js in Node.js and in Bun |
 
 | Check | The server | The client must |
@@ -214,7 +217,7 @@ no silent run and no signal run.
 
 The task installs the JavaScript packages with `npm ci` and Chromium with
 Playwright, builds the two .NET projects in locked mode, links the Scala.js
-and the Scala Native client, and then starts each pair: the hub program first, and
+client and on Linux the Scala Native client, and then starts each pair: the hub program first, and
 the client program when the hub printed its port. Every hub binds port 0, so two
 runs on one machine do not collide.
 
@@ -243,10 +246,10 @@ On Windows the lines of the native runs, of the signal runs and the last line
 are these:
 
 ```text
-not run ours-native: the Scala Native client has a network backend on Linux and macOS only
-not run aspnet10-native: the Scala Native client has a network backend on Linux and macOS only
-not run aspnet11-native: the Scala Native client has a network backend on Linux and macOS only
-not run silent-native: the Scala Native client has a network backend on Linux and macOS only
+not run ours-native: Kyo has no network backend for Scala Native on this system
+not run aspnet10-native: Kyo has no network backend for Scala Native on this system
+not run aspnet11-native: Kyo has no network backend for Scala Native on this system
+not run silent-native: Kyo has no network backend for Scala Native on this system
 pass signal-int-ours: 2 signal checks
 not run signal-term-ours: the suite has no way to send the event of SIGTERM on Windows
 pass signal-int-aspnet10: 2 signal checks
@@ -254,6 +257,12 @@ not run signal-term-aspnet10: the suite has no way to send the event of SIGTERM 
 pass signal-int-aspnet11: 2 signal checks
 not run signal-term-aspnet11: the suite has no way to send the event of SIGTERM on Windows
 16 of 16 pairs passed, 3 of 3 silent runs passed, 3 of 3 signal runs passed, 3 signal runs not run, 4 native runs not run
+```
+
+On macOS the six signal runs run, and the four native runs have another reason:
+
+```text
+not run ours-native: Kyo opens no connection from Scala Native on macOS yet (getkyo/kyo#2283)
 ```
 
 A failure names the pair, the scenario, and the reason that the client gave. The
@@ -339,7 +348,7 @@ joins fragments, which `kyo-http` 1.0.0-RC7 does not
 ## What is not in this slice
 
 - A server of this port on Scala Native, and its pairs.
-- The Scala Native client on Windows.
+- The Scala Native client on macOS and on Windows.
 - A browser other than Chromium, the browser pair against an ASP.NET Core hub,
   and a page of another origin than its hub.
 - A silent run in a browser.

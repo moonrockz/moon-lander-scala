@@ -5,7 +5,7 @@ sidebar_label: signalr-client-net
 
 import Module from '@site/src/components/Module';
 
-Give a Scala Native program on Linux or macOS the network transport of the
+Give a Scala Native program on Linux the network transport of the
 [SignalR client](signalr-client.md).
 
 <Module />
@@ -34,14 +34,21 @@ headers, and link its libraries:
 nativeConfig ~= (_.withLinkingOptions(_ ++ Seq("-lssl", "-lcrypto")))
 ```
 
-- On macOS, install `openssl@3` with Homebrew. Add `-I<prefix>/include` to the
-  compile options and `-L<prefix>/lib` to the linking options, where
-  `brew --prefix openssl@3` prints the prefix.
-- On a Linux machine with the liburing headers, add `-luring`. `kyo-net` compiles
-  its `io_uring` code when it finds them.
+On a machine with the liburing headers, add `-luring`. `kyo-net` compiles its
+`io_uring` code when it finds them.
 
-Windows has no transport, because `kyo-net` 1.0.0-RC7 has no backend for it
-there. A program that uses the connection core with a `ClientTransport` of its
+## Where it does not run
+
+- **macOS.** The published `kyo-net` 1.0.0-RC7 opens no connection from Scala
+  Native there
+  ([getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283)). The client
+  refuses negotiate and the open with the cause `UnsupportedNetBackend`. It will
+  run there after a Kyo release with the fix.
+- **Windows.** `kyo-net` has no Scala Native backend for it, and a program with
+  this module does not link
+  ([issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99)).
+
+A program that uses the connection core with a `ClientTransport` of its
 own depends on `signalr-client` only, and needs none of this.
 
 See [the network guide](../journeys/signalr-network.md#the-client-transport-on-scala-native)

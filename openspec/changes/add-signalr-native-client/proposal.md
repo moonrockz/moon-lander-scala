@@ -20,26 +20,27 @@ The same program refused a certificate that it does not trust and one for anothe
 journey
     title J3.6 Connect a Scala Native program to a SignalR hub
     section Call
-      j36.native Connect a Scala Native program to a hub on Linux and macOS: 5: Developer
+      j36.native Connect a Scala Native program to a hub on Linux: 5: Developer
       j36.secure Connect it to a wss hub whose certificate the system trusts: 4: Developer
     section Prove
       j36.pairs Run the scenario list for it against our server and ASP.NET Core 10 and 11: 5: Developer
       j36.silent Run it against a server that stays silent: 4: Developer
     section Operate
-      j36.report Read in the report why Windows runs no native pair: 3: Operator
+      j36.report Read in the report why Windows and macOS run no native pair: 3: Operator
 ```
 
-- New module `moon-lander-signalr-client-net` (Scala Native only): `KyoNetTransport` for Linux and macOS, on `kyo-http` and `kyo-net`. It has the name, the package and the rules of the JVM transport. On Linux it runs on `epoll`.
+- New module `moon-lander-signalr-client-net` (Scala Native only): `KyoNetTransport` for Linux, on `kyo-http` and `kyo-net`. It has the name, the package and the rules of the JVM transport, and it runs on `epoll`.
 - `moon-lander-signalr-client`: the parts of `KyoNetTransport` that both targets share move to a source directory that the JVM and the new module compile. The JVM artifact and its API stay as they are.
 - `moon-lander-signalr-compat` gets a Scala Native client program, three pairs (`ours-native`, `aspnet10-native`, `aspnet11-native`) and the silent run `silent-native`. The suite then has nineteen pairs and four silent runs.
-- On Windows the suite reports the three native pairs and `silent-native` as not run, with the reason. They do not fail the task there. The task names the system that must run them, as it does for the signal runs, so its option `--require-signal-runs` becomes `--require-runs`.
-- `mise run check:signalr` links the native client on Linux and macOS.
+- On Windows and macOS the suite reports the three native pairs and `silent-native` as not run, each system with its own reason. They do not fail the task there. The task names the system that must run them, as it does for the signal runs, so its option `--require-signal-runs` becomes `--require-runs`.
+- `mise run check:signalr` links the native client on Linux.
 - CI: the new module and the native tests of the suite join one half of `Scala Native` on Linux. The Windows half and a local `mise run test:native` on Windows leave both out, and the CI contract names that exception.
 - `PORTING.md`, `openspec/port.yaml` and the guides: what runs where, what a program has to install and link, and the open points.
 
 ### Out of Scope
 
-- Scala Native on Windows. `kyo-net` 1.0.0-RC7 has no backend there, and its C sources do not compile there. The source runs its native pairs on Linux and macOS only. A transport for Windows needs sockets of our own.
+- Scala Native on macOS. The published `kyo-net` 1.0.0-RC7 opens no connection there ([Kyo issue 2283](https://github.com/getkyo/kyo/issues/2283)). The owner decided on 2027-01-01 to ship the client for Linux and to add macOS with the Kyo release that holds the fix.
+- Scala Native on Windows. `kyo-net` 1.0.0-RC7 has no backend there, and its C sources do not compile there. The source runs its native pairs on Linux and macOS only. A transport for Windows needs a backend in Kyo or sockets of our own ([issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99)).
 - The Scala Native listener and its pairs. They are the next change.
 - A TLS library other than OpenSSL, and a trust store of the program.
 - MessagePack, Server-Sent Events, long polling and automatic reconnect.

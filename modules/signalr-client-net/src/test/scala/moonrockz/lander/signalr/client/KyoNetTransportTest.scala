@@ -1,11 +1,13 @@
 package moonrockz.lander.signalr.client
 
+import java.net.{InetAddress, ServerSocket, SocketTimeoutException}
 import java.nio.file.{Files, Path}
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kyo.*
 import kyo.net.{Connection, NetTlsConfig}
-import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.{OwnThread, must}
+import scala.scalanative.meta.LinktimeInfo
 import scala.scalanative.unsafe.*
 
 /** The cases of both targets on Scala Native, and TLS with the OpenSSL that the program links
@@ -76,31 +78,52 @@ class KyoNetTransportTest extends KyoNetTransportContract:
       )
     yield (result, served.head.get())
 
-  "R154 a wss URL connects with TLS to a server whose certificate the trust files hold, and the files that SSL_CERT_FILE adds count" in
-    Sync.defer(identities).map { known =>
-      openOver(known.trusted).map { (result, head) =>
-        assert(must(result) == ClientSocketEvent.Text("hello"))
-        assert(head.startsWith("GET /chat?id=abc HTTP/1.1\r\n"))
-        assert(head.contains("\r\nAuthorization: Bearer t-ana\r\n"))
-      }
-    }
+  if LinktimeInfo.isLinux then
+    overTheNetwork()
 
-  "R154 a wss URL fails before the upgrade request when no trust file holds the certificate" in
-    Sync.defer(identities).map { known =>
-      openOver(known.unknown).map { (result, head) =>
-        assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
-        assert(!result.toString.contains("t-ana"))
-        assert(head == "")
+    "R154 a wss URL connects with TLS to a server whose certificate the trust files hold, and the files that SSL_CERT_FILE adds count" in
+      Sync.defer(identities).map { known =>
+        openOver(known.trusted).map { (result, head) =>
+          assert(must(result) == ClientSocketEvent.Text("hello"))
+          assert(head.startsWith("GET /chat?id=abc HTTP/1.1\r\n"))
+          assert(head.contains("\r\nAuthorization: Bearer t-ana\r\n"))
+        }
       }
-    }
 
-  "R154 a wss URL fails before the upgrade request when the trusted certificate names another host" in
-    Sync.defer(identities).map { known =>
-      openOver(known.otherHost).map { (result, head) =>
-        assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
-        assert(head == "")
+    "R154 a wss URL fails before the upgrade request when no trust file holds the certificate" in
+      Sync.defer(identities).map { known =>
+        openOver(known.unknown).map { (result, head) =>
+          assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
+          assert(!result.toString.contains("t-ana"))
+          assert(head == "")
+        }
       }
+
+    "R154 a wss URL fails before the upgrade request when the trusted certificate names another host" in
+      Sync.defer(identities).map { known =>
+        openOver(known.otherHost).map { (result, head) =>
+          assert(result.failure.exists(_.isInstanceOf[TransportFailure.Unreachable]))
+          assert(head == "")
+        }
+      }
+  else
+    "R613 a system without a backend of this client refuses negotiate and the open, and makes no connection" in {
+      val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+      server.setSoTimeout(200)
+      val address = url("http", server.getLocalPort)
+      val refused = Result.fail(TransportFailure.Unreachable("UnsupportedNetBackend"))
+      for
+        negotiated <- Abort.run[TransportFailure](
+          new KyoNetTransport().negotiate(address, Some(token))
+        )
+        opened <- Abort.run[TransportFailure](new KyoNetTransport().open(address, Some(token)))
+        accepted <- OwnThread.run(scala.util.Try(server.accept()))
+        _ <- Sync.defer(server.close())
+      yield
+        assert(negotiated == refused && opened == refused)
+        assert(accepted.failed.toOption.exists(_.isInstanceOf[SocketTimeoutException]))
     }
+  end if
 end KyoNetTransportTest
 
 object KyoNetTransportTest:

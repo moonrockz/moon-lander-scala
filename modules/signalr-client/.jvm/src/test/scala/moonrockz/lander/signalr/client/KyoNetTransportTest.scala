@@ -23,6 +23,8 @@ class KyoNetTransportTest extends KyoNetTransportContract:
   private def tlsTransport(trust: NetTlsConfig): KyoNetTransport =
     new KyoNetTransport(SignalRTimeDefaults.CloseGrace, SizeLimit.DefaultWebSocketMessage, trust)
 
+  overTheNetwork()
+
   "R154 a wss URL connects with TLS to a server whose certificate the client trusts" in {
     val material = TlsMaterial.make()
     serve(tlsListener(material))(fragmentedSession).map { served =>

@@ -14,7 +14,7 @@ enum JsHost(val command: String) derives CanEqual:
 enum OurClient derives CanEqual:
   case Jvm
 
-  /** The linked program of Scala Native. It runs on Linux and macOS only. */
+  /** The linked program of Scala Native. It runs on Linux only. */
   case Native
   case Js(host: JsHost)
 

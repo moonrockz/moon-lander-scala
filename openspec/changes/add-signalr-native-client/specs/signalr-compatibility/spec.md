@@ -120,11 +120,15 @@ On Linux and macOS the suite SHALL send SIGINT and SIGTERM. On Windows it SHALL 
 
 ### Requirement: R614 Systems of the Scala Native client
 
-On Linux and macOS the suite SHALL run each pair and the silent run of the Scala Native client. On each other system it SHALL report them as not run, with the reason, and SHALL NOT count them as passed. Where the caller names the system that the suite runs on, the suite SHALL fail each run of the Scala Native client when it reads another system.
+On Linux the suite SHALL run each pair and the silent run of the Scala Native client. On each other system it SHALL report them as not run, with the reason of that system, and SHALL NOT count them as passed. Where the caller names the system that the suite runs on, the suite SHALL fail each run of the Scala Native client when it reads another system.
 
 #### Scenario: @j36.report @R614 Windows
 - **WHEN** the suite runs on Windows and each run that ran passed
 - **THEN** it lists the three pairs and the silent run of the Scala Native client as not run with the reason, counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0
+
+#### Scenario: @j36.report @R614 macOS
+- **WHEN** the suite runs on macOS and each run that ran passed
+- **THEN** it lists the three pairs and the silent run of the Scala Native client as not run with the Kyo issue that blocks them, counts sixteen pairs, three silent runs and six signal runs as passed, and the task ends with the exit code 0
 
 #### Scenario: @j36.report @R614 Only a native pair on Windows
 - **WHEN** the suite is asked on Windows for `aspnet10-native` and nothing else

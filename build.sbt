@@ -742,7 +742,7 @@ lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
-// The transport of the client for Scala Native on Linux and macOS. `kyo-http` and `kyo-net` bring C
+// The transport of the client for Scala Native on Linux. `kyo-http` and `kyo-net` bring C
 // sources that need OpenSSL and do not compile on Windows, so a program with the connection core
 // only does not get them.
 lazy val signalrClientNet = crossProject(NativePlatform)
@@ -787,12 +787,12 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     Compile / run / fork := true,
     Compile / run / mainClass := Some("moonrockz.lander.signalr.compat.Runner"),
     // The runner starts the linked clients of Scala.js and Scala Native, so a run links them first
-    // and never starts an old file. Scala Native has a network backend on Linux and macOS only.
+    // and never starts an old file. The client of Scala Native has a network on Linux only.
     Compile / run := (Compile / run)
       .dependsOn(
         (LocalProject("signalrCompatJS") / Compile / fastLinkJS) +:
           Option
-            .when(scala.util.Properties.isLinux || scala.util.Properties.isMac)(
+            .when(scala.util.Properties.isLinux)(
               LocalProject("signalrCompatNative") / linkNativeClient
             )
             .toSeq*

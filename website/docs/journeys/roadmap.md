@@ -179,7 +179,8 @@ Native clients of this port, and ASP.NET Core hubs, .NET clients and
 Its signal leg (J3.4) stops a hosted hub and the ASP.NET Core hubs with SIGINT
 and SIGTERM: each ends with the exit code 0. The leg runs on Linux and macOS,
 and with Ctrl+C on Windows (J3.5). The Scala Native client (J3.6) runs on
-Linux and macOS. A Scala Native listener remains planned.
+Linux. macOS waits for a Kyo release, and Windows and a Scala Native listener
+remain planned.
 
 ## J4-auth — Enforce authorization across boundaries
 

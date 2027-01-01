@@ -31,7 +31,7 @@ Where the hub URL has the scheme `https` or `wss`, the JVM client and the Scala 
 
 ### Requirement: R151 Client targets
 
-The client SHALL run on the JVM, on Scala.js, and on Scala Native for Linux and macOS. On Scala.js one linked program SHALL run in Chromium, in Node.js and in Bun. The Scala.js transport SHALL reach its host only through `fetch` and `WebSocket`, and SHALL need no module of Node.js.
+The client SHALL run on the JVM, on Scala.js, and on Scala Native for Linux. On Scala.js one linked program SHALL run in Chromium, in Node.js and in Bun. The Scala.js transport SHALL reach its host only through `fetch` and `WebSocket`, and SHALL need no module of Node.js.
 
 #### Scenario: @j33.browser @R151 Same program on three hosts
 - **WHEN** one linked Scala.js client program runs the scenario list in Chromium, in Node.js and in Bun against one server of this port
@@ -42,7 +42,7 @@ The client SHALL run on the JVM, on Scala.js, and on Scala Native for Linux and 
 - **THEN** the connection starts, and no global was called
 
 #### Scenario: @j36.native @R151 Scala Native program
-- **WHEN** a Scala Native client program runs the scenario list on Linux or on macOS against one server of this port
+- **WHEN** a Scala Native client program runs the scenario list on Linux against one server of this port
 - **THEN** each scenario that the pair supports passes
 
 #### Scenario: @j36.native @R151 Program with the connection core only
@@ -53,7 +53,7 @@ The client SHALL run on the JVM, on Scala.js, and on Scala Native for Linux and 
 
 ### Requirement: R613 Network backend of the Scala Native client
 
-The Scala Native client SHALL run its connections on `epoll` on Linux and on `kqueue` on macOS. Where the program chose no backend of `kyo-net` and did not use `kyo-net` before, the client SHALL choose `epoll` on Linux. If `kyo-net` runs or would run on another backend, then negotiate and the open of the WebSocket SHALL fail before they connect, and the failure SHALL name the cause.
+The Scala Native client SHALL run its connections on Linux, on `epoll`. Where the program chose no backend of `kyo-net` and did not use `kyo-net` before, the client SHALL choose `epoll`. If `kyo-net` runs or would run on another backend, or the system is not Linux, then negotiate and the open of the WebSocket SHALL fail before they connect, and the failure SHALL name the cause.
 
 #### Scenario: @j36.native @R613 No choice of the program
 - **WHEN** a Scala Native program on Linux names no backend and starts a connection, on a machine where `io_uring` can run
@@ -70,3 +70,7 @@ The Scala Native client SHALL run its connections on `epoll` on Linux and on `kq
 #### Scenario: @j36.native @R613 Another backend by name
 - **WHEN** the variable `KYO_NET_BACKEND` names `io_uring` and a Scala Native program starts a connection, with or without liburing
 - **THEN** the start fails as an unreachable server with the cause `UnsupportedNetBackend`, and no connection is made
+
+#### Scenario: @j36.native @R613 System that is not Linux
+- **WHEN** a Scala Native program on macOS negotiates and opens a WebSocket
+- **THEN** each of the two fails as an unreachable server with the cause `UnsupportedNetBackend`, and no connection is made

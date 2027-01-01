@@ -88,6 +88,12 @@ Feature: Judge the SignalR compatibility run of each pair
     And its summary counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0
 
   @j36.report @R614
+  Scenario: Report the runs of the Scala Native client as not run on macOS
+    When the suite runs on macOS with --require-runs macos and every run that ran passed
+    Then it lists the three pairs and the silent run of the Scala Native client as not run with the Kyo issue that blocks them
+    And its summary counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0
+
+  @j36.report @R614
   Scenario: Fail each run of the Scala Native client when the runner reads another system than the task
     When the suite runs with --require-runs linux on a runner that reads Windows
     Then its report names each run of the Scala Native client as a failure with both systems, and the task ends with a nonzero exit code

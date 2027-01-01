@@ -13,9 +13,12 @@ import scala.scalanative.unsigned.*
 /** What `KyoNetTransport` needs of its target, on Scala Native. The JVM has an object with the same
   * members.
   *
-  * Linux runs on `epoll` and macOS on `kqueue`. `kyo-net` prefers `io_uring` on a Linux machine
-  * that has it, and there the close of a connection keeps its descriptor while the peer does not
-  * read.
+  * The client runs on Linux, on `epoll`. `kyo-net` prefers `io_uring` on a machine that has it, and
+  * there the close of a connection keeps its descriptor while the peer does not read.
+  *
+  * It refuses macOS. The published `kyo-net` 1.0.0-RC7 opens no connection there, because it holds
+  * stubs in the place of its `kqueue` bindings ([[https://github.com/getkyo/kyo/issues/2283 Kyo
+  * issue 2283]]).
   */
 private[client] object NetHost:
   /** The name that forces a backend: a system property, or the variable `KYO_NET_BACKEND`. */
@@ -89,8 +92,7 @@ private[client] object NetHost:
 
   /** The transport of `kyo-net`, or the reason why this client does not run on it. */
   def transport: Transport < (Sync & Abort[TransportFailure]) =
-    if LinktimeInfo.isMac then build
-    else if LinktimeInfo.isLinux then
+    if LinktimeInfo.isLinux then
       for
         _ <- Sync.defer(chooseEpoll())
         // A refused name must not load `kyo-net`: its choice stays for the whole process.

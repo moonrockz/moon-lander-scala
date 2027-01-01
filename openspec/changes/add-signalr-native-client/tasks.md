@@ -1,11 +1,12 @@
 # Tasks
 
-## 1. One pair on Linux and macOS
+## 1. One pair on Linux, and a trial on macOS
 
 - [x] 1.1 Add `signalrClientNet` as `crossProject(NativePlatform)` with the OpenSSL link setting, and move the shared sources of `KyoNetTransport` to `.jvm-native`. Verify with `sbt "signalrClientJVM/testFull"` (same counts as before) and with `sbt "signalrClientNetNative/Test/nativeLink"` on Linux.
 - [x] 1.2 Write `NetHost` for Scala Native: `getentropy`, the steps of NATIVE-5 and the pure `judge`. Test `judge` as a table first. Verify with `sbt "signalrClientNetNative/testFull"` on Linux.
 - [x] 1.3 Add the Scala Native target and the client program to `signalrCompat`, and the pair `ours-native`. Verify with `mise run check:signalr --pair ours-native` on Linux.
-- [ ] 1.4 Run the same pair on macOS in CI. If it fails for a reason outside this repository, stop and ask the owner (NATIVE-1).
+- [x] 1.4 Run the same pair on macOS in CI. If it fails for a reason outside this repository, stop and ask the owner (NATIVE-1). It failed because of Kyo issue 2283, and the owner chose Linux for now.
+- [ ] 1.5 Refuse macOS in the client and report its native runs as not run with the Kyo issue. Verify with `sbt "signalrCompatJVM/testFull; acceptance/testFull"`, and on macOS in CI with the tests of both Scala Native projects and with `mise run check:signalr`.
 
 ## 2. The transport over a real socket
 
@@ -23,7 +24,7 @@
 
 ## 4. Build and CI
 
-- [ ] 4.1 Put both projects into the lists of NATIVE-10. Change the CI contract first, so that it reads `run` and `run_windows` by themselves, and show that it fails for another difference. Verify with `mise run lint:ci`.
+- [x] 4.1 Put both projects into the lists of NATIVE-10. Change the CI contract first, so that it reads `run` and `run_windows` by themselves, and show that it fails for another difference. Verify with `mise run lint:ci`.
 - [x] 4.2 Link the native client in `mise-tasks/check/signalr`, and install `liburing-dev` in the Linux job of the SignalR peers only. Run `backend-check` in that job and in the job of the Scala Native tests.
 - [ ] 4.3 Check that `mise run build` and `mise run test:native:protocols` pass on Windows.
 

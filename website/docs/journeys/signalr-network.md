@@ -19,7 +19,7 @@ Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
 | `HubEndpoint`: one request in, one response or one upgrade out | yes | yes | yes |
 | `HubConnection`: the typed client over a `ClientTransport` | yes | yes | yes |
 | `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | no |
-| `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | Linux and macOS |
+| `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | Linux |
 | `FetchTransport`: the client transport on `fetch` and `WebSocket` | no | yes | no |
 
 `HubEndpoint` and `HubConnection` hold the SignalR rules and do no network I/O.
@@ -549,8 +549,8 @@ a failure.
 ### The client transport
 
 `KyoNetTransport` runs on the JVM, and [on Scala
-Native](#the-client-transport-on-scala-native) for Linux and macOS. `kyo-http` sends the negotiate request,
-and the WebSocket is a client of this module over a `kyo-net` connection.
+Native](#the-client-transport-on-scala-native) for Linux. `kyo-http` sends the
+negotiate request, and the WebSocket is a client of this module over a `kyo-net` connection.
 
 - **Fragments.** A server can send one message in several WebSocket frames.
   ASP.NET Core does so for a message of a few kilobytes. The transport joins
@@ -618,10 +618,13 @@ val connection: HubConnection < (Scope & Async & Abort[ClientError]) =
 ### The client transport on Scala Native
 
 The module [signalr-client-net](../modules/signalr-client-net.md) has
-`KyoNetTransport` for Scala Native on Linux and macOS. It behaves as the JVM
+`KyoNetTransport` for Scala Native on Linux. It behaves as the JVM
 transport does, apart from these points:
 
-- **Backend.** The client runs on `epoll` on Linux and on `kqueue` on macOS.
+- **Linux only.** On macOS each negotiate and each open fails with the cause
+  `UnsupportedNetBackend`, because the published `kyo-net` 1.0.0-RC7 opens no
+  connection there ([getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283)).
+- **Backend.** The client runs on `epoll`.
   `io_uring` is refused: it keeps the descriptor of a closed connection whose
   peer does not read. When your program names no backend, the client chooses
   `epoll` before `kyo-net` loads.
@@ -634,15 +637,14 @@ transport does, apart from these points:
 - **Trusted certificates.** They are the certificate files that the linked
   OpenSSL uses by default, and the bundle files of the system.
   `SSL_CERT_FILE` and `SSL_CERT_DIR` add to them. They take none away, so you
-  cannot limit the trust to your own authority with them. The Keychain of
-  macOS is not read.
+  cannot limit the trust to your own authority with them.
 - **OpenSSL at run time.** The program needs the OpenSSL libraries that it was
   linked with.
 
 ## What is not in this slice
 
-- A client transport for Scala Native on Windows. The connection core runs
-  there over a `ClientTransport` that you supply.
+- A client transport for Scala Native on macOS and on Windows. The connection core
+  runs there over a `ClientTransport` that you supply.
 - A listener for Scala.js and Scala Native.
 - Compatibility runs against ASP.NET Core, the .NET client, and
   `@microsoft/signalr`. They are [J3.3](signalr-compatibility.md).

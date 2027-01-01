@@ -397,7 +397,7 @@ capabilities:
       R136-R143 cover start with and without negotiation, redirects, invoke, send,
       streams, client methods, cancellation, keep-alive, close, the access token and
       limits. HubConnection runs on JVM, JS and Native over a supplied ClientTransport.
-      KyoNetTransport runs on the JVM and on Scala Native for Linux and macOS (the module
+      KyoNetTransport runs on the JVM and on Scala Native for Linux (the module
       signalr-client-net): kyo-http sends negotiate, and a WebSocket of this port over
       kyo-net reads messages in fragments (R152) and connects with TLS (R154), with loopback
       evidence. R613 keeps the Native client off io_uring. R153 adds an upload stream to an invocation, and ends it with
@@ -405,7 +405,8 @@ capabilities:
       on fetch and WebSocket (R151, R157), proven in Node.js, Bun and Chromium by the
       compatibility suite, whose silent runs prove the server timeout of R141 over sockets.
       The other timers of R141 have memory evidence only. No Native transport on
-      Windows, where kyo-net has no backend.
+      macOS, where the published kyo-net opens no connection (getkyo/kyo#2283), nor on
+      Windows, where it has no backend (issue 99).
     wave: J3
     modules:
       - moon-lander-signalr
@@ -436,7 +437,7 @@ capabilities:
       and the JVM client, the Scala Native client and the Scala.js client in Node.js and Bun
       with the ASP.NET Core hubs 10 and 11. R158 runs the same clients, without the page,
       against a silent server. R614 reports the runs of the Scala Native client as not run on
-      Windows. R159 sends SIGINT and SIGTERM to a hub that a host of this port runs and
+      macOS and Windows. R159 sends SIGINT and SIGTERM to a hub that a host of this port runs and
       to the ASP.NET Core hubs 10 and 11: each server ends with 0, where the source ends with
       130 or 143 (PORTING.md J3.4). R169 runs that leg on Linux and macOS, and with Ctrl+C on
       Windows, where the three SIGTERM runs do not run (PORTING.md J3.5). The source has 24

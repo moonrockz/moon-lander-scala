@@ -3,7 +3,7 @@
 # Arguments go to the runner: --pair <name> and --scenario <name>, each any number of times.
 # --pair also names a silent run or a signal run. The signal runs send SIGINT and SIGTERM to a
 # server on Linux and macOS, and Ctrl+C on Windows. Another system reports them as not run. The
-# client of Scala Native runs on Linux and macOS, where its program needs the OpenSSL headers.
+# client of Scala Native runs on Linux, where its program needs the OpenSSL headers.
 # `check:signalr-backend` reads SIGNALR_RING.
 set -eu
 export DOTNET_CLI_TELEMETRY_OPTOUT=1

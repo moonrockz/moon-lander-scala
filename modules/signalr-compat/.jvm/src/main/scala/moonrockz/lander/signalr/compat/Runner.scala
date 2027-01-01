@@ -14,8 +14,7 @@ final case class Layout(root: Path, classpath: String, java: Path):
   def scalaJsClient: Path =
     root.resolve("signalr-peers").resolve("scala-js").resolve("linked").resolve("main.js")
 
-  /** The linked client of Scala Native. The build of the runner puts it there on Linux and macOS.
-    */
+  /** The linked client of Scala Native. The build of the runner puts it there on Linux. */
   def nativeClient: Path =
     root.resolve("signalr-peers").resolve("scala-native").resolve("linked").resolve("client")
 

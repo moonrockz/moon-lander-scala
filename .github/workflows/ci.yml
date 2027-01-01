@@ -182,7 +182,7 @@ jobs:
     needs: scope
     if: fromJSON(needs.scope.outputs.plan || '{}').native == 'run'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

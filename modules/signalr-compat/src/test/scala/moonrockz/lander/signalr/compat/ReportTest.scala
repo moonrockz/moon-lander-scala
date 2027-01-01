@@ -545,11 +545,27 @@ class ReportTest extends Test[Any]:
         assert(
           missing.flatMap(Judge.reportOf(_)) ==
             Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native").map(name =>
-              s"not run $name: the Scala Native client has a network backend on Linux and macOS only"
+              s"not run $name: Kyo has no network backend for Scala Native on this system"
             )
         )
         assert(Judge.summaryOf(passed +: missing) == "1 of 1 pairs passed, 4 native runs not run")
         assert(Judge.exitOf(passed +: missing) == 0)
+    }
+  }
+
+  "R614 macOS: the runs of the Scala Native client are not run with the Kyo issue as the reason, no count holds them as passed, and the task passes" in {
+    val passed = SuiteResult.Ran(Asked.of(Run.OfPair(ours)), Verdict.Passed(Vector.empty))
+    Vector(RequiredRuns.WhereSupported, RequiredRuns.Required(SuiteSystem.MacOs)).foreach { rule =>
+      val missing = nativeNotRun(macOs, rule)
+      assert(
+        missing.flatMap(Judge.reportOf(_)) ==
+          Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native").map(name =>
+            s"not run $name: Kyo opens no connection from Scala Native on macOS yet (getkyo/kyo#2283)"
+          )
+      )
+      assert(Judge.summaryOf(passed +: missing) == "1 of 1 pairs passed, 4 native runs not run")
+      assert(Judge.exitOf(passed +: missing) == 0)
+      assert(Judge.exitOf(missing) == 1)
     }
   }
 
@@ -577,8 +593,8 @@ class ReportTest extends Test[Any]:
       Judge.summaryOf(passed +: both) ==
         "1 of 1 pairs passed, 6 signal runs failed, 4 native runs failed"
     )
-    Vector(linux -> SuiteSystem.Linux, macOs -> SuiteSystem.MacOs).foreach { (host, system) =>
-      assert(nativeNotRun(host, RequiredRuns.Required(system)).isEmpty)
+    Vector(RequiredRuns.WhereSupported, RequiredRuns.Required(SuiteSystem.Linux)).foreach { rule =>
+      assert(nativeNotRun(linux, rule).isEmpty)
     }
   }
 end ReportTest

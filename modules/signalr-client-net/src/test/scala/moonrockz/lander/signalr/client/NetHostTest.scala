@@ -36,11 +36,11 @@ class NetHostTest extends Test[Async]:
     assert(NetHost.judge(NamedBackend.IoUring, asked) == refused)
   }
 
-  "R613 a program that names no backend gets a transport, on Linux by the name epoll" in
+  "R613 a program that names no backend gets a transport on Linux by the name epoll, and elsewhere a refusal" in
     Abort.run[TransportFailure](NetHost.transport).map { result =>
-      assert(result.isSuccess)
       val name = Flag.get("kyo.net.backend").collect { case flag: StaticFlag[?] => flag.value }
-      assert(!LinktimeInfo.isLinux || name == Some("epoll"))
+      if LinktimeInfo.isLinux then assert(result.isSuccess && name == Some("epoll"))
+      else assert(result.failure == refused && name.isEmpty)
     }
 
   "the random source gives each asked length, also above the limit of one system call" in

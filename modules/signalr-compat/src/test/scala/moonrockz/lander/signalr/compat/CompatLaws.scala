@@ -270,8 +270,8 @@ class CompatLaws extends PropertyTest[Any]:
       val mismatch = rule match
         case RequiredRuns.WhereSupported => false
         case RequiredRuns.Required(system) => host != SuiteHost.Known(system)
-      val runs = host == SuiteHost.Known(SuiteSystem.Linux) ||
-        host == SuiteHost.Known(SuiteSystem.MacOs)
+      val runs = host == SuiteHost.Known(SuiteSystem.Linux)
+      val onMacOs = host == SuiteHost.Known(SuiteSystem.MacOs)
       ClientPlan.of(host, rule, asked) match
         case Right(plan) =>
           assert(plan.asked == asked, clue)
@@ -281,7 +281,8 @@ class CompatLaws extends PropertyTest[Any]:
           notRun match
             case NativeNotRun.OtherSystem(_, expected, found) =>
               assert(mismatch && rule == RequiredRuns.Required(expected) && found == host, clue)
-            case NativeNotRun.NoBackend(_) => assert(!mismatch && !runs, clue)
+            case NativeNotRun.NoBackend(_) => assert(!mismatch && !runs && !onMacOs, clue)
+            case NativeNotRun.BlockedByKyo(_) => assert(!mismatch && onMacOs, clue)
     end for
   }
 

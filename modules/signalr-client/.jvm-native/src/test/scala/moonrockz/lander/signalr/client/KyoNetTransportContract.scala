@@ -77,131 +77,140 @@ abstract class KyoNetTransportContract extends Test[Async]:
   "the accept key of the server is the one of the example in RFC 6455" in
     assert(acceptKey("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
 
-  "R152 a message that a real socket carries in two fragments is one text, and the close handshake completes" in
-    serve(plainListener())(fragmentedSession).map { served =>
-      Abort
-        .run[TransportFailure](
-          exchange(new KyoNetTransport(), url("http", served.port), served)
-        )
-        .map { result =>
-          val (first, last, seen) = must(result)
-          assert(first == ClientSocketEvent.Text("hello"))
-          assert(last == ClientSocketEvent.Closed(Some(1000)))
-          assert(seen.head.startsWith("GET /chat?id=abc HTTP/1.1\r\n"))
-          assert(seen.head.contains(s"\r\nHost: 127.0.0.1:${served.port}\r\n"))
-          assert(seen.head.contains("\r\nAuthorization: Bearer t-ana\r\n"))
-          // One Close frame (opcode 8) with the code 1000.
-          assert(seen.frames == Vector(8 -> Chunk[Byte](0x03, 0xe8.toByte)))
-        }
-    }
-
-  "R136 an upgrade that the server refuses gives its status" in
-    serve(plainListener()) { (_, _, out) =>
-      out.write(
-        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(
-          "US-ASCII"
-        )
-      )
-      out.flush()
-      Vector.empty
-    }.map { served =>
-      Abort
-        .run[TransportFailure](
-          new KyoNetTransport().open(url("http", served.port), Some(token))
-        )
-        .map { result =>
-          assert(result == Result.fail(TransportFailure.Rejected(Some(403))))
-        }
-    }
-
-  "R136 a port with no listener is an unreachable server, named by the class of the error only" in {
-    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
-    val port = server.getLocalPort
-    server.close()
-    Abort.run[TransportFailure](new KyoNetTransport().open(url("http", port), Some(token))).map {
-      case Result.Failure(TransportFailure.Unreachable(detail)) =>
-        assert(detail.nonEmpty && detail.forall(_.isLetterOrDigit))
-      case other => assert(false, s"The open gave $other.")
-    }
-  }
-
-  "R136 an interrupt of an open whose server answers nothing frees the connection" in {
-    val gotHead = new CompletableFuture[String]
-    serve(plainListener()) { (head, in, _) =>
-      val _ = gotHead.complete(head)
-      // The server answers nothing. Its read ends when the client frees the connection.
-      Vector(EndOfInput -> Chunk.from(Array(in.read().toByte)))
-    }.map { served =>
-      for
-        opening <- Fiber.initUnscoped(
-          Abort.run[TransportFailure](
-            new KyoNetTransport().open(url("http", served.port), Some(token))
+  /** The cases in which the client opens a connection. A target registers them where the client has
+    * a network.
+    */
+  protected def overTheNetwork(): Unit =
+    "R152 a message that a real socket carries in two fragments is one text, and the close handshake completes" in
+      serve(plainListener())(fragmentedSession).map { served =>
+        Abort
+          .run[TransportFailure](
+            exchange(new KyoNetTransport(), url("http", served.port), served)
           )
-        )
-        _ <- OwnThread.run(gotHead.get())
-        _ <- opening.interruptAwait
-        seen <- OwnThread.run(served.seen.get())
-      yield assert(seen.frames == Vector(EndOfInput -> Chunk[Byte](-1)))
-    }
-  }
+          .map { result =>
+            val (first, last, seen) = must(result)
+            assert(first == ClientSocketEvent.Text("hello"))
+            assert(last == ClientSocketEvent.Closed(Some(1000)))
+            assert(seen.head.startsWith("GET /chat?id=abc HTTP/1.1\r\n"))
+            assert(seen.head.contains(s"\r\nHost: 127.0.0.1:${served.port}\r\n"))
+            assert(seen.head.contains("\r\nAuthorization: Bearer t-ana\r\n"))
+            // One Close frame (opcode 8) with the code 1000.
+            assert(seen.frames == Vector(8 -> Chunk[Byte](0x03, 0xe8.toByte)))
+          }
+      }
 
-  "R152 a close whose server sends no Close frame frees the connection at the close wait" in
-    serve(plainListener()) { (head, in, out) =>
-      out.write(switching(head).getBytes("US-ASCII"))
-      out.flush()
-      val closing = readFrame(in)
-      // No answer. The next read ends when the client frees the connection.
-      Vector(closing, EndOfInput -> Chunk.from(Array(in.read().toByte)))
-    }.map { served =>
-      val oneSecond = new KyoNetTransport(
-        Limits.seconds(1),
-        SizeLimit.DefaultWebSocketMessage,
-        NetTlsConfig.default
-      )
-      for
-        opened <- Abort.run[TransportFailure](
-          oneSecond.open(url("http", served.port), Some(token))
-        )
-        socket = must(opened)
-        reader <- Fiber.initUnscoped(socket.receive)
-        _ <- socket.close
-        last <- reader.get
-        seen <- OwnThread.run(served.seen.get())
-      yield
-        assert(last == ClientSocketEvent.Closed(None))
-        assert(
-          seen.frames == Vector(8 -> Chunk[Byte](0x03, 0xe8.toByte), EndOfInput -> Chunk[Byte](-1))
-        )
-    }
-
-  "R141 a text and a Close frame that a server writes just before it ends the connection are both read, fifty times" in {
-    def once: (ClientSocketEvent, ClientSocketEvent) < Async =
-      val session = (head: String, _: InputStream, out: OutputStream) =>
-        out.write(switching(head).getBytes("US-ASCII"))
-        // A final text frame with "last", then a Close frame with the code 1000, in one write.
+    "R136 an upgrade that the server refuses gives its status" in
+      serve(plainListener()) { (_, _, out) =>
         out.write(
-          Array[Byte](0x81.toByte, 0x04, 'l', 'a', 's', 't', 0x88.toByte, 0x02, 0x03, 0xe8.toByte)
+          "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes(
+            "US-ASCII"
+          )
         )
         out.flush()
         Vector.empty
-      Scope.run {
+      }.map { served =>
+        Abort
+          .run[TransportFailure](
+            new KyoNetTransport().open(url("http", served.port), Some(token))
+          )
+          .map { result =>
+            assert(result == Result.fail(TransportFailure.Rejected(Some(403))))
+          }
+      }
+
+    "R136 a port with no listener is an unreachable server, named by the class of the error only" in {
+      val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+      val port = server.getLocalPort
+      server.close()
+      Abort.run[TransportFailure](new KyoNetTransport().open(url("http", port), Some(token))).map {
+        case Result.Failure(TransportFailure.Unreachable(detail)) =>
+          assert(detail.nonEmpty && detail.forall(_.isLetterOrDigit))
+        case other => assert(false, s"The open gave $other.")
+      }
+    }
+
+    "R136 an interrupt of an open whose server answers nothing frees the connection" in {
+      val gotHead = new CompletableFuture[String]
+      serve(plainListener()) { (head, in, _) =>
+        val _ = gotHead.complete(head)
+        // The server answers nothing. Its read ends when the client frees the connection.
+        Vector(EndOfInput -> Chunk.from(Array(in.read().toByte)))
+      }.map { served =>
         for
-          served <- serve(plainListener())(session)
+          opening <- Fiber.initUnscoped(
+            Abort.run[TransportFailure](
+              new KyoNetTransport().open(url("http", served.port), Some(token))
+            )
+          )
+          _ <- OwnThread.run(gotHead.get())
+          _ <- opening.interruptAwait
+          seen <- OwnThread.run(served.seen.get())
+        yield assert(seen.frames == Vector(EndOfInput -> Chunk[Byte](-1)))
+      }
+    }
+
+    "R152 a close whose server sends no Close frame frees the connection at the close wait" in
+      serve(plainListener()) { (head, in, out) =>
+        out.write(switching(head).getBytes("US-ASCII"))
+        out.flush()
+        val closing = readFrame(in)
+        // No answer. The next read ends when the client frees the connection.
+        Vector(closing, EndOfInput -> Chunk.from(Array(in.read().toByte)))
+      }.map { served =>
+        val oneSecond = new KyoNetTransport(
+          Limits.seconds(1),
+          SizeLimit.DefaultWebSocketMessage,
+          NetTlsConfig.default
+        )
+        for
           opened <- Abort.run[TransportFailure](
-            new KyoNetTransport().open(url("http", served.port), None)
+            oneSecond.open(url("http", served.port), Some(token))
           )
           socket = must(opened)
-          first <- socket.receive
-          second <- socket.receive
+          reader <- Fiber.initUnscoped(socket.receive)
           _ <- socket.close
-        yield (first, second)
+          last <- reader.get
+          seen <- OwnThread.run(served.seen.get())
+        yield
+          assert(last == ClientSocketEvent.Closed(None))
+          assert(
+            seen.frames == Vector(
+              8 -> Chunk[Byte](0x03, 0xe8.toByte),
+              EndOfInput -> Chunk[Byte](-1)
+            )
+          )
+        end for
       }
-    end once
-    Kyo.foreach(1 to 50)(_ => once).map { results =>
-      val whole = (ClientSocketEvent.Text("last"), ClientSocketEvent.Closed(Some(1000)))
-      assert(results.count(_ == whole) == 50)
+
+    "R141 a text and a Close frame that a server writes just before it ends the connection are both read, fifty times" in {
+      def once: (ClientSocketEvent, ClientSocketEvent) < Async =
+        val session = (head: String, _: InputStream, out: OutputStream) =>
+          out.write(switching(head).getBytes("US-ASCII"))
+          // A final text frame with "last", then a Close frame with the code 1000, in one write.
+          out.write(
+            Array[Byte](0x81.toByte, 0x04, 'l', 'a', 's', 't', 0x88.toByte, 0x02, 0x03, 0xe8.toByte)
+          )
+          out.flush()
+          Vector.empty
+        Scope.run {
+          for
+            served <- serve(plainListener())(session)
+            opened <- Abort.run[TransportFailure](
+              new KyoNetTransport().open(url("http", served.port), None)
+            )
+            socket = must(opened)
+            first <- socket.receive
+            second <- socket.receive
+            _ <- socket.close
+          yield (first, second)
+        }
+      end once
+      Kyo.foreach(1 to 50)(_ => once).map { results =>
+        val whole = (ClientSocketEvent.Text("last"), ClientSocketEvent.Closed(Some(1000)))
+        assert(results.count(_ == whole) == 50)
+      }
     }
-  }
+  end overTheNetwork
 
   "a fake server whose client never comes ends with the scope of its test" in {
     val listener = plainListener()

@@ -21,8 +21,8 @@ import moonrockz.lander.signalr.client.wire.{ClientLink, WireSocket}
   *
   * On the JVM the WebSocket runs on the NIO backend of `kyo-net`, and on `epoll` when the program
   * forced it by name, as the listener of `moon-lander-signalr-server` does. On Scala Native the
-  * client runs on `epoll` on Linux and on `kqueue` on macOS. Another backend fails the connection
-  * with the cause `UnsupportedNetBackend`.
+  * client runs on Linux, on `epoll`. Another backend, and each other system on Scala Native, fails
+  * the connection with the cause `UnsupportedNetBackend`.
   *
   * @param closeWait
   *   How long `ClientSocket.close` waits for the Close frame of the server.

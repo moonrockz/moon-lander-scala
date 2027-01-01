@@ -545,7 +545,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     val lines = suiteResults.flatMap(Judge.reportOf(_)).filter(_.contains("-native: "))
     assert(
       lines == nativeNames.map(name =>
-        s"not run $name: the Scala Native client has a network backend on Linux and macOS only"
+        s"not run $name: Kyo has no network backend for Scala Native on this system"
       ),
       lines.toString
     )
@@ -561,6 +561,26 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
       summary
     )
     assert(Judge.exitOf(suiteResults) == 0)
+  }
+
+  When("the suite runs on macOS with --require-runs macos and every run that ran passed") { () =>
+    suiteResults = suiteOn(
+      SuiteHost.named("Mac OS X"),
+      RequiredRuns.Required(SuiteSystem.MacOs),
+      Run.all
+    )
+  }
+
+  Then(
+    "it lists the three pairs and the silent run of the Scala Native client as not run with the Kyo issue that blocks them"
+  ) { () =>
+    val lines = suiteResults.flatMap(Judge.reportOf(_)).filter(_.contains("-native: "))
+    assert(
+      lines == nativeNames.map(name =>
+        s"not run $name: Kyo opens no connection from Scala Native on macOS yet (getkyo/kyo#2283)"
+      ),
+      lines.toString
+    )
   }
 
   When("the suite runs with --require-runs linux on a runner that reads Windows") { () =>

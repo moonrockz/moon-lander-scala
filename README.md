@@ -111,11 +111,16 @@ The Scala checkout needs no MoonBit installation.
 
 ## Scala Native on Linux and macOS
 
-`mise run test:native:protocols` and `mise run check:signalr` link the network
-client of SignalR, which needs Clang and the OpenSSL headers. Install
-`libssl-dev` on Debian and Ubuntu, or `openssl@3` with Homebrew on macOS. Set
-`OPENSSL_PREFIX` when OpenSSL is in another directory. The build adds `-luring`
-by itself when `/usr/include/liburing.h` is there.
+`mise run test:native:protocols` links the network client of SignalR, which
+needs Clang and the OpenSSL headers. On Linux `mise run check:signalr` links it
+too. Install `libssl-dev` on Debian and Ubuntu, or `openssl@3` with Homebrew on
+macOS. Set `OPENSSL_PREFIX` when OpenSSL is in another directory. The build adds
+`-luring` by itself when `/usr/include/liburing.h` is there.
+
+On macOS that client refuses each connection, because the published `kyo-net`
+1.0.0-RC7 opens none there
+([getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283)). Its tests check
+the refusal.
 
 ## Scala Native on Windows
 
