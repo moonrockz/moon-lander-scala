@@ -51,6 +51,28 @@ class EditingNavigationTest extends Test[Any]:
     assert(!typeChecks("""
       new moonrockz.lander.tui.app.History(Vector.empty, "a", Vector.empty, moonrockz.lander.tui.app.HistoryLimit.default, moonrockz.lander.tui.app.EditGroup.Standalone)
     """))
+
+    // Input.ClusterRange rejects negative, reversed, and out-of-bounds bounds
+    val sampleClusters = PrintableCells.sanitize("abc").clusters
+    val c0 = ClusterOffset.zero
+    val c1 = ClusterOffset.parse(1).get
+    val c2 = ClusterOffset.parse(2).get
+    val c3 = ClusterOffset.parse(3).get
+    val c4 = ClusterOffset.parse(4).get
+    assert(Input.ClusterRange.parse(c0, c3, sampleClusters).map(_.length).contains(3))
+    assert(Input.ClusterRange.parse(c2, c1, sampleClusters).isEmpty) // reversed
+    assert(Input.ClusterRange.parse(c0, c4, sampleClusters).isEmpty) // out of bounds
+    assert(ClusterOffset.parse(-1).isEmpty) // negative rejected at offset boundary
+    assert(!typeChecks("""
+      val cs = moonrockz.lander.tui.PrintableCells.sanitize("abc").clusters
+      moonrockz.lander.tui.app.Input.ClusterRange.parse(-1, 1, cs)
+    """))
+    assert(!typeChecks("""
+      new moonrockz.lander.tui.app.Input.ClusterRange(
+        moonrockz.lander.tui.app.ClusterOffset.zero,
+        moonrockz.lander.tui.app.ClusterOffset.zero
+      )
+    """))
   }
 
   "JEdit.textarea R48 single-line Input word navigation and deletion parity across Unicode and masked fields" in {
@@ -316,7 +338,48 @@ class EditingNavigationTest extends Test[Any]:
     )
     assert(roundedApp.text.contains(" 1 │"))
 
-    // 13. Tiny 1x1 viewport stays bounded and conflict-free
+    // 13. Oversized cuts (> 65,536 UTF-8 bytes) delete only the copied prefix so cut + paste is 100% lossless
+    val oversizedAscii = "a" * ClipboardText.maxBytes + "Z"
+    val cutAsciiApp = screen[EditorState, EditorEvent](
+      EditorState.fromText(oversizedAscii),
+      (s, ev) =>
+        ev match
+          case EditorEvent.Change(next) => Action.Continue(next)
+          case EditorEvent.Copy(c) => Action.Copy(s, c)
+          case EditorEvent.Cut(next, c) => Action.Copy(next, c)
+      ,
+      st => Kit.textArea(Id("ed-big"), st)(identity),
+      Viewport(Columns(20), Rows(4))
+    )
+    val afterCutAscii = cutAsciiApp.press(Key.Ctrl(Control.A)).press(Key.Ctrl(Control.X))
+    assert(afterCutAscii.state.text == "Z")
+    assert(afterCutAscii.clipboard.map(_.text.utf8Bytes).contains(ClipboardText.maxBytes))
+    assert(afterCutAscii.pasteClipboard.state.text == oversizedAscii)
+
+    // Oversized cuts straddling a newline and a 4-byte emoji cluster also round-trip losslessly
+    val oversizedNewlineBefore = "a" * ClipboardText.maxBytes + "\ntail"
+    val (remBefore, clipBefore) =
+      TextBuffer
+        .fromText(oversizedNewlineBefore)
+        .selectAll
+        .cutSelection
+        .getOrElse(fail("cut nl before"))
+    assert(clipBefore.utf8Bytes == ClipboardText.maxBytes && remBefore.text == "\ntail")
+    assert(remBefore.insert(clipBefore.toPaste).text == oversizedNewlineBefore)
+
+    val oversizedNewlineFit = "a" * (ClipboardText.maxBytes - 1) + "\ntail"
+    val (remFit, clipFit) =
+      TextBuffer.fromText(oversizedNewlineFit).selectAll.cutSelection.getOrElse(fail("cut nl fit"))
+    assert(clipFit.utf8Bytes == ClipboardText.maxBytes && remFit.text == "tail")
+    assert(remFit.insert(clipFit.toPaste).text == oversizedNewlineFit)
+
+    val oversizedEmoji = "a" + ("🚀" * (ClipboardText.maxBytes / 4))
+    val (remEmoji, clipEmoji) =
+      TextBuffer.fromText(oversizedEmoji).selectAll.cutSelection.getOrElse(fail("cut emoji"))
+    assert(clipEmoji.utf8Bytes == ClipboardText.maxBytes - 3 && remEmoji.text == "🚀")
+    assert(remEmoji.insert(clipEmoji.toPaste).text == oversizedEmoji)
+
+    // 14. Tiny 1x1 viewport stays bounded and conflict-free
     val tiny = typedBack.resize(Viewport(Columns(1), Rows(1)))
     assert(tiny.conflicts.isEmpty && tiny.snapshot.frame.lines.size <= 1)
   }

@@ -232,6 +232,60 @@ final class TextBuffer private (
       val pref = Columns(prefix.iterator.map(_.width.count).sum)
       new TextBuffer(nextLines, TextCursor.Caret(pos, pref))
 
+  /** Cut only the prefix of the active selection that fits within `ClipboardText.maxBytes`,
+    * returning the updated buffer and copied payload so cutting and pasting never loses text even
+    * when a selection exceeds 65,536 UTF-8 bytes.
+    */
+  def cutSelection: Option[(TextBuffer, ClipboardText)] = cursor.selectionOption.flatMap { sel =>
+    val r = sel.range
+    val startL = r.start.line.index
+    val endL = r.end.line.index
+    val copiedLines = Vector.newBuilder[PrintableCells]
+    var usedBytes = 0
+    var full = false
+    var cutLine = startL
+    var cutCol = r.start.column.index
+    var l = startL
+    while l <= endL && !full do
+      if l > startL then
+        if usedBytes + 1 <= ClipboardText.maxBytes then
+          usedBytes += 1
+          cutLine = l
+          cutCol = 0
+        else full = true
+      if !full then
+        val line = rawLines(l)
+        val colStart = if l == startL then r.start.column.index else 0
+        val colEnd = if l == endL then r.end.column.index else line.size
+        val kept = Vector.newBuilder[Grapheme]
+        var c = colStart
+        while c < colEnd && !full do
+          val g = line(c)
+          val bLen = g.value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+          if usedBytes + bLen <= ClipboardText.maxBytes then
+            kept += g
+            usedBytes += bLen
+            cutLine = l
+            cutCol = c + 1
+            c += 1
+          else full = true
+        copiedLines += PrintableCells.fromClusters(kept.result())
+      end if
+      l += 1
+    end while
+    if usedBytes == 0 then None
+    else
+      val clip = ClipboardText.fromRaw(copiedLines.result().map(_.value).mkString("\n"))
+      if clip.isEmpty then None
+      else
+        val prefix = rawLines(startL).take(r.start.column.index)
+        val suffix = rawLines(cutLine).drop(cutCol)
+        val merged = prefix ++ suffix
+        val nextLines = rawLines.take(startL) ++ Vector(merged) ++ rawLines.drop(cutLine + 1)
+        val pref = Columns(prefix.iterator.map(_.width.count).sum)
+        Some((new TextBuffer(nextLines, TextCursor.Caret(r.start, pref)), clip))
+  }
+
   def insertClusters(inserted: Vector[Grapheme]): TextBuffer =
     if inserted.isEmpty then this
     else
@@ -626,16 +680,16 @@ final case class EditorState(
           case Some(clip) if clip.nonEmpty => Some(EditorEvent.Copy(clip))
           case _ => Some(EditorEvent.Change(this))
       case Key.Ctrl(Control.X) =>
-        buffer.selectedText match
-          case Some(clip) if clip.nonEmpty =>
-            val next = updateBuffer(buffer.deleteSelection, EditGroup.Standalone)
+        buffer.cutSelection match
+          case Some((nextBuf, clip)) =>
+            val next = updateBuffer(nextBuf, EditGroup.Standalone)
             Some(
               EditorEvent.Cut(
                 next.copy(scroll = next.ensureCaretVisibleFrom(baseScroll, area)),
                 clip
               )
             )
-          case _ => Some(EditorEvent.Change(this))
+          case None => Some(EditorEvent.Change(this))
       case Key.Ctrl(Control.A) => finishMove(buffer.selectAll)
       case Key.Left => finishMove(buffer.moveLeft(SelectionMode.Clear))
       case Key.Right => finishMove(buffer.moveRight(SelectionMode.Clear))

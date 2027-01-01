@@ -83,11 +83,16 @@ final case class Input private (
 
   private def computeWindow(width: Columns, focus: Focus, mask: InputMask): Input.Window =
     val totalW = width.count
+    val indexOff = ClusterOffset.parse(index).getOrElse(ClusterOffset.zero)
     if totalW <= 0 then
       focus match
         case Focus.Active =>
-          Input.Window.Active(Input.ClusterIndex(0), Input.ClusterIndex(0), Columns(0))
-        case Focus.Inactive => Input.Window.Inactive(Input.ClusterIndex(0))
+          Input.Window.Active(
+            Input.ClusterRange.emptyAt(indexOff),
+            Input.ClusterRange.emptyAt(indexOff),
+            Columns(0)
+          )
+        case Focus.Inactive => Input.Window.Inactive(Input.ClusterRange.emptyAt(ClusterOffset.zero))
     else if focus == Focus.Active then
       val beforeBudget = (totalW - 1).max(0)
       var startIdx = index
@@ -109,11 +114,17 @@ final case class Input private (
           afterW += cw
           endIdx += 1
         else fits = false
-      Input.Window.Active(
-        Input.ClusterIndex(startIdx),
-        Input.ClusterIndex(endIdx),
-        Columns(beforeW)
-      )
+      val startOff = ClusterOffset.parse(startIdx).getOrElse(ClusterOffset.zero)
+      val endOff = ClusterOffset.parse(endIdx).getOrElse(indexOff)
+      val before =
+        Input.ClusterRange
+          .parse(startOff, indexOff, clusters)
+          .getOrElse(Input.ClusterRange.emptyAt(indexOff))
+      val after =
+        Input.ClusterRange
+          .parse(indexOff, endOff, clusters)
+          .getOrElse(Input.ClusterRange.emptyAt(indexOff))
+      Input.Window.Active(before, after, Columns(beforeW))
     else
       var endIdx = 0
       var usedW = 0
@@ -124,7 +135,12 @@ final case class Input private (
           usedW += cw
           endIdx += 1
         else fits = false
-      Input.Window.Inactive(Input.ClusterIndex(endIdx))
+      val endOff = ClusterOffset.parse(endIdx).getOrElse(ClusterOffset.zero)
+      val visible =
+        Input.ClusterRange
+          .parse(ClusterOffset.zero, endOff, clusters)
+          .getOrElse(Input.ClusterRange.emptyAt(ClusterOffset.zero))
+      Input.Window.Inactive(visible)
     end if
   end computeWindow
 
@@ -141,43 +157,43 @@ final case class Input private (
     else
       val col = column.count
       computeWindow(width, priorFocus, mask) match
-        case Input.Window.Active(start, end, caretCol) =>
+        case Input.Window.Active(before, after, caretCol) =>
           val caretC = caretCol.count
           if col == caretC then this
           else if col < caretC then
             var acc = 0
-            var i = start.index
-            while i < index && acc + clusterWidth(clusters(i), mask) <= col do
+            var i = before.start.index
+            while i < before.end.index && acc + clusterWidth(clusters(i), mask) <= col do
               acc += clusterWidth(clusters(i), mask)
               i += 1
             at(i)
           else
             val afterCol = col - caretC - 1
             var acc = 0
-            var i = index
-            while i < end.index && acc + clusterWidth(clusters(i), mask) <= afterCol do
+            var i = after.start.index
+            while i < after.end.index && acc + clusterWidth(clusters(i), mask) <= afterCol do
               acc += clusterWidth(clusters(i), mask)
               i += 1
             at(i)
           end if
-        case Input.Window.Inactive(end) =>
+        case Input.Window.Inactive(visible) =>
           var acc = 0
-          var i = 0
-          while i < end.index && acc + clusterWidth(clusters(i), mask) <= col do
+          var i = visible.start.index
+          while i < visible.end.index && acc + clusterWidth(clusters(i), mask) <= col do
             acc += clusterWidth(clusters(i), mask)
             i += 1
           at(i)
       end match
   end moveToColumn
 
-  private def renderRange(startIdx: Int, endIdx: Int, mask: InputMask): String =
-    if endIdx <= startIdx then ""
+  private def renderRange(range: Input.ClusterRange, mask: InputMask): String =
+    if range.length == 0 then ""
     else
       mask match
         case InputMask.Plain =>
-          PrintableCells.fromClusters(clusters.slice(startIdx, endIdx)).value
+          PrintableCells.fromClusters(clusters.slice(range.start.index, range.end.index)).value
         case InputMask.Masked =>
-          "•" * (endIdx - startIdx)
+          "•" * range.length
 
   private[app] def draw(width: Columns, theme: Theme): Line =
     draw(width, theme, Focus.Active, InputMask.Plain, "")
@@ -202,27 +218,43 @@ final case class Input private (
           hintText.clip(width)
     else
       computeWindow(width, focus, mask) match
-        case Input.Window.Active(start, end, _) =>
-          val before = Line.plain(renderRange(start.index, index, mask))
+        case Input.Window.Active(before, after, _) =>
+          val beforeLine = Line.plain(renderRange(before, mask))
           val caret = Line.styled("|", theme.roles.getOrElse(Role.Caret, Style.bold.reverse))
-          val after = Line.plain(renderRange(index, end.index, mask))
-          (before ++ caret ++ after).clip(width)
-        case Input.Window.Inactive(end) =>
-          Line.plain(renderRange(0, end.index, mask)).clip(width)
+          val afterLine = Line.plain(renderRange(after, mask))
+          (beforeLine ++ caret ++ afterLine).clip(width)
+        case Input.Window.Inactive(visible) =>
+          Line.plain(renderRange(visible, mask)).clip(width)
   end draw
 end Input
 
 object Input:
-  private object Index:
-    opaque type ClusterIndex = Int
-    def apply(value: Int): ClusterIndex = value.max(0)
-    extension (ci: ClusterIndex) def index: Int = ci
-  private type ClusterIndex = Index.ClusterIndex
-  private val ClusterIndex = Index
+  /** Checked half-open cluster slice `0 <= start <= end <= clusters.size` for `Input` rendering. */
+  final class ClusterRange private (val start: ClusterOffset, val end: ClusterOffset):
+    def length: Int = end.index - start.index
+
+    override def equals(other: Any): Boolean = other match
+      case that: ClusterRange => start == that.start && end == that.end
+      case _ => false
+
+    override def hashCode(): Int = 31 * start.hashCode() + end.hashCode()
+    override def toString: String = s"ClusterRange(${start.index}..${end.index})"
+
+  object ClusterRange:
+    def emptyAt(offset: ClusterOffset): ClusterRange = new ClusterRange(offset, offset)
+
+    def parse(
+        start: ClusterOffset,
+        end: ClusterOffset,
+        clusters: Vector[Grapheme]
+    ): Option[ClusterRange] =
+      Option.when(start.index <= end.index && end.index <= clusters.size)(
+        new ClusterRange(start, end)
+      )
 
   private enum Window:
-    case Active(start: ClusterIndex, end: ClusterIndex, caretCol: Columns)
-    case Inactive(end: ClusterIndex)
+    case Active(before: ClusterRange, after: ClusterRange, caretCol: Columns)
+    case Inactive(visible: ClusterRange)
 
   def apply(raw: String = ""): Input =
     val cells = PrintableCells.sanitize(raw)
