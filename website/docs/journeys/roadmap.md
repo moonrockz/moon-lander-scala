@@ -112,8 +112,12 @@ the console events of Windows on Scala Native, and that capability is
 console log on Node.js and Scala Native too, and gives the console and the text
 files the layout of Moon-Lander for MoonBit. J1.24 gives the report of a session
 the failed operation, the file and the error text of each destination, and keeps
-a failed deletion of an old file apart from lost records. The acceptance
-programs are the next part of `logging-sinks`, and `host-lifecycle` follows.
+a failed deletion of an old file apart from lost records. J1.25 runs the
+acceptance programs that have a log session and no host as processes on the
+JVM, on Node.js and on Scala Native, and on Linux a JVM writer and a Scala
+Native writer now stop each other. The acceptance programs with a host need a
+logging bridge for a host on Node.js and Scala Native. They are the next part of
+`logging-sinks`, and `host-lifecycle` follows.
 
 ## J2 — Compose in-process messaging
 
@@ -158,7 +162,14 @@ name conflicts.
 adds automatic request responders, serialized heterogeneous services, typed
 send-only destinations, scoped publish/subscribe topics, structured sibling
 supervision, bounded cumulative cleanup, and full 90-scenario `actors` parity.
-`actors` is ported; workers and eventing bridges remain partial.
+`actors` is ported.
+[J2.15 — Scale supervised worker pools and route named services](elastic-workers.md)
+adds supervised `ManagedPool`s (`ManagedWorkerPlatform`), per-slot restart
+budgets and idle retirement, elastic scaling with portable unsigned 64-bit
+rendezvous placement, safe membership handoffs with key fencing, full managed
+bounded admission and deadlines, and isolated `ServiceDirectory` routing.
+`actor-workers` stays partial pending J2.16 (coalescing, progressive pools,
+idempotent retries, and session heartbeats); eventing bridges also remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

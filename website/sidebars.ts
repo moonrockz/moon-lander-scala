@@ -70,6 +70,7 @@ const sidebars: SidebarsConfig = {
         'journeys/receive-programs',
         'journeys/named-actors',
         'journeys/actor-services-topics',
+        'journeys/elastic-workers',
         'journeys/signalr',
         'journeys/signalr-network',
         'journeys/signalr-compatibility',

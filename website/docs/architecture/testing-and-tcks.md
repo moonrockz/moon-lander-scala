@@ -277,5 +277,13 @@ missing flag fails without hanging the process. Six scenarios in
 `ConsoleIoContract` runs the console destination on the real streams of the JVM,
 Node.js and Scala Native, and reads them back without the adapter. The Scala
 Native suite also writes to a real terminal: a pseudoterminal on Linux and
-macOS, and a console on Windows. `logging-sinks` stays `partial` for the failure
-type of a session.
+macOS, and a console on Windows.
+
+`modules/log-programs` has the upstream acceptance programs with a log session
+and no host (R613), and is not published. Its tests run on the JVM, because Kyo
+has no process API for each target. They start the JVM program (`logProgramsJVM`),
+the linked Node.js program (`nodeLogPrograms`) and the linked Scala Native program
+(`nativeLogPrograms`) as processes, and read the output and the files. They also
+kill a writer, and on Linux and Windows they let a JVM writer and a Scala Native
+writer compete for one file set. `logging-sinks` stays `partial` for the programs
+that run a host with a log session.

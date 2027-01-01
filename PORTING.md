@@ -1090,7 +1090,7 @@ Not covered by a test:
   leave an open file or a held marker in the process, because the writer never stores it.
   `RollingWriter` had the same exposure. No test of this slice interrupts a step.
 - **The lock of the operating system between two processes**, and a writer process that is
-  killed. See the seeded faults below.
+  killed. See the seeded faults below. J1.25 tests each.
 
 Pinned rows that this slice does not port:
 
@@ -1103,7 +1103,7 @@ Pinned rows that this slice does not port:
 - **The pinned acceptance tests and programs.** They are `tests/logging-sinks-acceptance`,
   `tests/logging-sinks-scenarios`, `tests/logging-sinks-program` and
   `tests/logging-owner-program`. No test of this slice starts a second process for a file
-  set, and no test kills a writer.
+  set, and no test kills a writer. J1.25 ports the programs that have no host.
 - **The typed failure of a session.** J1.24 adds it.
 - **The `Drain` operation.** `SinkOperation.Drain` exists with its text, and the writer never
   gives it.
@@ -1520,8 +1520,9 @@ Differences from the pinned adapters that remain (rule 4):
 
 Not covered by a test:
 
-- **Two processes.** No test runs competing Node.js or Native writers in different
-  processes. No test kills a writer. The Scala Native leaf takes the lock from a second open file of the test process.
+- **Two processes.** No test of this slice runs competing Node.js or Native writers in different
+  processes or kills a writer. The Scala Native leaf takes the lock from a second open file of the
+  test process. J1.25 adds these tests.
 - **Other Native systems.** Tests ran on Linux AArch64, Linux x64 and macOS ARM64. No BSD test has
   run. J1.22 adds Windows.
 - **A network file system.** On NFS, Linux turns a `flock` lock into an `fcntl` lock, which
@@ -1541,7 +1542,7 @@ Not covered by a test:
   separate calls. A process that changes the marker in that gap can still defeat the check.
 - **A browser.** See above.
 - **The pinned acceptance programs** `tests/logging-sinks-program` and
-  `tests/logging-owner-program`, which start processes.
+  `tests/logging-owner-program`, which start processes. J1.25 ports the ones that have no host.
 
 Status. `openspec/port.yaml` keeps `logging-sinks` at `partial`: the typed failure of the
 session report, the console sink and the text formats are open (J1.23 and J1.24 add them). `object-json-properties`
@@ -1678,7 +1679,7 @@ Differences in API shape that remain:
 | A TypeScript adapter with asynchronous functions, bound through FFI | A Scala.js facade for the synchronous functions of `fs`, found at run time | No bridge from a promise to a fiber, and no `import` in the linked code. |
 | The file API of the MoonBit async library | POSIX calls through the bindings of Scala Native, and one C source | Scala Native has no binding for `O_NOFOLLOW` and `flock(2)`. |
 | `ownership_wbtest.mbt` on native and wasm | `FileIoContract[P]` with `OwnershipRule.Lock` or `OwnershipRule.Marker`, on each target | One contract for the two pinned ownership rules. |
-| The acceptance tests of `tests/logging-sinks-acceptance` on native and JS | `FileDeliveryContract[P]` with `RealFiles[P]` | A reusable suite for an adapter, with a second way to its directories. |
+| The acceptance tests of `tests/logging-sinks-acceptance` on native and JS | `FileDeliveryContract[P]` with `RealFiles[P]`, and since J1.25 `LogProgramsContract` | A reusable suite for an adapter, with a second way to its directories. |
 | None | `NodeFiles.unavailable` | The error text of a runtime with no file system for the adapter. `NativeFiles.unsupported` went away in J1.22. |
 
 ## J1.20 — Enclosing host parity evidence
@@ -2034,12 +2035,83 @@ host gets `Option[Delivery]`. A failed deletion of an old log file does not give
 Not covered by a test: the time between the interrupt of a file step and its end (see J1.18), and a
 session that closes two destinations with the same sink name in different states.
 
+## J1.25 — Log program evidence
+
+`modules/log-programs` has one program for the JVM, Node.js and Scala Native. It ports the scenarios of
+[`tests/logging-sinks-scenarios`](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/logging-sinks-scenarios)
+that have a log session and no host, and
+[`tests/logging-owner-program`](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/tests/logging-owner-program).
+`LogProgramsContract` starts it as a process and reads its output and its files, one time for each target.
+
+The file `tests/logging-sinks-acceptance/acceptance_wbtest.mbt` has 31 tests. One of them is the body of
+the child process.
+
+| Pinned acceptance test | State |
+| --- | --- |
+| `a standalone session writes the console and both files, then drains before exit` | R613, same name |
+| `a session with no file event creates no directory, marker or file` | R613, same name |
+| `a log directory without write permission is a visible ownership failure` | R613, same name, on Linux and macOS as upstream |
+| `a large volume reaches the pipe and the file completely and in order` | R613, same name |
+| `fan-out, filtering, burst drops, rolling, retention and restart through the public API` | R613, same name |
+| `per-sink category routing and live FilterSwitch work across runtimes` | R613 "per-sink category routing and a live filter switch work across runtimes" |
+| `context enrichment reaches opt-in console, text, and JSONL v2 across runtimes` | R613, same name |
+| `on js, an ownership marker left by a crash stops only its file set` | R613 "an ownership marker left by a crash stops only its file set", on Node.js |
+| `a writer in another process stops a second one, and only until its process is killed` | R613, same name, for each pair of the JVM and Scala Native |
+| `public rolling files retain approved object properties and the array default` | R336 in `FileDeliveryContract` since J1.19, in the process of the test |
+| The other 20: hosted hooks, start failure, shutdown time limit, signals, completion, failed file with a host, probe and the configured host | Open. Each runs a host with a log session |
+
+The last row needs the pinned `hosting/logging` bridge. Scala has `ConfiguredHost` on the JVM, which covers a
+part of it, and nothing on Node.js and Scala Native. So `logging-sinks` stays `partial`.
+
+**A defect was found and removed.** On Linux a JVM writer and a Scala Native writer did not stop each
+other. `FileChannel.tryLock` takes a record lock, the Scala Native adapter took a `flock`, and the two do
+not see each other. The two leaves with one writer of each target failed on Linux before the change.
+Now the adapter also takes a record lock on the open marker file (`F_OFD_SETLK`). On Windows the two
+excluded each other since J1.22.
+
+Differences from the pinned programs:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| The targets are native, Node.js and WebAssembly | The JVM, Node.js and Scala Native | The targets of this port |
+| The burst of 500 events comes while the console writes, and the pinned writer is a task of the same thread | The program holds the console during the burst | The writer of a Scala session can run on another thread. The count of dropped events must not depend on its speed |
+| The report line has the counts of the session | It also has the written records of each destination | A test sees which destination lost a record |
+| No test of a log directory below a file | "a file that cannot be made stops its destination, and the console goes on" | Windows has no permission test, so this leaf shows a file failure there |
+| No process test of a marker without a lock | "a marker file without a lock does not stop the writer" | The scenario "A file without a lock" |
+| No test of two writers in one process and one in another | "a second writer in the process of the owner does not end its lock" | A process loses an ordinary record lock when it closes any other descriptor of the file |
+| A killed writer on Node.js has no test | "a writer in another process stops a second one, and its marker stays after a kill" | It shows that the next writer needs the deletion of the marker |
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `logProgramsJVM` | 12 passed | 13 passed |
+| `logProgramsJS` | 2 passed | 2 passed |
+| `logProgramsNative` | 2 passed | 2 passed |
+| `nodeLogPrograms` | 9 passed | 10 passed |
+| `nativeLogPrograms` | 14 passed | 15 passed |
+| `loggingJVM` | 316 passed | not run |
+| `loggingJS` | 332 passed | not run |
+| `loggingTckJVM` | 28 passed | not run |
+| `loggingTckJS` | 80 passed | not run |
+| `lander` | 78 passed | not run |
+| `loggingNative` | 329 passed | 330 passed |
+| `loggingTckNative` | 85 passed | 83 passed |
+
+Seeded faults: 11 faults were put one at a time into `Session.scala`, `FileWriter.scala`, `JvmLogging.scala` and
+`LogPrograms.scala`. Ten fail at least one of the new tests. The other one, a continued file that counts
+as empty, fails only `FileWriterLaws`, because the retention deletes that file before the process test
+reads it. On Linux two faults were put into `moonrockz_lander_files.c`. Without the record lock the two
+mixed leaves fail. With an ordinary record lock (`F_SETLK`) no test failed at first. The leaf about a
+second writer in the process of the owner is for it, and fails with that fault.
+
+Not covered by a test: a JVM writer and a Scala Native writer on macOS, because the Native tests of CI do
+not run there; the Node.js program on macOS runs in no slice; a kill during the write of a partial line; and a network file system.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh and J1.24 is the twelfth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth and J1.25 is the thirteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2050,7 +2122,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. | The pinned acceptance programs and the shared-kit overload cases. |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. | A logging bridge for a host on the JVM, Node.js and Scala Native, the 20 pinned acceptance tests of a host that need it, and a local scenario for each pinned scenario name. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -2827,6 +2899,63 @@ explicit Scala decisions for marking `actors` as `ported`:
    one-argument `new CleanupTimedOut(limit)` / `CleanupTimedOut(limit)`
    constructors, `copy`, and `unapply(e): Some[TimeLimit]` extractor alongside
    `val primary: Option[Throwable]`.
+
+## J2.15 — Supervised elastic worker pools, rendezvous placement, and named service directories
+
+[The elastic workers journey](website/docs/journeys/elastic-workers.md) delivers
+slice 1 of 2 for the pinned [`actor-workers` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actor-workers/spec.md)
+(`R613`–`R619`), adding checked elastic and supervision domain types, pure
+`WorkerSupervisor` and `ManagedPoolState` state machines, scoped
+`ManagedPool[Q, A]` via the additive `ManagedWorkerPlatform` capability trait
+(mixed into `Actors`, leaving `ActorPlatform` source-compatible), portable
+unsigned 64-bit SplitMix64 rendezvous placement (`Membership`, `Rendezvous`),
+safe membership handoffs with key fencing, single-use `FirstAvailable` credits
+and independent growth, full managed bounded admission and single-authority
+`Clock.Deadline` timing, and isolated `ServiceDirectory[Q, A]` routing. Local
+`testFull` runs verify **138 actor unit/law/boundary tests** (34 suites) and
+**268 actor TCK tests** (10 suites) on each of JVM, Scala.js, and Scala Native,
+plus **55 JVM acceptance tests** (including 205 Cucumber-Scala scenarios and
+`ElasticWorkerGuideSyncTest`), 36 Playwright browser tests, and a clean
+Docusaurus/Scaladoc build (5,412 tests across 90 projects). These local Scala
+proofs sit alongside the unchanged 50-case shared MoonSpec comparison
+(`@case.j2.workers`).
+
+| Pinned `actor-workers` requirement (J2.15 slice) | Local requirements & executable Scala evidence (JVM, Scala.js, Scala Native + JVM BDD) |
+| --- | --- |
+| Supervised worker lifetimes & restart windows (buffered final reply, sliding restart window, unexpected idle exit, temporary startup failure, handshake timeout, `stopGrace` kill fallback) | `R613`: `WorkerSupervisorLaws`, `ManagedPoolBoundaryTest` (`J215-2`, `J215-3`), `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| Elastic pool supervision (bounds validation, sustained contention growth, cold-slot contention for both Atlas/Luna orders, no useful growth, failed growth rollback, idle retirement above minimum preserving `idleSince` across `Cold`) | `R614`: `RendezvousAndPolicyLaws`, `ManagedPoolStateLaws`, `RendezvousAndPolicyContract`, `ElasticWorkerContract` (`J215-7`, `J215-8`), `elastic_workers_and_service_pools.feature`. |
+| Rendezvous placement & portable unsigned 64-bit selection (1,008-key addition/removal law, pinned MoonBit FNV-1a vectors, lowest-ID tie-breaking, checked `SlotId` / `Membership`) | `R615`: `RendezvousAndPolicyLaws`, `RendezvousAndPolicyContract`, `elastic_workers_and_service_pools.feature`. |
+| Safe membership changes & key fencing (in-flight key fencing, priority ordering, cancellation, stale submission re-lookup, shutdown during resize settling all callers once) | `R616`: `ManagedPoolStateLaws`, `ManagedPoolBoundaryTest` (`J215-4`, `J215-5`), `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| Managed first-available credits & independent growth (single-use ready credits, duplicate/consumed command refusal/ignore, independent growth under sustained demand, cancelled running caller detaching without credit) | `R617`: `ManagedPoolStateLaws`, `ManagedPoolBoundaryTest` (`J215-5`), `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| Full managed admission, deadlines & queue limits (work limit, bounded producers + FIFO promotion, admission cutoff precedence, single-authority `Clock.Deadline`, expiry during startup/dispatch/handoff/execution, simultaneous reply vs deadline) | `R618`: `ManagedPoolBoundaryTest` (`J215-6`), `ElasticWorkerContract` (`J215-15`), `elastic_workers_and_service_pools.feature`. |
+| Isolated named service directories (`ServiceName`, `ServiceDirectory.of`, duplicate service & aliased pool rejection, unknown service rejection, overload isolation, clean shutdown) | `R619`: `RendezvousAndPolicyLaws`, `ServiceDirectoryContract` (`J215-9`), `ElasticWorkerGuideExamples`, `ElasticWorkerGuideSyncTest`, `elastic_workers_and_service_pools.feature`. |
+
+### Owner Rule 4 intentional strengthenings and remaining scope
+
+Under Rule 4 of the porting policy, the repository owner approved three explicit
+Scala design choices in J2.15:
+
+1. **Additive `ManagedWorkerPlatform` capability trait (`J215-12`):**
+   `managedPool(...)` lives on `ManagedWorkerPlatform` (mixed into `Actors`)
+   rather than modifying `ActorPlatform`, keeping existing external
+   `ActorPlatform` implementations 100% source-compatible (verified in
+   `ElasticWorkerContract`).
+2. **Explicit `ServiceError.DuplicatePool` rejection (`J215-9`):**
+   `ServiceDirectory.of` rejects distinct service names aliasing the same
+   `ManagedPool` instance with `ServiceError.DuplicatePool(existing, duplicate)`
+   (in addition to `ServiceError.DuplicateService`), strengthening service
+   admission and queue isolation into a construction-time invariant.
+3. **Typed `ManagedPoolError.TimedOut(TimeLimit)` & forward-compatible builders (`J215-10`):**
+   Per-call timeout failures carry the configured `TimeLimit` value
+   (`ManagedPoolError.TimedOut(limit)`), and `WorkerSpec` / `ManagedSession` use
+   private constructors with `with*` / `ManagedSession.of` / `inMemory` builders
+   so J2.16 additions preserve source compatibility.
+
+`actor-workers` stays `partial` in [openspec/port.yaml](openspec/port.yaml)
+until Wave J2.16 delivers the remaining four extension requirements from the
+pinned `actor-workers` specification: optional coalescing of waiting reads,
+`ProgressivePool` / `ProgressiveSession`, opt-in `RetryPolicy.Idempotent` with
+`RetryBudget`, and session `HeartbeatSpec` probes.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

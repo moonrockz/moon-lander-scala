@@ -212,8 +212,8 @@ jobs:
       - name: Drop intermediate native code
         if: github.event_name == 'push'
         run: |
-          mapfile -t work < <(find target/out/native0.5 -mindepth 3 -maxdepth 3 -type d \
-            \( -name native -o -name native-test \))
+          mapfile -t work < <(find target/out/native0.5 -mindepth 3 -maxdepth 3 \
+            -type d '(' -name native -o -name native-test ')')
           test "${#work[@]}" -gt 0
           for dir in "${work[@]}"; do
             find "$dir" -mindepth 1 -maxdepth 1 \

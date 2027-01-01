@@ -121,12 +121,14 @@ capabilities:
       and the Scala Native adapter in real directories. Native ran on Linux AArch64, Linux x64, macOS
       ARM64 and, since J1.22, Windows x64. No BSD test has run. A second JVM probes the
       marker lock after a failed release.
-      The Node.js and Native tests run one writer process. Since J1.23 one console destination writes
+      Since J1.25 the acceptance programs that have a session and no host run as processes on each
+      target (R613), with competing and killed writers. Since J1.23 one console destination writes
       on the JVM, Node.js and Scala Native, with the pinned text of the console and of text files
       (R604 to R608) and one contract on the real streams of each target. Since J1.24
       the session report has the operation, the subject and the error text of each failed destination
-      and keeps a retention failure apart (R609). Shared-kit overload cases and the pinned
-      acceptance programs remain open.
+      and keeps a retention failure apart (R609). Shared-kit overload cases and the 20 pinned
+      acceptance tests of a host with a log session remain open. Those need a logging bridge for a
+      host, which Node.js and Scala Native do not have.
     wave: J1
     modules:
       - moon-lander-logging
@@ -274,9 +276,13 @@ capabilities:
     target: actor-workers
     status: partial
     note: >-
-      Fixed routing and local first-available dispatch with shared priority, bounded pending
-      and producer queues, rejection, suspension and deadlines on JVM, JS and Native.
-      No elastic pools, remote supervision, coalescing or advanced worker extensions.
+      Fixed routing, local first-available dispatch, and since J2.15 supervised ManagedPool
+      (R613–R619): per-slot restart budgets/backoff/idle retirement, elastic scaling with
+      portable unsigned 64-bit SplitMix64 rendezvous placement, safe membership handoffs with
+      key fencing, single-use first-available credits and independent growth, full managed
+      bounded admission/deadlines, and isolated ServiceDirectory routing on JVM, JS, and Native.
+      Coalescing, ProgressivePool, opt-in idempotent retry, and session heartbeats remain open
+      for J2.16. See PORTING.md J2.15 for Rule 4 strengthenings.
       MoonBit JS and Scala JVM share @case.j2.workers.
     wave: J2
     modules:
