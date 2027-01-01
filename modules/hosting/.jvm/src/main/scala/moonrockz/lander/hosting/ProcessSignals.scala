@@ -14,6 +14,10 @@ object ProcessSignals:
     * Windows these are Ctrl-C and the close of the console. A second one ends the process at once
     * with its own status. The handlers from before come back with the end of the scope.
     *
+    * The close of the console gives a stop no time on Windows: the system ends the process when the
+    * JVM has taken the event. A measured host ended with `0xC000013A` before its stop completed
+    * (PORTING.md J3.5).
+    *
     * The JVM keeps SIGQUIT, and Ctrl-Break on Windows, for its thread dump, so no `Quit` comes from
     * here.
     *

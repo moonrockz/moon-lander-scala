@@ -227,23 +227,46 @@ object Launches:
   /** The hub program of this port that a host runs with the signals of its process. */
   val signalHubProgram = "signalrpeers.SignalHubProgram"
 
-  /** `launch` with SIGINT and SIGTERM at their default action. A process that the JVM starts, or a
-    * background job of a shell, can inherit an ignored SIGINT. Then a .NET program ignores the
-    * signal, and a host of this port refuses to start.
+  /** The Perl program that puts SIGINT and SIGTERM back to their default action and then becomes
+    * the program that its arguments name, with the same process ID.
+    */
+  val DefaultSignals: String =
+    """$SIG{INT} = $SIG{TERM} = 'DEFAULT'; exec { $ARGV[0] } @ARGV or die "exec $ARGV[0]: $!\n";"""
+
+  /** `launch` with SIGINT and SIGTERM at their default action, on Linux and macOS. A process that
+    * the JVM starts, or a background job of a shell, can inherit an ignored SIGINT. Then a .NET
+    * program ignores the signal, and a host of this port refuses to start. Perl does the step
+    * because GNU `env --default-signal` does not exist on macOS, and a shell cannot do it.
     */
   def withDefaultSignals(launch: Launch): Launch =
     Launch(
-      Program("env"),
-      "--default-signal=INT,TERM" +: launch.command,
+      Program("perl"),
+      Vector("-e", DefaultSignals, "--") ++ launch.command,
       launch.directory,
       launch.environment
     )
 
-  /** The server of a signal run. */
-  def signalServer(server: SignalServer, layout: Layout): Launch =
-    withDefaultSignals(server match
+  /** The console program of Windows with these arguments, on the newest runtime of the suite. */
+  private def consoleEvents(layout: Layout, arguments: Vector[String]): Launch =
+    dotnet(layout, "ConsoleEvents", DotNet.V11, arguments)
+
+  /** `launch` in a hidden console of its own, with Ctrl+C turned on, on Windows. A console event
+    * goes to each process of a console, and a process inherits "ignore Ctrl+C" from its parent. The
+    * console program is the process that the runner sees: it passes on the standard streams and the
+    * exit code of `launch`.
+    */
+  def inOwnConsole(launch: Launch, layout: Layout): Launch =
+    val host = consoleEvents(layout, "host" +: launch.command)
+    Launch(host.program, host.arguments, launch.directory, host.environment ++ launch.environment)
+
+  /** The server of a signal run, started for the way that its signal comes. */
+  private[compat] def signalServer(server: SignalServer, way: SignalWay, layout: Layout): Launch =
+    val plain = server match
       case SignalServer.Ours => ours(layout, signalHubProgram, Vector.empty)
-      case SignalServer.AspNet(version) => dotnet(layout, "Hub", version, Vector.empty))
+      case SignalServer.AspNet(version) => dotnet(layout, "Hub", version, Vector.empty)
+    way match
+      case SignalWay.Kill(_) => withDefaultSignals(plain)
+      case SignalWay.Console(_) => inOwnConsole(plain, layout)
 
   /** The official JavaScript client in Node.js that holds one connection to the hub. */
   def holdingClient(layout: Layout, ready: ReportLine.Ready): Launch =
@@ -258,16 +281,27 @@ object Launches:
       Map.empty
     )
 
-  /** The program that sends `signal` to the process `pid`. */
-  def signalSender(signal: StopSignal, pid: ProcessId, layout: Layout): Launch =
-    Launch(Program("kill"), Vector(s"-${signal.flag}", pid.number.toString), layout.root, Map.empty)
+  /** The program that sends a signal by `way` to the process `pid`, which is the server for `kill`
+    * and the console program that hosts the server on Windows.
+    */
+  private[compat] def signalSender(way: SignalWay, pid: ProcessId, layout: Layout): Launch =
+    way match
+      case SignalWay.Kill(signal) =>
+        Launch(
+          Program("kill"),
+          Vector(s"-${signal.flag}", pid.number.toString),
+          layout.root,
+          Map.empty
+        )
+      case SignalWay.Console(event) =>
+        consoleEvents(layout, Vector("send", event.word, pid.number.toString))
 
-  /** The processes of the signal run that `asked` asks for. */
-  def ofSignal(asked: Asked.Signal, layout: Layout): SignalLaunch =
+  /** The processes of the signal run of `plan`. */
+  def ofSignal(plan: SignalPlan, layout: Layout): SignalLaunch =
     SignalLaunch(
-      signalServer(asked.server, layout),
+      signalServer(plan.asked.server, plan.way, layout),
       ready => holdingClient(layout, ready),
-      pid => signalSender(asked.signal, pid, layout)
+      pid => signalSender(plan.way, pid, layout)
     )
 
   /** The two processes of the run that asks for `asked`. */
@@ -409,15 +443,14 @@ object Runner extends KyoApp:
     }
   end started
 
-  /** Run what `asked` asks for, with the fixtures of `layout`. */
-  def run(asked: Asked, layout: Layout, runKey: RunKey): Verdict < Async =
-    def listed(list: Asked.Listed): Verdict < Async =
-      val within = limits(list.checks)
-      run(list, Launches.of(list, layout, runKey, within.clientRun), within)
-    asked match
-      case pair: Asked.OfPair => listed(pair)
-      case silent: Asked.Silent => listed(silent)
-      case signal: Asked.Signal => run(signal, Launches.ofSignal(signal, layout), signalLimits)
+  /** Run the pair or the silent run that `asked` asks for, with the fixtures of `layout`. */
+  def run(asked: Asked.Listed, layout: Layout, runKey: RunKey): Verdict < Async =
+    val within = limits(asked.checks)
+    run(asked, Launches.of(asked, layout, runKey, within.clientRun), within)
+
+  /** Run the signal run of `plan`, with the fixtures of `layout`. */
+  def run(plan: SignalPlan, layout: Layout): Verdict < Async =
+    run(plan.asked, Launches.ofSignal(plan, layout), signalLimits)
 
   /** Run the signal run that `asked` asks for with the processes of `launch`.
     *
@@ -527,18 +560,20 @@ object Runner extends KyoApp:
     /** Compare the SDK pins and run nothing. The task asks for this before it builds a fixture. */
     case Pins
 
-    /** Run what each of `asked` asks for. `signalRuns` says whether a signal run that this host
-      * cannot run fails the task.
+    /** Run what each of `asked` asks for. `signalRuns` holds the system that the task read, when it
+      * told one.
       */
     case Runs(asked: Vector[Asked], signalRuns: SignalRuns = SignalRuns.WhereSupported)
 
-  /** The argument that makes each signal run necessary. */
+  /** The argument with the system that the task read: `linux`, `macos` or `windows`. */
   val RequireSignalRuns = "--require-signal-runs"
+
+  private val systemWords: String = SignalSystem.values.map(_.word).mkString(", ")
 
   /** Read `--pair <name>` and `--scenario <name>`, each any number of times. `--pair` names a pair,
     * a silent run or a signal run. No `--pair` means every run, and with `--scenario` every pair.
-    * `--require-signal-runs` fails the task for a signal run that the host cannot run. `--pins`
-    * stands alone.
+    * `--require-signal-runs <system>` fails each signal run when the runner reads another system.
+    * `--pins` stands alone.
     */
   def parse(arguments: Vector[String]): Either[String, Request] =
     def loop(
@@ -549,11 +584,23 @@ object Runner extends KyoApp:
     ): Either[String, Request] =
       rest match
         case "--pins" :: tail =>
-          // The task adds the rule of the signal runs to each call on Linux. The pins start no
-          // run, so the rule changes nothing for them.
-          val alone = tail.forall(_ == RequireSignalRuns) && pairs.isEmpty && scenarios.isEmpty
-          if alone then Right(Request.Pins) else Left("The argument --pins stands alone.")
-        case RequireSignalRuns :: tail => loop(tail, pairs, scenarios, SignalRuns.Required)
+          // The task adds the system of the signal runs to the arguments of its caller, and
+          // `--pins` can be one of them. The pins start no run, so the system changes nothing
+          // for them, but it has to be one that the suite knows.
+          val alone = pairs.isEmpty && scenarios.isEmpty
+          val system = tail match
+            case Nil => true
+            case RequireSignalRuns :: word :: Nil => SignalSystem.named(word).nonEmpty
+            case _ => false
+          if alone && system then Right(Request.Pins)
+          else Left("The argument --pins stands alone.")
+        case RequireSignalRuns :: word :: tail =>
+          SignalSystem.named(word) match
+            case Some(system) => loop(tail, pairs, scenarios, SignalRuns.Required(system))
+            case None =>
+              Left(s"The system '$word' of $RequireSignalRuns is not one of $systemWords.")
+        case RequireSignalRuns :: Nil =>
+          Left(s"The argument $RequireSignalRuns takes one of $systemWords.")
         case "--pair" :: name :: tail =>
           Run.named(name) match
             case Some(run) => loop(tail, pairs :+ run, scenarios, signalRuns)
@@ -583,8 +630,8 @@ object Runner extends KyoApp:
               Right(Request.Runs(runs.map(Asked.of(_, only)), signalRuns))
         case other :: _ =>
           Left(
-            s"The argument '$other' is not known. Use --pair, --scenario, $RequireSignalRuns, " +
-              "or --pins alone."
+            s"The argument '$other' is not known. Use --pair, --scenario, " +
+              s"$RequireSignalRuns with one of $systemWords, or --pins alone."
           )
     loop(arguments.toList, Vector.empty, Vector.empty, SignalRuns.WhereSupported)
   end parse
@@ -606,13 +653,22 @@ object Runner extends KyoApp:
       yield sdk
     }
 
-  /** The result of `asked` on `host`. A signal run that `host` cannot run starts no process: `ran`
-    * is not looked at for it.
+  /** The result of `asked` on `host` under `rule`. `listed` runs a pair or a silent run, and
+    * `signal` a signal run that has a plan. A signal run with no plan starts no process: neither of
+    * the two is looked at for it.
     */
-  def result(host: SignalHost, asked: Asked)(ran: => Verdict < Async): SuiteResult < Async =
-    SuiteResult.notRunOn(host, asked) match
-      case Some(notRun) => notRun
-      case None => ran.map(SuiteResult.Ran(asked, _))
+  def result(host: SignalHost, rule: SignalRuns, asked: Asked)(
+      listed: Asked.Listed => Verdict < Async,
+      signal: SignalPlan => Verdict < Async
+  ): SuiteResult < Async =
+    def ran(verdict: Verdict < Async): SuiteResult < Async = verdict.map(SuiteResult.Ran(asked, _))
+    asked match
+      case pair: Asked.OfPair => ran(listed(pair))
+      case silent: Asked.Silent => ran(listed(silent))
+      case run: Asked.Signal =>
+        SignalPlan.of(host, rule, run) match
+          case Left(notRun) => SuiteResult.SignalNotRun(notRun)
+          case Right(plan) => ran(signal(plan))
 
   private def exit(code: Int): Unit < Sync = Sync.defer(java.lang.System.exit(code))
 
@@ -651,15 +707,13 @@ object Runner extends KyoApp:
                 Kyo
                   .foreach(asked.zipWithIndex) { case (each, index) =>
                     val key = RunKey.parse(s"run-$stamp-$index").getOrElse(sys.error("run key"))
-                    result(host, each)(run(each, layout, key)).map { known =>
-                      Kyo
-                        .foreachDiscard(Judge.reportOf(known, signalRuns))(say)
-                        .andThen(known)
+                    result(host, signalRuns, each)(run(_, layout, key), run(_, layout)).map {
+                      known => Kyo.foreachDiscard(Judge.reportOf(known))(say).andThen(known)
                     }
                   }
                   .map { results =>
                     say(Judge.summaryOf(results.toVector))
-                      .andThen(exit(Judge.exitOf(results.toVector, signalRuns)))
+                      .andThen(exit(Judge.exitOf(results.toVector)))
                   }
         }
     end match

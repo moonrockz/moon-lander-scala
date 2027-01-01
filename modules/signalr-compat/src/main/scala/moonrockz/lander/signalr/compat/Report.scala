@@ -273,43 +273,108 @@ object Verdict:
 
   def of(pair: Pair, failures: Vector[Failure]): Verdict = of(Run.OfPair(pair), failures)
 
-/** Why a signal run did not run. */
-enum NotRunReason(val text: String) derives CanEqual:
-  case NeedsLinux extends NotRunReason("the suite sends signals on Linux only")
+/** A system where the suite sends signals. `word` names it for `--require-signal-runs`, and `title`
+  * in a sentence of a report.
+  */
+enum SignalSystem(val word: String, val title: String) derives CanEqual:
+  case Linux extends SignalSystem("linux", "Linux")
+  case MacOs extends SignalSystem("macos", "macOS")
+  case Windows extends SignalSystem("windows", "Windows")
+
+object SignalSystem:
+  /** The system with this word. */
+  def named(word: String): Option[SignalSystem] = SignalSystem.values.find(_.word == word)
 
 /** The system that runs the suite, as far as a signal run needs to know it. */
 enum SignalHost derives CanEqual:
-  case Linux, Other
+  case Known(system: SignalSystem)
+  case Other
 
-  /** Why this host runs no signal run, and none when it runs them. */
-  def notRun: Option[NotRunReason] = this match
-    case Linux => None
-    case Other => Some(NotRunReason.NeedsLinux)
+  /** The name in a sentence of a report. */
+  def title: String = this match
+    case Known(system) => system.title
+    case Other => "a system with no signals of the suite"
 
 object SignalHost:
-  /** The host whose system property `os.name` has the value `name`. */
-  def named(name: String): SignalHost = if name == "Linux" then Linux else Other
+  /** The host whose system property `os.name` has the value `name`, as a JVM reports it. */
+  def named(name: String): SignalHost =
+    if name == "Linux" then Known(SignalSystem.Linux)
+    else if name == "Mac OS X" then Known(SignalSystem.MacOs)
+    else if name.startsWith("Windows") then Known(SignalSystem.Windows)
+    else Other
 
-/** Whether a signal run that did not run fails the task. */
+/** Whether the task told the runner its system. */
 enum SignalRuns derives CanEqual:
-  /** A host that cannot send a signal reports the run as not run. */
+  /** The runner trusts what it reads. A system with no way reports each signal run as not run. */
   case WhereSupported
 
-  /** Each signal run has to run, as on the Linux host of CI. */
-  case Required
+  /** The task read this system, and the runner has to read the same. A runner that takes its system
+    * for another one then fails, and cannot skip a signal run of CI.
+    */
+  case Required(system: SignalSystem)
 
-/** The result of one run of the suite. A signal run that the host cannot run has no verdict, so no
+/** A signal run that started no process, and why. Each case names the runs that it can be about.
+  * Only `SignalPlan.of` makes one outside this package.
+  */
+enum NotRun derives CanEqual:
+  /** The suite has no way to send a signal on the system of the runner. */
+  case UnknownSystem private[compat] (run: Asked.Signal)
+
+  /** A terminate run on Windows: the suite has no way to send the event of SIGTERM there. It holds
+    * no signal, so it cannot name an interrupt run.
+    */
+  case NoTerminateOnWindows private[compat] (server: SignalServer)
+
+  /** The task read `expected`, and the runner read `found`. This one is a failure. */
+  case OtherSystem private[compat] (run: Asked.Signal, expected: SignalSystem, found: SignalHost)
+
+  /** The run that did not run. */
+  def asked: Asked.Signal = this match
+    case UnknownSystem(run) => run
+    case NoTerminateOnWindows(server) => Asked.Signal(server, StopSignal.Terminate)
+    case OtherSystem(run, _, _) => run
+
+  /** The reason, for a line of the report. */
+  def text: String = this match
+    case UnknownSystem(_) => "the suite sends signals on Linux, macOS and Windows only"
+    case NoTerminateOnWindows(_) =>
+      "the suite has no way to send the event of SIGTERM on Windows"
+    case OtherSystem(_, expected, found) =>
+      s"the task read ${expected.title}, and the runner read ${found.title}"
+end NotRun
+
+/** A signal run that its system runs, with the way of its signal. Only `SignalPlan.of` makes one,
+  * so a run cannot go with the way of another run.
+  */
+final case class SignalPlan private (asked: Asked.Signal, way: SignalWay) derives CanEqual
+
+object SignalPlan:
+  /** The plan of the run `asked` on `host`, or why the run starts no process. Pure. */
+  def of(host: SignalHost, rule: SignalRuns, asked: Asked.Signal): Either[NotRun, SignalPlan] =
+    val expected = rule match
+      case SignalRuns.WhereSupported => None
+      case SignalRuns.Required(system) => Some(system)
+    expected.filter(system => host != SignalHost.Known(system)) match
+      case Some(system) => Left(NotRun.OtherSystem(asked, system, host))
+      case None =>
+        host match
+          case SignalHost.Other => Left(NotRun.UnknownSystem(asked))
+          case SignalHost.Known(SignalSystem.Linux | SignalSystem.MacOs) =>
+            Right(SignalPlan(asked, SignalWay.Kill(asked.signal)))
+          case SignalHost.Known(SignalSystem.Windows) =>
+            asked.signal match
+              case StopSignal.Interrupt =>
+                Right(SignalPlan(asked, SignalWay.Console(ConsoleEvent.CtrlC)))
+              case StopSignal.Terminate => Left(NotRun.NoTerminateOnWindows(asked.server))
+  end of
+end SignalPlan
+
+/** The result of one run of the suite. A signal run that started no process has no verdict, so no
   * report can count it as a pass.
   */
 enum SuiteResult derives CanEqual:
   case Ran(asked: Asked, verdict: Verdict)
-  case SignalNotRun(asked: Asked.Signal, reason: NotRunReason)
-
-object SuiteResult:
-  /** The result of a run that `host` cannot run, and none for a run that it can. */
-  def notRunOn(host: SignalHost, asked: Asked): Option[SuiteResult] = asked match
-    case signal: Asked.Signal => host.notRun.map(SignalNotRun(signal, _))
-    case Asked.OfPair(_, _) | Asked.Silent(_, _) => None
+  case SignalNotRun(notRun: NotRun)
 
 /** The rules that turn the lines of a pair into its verdict. Pure. */
 object Judge:
@@ -450,21 +515,24 @@ object Judge:
       val named = ofPairs.flatMap(_._2).toSet
       Some(Scenario.values.toVector.filter(named.contains))
 
-  /** The report lines for one result of the suite. A signal run that did not run says so, and it is
-    * a failure when the task needs each signal run.
+  /** The report lines for one result of the suite. A signal run that did not run says so. It is a
+    * failure when the runner reads another system than the task.
     */
-  def reportOf(result: SuiteResult, signalRuns: SignalRuns): Vector[String] =
+  def reportOf(result: SuiteResult): Vector[String] =
     result match
       case SuiteResult.Ran(asked, verdict) => report(asked, verdict)
-      case SuiteResult.SignalNotRun(asked, reason) =>
-        signalRuns match
-          case SignalRuns.WhereSupported => Vector(s"not run ${asked.run.name}: ${reason.text}")
-          case SignalRuns.Required =>
-            Vector(s"FAIL ${asked.run.name}: the signal run did not run: ${reason.text}")
+      case SuiteResult.SignalNotRun(notRun) =>
+        val name = notRun.asked.run.name
+        notRun match
+          case NotRun.UnknownSystem(_) | NotRun.NoTerminateOnWindows(_) =>
+            Vector(s"not run $name: ${notRun.text}")
+          case NotRun.OtherSystem(_, _, _) =>
+            Vector(s"FAIL $name: the signal run did not run: ${notRun.text}")
 
   /** The last line of a report with the pairs, the silent runs and the signal runs of `results`,
     * each kind counted by itself. A signal run that did not run is counted as that, and never as
-    * one that passed.
+    * one that passed. One that the runner refused, because it read another system than the task, is
+    * counted as failed, so the line agrees with the exit code.
     */
   def summaryOf(results: Vector[SuiteResult]): String =
     val ran = results.collect { case SuiteResult.Ran(asked, verdict) => asked -> verdict }
@@ -472,10 +540,19 @@ object Judge:
     val ofPairs = ran.collect { case (Asked.OfPair(_, _), verdict) => verdict }
     val ofSilent = ran.collect { case (Asked.Silent(_, _), verdict) => verdict }
     val ofSignal = ran.collect { case (Asked.Signal(_, _), verdict) => verdict }
-    val notRun = results.count {
-      case SuiteResult.SignalNotRun(_, _) => true
+    val refused = results.count {
+      case SuiteResult.SignalNotRun(NotRun.OtherSystem(_, _, _)) => true
+      case SuiteResult.SignalNotRun(NotRun.UnknownSystem(_) | NotRun.NoTerminateOnWindows(_)) =>
+        false
       case SuiteResult.Ran(_, _) => false
     }
+    val notRun = results.count {
+      case SuiteResult.SignalNotRun(NotRun.UnknownSystem(_) | NotRun.NoTerminateOnWindows(_)) =>
+        true
+      case SuiteResult.SignalNotRun(NotRun.OtherSystem(_, _, _)) => false
+      case SuiteResult.Ran(_, _) => false
+    }
+    def runs(count: Int): String = if count == 1 then "run" else "runs"
     def passed(verdicts: Vector[Verdict], noun: String): Option[String] =
       Option.when(verdicts.nonEmpty)(
         s"${verdicts.count(_.failures.isEmpty)} of ${verdicts.length} $noun passed"
@@ -484,7 +561,8 @@ object Judge:
       Option.when(ofPairs.nonEmpty)(summary(ofPairs, only)),
       passed(ofSilent, "silent runs"),
       passed(ofSignal, "signal runs"),
-      Option.when(notRun > 0)(s"$notRun signal ${if notRun == 1 then "run" else "runs"} not run")
+      Option.when(refused > 0)(s"$refused signal ${runs(refused)} failed"),
+      Option.when(notRun > 0)(s"$notRun signal ${runs(notRun)} not run")
     ).flatten
     if parts.isEmpty then summary(ofPairs, only) else parts.mkString(", ")
   end summaryOf
@@ -494,13 +572,16 @@ object Judge:
     if verdicts.nonEmpty && verdicts.forall(_.failures.isEmpty) then 0 else 1
 
   /** The exit code of the task for the results of the suite: 0 only when at least one run ran and
-    * none failed. A signal run that did not run fails a task that needs each of them.
+    * none failed. A signal run that did not run because the runner reads another system than the
+    * task fails the task.
     */
-  def exitOf(results: Vector[SuiteResult], signalRuns: SignalRuns): Int =
+  def exitOf(results: Vector[SuiteResult]): Int =
     val verdicts = results.collect { case SuiteResult.Ran(_, verdict) => verdict }
-    val missing = results.exists {
-      case SuiteResult.SignalNotRun(_, _) => true
+    val refused = results.exists {
+      case SuiteResult.SignalNotRun(NotRun.OtherSystem(_, _, _)) => true
+      case SuiteResult.SignalNotRun(NotRun.UnknownSystem(_) | NotRun.NoTerminateOnWindows(_)) =>
+        false
       case SuiteResult.Ran(_, _) => false
     }
-    if missing && signalRuns == SignalRuns.Required then 1 else exitCode(verdicts)
+    if refused then 1 else exitCode(verdicts)
 end Judge

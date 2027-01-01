@@ -429,17 +429,38 @@ class RunnerTest extends Test[Async]:
     )
     assert(Runner.parse(Vector("--pair", "signal-term-ours", "--scenario", "invoke")).isLeft)
     assert(Runner.parse(Vector("--pair", "signal-quit-ours")).isLeft)
+    SignalSystem.values.foreach { system =>
+      val required = SignalRuns.Required(system)
+      assert(
+        Runner.parse(Vector("--require-signal-runs", system.word)) ==
+          Right(Runner.Request.Runs(Run.all.map(Asked.of(_)), required))
+      )
+      assert(
+        Runner.parse(Vector("--pair", "signal-term-ours", "--require-signal-runs", system.word)) ==
+          Right(Runner.Request.Runs(Vector(term), required))
+      )
+      // The task adds the system to the arguments of its caller, and the pins start no run.
+      assert(
+        Runner.parse(Vector("--require-signal-runs", system.word, "--pins")) ==
+          Right(Runner.Request.Pins)
+      )
+      assert(
+        Runner.parse(Vector("--pins", "--require-signal-runs", system.word)) ==
+          Right(Runner.Request.Pins)
+      )
+    }
+    // The argument takes a system that the suite knows, and nothing else.
     assert(
       Runner.parse(Vector("--require-signal-runs")) ==
-        Right(Runner.Request.Runs(Run.all.map(Asked.of(_)), SignalRuns.Required))
+        Left("The argument --require-signal-runs takes one of linux, macos, windows.")
     )
     assert(
-      Runner.parse(Vector("--pair", "signal-term-ours", "--require-signal-runs")) ==
-        Right(Runner.Request.Runs(Vector(term), SignalRuns.Required))
+      Runner.parse(Vector("--require-signal-runs", "freebsd")) ==
+        Left("The system 'freebsd' of --require-signal-runs is not one of linux, macos, windows.")
     )
-    // The task adds the rule of the signal runs on Linux, and the pins start no run.
-    assert(Runner.parse(Vector("--require-signal-runs", "--pins")) == Right(Runner.Request.Pins))
-    assert(Runner.parse(Vector("--pins", "--require-signal-runs")) == Right(Runner.Request.Pins))
+    assert(Runner.parse(Vector("--require-signal-runs", "--pair", "ours-jvm")).isLeft)
+    assert(Runner.parse(Vector("--pins", "--require-signal-runs")).isLeft)
+    assert(Runner.parse(Vector("--pins", "--require-signal-runs", "freebsd")).isLeft)
     assert(Runner.parse(Vector("--pins")) == Right(Runner.Request.Pins))
     assert(Runner.parse(Vector("--pins", "--pair", "ours-jvm")).isLeft)
     assert(Runner.parse(Vector("--scenario", "invoke", "--pins")).isLeft)
@@ -680,18 +701,43 @@ class RunnerTest extends Test[Async]:
       assert(result == (Vector(Failure.TimedOut(Step.ServerStop)), true))
     }
 
-  "R159 Host that is not Linux: a signal run starts no process, and each other run still runs" in {
+  private val linuxHost: SignalHost = SignalHost.Known(SignalSystem.Linux)
+  private val windowsHost: SignalHost = SignalHost.Known(SignalSystem.Windows)
+
+  "R159 Host that is not Linux: a signal run with no plan starts no process, and each other run still runs" in {
     val pair = new Asked.OfPair(ourPair, Vector(Scenario.Invoke))
-    def never: Verdict < Async = fail("a process of a signal run started")
+    val ourInt = new Asked.Signal(SignalServer.Ours, StopSignal.Interrupt)
+    val free = SignalRuns.WhereSupported
+    def never[A]: A => Verdict < Async = _ => fail("a process of this run started")
     val ran = Verdict.of(pair.run, Vector.empty)
+    def planned(plan: SignalPlan): Verdict < Async = Verdict.of(plan.asked.run, Vector.empty)
     for
-      skipped <- Runner.result(SignalHost.Other, ourTerm)(never)
-      elsewhere <- Runner.result(SignalHost.Other, pair)(ran)
-      onLinux <- Runner.result(SignalHost.Linux, ourTerm)(Verdict.of(ourTerm.run, Vector.empty))
+      skipped <- Runner.result(SignalHost.Other, free, ourTerm)(never, never)
+      elsewhere <- Runner.result(SignalHost.Other, free, pair)(_ => ran, never)
+      onLinux <- Runner.result(linuxHost, free, ourTerm)(never, planned)
+      // Windows runs the interrupt and has no way for the terminate signal.
+      interrupt <- Runner.result(windowsHost, free, ourInt)(never, planned)
+      terminate <- Runner.result(windowsHost, free, ourTerm)(never, never)
+      // A runner that reads another system than the task starts no signal run.
+      refused <- Runner.result(
+        linuxHost,
+        SignalRuns.Required(SignalSystem.Windows),
+        ourInt
+      )(never, never)
     yield
-      assert(skipped == SuiteResult.SignalNotRun(ourTerm, NotRunReason.NeedsLinux))
+      assert(skipped == SuiteResult.SignalNotRun(NotRun.UnknownSystem(ourTerm)))
       assert(elsewhere == SuiteResult.Ran(pair, ran))
       assert(onLinux == SuiteResult.Ran(ourTerm, Verdict.of(ourTerm.run, Vector.empty)))
+      assert(interrupt == SuiteResult.Ran(ourInt, Verdict.of(ourInt.run, Vector.empty)))
+      assert(
+        terminate == SuiteResult.SignalNotRun(NotRun.NoTerminateOnWindows(SignalServer.Ours))
+      )
+      assert(
+        refused == SuiteResult.SignalNotRun(
+          NotRun.OtherSystem(ourInt, SignalSystem.Windows, linuxHost)
+        )
+      )
+    end for
   }
 
   "R159 Client that does not reconnect: the run fails with its reason, and the server still has to end with 0" in {
@@ -763,34 +809,124 @@ class RunnerTest extends Test[Async]:
     end for
   }
 
+  private def planOf(host: SignalHost, asked: Asked.Signal): SignalPlan =
+    SignalPlan
+      .of(host, SignalRuns.WhereSupported, asked)
+      .getOrElse(sys.error(s"${asked.run.name} has no plan on $host"))
+
   "R159 a signal run starts its server with default signals, the holding client in Node.js, and kill for the process of the server" in {
     val hubDll =
       Path.of("repo", "signalr-peers", "dotnet", "Hub", "bin", "Release", "net10.0", "Hub.dll")
-    val reference = Launches.ofSignal(
-      new Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt),
-      layout
-    )
-    val ours = Launches.ofSignal(ourTerm, layout)
-    val unset = "--default-signal=INT,TERM"
-    assert(reference.server.command == Vector("env", unset, "dotnet", hubDll.toString))
-    assert(reference.server.environment.get("DOTNET_ROLL_FORWARD") == Some("LatestPatch"))
-    assert(
-      ours.server.command ==
-        Vector("env", unset, layout.java.toString, "signalrpeers.SignalHubProgram")
-    )
-    assert(ours.server.environment == Map("CLASSPATH" -> "a.jar"))
+    val aspnetInt = new Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt)
+    val pid = ProcessId.of(4711L)
+    // Linux and macOS have one launch.
+    SignalSystem.values.toVector.filter(_ != SignalSystem.Windows).foreach { system =>
+      val host = SignalHost.Known(system)
+      val reference = Launches.ofSignal(planOf(host, aspnetInt), layout)
+      val ours = Launches.ofSignal(planOf(host, ourTerm), layout)
+      val perl = Vector("perl", "-e", Launches.DefaultSignals, "--")
+      assert(reference.server.command == perl ++ Vector("dotnet", hubDll.toString))
+      assert(reference.server.environment.get("DOTNET_ROLL_FORWARD") == Some("LatestPatch"))
+      assert(
+        ours.server.command ==
+          perl ++ Vector(layout.java.toString, "signalrpeers.SignalHubProgram")
+      )
+      assert(ours.server.environment == Map("CLASSPATH" -> "a.jar"))
+      assert(
+        ours.client(ready).command ==
+          Vector("node", "hold.mjs", "signalr-11", "http://127.0.0.1:5000/scenarios")
+      )
+      assert(ours.client(ready).directory == layout.js)
+      assert(ours.send(pid).command == Vector("kill", "-TERM", "4711"))
+      assert(reference.send(pid).command == Vector("kill", "-INT", "4711"))
+    }
+    assert(Launches.DefaultSignals.contains("$SIG{INT} = $SIG{TERM} = 'DEFAULT'"))
     // The name is the name of a program that exists.
     val loader = getClass.getClassLoader
     assert(Class.forName(Launches.signalHubProgram, false, loader).getName.nonEmpty)
-    assert(
-      ours.client(ready).command ==
-        Vector("node", "hold.mjs", "signalr-11", "http://127.0.0.1:5000/scenarios")
-    )
-    assert(ours.client(ready).directory == layout.js)
-    val pid = ProcessId.of(4711L)
-    assert(ours.send(pid).command == Vector("kill", "-TERM", "4711"))
-    assert(reference.send(pid).command == Vector("kill", "-INT", "4711"))
     assert(Runner.signalLimits.afterSignal == 15.seconds)
     assert(Runner.signalLimits.serverStop == Runner.ServerStopLimit)
   }
+
+  "R169 Ctrl+C on Windows: the console program hosts the server and is asked to send the event" in {
+    val dotnet = Path.of("repo", "signalr-peers", "dotnet")
+    def built(project: String, version: String): String =
+      dotnet.resolve(Path.of(project, "bin", "Release", version, s"$project.dll")).toString
+    val console = built("ConsoleEvents", "net11.0")
+    val ourInt = new Asked.Signal(SignalServer.Ours, StopSignal.Interrupt)
+    val aspnetInt = new Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt)
+    val ours = Launches.ofSignal(planOf(windowsHost, ourInt), layout)
+    val reference = Launches.ofSignal(planOf(windowsHost, aspnetInt), layout)
+    assert(
+      ours.server.command ==
+        Vector("dotnet", console, "host", layout.java.toString, "signalrpeers.SignalHubProgram")
+    )
+    // The server keeps its own environment and its own directory under the console program.
+    assert(ours.server.environment.get("CLASSPATH") == Some("a.jar"))
+    assert(ours.server.environment.get("DOTNET_ROLL_FORWARD") == Some("LatestPatch"))
+    assert(ours.server.directory == layout.root)
+    assert(
+      reference.server.command ==
+        Vector("dotnet", console, "host", "dotnet", built("Hub", "net10.0"))
+    )
+    assert(reference.server.directory == dotnet)
+    // The process that the runner sees is the console program, and the sender names it.
+    val pid = ProcessId.of(4711L)
+    assert(ours.send(pid).command == Vector("dotnet", console, "send", "ctrl-c", "4711"))
+    assert(reference.send(pid).command == ours.send(pid).command)
+    assert(ours.client(ready).command == reference.client(ready).command)
+    // Windows has no plan for a terminate run, so no launch can be made for one.
+    assert(SignalPlan.of(windowsHost, SignalRuns.WhereSupported, ourTerm).isLeft)
+  }
+
+  private val posix: Boolean = !sys.props.get("os.name").exists(_.startsWith("Windows"))
+
+  if posix then
+    "R169 Server whose parent ignores the interrupt: a program that starts through the launch of Linux and macOS ends for SIGINT and for SIGTERM" in {
+      // The shell ignores both signals and becomes the command, so the command inherits them as
+      // ignored. The program then outlives each signal, and the same program behind the launch
+      // does not. It says `ready` when it runs, so no signal comes before the launch is over.
+      def underIgnoringParent(launch: Launch): Launch =
+        Launch(
+          Program("sh"),
+          Vector("-c", "trap '' INT TERM; exec \"$@\"", "sh") ++ launch.command,
+          launch.directory,
+          launch.environment
+        )
+      val root = Path.of(".").toAbsolutePath
+      val sleeping =
+        Launch(Program("sh"), Vector("-c", "echo ready; exec sleep 30"), root, noEnv)
+      val testLayout = Layout(root, "", Path.of(java))
+      def after(signal: StopSignal, launch: Launch): Maybe[Int] < Async =
+        Scope.run {
+          Child.start(underIgnoringParent(launch)).map {
+            case Left(fault) => fail(s"${fault.program} did not start: ${fault.reason}")
+            case Right(child) =>
+              child.next(10.seconds).map { said =>
+                assert(said == Present(Output.Line("ready")), "the program did not start")
+                val sender = Launches.signalSender(SignalWay.Kill(signal), child.pid, testLayout)
+                Child.start(sender).map {
+                  case Left(fault) => fail(s"${fault.program} did not start: ${fault.reason}")
+                  case Right(sender) =>
+                    sender.exitCode(10.seconds).andThen(child.exitCode(3.seconds))
+                }
+              }
+          }
+        }
+      for
+        ignoredInt <- after(StopSignal.Interrupt, sleeping)
+        ignoredTerm <- after(StopSignal.Terminate, sleeping)
+        takenInt <- after(StopSignal.Interrupt, Launches.withDefaultSignals(sleeping))
+        takenTerm <- after(StopSignal.Terminate, Launches.withDefaultSignals(sleeping))
+      yield
+        assert(ignoredInt == Absent, "the program ended for a SIGINT that it inherited as ignored")
+        assert(
+          ignoredTerm == Absent,
+          "the program ended for a SIGTERM that it inherited as ignored"
+        )
+        // 130 and 143 are how the JVM reports a process that SIGINT or SIGTERM ended.
+        assert(takenInt == Present(130))
+        assert(takenTerm == Present(143))
+    }
+  end if
 end RunnerTest

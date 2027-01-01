@@ -107,7 +107,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md), [J2.9 coordination](website/docs/journeys/coordination.md) and [J2.10 runtime events](website/docs/journeys/runtime-events.md) available. |
-| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs sixteen pairs and three silent runs with the JVM server, the JVM client and the Scala.js client. J3.4 adds six signal runs on Linux: a host that a signal stopped ends with 0, as ASP.NET Core does. A Scala Native transport remains planned. |
+| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs sixteen pairs and three silent runs with the JVM server, the JVM client and the Scala.js client. J3.4 adds six signal runs, which J3.5 runs on Linux, macOS and Windows (three there, with Ctrl+C): a host that a signal stopped ends with 0, as ASP.NET Core does. A Scala Native transport remains planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks (+ TCK), Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc` (+ TCK), `notebooks` (+ TCK), `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md), [J4.2 OpenRPC](website/docs/journeys/openrpc.md), and [J4.3 notebooks](website/docs/journeys/notebooks.md) available; Plugins and Sigstore planned |
 
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
@@ -3161,7 +3161,7 @@ Differences from ASP.NET Core that stay:
   J1.20 table above); no test starts one with an ignored signal. ASP.NET Core starts and
   ignores that signal. So the three targets differ here, and none does what ASP.NET Core
   does. The suite starts each server of a signal run through
-  `env --default-signal=INT,TERM`.
+  `env --default-signal=INT,TERM` (through `perl` since J3.5).
 - A client of our hub reads a Close message, and a client of ASP.NET Core a lost
   connection.
 - A host of this port ends at once with 130, 131 or 143 on a second signal. The probe did
@@ -3174,6 +3174,7 @@ Differences from the source:
   ASP.NET Core hubs as the reference where the source has none in this leg.
 - The suite sends signals on Linux only. Windows and macOS report each signal run as not
   run, count none as passed, and `--require-signal-runs` makes that a failure on Linux.
+  J3.5 below changes this: the runs now run on Linux, macOS and Windows.
 
 ### Where it ran (rule 3)
 
@@ -3237,7 +3238,177 @@ ASP.NET Core does on a second signal.
 Parity of `host-lifecycle`, `enclosing-host-controls`, `signalr-client` and
 `signalr-compatibility` stays `partial`. For `signalr-compatibility` the open points are
 the 24 pairs of the source against sixteen here, a second server, a signal leg that runs
-on Linux only, and the one scenario name above.
+on Linux only (J3.5 below runs it on macOS and Windows too), and the one scenario name
+above.
+
+## J3.5 — the signal runs on macOS and Windows
+
+The owner said on 2026-12-31 that a signal leg on Linux only is not enough, and that the
+aim of `signalr-compatibility` is the whole matrix of the source. This slice is the first
+answer: the signal runs of J3.4 now run on Linux, macOS and Windows, and CI runs the suite
+on the three systems. The second server and the remaining pairs need the Scala Native
+listener, which is a later slice. The
+[compatibility guide](website/docs/journeys/signalr-compatibility.md#the-signal-leg) tells
+how to run the leg and how to read it.
+
+### The runs of each system
+
+| System | Runs | How the server starts | How the signal comes |
+| --- | --- | --- | --- |
+| Linux, macOS | Six: SIGINT and SIGTERM for each of the three servers | Through `perl`, which sets SIGINT and SIGTERM to their default action and then becomes the server | `kill -INT` or `kill -TERM` with the process ID of the server |
+| Windows | Three: Ctrl+C for each server. The three terminate runs are reported as not run | Through `ConsoleEvents host`, in a hidden console of its own with Ctrl+C turned on | `ConsoleEvents send ctrl-c` with the process ID of that host, which sends the event to the console of the server |
+| Another system | None. Each run is reported as not run | | |
+
+J3.4 started each server through `env --default-signal`, which only GNU has. A shell is
+no substitute, because a POSIX shell that is not interactive cannot set a signal back
+that it inherited as ignored. Perl is on Linux and on macOS, and `exec` keeps the process
+ID, the arguments and the streams.
+
+The task reads its system with `uname` and adds `--require-signal-runs linux`, `macos` or
+`windows`. A runner that reads another system than the task fails each signal run with
+both names, so a wrong reading cannot skip the leg in CI.
+
+### What Windows does
+
+Windows has no signals. A probe of 2026-12-31 on Windows 11 ARM64 measured the stock
+ASP.NET Core program (10.0.16 and 11.0.1) and the hub of this port on the JVM (25.0.5),
+each with one connected client of `@microsoft/signalr` 11 in Node.js 24.14.1:
+
+| Event | ASP.NET Core | Hub of this port on the JVM |
+| --- | --- | --- |
+| Ctrl+C | Exit code 0 in 120 to 200 ms, the client reads a lost connection | Exit code 0 in 460 to 490 ms, the client reads a Close message |
+| Ctrl+Break | Exit code 0 in 120 to 170 ms, the client reads a lost connection | No stop in 20 s: the JVM keeps it for its thread dump |
+| Close of the console | `0xC000013A` in 110 to 180 ms, the client reads a lost connection | `0xC000013A` in 113 ms, the client reads a lost connection |
+| End of the standard input | Exit code 0 | Exit code 0, the client reads a Close message |
+| Ctrl+C, started by a parent that ignores Ctrl+C | No stop in 20 s | No stop in 20 s |
+| Shutdown event, injected as a thread on `CtrlRoutine` of `kernel32` | Exit code 0, the client reads a lost connection | Not measured |
+| Close of the console, injected the same way | `0xC000013A` | Exit code 0, where a real close gives `0xC000013A` |
+
+Four facts decide the design of `signalr-peers/dotnet/ConsoleEvents`:
+
+- A console event goes to each process of a console. The runner is a JVM and must not get
+  the event, so each server gets a console of its own.
+- A program inherits "ignore Ctrl+C" from its parent. The host turns Ctrl+C on before it
+  starts the server. The tools of this repository start their children with it ignored,
+  so the first probe saw no stop at all.
+- A process that leaves a console before its own handler took the event can be ended by
+  that event with `0xC000013A`: 2 of 6 runs of the probe. The host waits for its own
+  handler before it leaves the console of the server.
+- A lookup of a child by the process ID of its parent is not sound: on the probe machine
+  17 live processes named a parent that had ended. So the sender asks the host through
+  two named events, and the host sends to the console of the server that it started.
+
+The host starts the server as a member of a job that ends with the host, in one call. No
+step lies between the start and the job, so a host that fails or is ended leaves no
+server.
+
+### Owner decision that is open: the terminate runs on Windows
+
+.NET takes the shutdown of the system as SIGTERM, and Windows documents no call that
+sends that event to one program. The close of the console is no substitute, because
+ASP.NET Core ends with `0xC000013A` for it. The probe found one way that works: a remote
+thread on the handler routine of `kernel32` with the shutdown event, after which ASP.NET
+Core ends with 0. Windows does not document that routine, the call starts a thread in
+another process, and an injected close gives another result than a real one for the JVM,
+so a run through it shows what the handler does and not what becomes of the process. This
+slice does not use it, and Windows reports the three terminate runs as not run with the
+reason. The owner decides whether the suite should use the injected call.
+
+### Differences from the source
+
+- The source sends its signals with `kill` on Linux and macOS and has no leg on Windows.
+  Here the leg runs on the three systems, with Ctrl+C on Windows.
+- Windows runs no terminate run (see above).
+- No run for SIGQUIT or Ctrl+Break: the one server of this port is a JVM, which keeps
+  both for its thread dump. They come with the Scala Native hub.
+- A console close on Windows ends a JVM host with `0xC000013A` before its stop completes.
+  ASP.NET Core does the same, so this is recorded in the
+  [worker guide](website/docs/journeys/worker.md#stop-a-running-worker) and the
+  [parent guide](website/docs/journeys/parent.md#take-the-signals-of-your-process) and
+  not changed.
+
+### Where it ran (rule 3)
+
+Each row ran on 2026-12-31 with no failure. No macOS machine is at hand, so CI is the
+only evidence for macOS, and for Windows and Linux on x64.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL (Ubuntu 26.04) |
+| --- | --- | --- |
+| `signalrCompatJVM` | 87, the leaf with the parent that ignores the signals does not run there | `RunnerTest` 29, with that leaf for SIGINT and SIGTERM |
+| `signalrCompatJS` on Node.js | 55 | In CI |
+| `acceptance`, with the two `@j35.signal` scenarios | 33 | In CI |
+| `scala-cli test scripts/ci` | 23, with the leaf that reads the matrix of the job | In CI |
+| `ConsoleEvents check` | 3 of 3 checks, three times | Does not run there: the program ends with 2 |
+| Every JVM project of `mise run test:jvm` | 1,722 tests in 32 projects | In CI |
+| Every Scala.js project of `mise run test:js` | 1,605 tests in 30 projects | In CI |
+| `mise run check:signalr`, each run | 16 of 16 pairs, 3 of 3 silent runs, 3 of 3 signal runs, 3 signal runs not run | 16 of 16 pairs, 3 of 3 silent runs, 6 of 6 signal runs |
+
+Both suite runs used the ASP.NET Core runtimes 10.0.16 and 11.0.1 and Node.js 24.14.1, and
+the task added `--require-signal-runs` with its system by itself. On Windows our hub gave
+`signal-reconnect-after-close` and each ASP.NET Core hub `signal-reconnect-after-loss` for
+Ctrl+C, and each server ended with 0, as on Linux for SIGINT. The Linux run was before
+the changes of the review below, and the Windows run after them.
+
+CI ran the suite on the three systems for pull request #87 on 2026-12-31, at the commit
+`76ba706`, which holds the changes of the review. These are the first runs on macOS and
+on x64:
+
+| Job of CI | Result |
+| --- | --- |
+| `SignalR peers (ubuntu-latest)`, Linux x64 | 16 of 16 pairs, 3 of 3 silent runs, 6 of 6 signal runs, with `--require-signal-runs linux` |
+| `SignalR peers (macos-latest)`, macOS ARM64 | 16 of 16 pairs, 3 of 3 silent runs, 6 of 6 signal runs, with `--require-signal-runs macos` |
+| `SignalR peers (windows-latest)`, Windows x64 | `ConsoleEvents check` 3 of 3, then 16 of 16 pairs, 3 of 3 silent runs, 3 of 3 signal runs, 3 signal runs not run, with `--require-signal-runs windows` |
+| `macOS JVM and acceptance`, selected with `ci:macos` | Passed. It runs `mise run test:jvm`, which holds `signalrCompatJVM/testFull` with the leaf of the parent that ignores the signals. The line of that leaf was not read from its log |
+| `Linux JVM and acceptance`, `Build and check docs` and the other jobs | Passed: 18 checks in all, none failed |
+
+Mutations, each caught by the named test or check and then taken back:
+
+| Mutation | Caught by |
+| --- | --- |
+| Windows sends an interrupt with `kill` | `CompatLaws` R169, `RunnerTest` R169 "Ctrl+C on Windows" |
+| A terminate run has a plan on Windows | `ReportTest` R169 "Terminate runs on Windows" and "Only a terminate run on Windows", `CompatLaws` R169 |
+| The system of the task is not compared with the one that the runner reads | `ReportTest` R159 "Signal runs that are required", `CompatLaws` R169 |
+| A run that the runner refused is reported as not run | `ReportTest` R159 "Signal runs that are required" |
+| A run that the runner refused leaves the exit code at 0 | `ReportTest` R159 "Signal runs that are required" |
+| The name `Mac OS X` is not read as macOS | `ReportTest` R159 "Host that is not Linux" |
+| macOS has no way to send a signal | `CompatLaws` R169, `ReportTest` R159, `RunnerTest` R159 |
+| A server starts without `perl` on Linux and macOS | `RunnerTest` R159 "a signal run starts its server with default signals" |
+| `perl` leaves both signals ignored, or sets only SIGINT back | `RunnerTest` R169 "Server whose parent ignores the interrupt" (Linux) |
+| A server starts without `ConsoleEvents host` on Windows | `RunnerTest` R169 "Ctrl+C on Windows" |
+| The launch through `host` loses the directory or the environment of the server | `RunnerTest` R169 "Ctrl+C on Windows" |
+| The sender gets its arguments in another order | `RunnerTest` R169 "Ctrl+C on Windows" |
+| `--require-signal-runs macos` is read as Linux | `RunnerTest` R149 R158 (the arguments) |
+| `--pins` takes any word as a system | `RunnerTest` R149 R158 (the arguments) |
+| `host` does not turn Ctrl+C on | `ConsoleEvents check`: `ctrl-c-reaches-the-program`, the sender ends with 7 |
+| `host` sends to its own console | `ConsoleEvents check`: `ctrl-c-reaches-the-program`, the host does not end |
+| `host` does not wait for its own handler | `ConsoleEvents check`: `ctrl-c-reaches-the-program`, the host ends with `0xC000013A`, 3 of 3 runs |
+| The job does not end its processes | `ConsoleEvents check`: `end-of-the-host-ends-the-program` |
+
+### What the review found
+
+An independent review of the change found no fault of the first rank. What it changed:
+
+- The design still described a server that starts suspended and then joins the job. The
+  design now describes the one call of the code.
+- The leaf with the parent that ignores the signals slept one second in place of waiting
+  for the program, and covered SIGINT only. It now waits for a line of the program and
+  covers both signals.
+- The last line of a report counted a run that the runner refused as "not run" while the
+  task ended with 1. It now counts it as failed.
+- The feature had no guard for its `@j35.signal` scenarios, and the task left the signal
+  runs out without a word on a system that it does not know. The acceptance test now
+  counts the scenarios, and the task fails on such a system in CI.
+- Two senders at once give a server two events. The runner starts one for each run, and
+  the console program now says so.
+
+Not proven here: a terminate run on Windows, a run for SIGQUIT or Ctrl+Break, and two
+senders for one host. macOS has the runs of CI above and no other. The leaf with the
+parent that ignores the signals runs on macOS only in the job `macOS JVM and acceptance`,
+which the label `ci:macos` selects.
+
+Parity of `signalr-compatibility` stays `partial`. The open points are the 24 pairs of
+the source against sixteen here, a second server, the terminate runs on Windows, and the
+scenario name of J3.4.
 
 ## J4.1 — Authorization evidence
 

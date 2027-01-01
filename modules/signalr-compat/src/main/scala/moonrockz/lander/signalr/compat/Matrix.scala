@@ -194,10 +194,26 @@ object SilentCheck:
   /** The check with this name in a report. */
   def named(text: String): Option[SilentCheck] = SilentCheck.values.find(_.id.text == text)
 
-/** A signal that asks a server program to stop. `flag` is its name for the `kill` program. */
+/** A signal that asks a server program to stop. `flag` is its name for the `kill` program, and in
+  * the name of a run on each system.
+  */
 enum StopSignal(val flag: String) derives CanEqual:
   case Interrupt extends StopSignal("INT")
   case Terminate extends StopSignal("TERM")
+
+/** The console event of Windows that stands for a stop signal. `word` names it for the console
+  * program. Ctrl+C is the one that ASP.NET Core and a JVM both take as an interrupt.
+  */
+enum ConsoleEvent(val word: String) derives CanEqual:
+  case CtrlC extends ConsoleEvent("ctrl-c")
+
+/** How a system sends a stop signal to the server of a signal run. */
+enum SignalWay derives CanEqual:
+  /** The program `kill`, to a server that started with the signal at its default action. */
+  case Kill(signal: StopSignal)
+
+  /** The console program, to a server in a console of its own. */
+  case Console(event: ConsoleEvent)
 
 /** The server of a signal run. */
 enum SignalServer derives CanEqual:

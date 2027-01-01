@@ -166,4 +166,28 @@ class WorkflowTest extends Test[Any]:
     assert(prune.contains("needs: native\n") && prune.contains("if: github.event_name == 'push'"))
     assert(prune.contains("actions: write") && !native.contains("actions: write"))
   }
+
+  "the SignalR peers run on Linux, macOS and Windows, and the task tells the runner each system" in {
+    def read(path: String) = Files.readString(Path.of(path)).replace("\r\n", "\n")
+    val workflow = read(".github/workflows/ci.yml")
+    val job = workflow.substring(workflow.indexOf("\n  signalr:\n")).split("\n\n").head
+    // One system that fails must not cancel the result of the other two.
+    assert(job.contains("fail-fast: false"))
+    assert(job.contains("os: [ubuntu-latest, macos-latest, windows-latest]"))
+    assert(job.contains("runs-on: ${{ matrix.os }}"))
+    // The task is a shell file that reads the system with `uname`.
+    assert(job.contains("shell: bash") && job.contains("run: mise run check:signalr"))
+    val task = read("mise-tasks/check/signalr")
+    val systems = List(
+      "Linux) required=\" --require-signal-runs linux\"",
+      "Darwin) required=\" --require-signal-runs macos\"",
+      "required=\" --require-signal-runs windows\""
+    )
+    systems.foreach(line => assert(task.contains(line), line))
+    assert(task.contains("MINGW* | MSYS*)"))
+    // The console program is built on each system, and tests itself where it runs.
+    assert(task.contains("dotnet build ConsoleEvents "))
+    assert(task.contains("ConsoleEvents.dll check"))
+    assert(task.trim.endsWith("exec sbt \"signalrCompatJVM/run $*$required\""))
+  }
 end WorkflowTest

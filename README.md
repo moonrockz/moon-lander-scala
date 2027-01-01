@@ -162,7 +162,7 @@ selection. Changing a label alone does not start another run.
 | `ci:windows-native` | `windows-native` | [Scala Native on Windows x64](#scala-native-on-windows), both halves |
 | `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
 | `ci:browser` | `browser` | Chromium and Firefox on PRs. Manual runs also require WebKit. |
-| `ci:signalr` | `signalr` | SignalR against real ASP.NET Core hubs, .NET clients and official JavaScript clients |
+| `ci:signalr` | `signalr` | SignalR against real ASP.NET Core hubs, .NET clients and official JavaScript clients, on Linux, macOS and Windows |
 | `ci:full` | `full` | All nine slices |
 
 PRs automatically select browser checks for browser modules and tests, core,
@@ -174,6 +174,8 @@ cannot consume a two-engine PR pass.
 PRs automatically select the SignalR peers for a change of a SignalR module, of
 `modules/hubs`, of `signalr-peers/`, of the task that runs them, or of
 `browser-tests/package.json`, whose Playwright pin the suite compares with its own.
+The slice runs the whole suite on a Linux, a macOS and a Windows machine, because
+each system sends its own signals, and it passes only when the three passed.
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
 all three Scala targets. Manual runs start fresh. Main pushes run Linux,

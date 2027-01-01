@@ -2,7 +2,7 @@
 #MISE description="Run the SignalR compatibility suite against real ASP.NET Core and JavaScript peers"
 # Arguments go to the runner: --pair <name> and --scenario <name>, each any number of times.
 # --pair also names a silent run or a signal run. The signal runs send SIGINT and SIGTERM to a
-# server, which the suite does on Linux only: another system reports them as not run.
+# server on Linux and macOS, and Ctrl+C on Windows. Another system reports them as not run.
 set -eu
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
@@ -23,11 +23,29 @@ npm ci --prefix signalr-peers/js --no-audit --no-fund
   cd signalr-peers/dotnet
   dotnet build Hub --configuration Release --verbosity quiet -p:RestoreLockedMode=true
   dotnet build Client --configuration Release --verbosity quiet -p:RestoreLockedMode=true
+  # The console program of the signal runs on Windows. It builds on each system, so a fault of
+  # its source shows on each of them.
+  dotnet build ConsoleEvents --configuration Release --verbosity quiet -p:RestoreLockedMode=true
 )
-# On Linux each signal run has to run. The task reads the system by itself, so a runner that
-# wrongly takes its host for another system fails here and cannot skip the signal runs in CI.
-required=""
-if [ "$(uname -s)" = "Linux" ]; then
-  required=" --require-signal-runs"
-fi
+# The task reads the system by itself and tells the runner. A runner that takes its system for
+# another one then fails each signal run, and cannot skip one in CI. Git for Windows names its
+# shell MINGW or MSYS.
+case "$(uname -s)" in
+  Linux) required=" --require-signal-runs linux" ;;
+  Darwin) required=" --require-signal-runs macos" ;;
+  MINGW* | MSYS*)
+    required=" --require-signal-runs windows"
+    # The console program tests itself before a signal run needs it.
+    DOTNET_ROLL_FORWARD=LatestPatch dotnet signalr-peers/dotnet/ConsoleEvents/bin/Release/net11.0/ConsoleEvents.dll check
+    ;;
+  *)
+    # A system with no signals of the suite. In CI that is a wrong reading, and no reason to
+    # leave the signal runs out.
+    if [ -n "${CI:-}" ]; then
+      echo "check:signalr: the system '$(uname -s)' has no signal runs, and CI needs them" >&2
+      exit 1
+    fi
+    required=""
+    ;;
+esac
 exec sbt "signalrCompatJVM/run $*$required"

@@ -58,11 +58,18 @@ limit such as `0s` exits 2 before service startup or opening an audit file.
 Set `once = false` (the default) and run the command in the foreground.
 It waits after its scan, even when no job was present. Wait for `Ready`,
 then press Ctrl+C for SIGINT, or on Linux and macOS send SIGTERM from
-another terminal. On Windows the close of the console counts as SIGTERM.
-Both drain the log after `Stopped`, and the worker exits 0 when the stop met
-no fault. A program of ASP.NET Core does the same. The outcome still records
-the signal as the stop reason. A second handled signal during shutdown
-immediately halts the JVM with 130 for SIGINT or 143 for SIGTERM. Buffered
+another terminal. Both drain the log after `Stopped`, and the worker exits 0
+when the stop met no fault. A program of ASP.NET Core does the same. The
+outcome still records the signal as the stop reason.
+
+On Windows the close of the console counts as SIGTERM, but it gives the JVM
+no time to stop. Windows ends the process as soon as the JVM has taken the
+event: a measured host ended with `0xC000013A` and its client lost the
+connection. A program of ASP.NET Core ended the same way. Stop a worker on
+Windows with Ctrl+C.
+
+A second handled signal during shutdown immediately halts the JVM with 130
+for SIGINT or 143 for SIGTERM. Buffered
 records can be lost on that path.
 
 Only this launcher installs process handlers. The worker fails with

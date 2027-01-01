@@ -284,12 +284,23 @@ jobs:
   # The SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes, the
   # official JavaScript client in Node.js and Bun, and the Scala.js client in Node.js, Bun and
   # Chromium. Only this job installs the .NET SDKs and Bun.
+  # The suite runs on each system, because its signal runs send what that system has: SIGINT and
+  # SIGTERM on Linux and macOS, and Ctrl+C on Windows. A failure on one system does not cancel the
+  # other two. The slice passes when the three pass.
   signalr:
     name: SignalR peers
     needs: scope
     if: fromJSON(needs.scope.outputs.plan || '{}').signalr == 'run'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        # The task is a POSIX shell file, and it reads the system with `uname`.
+        shell: bash
     steps:
       - uses: actions/checkout@v6
         with:

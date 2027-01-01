@@ -197,6 +197,51 @@ class CompatLaws extends PropertyTest[Any]:
     assert((Run.pairs ++ Run.silent).forall(_.expected.forall(check => !ofSignal.contains(check))))
   }
 
+  "R169 each system, rule and signal run has one plan or one reason, and both name the run that was asked for" in {
+    val hosts = SignalHost.Other +: SignalSystem.values.toVector.map(SignalHost.Known(_))
+    val rules =
+      SignalRuns.WhereSupported +: SignalSystem.values.toVector.map(SignalRuns.Required(_))
+    val runs = Run.signals.map(Asked.of(_)).collect { case signal: Asked.Signal => signal }
+    assert(runs.length == 6)
+    for
+      host <- hosts
+      rule <- rules
+      asked <- runs
+    do
+      val clue = s"$host $rule ${asked.run.name}"
+      val mismatch = rule match
+        case SignalRuns.WhereSupported => false
+        case SignalRuns.Required(system) => host != SignalHost.Known(system)
+      SignalPlan.of(host, rule, asked) match
+        case Right(plan) =>
+          assert(!mismatch && plan.asked == asked, clue)
+          // The way belongs to the system, and to the signal of this run.
+          (host, plan.way) match
+            case (
+                  SignalHost.Known(SignalSystem.Linux | SignalSystem.MacOs),
+                  SignalWay.Kill(signal)
+                ) =>
+              assert(signal == asked.signal, clue)
+            case (SignalHost.Known(SignalSystem.Windows), SignalWay.Console(event)) =>
+              assert(event == ConsoleEvent.CtrlC && asked.signal == StopSignal.Interrupt, clue)
+            case other => fail(s"$clue has the way $other")
+        case Left(notRun) =>
+          assert(notRun.asked == asked, clue)
+          notRun match
+            case NotRun.OtherSystem(_, expected, found) =>
+              assert(mismatch && rule == SignalRuns.Required(expected) && found == host, clue)
+            case NotRun.UnknownSystem(_) =>
+              assert(!mismatch && host == SignalHost.Other, clue)
+            case NotRun.NoTerminateOnWindows(_) =>
+              assert(!mismatch && host == SignalHost.Known(SignalSystem.Windows), clue)
+              assert(asked.signal == StopSignal.Terminate, clue)
+      end match
+    end for
+    // The words of the argument read back, and no other word names a system.
+    SignalSystem.values.foreach(system => assert(SignalSystem.named(system.word) == Some(system)))
+    assert(Vector("Linux", "darwin", "win", "").forall(SignalSystem.named(_).isEmpty))
+  }
+
   "R158 a silent run asks for the three checks and skips nothing, and a pair asks for no silent check" in {
     assert(Run.silent.forall(_.expected == SilentCheck.values.toVector))
     assert(Run.silent.forall(_.skipped.isEmpty))
