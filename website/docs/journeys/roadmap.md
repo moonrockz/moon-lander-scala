@@ -102,16 +102,18 @@ file destination is that writer over a JVM adapter. J1.19 is the third
 slice: Node.js and Scala Native each have an adapter for a real directory,
 and one suite writes rolled files through a session on the JVM, on Node.js
 and on Scala Native. With it `object-json-properties` is `ported`.
-`logging-sinks` stays `partial`: the console sink, the text formats and the
-failure type of a session are open. J1.20 covers
+`logging-sinks` stays `partial`, and the slices from J1.22 continue it. J1.20
+covers
 `enclosing-host-controls`: a run can take the signals of its process on the
 JVM, on Node.js and on Scala Native for Linux and macOS, with Quit as the
 third signal, and each pinned scenario has a test with its name. J1.21 adds
 the console events of Windows on Scala Native, and that capability is
 `ported`. J1.22 writes log files on Scala Native for Windows. J1.23 writes the
 console log on Node.js and Scala Native too, and gives the console and the text
-files the layout of Moon-Lander for MoonBit. The failure type of a session is
-the next part of `logging-sinks`, and `host-lifecycle` follows.
+files the layout of Moon-Lander for MoonBit. J1.24 gives the report of a session
+the failed operation, the file and the error text of each destination, and keeps
+a failed deletion of an old file apart from lost records. The acceptance
+programs are the next part of `logging-sinks`, and `host-lifecycle` follows.
 
 ## J2 — Compose in-process messaging
 

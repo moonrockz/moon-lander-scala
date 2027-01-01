@@ -8,6 +8,7 @@ import moonrockz.lander.testkit.must
 final class LoggingOverloadSteps extends ScalaDsl with EN:
   private def sinkName(raw: String): SinkName =
     must(SinkName.parse(raw))
+  private def custom(raw: String): SinkTarget = SinkTarget.Custom(sinkName(raw))
 
   private def runKyo[A](effect: A < Async): A =
     import kyo.AllowUnsafe.embrace.danger
@@ -17,11 +18,11 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
       case Result.Panic(t) => throw t
 
   private var recoveryResult =
-    Option.empty[(Vector[(Long, String)], Vector[(Long, String)], LogClose)]
-  private var timeoutResult = Option.empty[(Vector[String], LogClose)]
-  private var byteReliefResult = Option.empty[(Vector[String], LogClose)]
+    Option.empty[(Vector[(Long, String)], Vector[(Long, String)], Delivery)]
+  private var timeoutResult = Option.empty[(Vector[String], Delivery)]
+  private var byteReliefResult = Option.empty[(Vector[String], Delivery)]
   private var reentrantResult = Option.empty[(Delivery, Vector[String], Delivery, Vector[String])]
-  private var drainResult = Option.empty[(Boolean, Boolean, LogClose, Delivery, Delivery)]
+  private var drainResult = Option.empty[(Boolean, Boolean, Delivery, Delivery, Delivery)]
 
   When(
     "a stalled sink and a healthy sibling share a 3-event bounded queue and receive 5 events plus an oversized event before recovery"
@@ -34,14 +35,14 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
           stalledOut <- AtomicRef.init(Vector.empty[(Long, String)])
           healthyOut <- AtomicRef.init(Vector.empty[(Long, String)])
           stalled = Destination(
-            sinkName("stalled"),
+            custom("stalled"),
             _.event.message,
             (r, line) =>
               (if r.sequence == 1 then entered.completeUnitDiscard.andThen(release.get)
                else Kyo.unit).andThen(stalledOut.updateAndGet(_ :+ (r.sequence, line)).unit)
           )
           healthy = Destination(
-            sinkName("healthy"),
+            custom("healthy"),
             _.event.message,
             (r, line) => healthyOut.updateAndGet(_ :+ (r.sequence, line)).unit
           )
@@ -55,7 +56,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
           _ <- session.logger.info("e5")
           _ <- session.logger.info("oversized-payload")
           _ <- release.completeUnitDiscard
-          snapshot <- session.closeSnapshot
+          snapshot <- session.close
           s <- stalledOut.get
           h <- healthyOut.get
         yield (s, h, snapshot)
@@ -74,10 +75,10 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
     () =>
       val (_, _, snapshot) = recoveryResult.get
       snapshot match
-        case LogClose.Acknowledged(d, counts) =>
+        case d if d.phase == SessionPhase.Closed =>
           assert(d.accepted == 3 && d.written == 6 && d.full == 2 && d.oversized == 1)
-          assert(counts(sinkName("stalled")) == SinkCounts(3, 0, 0))
-          assert(counts(sinkName("healthy")) == SinkCounts(3, 0, 0))
+          assert(d.counts(sinkName("stalled")) == SinkCounts(3, 0, 0))
+          assert(d.counts(sinkName("healthy")) == SinkCounts(3, 0, 0))
         case other => throw new AssertionError(s"Expected Acknowledged, got $other")
   }
 
@@ -92,12 +93,12 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
             release <- Fiber.Promise.init[Unit, Any]
             healthyOut <- AtomicRef.init(Vector.empty[String])
             healthy = Destination(
-              sinkName("healthy"),
+              custom("healthy"),
               _.event.message,
               (_, line) => healthyOut.updateAndGet(_ :+ line).unit
             )
             stalled = Destination(
-              sinkName("stalled"),
+              custom("stalled"),
               _.event.message,
               (_, _) => entered.completeUnitDiscard.andThen(release.get)
             )
@@ -109,7 +110,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
             _ <- session.logger.info("three")
             _ <- session.logger.info("four")
             _ <- session.logger.info("five")
-            closing <- Fiber.init(session.closeSnapshot)
+            closing <- Fiber.init(session.close)
             _ <- time.awaitPendingSleepers(1)
             _ <- time.advance(50.millis, Duration.Zero)
             snapshot <- closing.get
@@ -125,18 +126,18 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
     val (h, snapshot) = timeoutResult.get
     assert(h == Vector("one"))
     snapshot match
-      case LogClose.TimedOut(d, counts) =>
+      case d if d.phase == SessionPhase.TimedOut =>
         assert(d.timedOut && d.accepted == 3 && d.written == 1)
-        assert(counts(sinkName("healthy")) == SinkCounts(1, 0, 2))
+        assert(d.counts(sinkName("healthy")) == SinkCounts(1, 0, 2))
       case other => throw new AssertionError(s"Expected TimedOut, got $other")
   }
 
   Then("the stalled sink reports 0 confirmed and 3 unsettled with 2 full-queue drops") { () =>
     val (_, snapshot) = timeoutResult.get
     snapshot match
-      case LogClose.TimedOut(d, counts) =>
+      case d if d.phase == SessionPhase.TimedOut =>
         assert(d.full == 2)
-        assert(counts(sinkName("stalled")) == SinkCounts(0, 0, 3))
+        assert(d.counts(sinkName("stalled")) == SinkCounts(0, 0, 3))
       case other => throw new AssertionError(s"Expected TimedOut, got $other")
   }
 
@@ -148,12 +149,12 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
         for
           healthyOut <- AtomicRef.init(Vector.empty[String])
           healthy = Destination(
-            sinkName("healthy"),
+            custom("healthy"),
             _.event.message,
             (_, line) => healthyOut.updateAndGet(_ :+ line).unit
           )
           failing = Destination(
-            sinkName("failing"),
+            custom("failing"),
             _.event.message,
             (_, _) => Sync.defer(sys.error("disk full"))
           )
@@ -162,7 +163,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
           _ <- session.logger.info("12345")
           _ <- session.drain
           _ <- session.logger.info("12345678")
-          snapshot <- session.closeSnapshot
+          snapshot <- session.close
           h <- healthyOut.get
         yield (h, snapshot)
       }
@@ -175,10 +176,10 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
     val (h, snapshot) = byteReliefResult.get
     assert(h == Vector("12345", "12345678"))
     snapshot match
-      case LogClose.Acknowledged(d, counts) =>
+      case d if d.phase == SessionPhase.Closed =>
         assert(d.accepted == 2 && d.oversized == 0 && d.full == 0)
-        assert(counts(sinkName("healthy")) == SinkCounts(2, 0, 0))
-        assert(counts(sinkName("failing")) == SinkCounts(0, 2, 0))
+        assert(d.counts(sinkName("healthy")) == SinkCounts(2, 0, 0))
+        assert(d.counts(sinkName("failing")) == SinkCounts(0, 2, 0))
       case other => throw new AssertionError(s"Expected Acknowledged, got $other")
   }
 
@@ -191,12 +192,12 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
           obsRef <- AtomicRef.init(Option.empty[Session])
           obsLines <- AtomicRef.init(Vector.empty[String])
           broken = Destination(
-            sinkName("broken"),
+            custom("broken"),
             _.event.message,
             (_, _) => Sync.defer(sys.error("fault"))
           )
           healthy = Destination(
-            sinkName("healthy"),
+            custom("healthy"),
             _.event.message,
             (_, line) => obsLines.updateAndGet(_ :+ line).unit
           )
@@ -215,7 +216,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
           fmtRef <- AtomicRef.init(Option.empty[Session])
           fmtLines <- AtomicRef.init(Vector.empty[String])
           sink = Destination(
-            sinkName("sink"),
+            custom("sink"),
             _.event.message,
             (_, line) => fmtLines.updateAndGet(_ :+ line).unit
           )
@@ -258,7 +259,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
               entered <- Fiber.Promise.init[Unit, Any]
               release <- Fiber.Promise.init[Unit, Any]
               stalled = Destination(
-                sinkName("stalled"),
+                custom("stalled"),
                 _.event.message,
                 (_, _) => entered.completeUnitDiscard.andThen(release.get)
               )
@@ -267,7 +268,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
               _ <- session.logger.info("in-flight")
               _ <- entered.get
               _ <- session.logger.info("queued")
-              closing <- Fiber.init(session.closeSnapshot)
+              closing <- Fiber.init(session.close)
               _ <- time.awaitPendingSleepers(1)
               _ <- time.advance(25.millis, Duration.Zero)
               waitingDrain <- Fiber.init(session.drain)
@@ -289,7 +290,7 @@ final class LoggingOverloadSteps extends ScalaDsl with EN:
   Then("both the waiting drain and a subsequent drain return timedOut immediately") { () =>
     val (closingPending, drainPending, closeSnap, firstDrain, laterDrain) = drainResult.get
     assert(closingPending && drainPending)
-    assert(closeSnap.isInstanceOf[LogClose.TimedOut])
+    assert(closeSnap.phase == SessionPhase.TimedOut)
     assert(firstDrain.timedOut)
     assert(laterDrain.timedOut)
   }

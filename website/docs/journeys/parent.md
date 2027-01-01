@@ -137,19 +137,19 @@ The factory receives the bound value and session and returns a
 [Worker](https://github.com/moonrockz/moon-lander-scala/blob/main/modules/lander/src/main/scala/moonrockz/lander/Worker.scala)
 shows the adapter in use. Only the standalone main exits.
 
-The configured completion function receives `(outcome, code, close)`.
+The configured completion function receives `(outcome, code, delivery)`.
 Help returns Requested. Rejected arguments or configuration return
-StartFailed. These preflight paths use `LogClose.NoSession` and skip the
+StartFailed. These preflight paths have no session, so `delivery` is `None`, and skip the
 factory. A returned factory fault or signal lease refusal also reaches
 completion. A thrown construction or installation error propagates after
 resource release without manufacturing a result.
 
 On the session path the launcher reports faults and calls
-`session.closeSnapshot` before custom finalization. This seals admission.
+`session.close` before custom finalization. This seals admission.
 The first close owns the logging drain limit (five seconds by default),
 including when application code closes early. Later closes return the same
-snapshot. `Acknowledged` and `TimedOut` include delivery status and counts
-per sink. Confirmed writes, known losses and unsettled work partition the
+report. Its phase is `Closed` or `TimedOut`, and it has the counts and faults
+of each sink. Confirmed writes, known losses and unsettled work partition the
 deliveries selected at admission for each sink. A destination can block
 during close even when every write is confirmed. Timeout changes an otherwise
 successful code to 1 and gives no guarantee of physical closure.

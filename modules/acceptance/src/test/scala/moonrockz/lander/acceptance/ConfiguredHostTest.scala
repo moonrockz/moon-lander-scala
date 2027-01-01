@@ -7,7 +7,15 @@ import moonrockz.lander.{Check, Child, ConfiguredComplete, ConfiguredHost, Worke
 import moonrockz.lander.config.{ConfigError, DiscoveryOptions}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.{Destination, LogClose, Session, SinkName}
+import moonrockz.lander.logging.{
+  Delivery,
+  Destination,
+  Session,
+  SinkFault,
+  SinkName,
+  SinkOperation,
+  SinkTarget
+}
 import moonrockz.lander.testkit.must
 
 /** Probe the real stderr stream without changing the test runner's process-wide settings. */
@@ -64,7 +72,7 @@ class ConfiguredHostTest extends Test[Async]:
   private val app = must(AppName.parse("worker"))
   private val shutdownLimit = must(TimeLimit.ofMillis(100))
   private val dir = Path.of("").toAbsolutePath.resolve("missing-child-test-directory")
-  private val sink = must(SinkName.parse("test"))
+  private val sink = SinkTarget.Custom(must(SinkName.parse("test")))
   private val pending = SignalSource.External(new SignalProbe:
     def read = Some(SignalKind.Interrupt))
   private type Factory = Session => Result[Fault, Child[Unit]]
@@ -116,7 +124,7 @@ class ConfiguredHostTest extends Test[Async]:
             val status = if i == 0 then 0 else 2
             result.selected.value == status && seen == Vector(
               s"finalize $status",
-              s"$reason $status NoSession"
+              s"$reason $status None"
             )
         }
       }
@@ -157,13 +165,15 @@ class ConfiguredHostTest extends Test[Async]:
       .map(rows => assert(rows.forall(identity)))
 
   private enum Mode:
-    case Normal, Owner, Usage, Binding, Pending, Refused, Factory, Startup, Early, Delivery, Timeout
+    case Normal, Owner, Usage, Binding, Pending, Refused, Factory, Startup, Early, Delivery,
+      Maintenance,
+      Timeout
 
   Mode.values.foreach { mode =>
     s"R47 configured callback after $mode" in Clock.withTimeControl { time =>
       Scope.run {
         for
-          entries <- AtomicRef.init(Vector.empty[(Outcome, Int, LogClose)])
+          entries <- AtomicRef.init(Vector.empty[(Outcome, Int, Option[Delivery])])
           releases <- AtomicInt.init
           dispatch <- AtomicInt.init
           gate <- Fiber.Promise.init[Unit, Any]
@@ -174,7 +184,12 @@ class ConfiguredHostTest extends Test[Async]:
           dest = Destination(
             sink,
             _.event.message,
-            (_, _) => if mode == Mode.Delivery then sys.error("write") else (),
+            (_, _) =>
+              mode match
+                case Mode.Delivery => sys.error("write")
+                case Mode.Maintenance =>
+                  Emit.value(SinkFault(SinkOperation.DeleteOldFile, Some("old.log"), "EBUSY"))
+                case _ => (),
             () => releases.incrementAndGet.unit
           )
           run <- Fiber.init(
@@ -245,7 +260,9 @@ class ConfiguredHostTest extends Test[Async]:
           assert(
             seen.size == 1 && seen.head._1 == result.outcome && seen.head._2 == status && closed == 1
           )
-          assert(seen.head._3.successful == (mode != Mode.Delivery))
+          // A fault that lost no record is in the report and does not change the exit code.
+          assert(seen.head._3.exists(_.warnings.nonEmpty) == (mode == Mode.Maintenance))
+          assert(seen.head._3.forall(_.successful) == (mode != Mode.Delivery))
           assert(result.outcome.faults.contains(Fault.Timeout) == (mode == Mode.Timeout))
       }
     }
@@ -256,7 +273,7 @@ class ConfiguredHostTest extends Test[Async]:
         for
           entered <- Fiber.Promise.init[Unit, Any]
           release <- Fiber.Promise.init[Unit, Any]
-          observed <- AtomicRef.init(Vector.empty[LogClose])
+          observed <- AtomicRef.init(Vector.empty[Option[Delivery]])
           dest = Destination(
             sink,
             _.event.message,
@@ -277,9 +294,9 @@ class ConfiguredHostTest extends Test[Async]:
           _ <- release.completeUnitDiscard
         yield
           assert(result.selected.value == 1 && seen.size == 1)
-          seen.head match
-            case LogClose.TimedOut(d, counts) => assert(d.timedOut && counts(sink).unsettled == 0)
-            case _ => fail("expected timeout")
+          val report = seen.head
+          assert(report.exists(_.timedOut), report.toString)
+          assert(report.map(_.counts(sink.name).unsettled) == Some(0L))
       }
     }
 end ConfiguredHostTest

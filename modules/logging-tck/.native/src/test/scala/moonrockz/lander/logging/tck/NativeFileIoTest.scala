@@ -69,7 +69,7 @@ class NativeFileIoTest extends FileIoContract[LogDirectory] with NativeRealFiles
           assert(one.fault.isEmpty && closed.isEmpty)
           assert(
             second.fault == Some(
-              FileFault(
+              SinkFault(
                 SinkOperation.AcquireOwnership,
                 Some(s"${root.value}/acme.log.lock"),
                 "another writer has the lock"
@@ -279,7 +279,7 @@ class NativeFileIoTest extends FileIoContract[LogDirectory] with NativeRealFiles
         assert(made == Result.fail(reason))
         assert(
           written.fault == Some(
-            FileFault(SinkOperation.CreateDirectory, Some(foreign.value), reason)
+            SinkFault(SinkOperation.CreateDirectory, Some(foreign.value), reason)
           )
         )
         // The adapter made no directory below the working directory of the process.
@@ -299,7 +299,7 @@ class NativeFileIoTest extends FileIoContract[LogDirectory] with NativeRealFiles
         assert(linked, "the platform made no link to a directory")
         assert(
           written.fault == Some(
-            FileFault(SinkOperation.CreateDirectory, Some(link.value), "symbolic log directory")
+            SinkFault(SinkOperation.CreateDirectory, Some(link.value), "symbolic log directory")
           )
         )
         assert(entries == Some(Vector.empty))

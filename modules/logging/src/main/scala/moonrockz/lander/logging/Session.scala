@@ -5,6 +5,7 @@ import kyo.{
   Async,
   Clock,
   Duration,
+  Emit,
   Fiber,
   Instant,
   Kyo,
@@ -49,44 +50,31 @@ object SinkName:
   def file(id: SinkName): SinkName = "file." + id.value
   extension (name: SinkName) def value: String = name
 
-/** Render is pure. Write and close run sequentially on the session writer. */
+/** One destination of a session. `render` is pure. `write` and `close` run one after the other on
+  * the session writer.
+  *
+  * @param write
+  *   Write one record with its rendered text. A failure stops the destination and leaves the other
+  *   ones alone: `Abort.fail` with the fault, or any raised exception. `Emit.value` gives a fault
+  *   that does not stop it, such as a failed deletion of an old file.
+  * @param close
+  *   Close the destination, one time. Its faults are as those of `write`, and a `CloseFile` fault
+  *   stops the destination also when `Emit.value` gives it. So a later step of the close, such as
+  *   the release of the ownership, can still give its fault.
+  * @param rules
+  *   the filter of this destination, or none for the filter of the session
+  */
 final case class Destination(
-    name: SinkName,
+    target: SinkTarget,
     render: LogRecord => String,
-    write: (LogRecord, String) => Unit < Async,
-    close: () => Unit < Async = () => (),
-    rules: Option[FilterRules] = None,
-    maintain: () => Unit < Async = () => ()
+    write: (LogRecord, String) => Destination.Step,
+    close: () => Destination.Step = () => (),
+    rules: Option[FilterRules] = None
 )
-enum Operation:
-  case Render, Write, Close, Retention
-final case class SinkFailure(target: SinkName, operation: Operation)
-final case class Delivery(
-    accepted: Long = 0,
-    written: Long = 0,
-    full: Long = 0,
-    oversized: Long = 0,
-    failures: Vector[SinkFailure] = Vector.empty,
-    rejected: Long = 0,
-    undelivered: Map[SinkName, Long] = Map.empty,
-    timedOut: Boolean = false,
-    reentrant: Long = 0
-):
-  def totalDropped: Long = full + oversized + rejected + reentrant
-  def successful: Boolean = failures.isEmpty && !timedOut && full == 0 && oversized == 0
 
-final case class SinkCounts(confirmed: Long, lost: Long, unsettled: Long)
-
-/** A timeout freezes what was known at the bound, independently of physical closure. */
-enum LogClose:
-  case NoSession
-  case Acknowledged(delivery: Delivery, counts: Map[SinkName, SinkCounts])
-  case TimedOut(delivery: Delivery, counts: Map[SinkName, SinkCounts])
-
-  def successful: Boolean = this match
-    case NoSession => true
-    case Acknowledged(d, _) => d.successful
-    case TimedOut(_, _) => false
+object Destination:
+  /** One step of a destination. A step that only runs effects is one too. */
+  type Step = Unit < (Async & Abort[SinkFault] & Emit[SinkFault])
 
 /** Admission, shutdown and sequence barriers share one short critical section. Only the worker
   * performs destination I/O, always outside that section.
@@ -97,7 +85,7 @@ final class Session private (
     limits: Limits,
     observer: SinkFailure => Unit < Sync,
     finished: Promise[Unit, Any],
-    closed: Promise[LogClose, Any]
+    closed: Promise[Delivery, Any]
 ):
   private type Ack = Promise[Unit, Any]
   final private case class Work(
@@ -109,7 +97,6 @@ final class Session private (
   private var pending = Queue.empty[Work]
   private var inFlight = Option.empty[Work]
   private var last = Option.empty[Ack]
-  private var failed = Set.empty[Int]
   private val activeThreads = scala.collection.mutable.HashSet.empty[Thread]
   private var usedBytes = 0L
   private var count = 0
@@ -122,34 +109,52 @@ final class Session private (
     /** No event is taken any more, and the worker writes the ones that are left. */
     case Closing
 
-    /** The close gave its report, which a late write cannot change. */
-    case Reported
+    /** The close gave its report. Only the count of events that came too late can grow. */
+    case Reported(phase: SessionPhase.Closed.type | SessionPhase.TimedOut.type)
   private var stage: Stage = Stage.Open(None)
-  private def open: Boolean = stage match
-    case Stage.Open(_) => true
-    case Stage.Closing | Stage.Reported => false
-  private var report = Delivery()
-  private val admitted = Array.fill(outputs.size)(0L)
-  private val confirmed = Array.fill(outputs.size)(0L)
+  private def phase: SessionPhase = stage match
+    case Stage.Open(_) => SessionPhase.Open
+    case Stage.Closing => SessionPhase.Closing
+    case Stage.Reported(end) => end
+  private def open: Boolean = phase == SessionPhase.Open
+
+  /** The counts and faults. Its phase is the one of `stage` only in a `snapshot`. */
+  private var report =
+    Delivery(SessionPhase.Open, outputs.map(output => DestinationReport(output.target)))
+  private def snapshot: Delivery = report.copy(phase = phase)
+  private def failed(i: Int): Boolean = report.destinations(i).failure.isDefined
+
+  /** Change the report of one destination. A close that timed out interrupts the writer, whose last
+    * steps can come after the final report. They do not change it.
+    */
+  private def update(i: Int)(change: DestinationReport => DestinationReport): Unit = stage match
+    case Stage.Open(_) | Stage.Closing =>
+      report =
+        report.copy(destinations = report.destinations.updated(i, change(report.destinations(i))))
+    case Stage.Reported(_) => ()
   private var worker = Option.empty[Fiber[Unit, Any]]
   private def wake(): Option[Ack] = stage match
     case Stage.Open(idle) =>
       stage = Stage.Open(None)
       idle
-    case Stage.Closing | Stage.Reported => None
+    case Stage.Closing | Stage.Reported(_) => None
   private def signal(p: Option[Ack]): Unit < Sync = p match
     case Some(ack) => ack.completeUnitDiscard
     case None => ()
   private def eligible(i: Int, c: Option[String], l: Level, rules: FilterRules): Boolean =
     !failed(i) && outputs(i).rules.getOrElse(rules).allows(c, l)
-  private def recordFailure(i: Int, op: Operation): Option[SinkFailure] = synchronized {
-    if op != Operation.Retention then failed += i
-    val issue = SinkFailure(outputs(i).name, op)
-    if !report.failures.contains(issue) then
-      report = report.copy(failures = report.failures :+ issue)
-      Some(issue)
-    else None
+  private def count(i: Int)(change: SinkCounts => SinkCounts): Unit =
+    update(i)(sink => sink.copy(counts = change(sink.counts)))
+  private def stop(i: Int, fault: SinkFault): SinkFailure = synchronized {
+    update(i)(_.stopped(fault))
+    SinkFailure(outputs(i).target, fault)
   }
+  private def halt(i: Int, fault: SinkFault): Unit < Sync =
+    Sync.defer(stop(i, fault)).map(notifyObserver)
+  private def warn(i: Int, fault: SinkFault): Unit < Sync =
+    Sync
+      .defer(synchronized(update(i)(_.copy(warning = Some(fault)))))
+      .andThen(notifyObserver(SinkFailure(outputs(i).target, fault)))
   private def notifyObserver(issue: SinkFailure): Unit < Sync =
     Session.activeSessions.get.map { active =>
       if active.contains(this) then ()
@@ -158,12 +163,15 @@ final class Session private (
           Abort.run[Throwable](Sync.defer(observer(issue))).unit
         }
     }
-  private def lost(i: Int): Unit = synchronized {
-    val key = outputs(i).name
-    report = report.copy(undelivered =
-      report.undelivered.updated(key, report.undelivered.getOrElse(key, 0L) + 1)
-    )
-  }
+  private def lost(i: Int): Unit = synchronized(count(i)(_.failed))
+
+  /** Count an accepted record for each destination that its filter selected. */
+  private def accept(record: LogRecord, selected: Seq[Int]): Unit =
+    report = report.copy(accepted = record.sequence)
+    selected.foreach { i =>
+      count(i)(_.taken)
+      if failed(i) then lost(i)
+    }
   private def admit(
       event: LogEvent,
       time: Instant,
@@ -186,29 +194,24 @@ final class Session private (
             outputs(i).rules.getOrElse(rules).allows(event.category, event.level)
           )
           val newFailures = Vector.newBuilder[SinkFailure]
-          val newlyRenderFailed = Vector.newBuilder[Int]
           val lines = selected.iterator
             .filterNot(failed)
             .flatMap { i =>
               try Some(i -> outputs(i).render(record))
               catch
-                case NonFatal(_) =>
-                  newlyRenderFailed += i
-                  recordFailure(i, Operation.Render).foreach(newFailures += _)
+                case NonFatal(error) =>
+                  newFailures += stop(i, SinkFault.raised(SinkOperation.Render, error))
                   None
             }
             .toVector
           val renderFailures = newFailures.result()
-          val failedRenders = newlyRenderFailed.result()
           if lines.isEmpty then
-            if failedRenders.isEmpty then (None, renderFailures)
+            if renderFailures.isEmpty then (None, renderFailures)
             else if count >= limits.events then
               report = report.copy(full = report.full + 1)
               (None, renderFailures)
             else
-              selected.foreach(i => admitted(i) += 1)
-              selected.filter(failed).foreach(lost)
-              report = report.copy(accepted = record.sequence)
+              accept(record, selected)
               (None, renderFailures)
           else
             val bytes = lines.iterator
@@ -221,15 +224,12 @@ final class Session private (
               report = report.copy(full = report.full + 1)
               (None, renderFailures)
             else
-              selected.foreach(i => admitted(i) += 1)
-              selected.filter(failed).foreach(lost)
-              report = report.copy(accepted = record.sequence)
+              accept(record, selected)
               pending = pending.enqueue(Work(record, lines, bytes, ack))
               last = Some(ack)
               count += 1
               usedBytes += bytes
               (wake(), renderFailures)
-            end if
           end if
         finally
           val _ = activeThreads.remove(current)
@@ -312,24 +312,21 @@ final class Session private (
           yield ()
       }
 
-  def status: Delivery < Sync = Sync.defer(synchronized(report))
-  private def attempt(i: Int, op: Operation)(body: => Unit < Async): Boolean < Async =
-    Abort.run[Throwable](Async.defer(body)).map {
-      case Result.Success(_) =>
-        Sync.defer {
-          synchronized {
-            if op == Operation.Write then
-              confirmed(i) += 1
-              report = report.copy(written = report.written + 1)
-          }
-          true
-        }
-      case _ =>
-        Sync.defer(recordFailure(i, op)).map {
-          case Some(issue) => notifyObserver(issue).map(_ => false)
-          case None => false
-        }
-    }
+  /** The counts and faults now. */
+  def status: Delivery < Sync = Sync.defer(synchronized(snapshot))
+
+  /** Run a step of the destination `i`. It gives true when the step had no stopping fault. */
+  private def attempt(i: Int, operation: SinkOperation, emitted: SinkFault => Unit < Sync)(
+      step: => Destination.Step
+  ): Boolean < Async =
+    def stopped(fault: SinkFault): Boolean < Sync = halt(i, fault).andThen(false)
+    Abort
+      .run[SinkFault](Emit.runForeach[SinkFault](Async.defer(step))(emitted))
+      .map {
+        case Result.Success(_) => true
+        case Result.Failure(fault) => stopped(fault)
+        case Result.Panic(error) => stopped(SinkFault.raised(operation, error))
+      }
 
   private def deliver(work: Work): Unit < Async =
     Kyo
@@ -337,9 +334,10 @@ final class Session private (
         Sync.defer(synchronized(failed(i))).map { alreadyFailed =>
           if alreadyFailed then Sync.defer(lost(i))
           else
-            attempt(i, Operation.Write)(outputs(i).write(work.record, line)).map { wrote =>
-              if wrote then attempt(i, Operation.Retention)(outputs(i).maintain()).unit
-              else Sync.defer(lost(i))
+            attempt(i, SinkOperation.Write, warn(i, _))(outputs(i).write(work.record, line)).map {
+              wrote =>
+                if wrote then Sync.defer(synchronized(count(i)(_.wrote)))
+                else Sync.defer(lost(i))
             }
         }
       }
@@ -367,7 +365,7 @@ final class Session private (
             case Stage.Open(_) =>
               stage = Stage.Open(Some(gate))
               Some(gate.get)
-            case Stage.Closing | Stage.Reported => None
+            case Stage.Closing | Stage.Reported(_) => None
     }
     next match
       case Some(v) => v.map(_ => loop)
@@ -381,7 +379,13 @@ final class Session private (
           .ensure(
             Kyo
               .foreachDiscard(outputs.indices)(i =>
-                attempt(i, Operation.Close)(outputs(i).close()).unit
+                attempt(
+                  i,
+                  SinkOperation.CloseFile,
+                  fault =>
+                    if fault.operation == SinkOperation.CloseFile then halt(i, fault)
+                    else warn(i, fault)
+                )(outputs(i).close()).unit
               )
               .map(_ => finished.completeUnitDiscard)
           )
@@ -394,27 +398,24 @@ final class Session private (
       .run[Timeout](Async.timeout(limits.deadline)(ack.uninterruptible.map(_.get)))
       .map(_.isSuccess)
 
+  /** Wait until each record that the session accepted before is written or lost, or until the time
+    * limit of the session. A close that timed out ends the wait at once.
+    */
   def drain: Delivery < Async = Sync
     .defer(synchronized(stage match
-      case Stage.Reported => None
+      case Stage.Reported(_) => None
       case Stage.Open(_) | Stage.Closing => last))
     .map {
       case Some(ack) =>
-        await(ack).map(ok => status.map(d => if ok then d else d.copy(timedOut = true)))
+        await(ack).map { ok =>
+          status
+            .map(now => if ok || now.timedOut then now else now.copy(phase = SessionPhase.Overdue))
+        }
       case None => status
     }
 
-  private def freeze(acknowledged: Boolean): (LogClose, Vector[Ack]) = synchronized {
-    stage = Stage.Reported
-    if !acknowledged then report = report.copy(timedOut = true)
-    val counts = outputs.indices
-      .groupMapReduce(i => outputs(i).name)(i => (admitted(i), confirmed(i))) {
-        case ((a, b), (c, d)) => (a + c, b + d)
-      }
-      .map { case (name, (total, written)) =>
-        val lost = report.undelivered.getOrElse(name, 0L)
-        name -> SinkCounts(written, lost, total - written - lost)
-      }
+  private def freeze(acknowledged: Boolean): (Delivery, Vector[Ack]) = synchronized {
+    stage = Stage.Reported(if acknowledged then SessionPhase.Closed else SessionPhase.TimedOut)
     val abandoned =
       if acknowledged then Vector.empty
       else
@@ -424,27 +425,27 @@ final class Session private (
         pending = Queue.empty
         last = None
         collected
-    val snapshot =
-      if acknowledged then LogClose.Acknowledged(report, counts)
-      else LogClose.TimedOut(report, counts)
     (snapshot, abandoned)
   }
 
-  /** The first closer owns the only deadline. Interrupted waiters cannot strand the rest. */
-  def closeSnapshot: LogClose < Async = Async.uninterruptible {
+  /** Take no event any more, write the accepted ones within the time limit, close the destinations
+    * and give the final report. Each call gives the same report. The first closer owns the only
+    * deadline. Interrupted waiters cannot strand the rest.
+    */
+  def close: Delivery < Async = Async.uninterruptible {
     Sync.defer {
       val leader = synchronized {
         stage match
           case Stage.Open(idle) =>
             stage = Stage.Closing
             Some(idle)
-          case Stage.Closing | Stage.Reported => None
+          case Stage.Closing | Stage.Reported(_) => None
       }
       leader match
         case None => closed.get
         case Some(p) =>
           signal(p).andThen(await(finished)).map { ok =>
-            Sync.defer(freeze(ok)).map { case (snapshot, abandoned) =>
+            Sync.defer(freeze(ok)).map { case (end, abandoned) =>
               val stop: Unit < Sync =
                 if ok then ()
                 else
@@ -455,18 +456,12 @@ final class Session private (
               Kyo
                 .foreachDiscard(abandoned)(_.completeUnitDiscard)
                 .andThen(stop)
-                .andThen(closed.completeDiscard(Result.succeed(snapshot)))
-                .map(_ => snapshot)
+                .andThen(closed.completeDiscard(Result.succeed(end)))
+                .map(_ => end)
             }
           }
       end match
     }
-  }
-
-  def close: Delivery < Async = closeSnapshot.map {
-    case LogClose.Acknowledged(d, _) => d
-    case LogClose.TimedOut(d, _) => d
-    case LogClose.NoSession => status
   }
 end Session
 
@@ -482,7 +477,7 @@ object Session:
     for
       filters <- FilterSwitch.init(rules)
       done <- Promise.init[Unit, Any]
-      closed <- Promise.init[LogClose, Any]
+      closed <- Promise.init[Delivery, Any]
       session = new Session(outputs, filters, limits, observer, done, closed)
       managed <- Scope.acquireRelease(session.start.map(_ => session))(_.close.unit)
     yield managed

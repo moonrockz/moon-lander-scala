@@ -26,17 +26,15 @@ class ObjectJsonFilesTest extends Test[Async]:
         legacy <- Sync.defer(records(dir, "array"))
         sets <- Sync.defer(Vector("array", "named").map(recordFiles(dir, _)))
       yield
-        closed match
-          case LogClose.Acknowledged(delivery, counts) =>
-            assert(delivery.accepted == 4 && delivery.successful, delivery.toString)
-            assert(delivery.totalDropped == 0)
-            assert(
-              counts.map((name, count) => name.value -> count) == Map(
-                "file.array" -> SinkCounts(4, 0, 0),
-                "file.named" -> SinkCounts(4, 0, 0)
-              )
-            )
-          case other => fail(s"expected an acknowledged close, got $other")
+        assert(closed.phase == SessionPhase.Closed)
+        assert(closed.accepted == 4 && closed.successful, closed.toString)
+        assert(closed.totalDropped == 0)
+        assert(
+          closed.counts.map((name, count) => name.value -> count) == Map(
+            "file.array" -> SinkCounts(4, 0, 0),
+            "file.named" -> SinkCounts(4, 0, 0)
+          )
+        )
         sets.foreach { files =>
           assert(files.size == 4, files.mkString(","))
           files.foreach(file => assert(Files.readString(file).count(_ == '\n') == 1, file.toString))
@@ -348,19 +346,19 @@ object ObjectJsonFilesTest:
   /** Open a session on the files of `settings`, write, and close. */
   def session(settings: LoggingSettings[Path])(
       write: Logger => Unit < Sync
-  ): LogClose < (Async & Scope) =
+  ): Delivery < (Async & Scope) =
     for
       opened <- Session.open(settings.files.map(JvmLogging.file), settings.rules, settings.limits)
       _ <- write(opened.logger)
-      closed <- opened.closeSnapshot
+      closed <- opened.close
     yield closed
 
-  def accepted(closed: LogClose): Long = closed match
-    case LogClose.Acknowledged(delivery, _) => delivery.accepted
-    case other => sys.error(s"expected an acknowledged close, got $other")
+  def accepted(closed: Delivery): Long =
+    if closed.phase == SessionPhase.Closed then closed.accepted
+    else sys.error(s"expected a closed session, got $closed")
 
   /** The pinned program `object_properties`: four events with a drain after the second. */
-  def pinnedProgram(dir: Path): LogClose < (Async & Scope) =
+  def pinnedProgram(dir: Path): Delivery < (Async & Scope) =
     val settings = bound(dir, pinnedFiles)
     for
       opened <- Session.open(settings.files.map(JvmLogging.file), settings.rules, settings.limits)
@@ -388,7 +386,7 @@ object ObjectJsonFilesTest:
       _ <- opened.drain
       _ <- logger.info("{value} {value} {text}", Arg(1), nothing, Arg(awkward))
       _ <- logger.info("empty")
-      closed <- opened.closeSnapshot
+      closed <- opened.close
     yield closed
     end for
   end pinnedProgram

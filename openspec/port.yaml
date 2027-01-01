@@ -123,8 +123,10 @@ capabilities:
       marker lock after a failed release.
       The Node.js and Native tests run one writer process. Since J1.23 one console destination writes
       on the JVM, Node.js and Scala Native, with the pinned text of the console and of text files
-      (R604 to R608) and one contract on the real streams of each target. Shared-kit overload cases,
-      the pinned acceptance programs and the typed session failure remain open.
+      (R604 to R608) and one contract on the real streams of each target. Since J1.24
+      the session report has the operation, the subject and the error text of each failed destination
+      and keeps a retention failure apart (R609). Shared-kit overload cases and the pinned
+      acceptance programs remain open.
     wave: J1
     modules:
       - moon-lander-logging

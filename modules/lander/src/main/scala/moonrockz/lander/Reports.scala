@@ -2,6 +2,7 @@ package moonrockz.lander
 
 import moonrockz.lander.config.*
 import moonrockz.lander.diagnostics.*
+import moonrockz.lander.logging.Delivery
 
 /** Public failures contain safe rule text and provenance, never source values or raw exceptions. */
 object Reports:
@@ -69,4 +70,20 @@ object Reports:
         System.err.flush()
       }
     else System.err.println(legacy)
+
+  /** What a host tells about its log session: that the delivery failed, and that a destination has
+    * a warning, such as a failed deletion of an old file. The error texts stay in `delivery`,
+    * because they can hold values of the program.
+    */
+  private[lander] def notes(delivery: Delivery): Vector[Diagnostic] =
+    Option
+      .when(!delivery.successful)(diagnostic("logging.delivery", "Log delivery failed"))
+      .toVector ++
+      Option.when(delivery.warnings.nonEmpty)(
+        diagnostic("logging.maintenance", "Log maintenance failed")
+          .copy(severity = Severity.Warning)
+      )
+
+  private[lander] def delivery(delivery: Delivery): Unit =
+    notes(delivery).foreach(note => report(note.message, Vector(note)))
 end Reports

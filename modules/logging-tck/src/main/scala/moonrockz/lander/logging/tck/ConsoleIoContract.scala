@@ -129,7 +129,7 @@ abstract class ConsoleIoContract extends Test[Async] with RealConsole:
         for
           kept <- AtomicRef.init(Vector.empty[String])
           other = Destination(
-            must(SinkName.parse("memory")),
+            SinkTarget.Custom(must(SinkName.parse("memory"))),
             _.event.message,
             (_, text) => kept.updateAndGet(_ :+ text).unit
           )
@@ -144,8 +144,17 @@ abstract class ConsoleIoContract extends Test[Async] with RealConsole:
       })
       .map { (first, report, texts) =>
         assert(first.failure.exists(_.nonEmpty), first.toString)
-        assert(report.failures == Vector(SinkFailure(SinkName.console, Operation.Write)))
-        assert(report.undelivered == Map(SinkName.console -> 2L))
+        val detail = first.failure.getOrElse("")
+        assert(
+          report.failures == Vector(
+            SinkFailure(
+              SinkTarget.Console(Target.Stderr),
+              SinkFault(SinkOperation.Write, None, detail)
+            )
+          )
+        )
+        assert(report.messages == Vector(s"logging: write failed for stderr: $detail"))
+        assert(report.counts(SinkName.console) == SinkCounts(0, 2, 0))
         assert(texts == Vector("one", "two"))
       }
 end ConsoleIoContract

@@ -119,7 +119,7 @@ class JvmFileIoTest extends FileIoContract[Path] with JvmRealFiles:
         assert(one.fault.isEmpty && closed.isEmpty)
         assert(
           second.fault == Some(
-            FileFault(
+            SinkFault(
               SinkOperation.AcquireOwnership,
               Some(root.resolve("acme.log.lock").toString),
               "another writer has the lock"
@@ -156,7 +156,7 @@ class JvmFileIoTest extends FileIoContract[Path] with JvmRealFiles:
         if linked then
           assert(
             written.fault == Some(
-              FileFault(
+              SinkFault(
                 SinkOperation.CreateDirectory,
                 Some(link.toString),
                 "symbolic log directory"

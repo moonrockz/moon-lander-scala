@@ -27,7 +27,7 @@ object Feasibility:
   @JSExportTopLevel("qualify")
   def qualify() = BrowserRuntime.run {
     val destination = Destination(
-      SinkName.console,
+      SinkTarget.Console(moonrockz.lander.logging.Stream.Stderr),
       _.event.message,
       (_, line) =>
         Sync.defer {

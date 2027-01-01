@@ -237,5 +237,5 @@ stem is counted in Unicode code points.
 
 `logging-sinks` stays `partial` in `openspec/port.yaml`. This slice is its
 pure part. J1.18 puts the writer on the plan, and J1.19 adds a file system
-adapter for Node.js and for Scala Native. The failure type of a session is
-open.
+adapter for Node.js and for Scala Native. The pinned acceptance
+programs are open.

@@ -65,7 +65,7 @@ class NodeFileIoTest extends FileIoContract[LogDirectory] with NodeRealFiles:
           val marker = s"${root.value}/acme.log.lock"
           assert(
             second.fault == Some(
-              FileFault(
+              SinkFault(
                 SinkOperation.AcquireOwnership,
                 Some(marker),
                 s"Error: EEXIST: file already exists, open '$marker'"
@@ -238,7 +238,7 @@ class NodeFileIoTest extends FileIoContract[LogDirectory] with NodeRealFiles:
         assert(made == Result.fail(reason))
         assert(
           written.fault == Some(
-            FileFault(SinkOperation.CreateDirectory, Some(foreign.value), reason)
+            SinkFault(SinkOperation.CreateDirectory, Some(foreign.value), reason)
           )
         )
         // The adapter made no directory below the working directory of the process.
@@ -257,7 +257,7 @@ class NodeFileIoTest extends FileIoContract[LogDirectory] with NodeRealFiles:
         assert(linked, "the platform made no link to a directory")
         assert(
           written.fault == Some(
-            FileFault(SinkOperation.CreateDirectory, Some(link.value), "symbolic log directory")
+            SinkFault(SinkOperation.CreateDirectory, Some(link.value), "symbolic log directory")
           )
         )
         assert(entries == Some(Vector.empty))

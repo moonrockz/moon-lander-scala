@@ -2,7 +2,8 @@ package moonrockz.lander.logging.tck
 
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.logging.*
+import moonrockz.lander.logging.{Stream as _, *}
+import moonrockz.lander.logging.Stream
 import moonrockz.lander.testkit.must
 
 abstract class ConsoleContract extends Test[Async]:
@@ -42,13 +43,13 @@ abstract class ConsoleContract extends Test[Async]:
         events <- AtomicRef.init(Vector.empty[String])
         closes <- AtomicInt.init
         sink = Destination(
-          SinkName.console,
+          SinkTarget.Console(Stream.Stderr),
           r => render(r, true),
           (_, line) => events.updateAndGet(_ :+ line).unit,
           () => closes.incrementAndGet.unit
         )
         broken = Destination(
-          must(SinkName.parse("other")),
+          SinkTarget.Custom(must(SinkName.parse("other"))),
           _ => "",
           (_, _) => Sync.defer(sys.error("fault"))
         )

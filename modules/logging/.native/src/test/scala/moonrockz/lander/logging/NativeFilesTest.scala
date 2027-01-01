@@ -179,7 +179,7 @@ class NativeFilesTest extends Test[Async]:
           assert(one.fault.isEmpty && closed.isEmpty)
           assert(
             two.fault == Some(
-              FileFault(
+              SinkFault(
                 SinkOperation.Write,
                 None,
                 s"$fullDiskText (after 1 bytes)"
@@ -190,7 +190,7 @@ class NativeFilesTest extends Test[Async]:
           // A write that the operating system stops before its first byte has no byte count.
           assert(
             three.fault == Some(
-              FileFault(SinkOperation.Write, None, fullDiskText)
+              SinkFault(SinkOperation.Write, None, fullDiskText)
             ),
             three.toString
           )
@@ -207,7 +207,7 @@ class NativeFilesTest extends Test[Async]:
       yield
         assert(
           written.fault == Some(
-            FileFault(SinkOperation.Write, None, "short log write (after 3 bytes)")
+            SinkFault(SinkOperation.Write, None, "short log write (after 3 bytes)")
           ),
           written.toString
         )
