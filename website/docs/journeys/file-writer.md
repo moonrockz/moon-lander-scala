@@ -331,5 +331,6 @@ reads no text file.
 each tested system. The module `log-programs` has one program for the JVM,
 Node.js and Scala Native with the sessions of the upstream acceptance programs
 (R613). Its tests start the program as a process, let two processes write one
-file set, and kill a writer. The upstream programs that run a host with a log
-session are open.
+file set, and kill a writer. Most upstream programs that run a host with a log
+session have a test too (R620 to R623). The ones with a real signal or a
+configuration file are open.

@@ -1,6 +1,7 @@
 package moonrockz.lander.programs
 
-import kyo.{Stream as _, *}
+import kyo.{ExitCode as _, Stream as _, *}
+import moonrockz.lander.hosting.ExitCode
 import moonrockz.lander.logging.*
 import moonrockz.lander.testkit.must
 import scala.util.control.NoStackTrace
@@ -13,51 +14,62 @@ trait Machine[P]:
   def files: FileIo[P]
   def locate(directory: LogDirectory): P
 
+  /** The destination of a file set, for each level when it has no filter of its own. */
+  final def file(
+      directory: LogDirectory,
+      set: FileSet,
+      retention: Retention = Retention.KeepAll,
+      properties: JsonProperties = JsonProperties.OrderedArray,
+      context: Boolean = false,
+      filter: Option[FilterRules] = Some(Machine.everything)
+  ): Destination =
+    val name = SinkName.file(must(SinkName.parse(set.stem.value)))
+    FileOutput.destination(
+      FileSettings(name, locate(directory), set, retention, properties, context, filter),
+      files
+    )
+
+  /** A console with no styles on standard output for each level, so a test reads the log lines. */
+  final def plainConsole: Destination =
+    ConsoleOutput.destination(
+      ConsoleSettings(Stream.Stdout, Color.Never, filter = Some(Machine.everything)),
+      console
+    )
+
+  /** Write `line` to standard output, outside of each session. */
+  final def say(line: String): Unit < Async =
+    console.write(Stream.Stdout, line + "\n").map {
+      case Result.Success(_) => ()
+      case failed => throw new IllegalStateException(s"no standard output: $failed")
+    }
+end Machine
+
+object Machine:
+  private val everything = FilterRules.fromLevel(Level.Trace)
+
 /** The programs of `tests/logging-sinks-scenarios` and `tests/logging-owner-program` of
   * `moonrockz/moon-lander` that have a log session and no host. The tests start them as processes
   * of their own, and read the output of a process and the files that it left.
   */
 final class LogPrograms[P](machine: Machine[P]):
   import LogPrograms.*
+  import machine.{file, plainConsole, say}
 
-  def run(program: Program): Unit < Async = program match
-    case Program.Own(mode, directory, message) => own(mode, directory, message)
+  /** Run `program` to its end, and give the code for the end of its process. */
+  def run(program: Program): ExitCode < Async = program match
+    case Program.Host(scenario, directory) => HostPrograms(machine).run(scenario, directory)
+    case Program.Complete(scenario, directory) =>
+      CompletionPrograms(machine).run(scenario, directory)
+    case Program.Own(mode, directory, message) => own(mode, directory, message).andThen(success)
     case Program.Show(scenario, directory) =>
-      scenario match
+      val shown = scenario match
         case Scenario.Standalone => standalone(directory)
         case Scenario.Fanout => fanout(directory)
         case Scenario.Quiet => quiet(directory)
         case Scenario.Volume => volume(directory)
         case Scenario.Routing => routing(directory)
         case Scenario.Context => context(directory)
-
-  private def file(
-      directory: LogDirectory,
-      files: FileSet,
-      retention: Retention = Retention.KeepAll,
-      properties: JsonProperties = JsonProperties.OrderedArray,
-      context: Boolean = false,
-      filter: Option[FilterRules] = Some(everything)
-  ): Destination =
-    val name = SinkName.file(must(SinkName.parse(files.stem.value)))
-    FileOutput.destination(
-      FileSettings(name, machine.locate(directory), files, retention, properties, context, filter),
-      machine.files
-    )
-
-  /** A console with no styles on standard output for each level, so a test reads the log lines. */
-  private def plainConsole: Destination =
-    ConsoleOutput.destination(
-      ConsoleSettings(Stream.Stdout, Color.Never, filter = Some(everything)),
-      machine.console
-    )
-
-  /** Write `line` to standard output, outside of each session. */
-  private def say(line: String): Unit < Async =
-    machine.console.write(Stream.Stdout, line + "\n").map {
-      case Result.Success(_) => ()
-      case failed => throw new IllegalStateException(s"no standard output: $failed")
-    }
+      shown.andThen(success)
 
   private def sayClosed(report: Delivery): Unit < Async =
     val written = report.destinations.map(_.counts.confirmed).mkString(",")
@@ -70,7 +82,7 @@ final class LogPrograms[P](machine: Machine[P]):
   private def session(
       outputs: Vector[Destination],
       rules: FilterRules = FilterRules(),
-      limits: Limits = Limits.standard
+      limits: Limits = patient
   )(write: Session => Unit < Async): Unit < Async =
     Scope.run {
       Session.open(outputs, rules, limits).map { open =>
@@ -246,7 +258,10 @@ final class LogPrograms[P](machine: Machine[P]):
   ): Unit < Async =
     Scope.run {
       for
-        open <- Session.open(Vector(file(directory, set(Names.acme, FileFormat.Text))))
+        open <- Session.open(
+          Vector(file(directory, set(Names.acme, FileFormat.Text))),
+          limits = patient
+        )
         _ <- open.logger.info(message)
         first <- open.drain
         answer =
@@ -277,10 +292,16 @@ object LogPrograms:
 
   private val DayOne = Instant.parse("2026-10-27T23:59:58Z").getOrThrow
   private val DayTwo = Instant.parse("2026-10-28T00:00:01Z").getOrThrow
-  private val everything = FilterRules.fromLevel(Level.Trace)
-  private val burstLimits =
+  private val success = must(ExitCode.from(0))
+  private def unhurried(events: Int): Limits =
     val standard = Limits.standard
-    must(Limits.create(BurstLimit, standard.bytes, standard.record, standard.deadline))
+    must(Limits.create(events, standard.bytes, standard.record, 30.seconds))
+
+  /** The standard limits with more time for the drain. A busy computer can need more than the
+    * standard 5 seconds for a few records, and no program here is about that limit.
+    */
+  private[programs] val patient: Limits = unhurried(Limits.standard.events)
+  private val burstLimits = unhurried(BurstLimit)
 
   /** The names of the file sets. */
   private object Names:

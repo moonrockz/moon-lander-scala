@@ -5,14 +5,18 @@ import kyo.{ExitCode as _, System as _, *}
 import moonrockz.lander.config.{Bound, ConfigError, DiscoveryOptions, LayeredSnapshot}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.{Delivery, Destination, Logger, LoggingSettings, Session}
+import moonrockz.lander.hosting.logging.{HostLog, LoggedHost}
+import moonrockz.lander.logging.{Delivery, Destination, LoggingSettings, Session}
 
 final case class Configured[A](
     settings: Bound[A],
     timeout: TimeLimit,
     logging: LoggingSettings[Path]
 )
-final case class Child[S](state: S, plan: ServicePlan[S], command: RunContext[S] => Work)
+
+/** The program that the factory of `ConfiguredHost.run` builds. */
+type Child[S] = moonrockz.lander.hosting.logging.Child[S]
+val Child: moonrockz.lander.hosting.logging.Child.type = moonrockz.lander.hosting.logging.Child
 
 /** Receives the result of a run and the final report of its log session. A run that ended before it
   * opened a session has no report.
@@ -22,26 +26,6 @@ type ConfiguredComplete =
 
 /** JVM selection and reporting for a child whose process belongs to the caller. */
 object ConfiguredHost:
-  private def report(fault: Fault, logger: Logger): Unit < Sync =
-    def one(code: String, message: String) = Vector(Reports.diagnostic(code, message))
-    val records = fault match
-      case Fault.Usage => one("command.usage", "Invalid command usage")
-      case Fault.Configuration(error) => Reports.configuration(error)
-      case Fault.Timeout => one("host.timeout", "Shutdown timed out")
-      case Fault.Command => one("command.failed", "Command failed")
-      case Fault.Hook(service, phase) => one("host.hook", s"${service.value} $phase failed")
-      case Fault.Worker(worker) => one("host.worker", s"${worker.value} failed")
-      case Fault.SignalOwnership => one("host.signals", "Could not acquire signal handlers")
-      case Fault.Observer(event) => one("host.observer", s"$event handler failed")
-      case Fault.Source => one("host.source", "Source handler failed")
-    Kyo.foreachDiscard(records) { d =>
-      Sync.defer {
-        Reports.report(d.message, Vector(d))
-        logger.diagnostic(d)
-      }
-    }
-  end report
-
   def run[A, S](
       app: AppName,
       args: Vector[String],
@@ -75,40 +59,25 @@ object ConfiguredHost:
     end preflight
 
     def hosted(ready: Configured[A]): Execution < (Scope & Sync) =
-      Enclosing.launch(source) { (control, wake) =>
-        val settings = ready.logging
-        val trace = !Reports.machine && env.get("MOON_LANDER_TRACE").contains("1")
-        Session.open(destinations(settings), settings.rules, settings.limits).map { session =>
-          val reporting = Reporting(
-            report = o => Kyo.foreachDiscard(o.faults)(fault => report(fault, session.logger)),
-            finalizeRun = code =>
-              session.close.map { close =>
-                Reports.delivery(close)
-                finalizeRun(if !close.successful && code.value == 0 then Enclosing.code(1)
-                else code)
-              },
-            complete = (o, c) => session.close.map(delivery => complete(o, c, Some(delivery)))
-          )
-          val outcome: Outcome < (Scope & Async) = factory(ready.settings.value, session) match
-            case Result.Success(child) =>
-              Enclosing.lifecycle(
-                control,
-                wake,
-                app,
-                child.state,
-                child.plan.services,
-                ready.settings.origins,
-                ready.timeout,
-                source,
-                event => Launcher.record(session.logger, trace, event),
-                child.command
-              )
-            case Result.Failure(fault) =>
-              control.finish(StopReason.StartFailed(fault)).andThen(control.outcome)
-            case Result.Panic(error) => throw error
-          outcome.map(o => reporting.finish(o))
-        }
-      }
+      val settings = ready.logging
+      val trace = !Reports.machine && env.get("MOON_LANDER_TRACE").contains("1")
+      LoggedHost.start(
+        app,
+        HostLog(
+          destinations(settings),
+          JvmLogging.consoleIo,
+          Reports.format,
+          settings.rules,
+          settings.limits
+        ),
+        source,
+        ready.settings.origins,
+        ready.timeout,
+        event => Launcher.trace(trace, event),
+        finalizeRun,
+        (outcome, code, delivery) => complete(outcome, code, Some(delivery))
+      )(session => Abort.get(factory(ready.settings.value, session)))
+    end hosted
 
     Sync
       .defer {

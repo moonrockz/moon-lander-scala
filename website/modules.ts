@@ -6,6 +6,7 @@ export const groups = {
     diagnostics: 'Collect, suppress and export structured findings',
     logging: 'Filter events and deliver them to destinations',
     hosting: 'Run commands and supervise services',
+    'hosting-logging': 'Keep the log of a host open until its last fault',
     lander: 'Launch the JVM example applications',
     browser: 'Load browser files and bridge JavaScript promises',
   },

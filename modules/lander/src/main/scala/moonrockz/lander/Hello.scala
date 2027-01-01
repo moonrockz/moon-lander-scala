@@ -4,7 +4,8 @@ import kyo.{System as _, *}
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.{Logger, Session, Arg}
+import moonrockz.lander.hosting.logging.LoggedHost
+import moonrockz.lander.logging.{Logger, Session}
 import java.nio.file.Path
 
 /** Small JVM application with a strict text greeting and a single command. */
@@ -133,7 +134,9 @@ object Launcher:
         }
       }(value => Async.defer(command(value, logger)))
       Emit
-        .runForeach[HostEvent](program)(event => record(logger, trace, event))
+        .runForeach[HostEvent](program)(event =>
+          Launcher.trace(trace, event).andThen(LoggedHost.record(logger, event))
+        )
         .map { exit =>
           val status = finish(app, true, exit)
           current match
@@ -150,13 +153,8 @@ object Launcher:
     }
     Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity))).getOrElse(1)
   end configured
-  private[lander] def record(logger: Logger, trace: Boolean, event: HostEvent): Unit < Async =
-    Sync.defer {
-      if trace then System.err.println(describe(event))
-      val host = logger.category("host").withProperty("App", event.app.value)
-      event match
-        case HostEvent.Source(_, key, origin) =>
-          host.debug("Source {Key} {Origin}", Arg(key.dotted), Arg(origin.label))
-        case other => host.info(other.productPrefix)
-    }
+
+  /** Write `event` to standard error when the program traces its host. */
+  private[lander] def trace(on: Boolean, event: HostEvent): Unit < Sync =
+    Sync.defer(if on then System.err.println(describe(event)))
 end Launcher

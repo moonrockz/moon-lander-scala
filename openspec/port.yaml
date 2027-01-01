@@ -126,13 +126,16 @@ capabilities:
       on the JVM, Node.js and Scala Native, with the pinned text of the console and of text files
       (R604 to R608) and one contract on the real streams of each target. Since J1.24
       the session report has the operation, the subject and the error text of each failed destination
-      and keeps a retention failure apart (R609). Shared-kit overload cases and the 20 pinned
-      acceptance tests of a host with a log session remain open. Those need a logging bridge for a
-      host, which Node.js and Scala Native do not have.
+      and keeps a retention failure apart (R609). Since J1.26 a host keeps its log session open until
+      its faults are reported, on the JVM, Node.js and Scala Native (R620 to R624), with 14 of the 20
+      pinned acceptance tests of a host. Open are the three tests with a real signal, the three
+      with a configuration file, the shared-kit overload cases, and a local scenario for some
+      pinned scenario names.
     wave: J1
     modules:
       - moon-lander-logging
       - moon-lander-logging-tck
+      - moon-lander-hosting-logging
       - moon-lander
   - source: browser-console-logging
     target: browser-console-logging

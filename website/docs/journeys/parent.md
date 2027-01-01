@@ -127,6 +127,54 @@ reverse cleanup, reporting and signal release. The service deadline can
 still cut short the stop passes. It doesn't bound your completion function,
 so make sure that function can finish without the cancelled waiter.
 
+## Log until the process ends
+
+`moon-lander-hosting-logging` runs a host with a log session on the JVM, on
+Node.js and on Scala Native. The log stays open through the stop hooks, the last
+host event and the report of the fault. Then the host closes it and returns, so
+the records are written before your program ends the process.
+
+```scala
+import kyo.*
+import moonrockz.lander.core.AppName
+import moonrockz.lander.hosting.*
+import moonrockz.lander.hosting.logging.*
+import moonrockz.lander.logging.*
+
+def serve(
+    app: AppName,
+    plan: ServicePlan[Logger],
+    settings: LoggingSettings[LogDirectory]
+): RunResult < Async =
+  // On Node.js: NodeConsole.consoleIo and NodeFiles.fileIo().
+  val log = HostLog.of(settings, NativeConsole.consoleIo, () => NativeFiles.fileIo())
+  LoggedHost.run(app, log, SignalSource.Installed(ProcessSignals.platform)) { session =>
+    session.logger.info("ready").andThen(
+      Child(session.logger, plan, ctx => ctx.state.info("working"))
+    )
+  }
+```
+
+On the JVM the settings have the type `LoggingSettings[java.nio.file.Path]`, and the
+last two arguments are `JvmLogging.consoleIo` and `() => JvmLogging.fileIo()`.
+`ConfiguredHost` below also reads the settings from a file.
+
+- The factory can log, open a resource that lives as long as the run, and refuse
+  to start with `Abort.fail(fault)`. Put work that waits into a start hook.
+- Each fault goes to the log. It also goes to standard error when no console of
+  the session wrote it there, so a program that logs only to files still shows
+  why it stopped.
+- A failed log output changes only the exit code 0, to 1. Standard error then
+  names the output and the step that failed.
+- A hook can call `session.close`. A hook after it, such as one that sends
+  telemetry, finds each record written. The host gets the same report from its
+  own close. Events after the close are rejected and counted.
+- `complete` receives the outcome, the exit code and the report of the log one
+  time, after the close.
+
+`HostLog` takes `DirectFormat.JsonLines` for a program that keeps standard
+error for JSON diagnostics. Then no log text goes to standard error.
+
 ## Launch a configured JVM child
 
 Use `ConfiguredHost.run` with the app, arguments, directory and discovery

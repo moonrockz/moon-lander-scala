@@ -20,7 +20,10 @@ enum Launcher(val label: String, val ownership: OwnershipRule) derives CanEqual:
       val java = Path.of(sys.props("java.home"), "bin", "java").toString
       // Kyo RC7 makes the JVM write a warning to standard error without this option.
       val kyo = "--sun-misc-unsafe-memory-access=allow"
-      Vector(java, kyo, "-cp", classpath, "moonrockz.lander.programs.LogProgram")
+      // The tests start many programs at once. By default each one takes a part of the memory of
+      // the machine when it starts, and Windows then refuses the last ones.
+      val memory = Vector("-Xms16m", "-Xmx256m", "-XX:+UseSerialGC")
+      (java +: memory) ++ Vector(kyo, "-cp", classpath, "moonrockz.lander.programs.LogProgram")
     case Node(script) => Vector("node", script.toString)
     case Native(executable) => Vector(executable.toString)
 
@@ -30,6 +33,9 @@ enum Launcher(val label: String, val ownership: OwnershipRule) derives CanEqual:
       val builder = new ProcessBuilder((command ++ program.arguments)*)
       // The styles of a console must not depend on the environment of the test run.
       Vector("NO_COLOR", "FORCE_COLOR").foreach(builder.environment().remove)
+      // A Scala Native program takes its heap from here. A build sets a large one, which the many
+      // programs of a test run must not inherit.
+      val _ = builder.environment().put("GC_MAXIMUM_HEAP_SIZE", "256M")
       new Running(builder.start(), s"$label ${program.arguments.mkString(" ")}")
     })(_.kill.unit)
 
