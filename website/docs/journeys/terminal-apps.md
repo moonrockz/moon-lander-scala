@@ -1,5 +1,6 @@
 # Compose a terminal application
 
+Try the [component gallery](terminal-gallery.md) to see the controls respond to your keyboard and compare themes.
 Add [keyboard menus](terminal-menus.md) to give operators a list of available commands.
 
 The design draws on [RUIn in Blood](https://github.com/anomalyco/blood/tree/dev/pkg/tui).

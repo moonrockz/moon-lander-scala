@@ -39,6 +39,26 @@ final class TuiSteps extends ScalaDsl with EN:
     assert(result.contains(Output(0, "", "")), result)
   }
 
+  When("I capture the gallery with default output")(() => capture(Vector("--gallery")))
+  When("I capture the gallery with plain output")(() =>
+    capture(Vector("--gallery", "--theme", "midnight", "--plain"))
+  )
+  When("I capture the gallery with machine output")(() => capture(Vector("--gallery", "--machine")))
+  Then("the gallery lists the examples and their keys once on stderr") { () =>
+    val samples = moonrockz.lander.tui.demo.Gallery.Sample.values.toVector
+    assert(
+      result.exists { r =>
+        val lines = r.err.linesIterator.toVector
+        r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+        lines.headOption.contains("Moon Lander component gallery") &&
+        lines.tail.size == samples.size && lines.tail.zip(samples).forall { (line, sample) =>
+          line.contains(sample.title) && line.contains(sample.api) && line.contains(sample.hint)
+        }
+      },
+      result
+    )
+  }
+
   When("I print the example tree in plain mode")(() => capture(Vector("--tree", "--plain")))
   When("I print the example tree in plain mode to a stream without box characters")(() =>
     capture(Vector("--tree", "--plain"), StandardCharsets.US_ASCII)

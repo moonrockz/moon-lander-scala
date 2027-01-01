@@ -1,0 +1,64 @@
+# Explore the component gallery
+
+Try seven interactive examples in a single terminal. Each preview uses the
+same controls you can compose in your own application. The station readings,
+transfer and edits are all simulated.
+
+Run these commands from the repository root. Start Java separately so the
+gallery can read your keyboard directly.
+
+```sh
+mise exec -- sbt "tuiDemo/prepareTui"
+mise exec -- java @target/tui.args --gallery
+```
+
+[![The component list has focus. The Orbit theme highlights Table, and Kit.table shows six ground stations with signal strengths and link states.](./img/tui-gallery.png)](./img/tui-gallery.png "Open full-size screenshot")
+
+## Try a control
+
+Press **Enter** to focus the table, **Down** to select Canberra, then **t**
+to see the same row in the Midnight theme. Press **Enter** again to inspect
+the station. **Esc** closes the dialog. A second **Esc** returns to the list.
+
+Use **Up** and **Down** in the list to change examples. **Tab** moves between
+panes. A narrow window shows only the focused pane. Press a number to jump
+straight to a preview, or press **/**, type part of its name and press **Enter**.
+
+| Key | Example | Try this in the preview |
+| --- | --- | --- |
+| **1** | [Table](terminal-themes.md) | Compare row styling with **t**. Inspect a station with **Enter**. |
+| **2** | [Grid](terminal-grids.md) | Mark a row with **Space**, sort with **s** and resize a column with **+** or **-**. Press **e** in Name to edit. |
+| **3** | [Tree](terminal-trees.md) | Select Power. Collapse it with **Left** and expand it with **Right**. |
+| **4** | [Progress and log](terminal-progress.md) | Press **Enter** repeatedly to lose the signal, retry, verify the map and replay. |
+| **5** | [Tabs and input](terminal-workspaces.md) | Switch between Pilot and Craft with **[** and **]**. Press **Enter** to edit, then **Enter** to save or **Esc** to cancel. |
+| **6** | [Diff viewer](terminal-workspaces.md) | Jump between changes with **[** and **]**. Use the arrows to scroll or pan. |
+| **7** | [Menu](terminal-menus.md) | Press **Enter**, move **Right** to Jump, then choose a preview. |
+
+Changing examples resets the previous fixture. Switching focus or themes
+keeps its state. Press **q** to quit. While a dialog, menu, search or editor
+is open, use **Esc** to dismiss it first. In an editor, **q** inserts a letter.
+
+## Compare themes
+
+Press **t** to cycle through Orbit, Midnight and Dark. Start with a
+[custom skin](terminal-skins.md) to include it in the rotation.
+
+```sh
+mise exec -- java @target/tui.args --gallery --theme midnight
+mise exec -- java @target/tui.args --gallery --theme-file modules/tui-demo/harbor.toml
+```
+
+Use `--no-color` or `NO_COLOR=1` to disable colors. In CI or with redirected
+streams, the JVM launcher prints the catalogue and key hints once on stderr.
+Use `--plain` to request that output explicitly or `--machine` to keep both
+streams silent.
+
+## Build your own preview
+
+The panel title names the control to look for in
+[Gallery.scala](https://github.com/moonrockz/moon-lander-scala/blob/main/modules/tui-demo/src/main/scala/moonrockz/lander/tui/demo/Gallery.scala).
+Start with `control` to see how a widget emits messages. Follow one message
+through `update`, then see how `body` places the preview beside a `Kit.list`.
+The [terminal application guide](terminal-apps.md) walks through a smaller
+example you can adapt. The live launcher runs on the JVM. The pure controls
+also work in memory on Scala.js and Scala Native.

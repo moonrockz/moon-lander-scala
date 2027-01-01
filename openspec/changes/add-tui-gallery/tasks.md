@@ -2,7 +2,8 @@
 
 - [ ] 1.1 Build the responsive catalogue, search and focus navigation (JGallery.browse, R28).
 - [ ] 1.2 Wire interactive fixtures and live theme switching (JGallery.try, JGallery.theme, R29).
-- [ ] 1.3 Integrate the launcher and plain and machine output (JGallery.output, R30).
+- [ ] 1.3 Test the screen enum transitions, modal isolation and theme preservation before terminal integration.
+- [ ] 1.4 Integrate the launcher and plain and machine output (JGallery.output, R30).
 
 ## 2. Verify and explain
 

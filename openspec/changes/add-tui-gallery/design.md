@@ -9,3 +9,19 @@
 ## Verification
 
 Drive the pure app with TestApp, including resize and modal keys. Exercise output modes through the JVM launcher. Use bounded fixtures and the existing viewport rendering. No change to the library or platform matrix.
+
+## Interaction lifecycle
+
+**Call** Gallery owns immutable state. Its pure reducer has signature
+`(State, Msg) => Action[State]`. The driver owns focus and interprets Exit.
+
+```scala
+enum Screen:
+  case Live(example: Example)
+  case Search(back: Idle, query: Kit.Search)
+  case Inspect(back: Idle, detail: String)
+  case Rename(field: Field, draft: Input)
+  case Menu(session: MenuBar.Open[Operation])
+```
+
+Example is a sum of the selected control models. Idle is a checked example without a grid draft. Only Live can contain an editing grid. Only idle Live can start a search or inspection. A grid edit returns to idle on cancel or valid submit. These transitions exclude stacked modals. Search keeps its origin until cancel or jump. Inspection returns to its origin. Rename submits the draft or discards it. Menu closes on selection or dismissal. Theme is independent of the screen. The progress example steps through ready, transmitting, failure, retry and completion, then restarts. Test these laws before wiring the driver.

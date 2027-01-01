@@ -34,6 +34,7 @@ const sidebars: SidebarsConfig = {
           type: 'category',
           label: 'Terminal UI',
           items: [
+            'journeys/terminal-gallery',
             'journeys/terminal-progress',
             'journeys/terminal-apps',
             'journeys/terminal-workspaces',
