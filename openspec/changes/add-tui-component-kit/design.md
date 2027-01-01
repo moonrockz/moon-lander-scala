@@ -12,7 +12,7 @@ See `proposal.md` for scope and `specs/terminal-component-kit/spec.md` for norma
 
 **Goals:**
 - Keep `modules/tui` 100% pure Scala 3 (zero I/O, zero wall-clock calls, zero Kyo runtime dependencies), cross-compiled on JVM, Scala.js, and Scala Native.
-- Obey the State Modelling Gate and Plain Type Gate across every new ADT (`CheckState`, `ToggleState`, `Orientation`, `InputMask`, `Severity`, `SelectState[+A]`, `MultiSelectState[+A]`, `SpinnerStyle`, `SpinnerFrame`, `ToastId`, `PositiveTicks`, `ToastLimit`, `ToastLifetime`, `Toast`, `ToastStack`, `ToastCorner`, `Placement`, `PopoverGap`, `ValidationIssue`).
+- Obey the State Modelling Gate and Plain Type Gate across every new ADT (`CheckState`, `ToggleState`, `Orientation`, `InputMask`, `OptionCount`, `Severity`, `SelectState[+A]`, `MultiSelectState[A]`, `FieldLabel`, `IssueMessage`, `FieldNote`, `SpinnerStyle`, `SpinnerFrame`, `ToastId`, `PositiveTicks`, `ToastLimit`, `ToastLifetime`, `Toast`, `ToastStack`, `ToastCorner`, `Placement`, `PopoverGap`, `ValidationIssue`).
 - Support keyboard, mouse, narrow terminals (`1x1`), and `NO_COLOR`/mono mode consistently across every component, with accurate intrinsic measurement inside `Kit.scroll` and `View.align`.
 - Preserve full backward compatibility for existing `Role`, `Theme`, `View`, `Kit`, `TestApp`, `Tui`, and `Toolchain` callers.
 
@@ -169,20 +169,20 @@ enum SelectState[+A]:
   def selected: A
   def isOpen: Boolean
   def open[B >: A](options: Vector[B]): SelectState[B] // stays Closed when options.isEmpty
-  def move(delta: Int, optionCount: Int): SelectState[A]
-  def highlight(index: Rows, optionCount: Int): SelectState[A]
+  def move(delta: RowDelta, optionCount: OptionCount): SelectState[A]
+  def highlight(index: Rows, optionCount: OptionCount): SelectState[A]
   def commit[B >: A](options: Vector[B]): SelectState[B]
   def cancel: SelectState[A]
 
-final case class MultiSelectState[+A](
+final case class MultiSelectState[A](
     cursor: Rows = Rows(0),
-    selected: Set[A] = Set.empty
+    selected: Set[A] = Set.empty[A]
 ):
-  def move(to: Rows, optionCount: Int): MultiSelectState[A]
-  def toggleAt[B >: A](row: Rows, options: Vector[B]): MultiSelectState[B]
-  def toggleCurrent[B >: A](options: Vector[B]): MultiSelectState[B]
+  def move(to: Rows, optionCount: OptionCount): MultiSelectState[A]
+  def toggleAt(row: Rows, options: Vector[A]): MultiSelectState[A]
+  def toggleCurrent(options: Vector[A]): MultiSelectState[A]
 
-final case class ValidationIssue(field: Option[Id], label: String, message: String)
+final case class ValidationIssue(field: Option[Id], label: FieldLabel, message: IssueMessage)
 ```
 
 Public form signatures on `Kit` (`Forms.scala` exposed via `Kit`):
@@ -214,8 +214,7 @@ def passwordField[M](id: Id, draft: Input, placeholder: String = "")(
 def field[M](
     label: String,
     control: View[M],
-    hint: Option[String] = None,
-    error: Option[String] = None
+    note: FieldNote = FieldNote.None
 ): View[M]
 def validationSummary(issues: Vector[ValidationIssue]): View[Nothing]
 def validationSummary[M](id: Id, issues: Vector[ValidationIssue], cursor: Rows)(
@@ -352,7 +351,7 @@ stateDiagram-v2
   `finished = s => !s.isAnimating` where `isAnimating = s.verify.isActive || s.toasts.hasExpiring`.
 - **Idle initial state (`finished(initial) == true`):**
   - `--settings --plain`, `--settings --machine`, and non-TTY `--settings` (`open() == None`) exit `batch(app.initial)` immediately with one escape-free summary (or empty output for `--machine`) — zero hangs, zero changes to `Tui.scala`!
-  - In interactive TTY mode (`Toolchain.scala`), a scoped background Kyo fiber ticks `Msg.Tick` every 250 ms via a bounded `Channel`. The moment the operator triggers `Verify & Save` (starting `VerifyPhase.Checking(SpinnerFrame.zero, remaining)`) or any `Expires` toast, `isAnimating` becomes `true` (`finished == false`), `Tui.drive` immediately consumes `Msg.Tick` to animate the spinner and count down toast lifetimes, and returns to idle (`finished == true`) once verification and toasts finish!
+  - In interactive TTY mode (`Toolchain.scala`), a lazy 250 ms `TickSchedule` inside `poll` emits `Msg.Tick` only while `!finished` (avoiding background fibers in `--plain`/`--machine` and ensuring `SpinnerFrame.zero` renders before advancing). The moment the operator triggers `Verify & Save` (starting `VerifyPhase.Checking(SpinnerFrame.zero, remaining, candidate)`) or any `Expires` toast, `isAnimating` becomes `true` (`finished == false`), `Tui.drive` immediately polls `Msg.Tick` to animate the spinner and count down toast lifetimes, and returns to idle (`finished == true`) once verification and toasts finish!
   - In headless `TestApp`, tests send `Settings.Msg.Tick` explicitly for 100% deterministic verification.
 - **`Gallery.scala`:** Replace `if ordinal < 9 then ... else '0'` with explicit per-`Sample` hotkey (`1`–`9`, `0`, `f` for `Forms`, `p` for `Feedback`), keeping both examples scoped under `Id("preview")` down to `1x1` with `<= 8` Tab stops (`< 12` per `GalleryTest`).
 

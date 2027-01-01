@@ -1,8 +1,8 @@
 # Explore the component gallery
 
-Try ten interactive examples in a single terminal. Each preview uses the
+Try twelve interactive examples in a single terminal. Each preview uses the
 same controls you can compose in your own application. The station readings,
-transfer and edits are all simulated.
+transfer, forms and edits are all simulated.
 
 Run these commands from the repository root. Start Java separately so the
 gallery can read your keyboard directly.
@@ -21,8 +21,9 @@ to see the same row in the Midnight theme. Press **Enter** again to inspect
 the station. **Esc** closes the dialog. A second **Esc** returns to the list.
 
 Use **Up** and **Down** in the list to change examples. **Tab** moves between
-panes. A narrow window shows only the focused pane. Press a number to jump
-straight to a preview, or press **/**, type part of its name and press **Enter**.
+panes. A narrow window shows only the focused pane. Press a hotkey (`1`–`9`,
+`0`, `f`, `p`) to jump straight to a preview, or press **/**, type part of
+its name and press **Enter**.
 
 | Key | Example | Try this in the preview |
 | --- | --- | --- |
@@ -36,6 +37,8 @@ straight to a preview, or press **/**, type part of its name and press **Enter**
 | **8** | [Layout](terminal-layout.md) | Cycle justification with **a** and Unicode wrapping with **w**. Resize to see cards reflow. |
 | **9** | [Scroll](terminal-layout.md) | Scroll with arrows or **PgUp**/**PgDn**, switch axes with **a**, and cycle scrollbars with **b**. |
 | **0** | [Interact](terminal-interaction.md) | Tab across scrolled controls for auto-scroll, click buttons or drag the scrollbar, try **F5** / **Alt+R**, and edit the note with paste or emoji. |
+| **f** | [Forms](terminal-component-kit.md) | Edit inline text and masked password fields, open an anchored select dropdown, toggle switches and inspect live validation. |
+| **p** | [Feedback](terminal-component-kit.md) | Inspect severity badges, step the spinner, push clickable toasts, dismiss the alert banner and open an anchored popover. |
 
 Changing examples resets the previous fixture. Switching focus or themes
 keeps its state. Press **q** to quit. While a dialog, menu, search or editor

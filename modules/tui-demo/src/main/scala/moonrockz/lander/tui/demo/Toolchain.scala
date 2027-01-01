@@ -331,6 +331,46 @@ object Toolchain:
         .getOrElse(sys.error("terminal demo failed"))
     end runFixture
 
+    if args.contains("--settings") then
+      val options = args.toVector.filterNot(_ == "--settings")
+      if options.contains("--table") then
+        if output != Output.Machine then System.err.println("Choose one terminal example.")
+        sys.exit(2)
+      val themed = Settings.application(load(options, Settings.app.theme))
+      enum TickSchedule:
+        case Idle
+        case Active(nextTickNanos: Long)
+      val intervalNanos = 250_000_000L
+      val idleGapNanos = 500_000_000L
+      val schedule =
+        new java.util.concurrent.atomic.AtomicReference[TickSchedule](TickSchedule.Idle)
+      val pollTick: Option[Settings.Msg] < Sync =
+        if output != Output.Auto then None
+        else
+          Sync.defer {
+            val now = System.nanoTime()
+            schedule.get() match
+              case TickSchedule.Idle =>
+                schedule.set(TickSchedule.Active(now + intervalNanos))
+                None
+              case TickSchedule.Active(due) if now - due > idleGapNanos =>
+                schedule.set(TickSchedule.Active(now + intervalNanos))
+                None
+              case TickSchedule.Active(due) if now >= due =>
+                schedule.set(TickSchedule.Active(now + intervalNanos))
+                Some(Settings.Msg.Tick)
+              case TickSchedule.Active(_) =>
+                None
+          }
+      val _ = Sync.Unsafe
+        .evalOrThrow(
+          Fiber
+            .initUnscoped(Tui.runApp(themed, output, color)(pollTick))
+            .map(_.block(Duration.Infinity))
+        )
+        .getOrElse(sys.error("settings demo failed"))
+      return
+    end if
     if args.contains("--gallery") then
       return runFixture("--gallery", Gallery.app.theme)(Gallery.application)
     if args.contains("--panes") then

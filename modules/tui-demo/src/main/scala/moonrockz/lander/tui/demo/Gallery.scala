@@ -26,8 +26,32 @@ object Gallery:
           "Mouse + chords + scroll",
           "Tab scroll focus   Click/Wheel   F5/Alt+R"
         )
+    case Forms
+        extends Sample(
+          "Forms",
+          "Kit form controls",
+          "Tab fields   Space toggle   Enter select"
+        )
+    case Feedback
+        extends Sample(
+          "Feedback",
+          "Cards + toasts + popover",
+          "Enter step/toast/popover   Esc close"
+        )
 
-    def hotkey: Char = if ordinal < 9 then ('1' + ordinal).toChar else '0'
+    def hotkey: Char = this match
+      case Stations => '1'
+      case Schedule => '2'
+      case Systems => '3'
+      case Transfer => '4'
+      case Profile => '5'
+      case Patch => '6'
+      case Actions => '7'
+      case Layout => '8'
+      case Scroll => '9'
+      case Interact => '0'
+      case Forms => 'f'
+      case Feedback => 'p'
 
     def description: String = this match
       case Stations => "Ground stations   /   Select a row for link details"
@@ -40,6 +64,10 @@ object Gallery:
       case Layout => "Multilingual dashboard   /   Unicode cells, bounds and wrapping"
       case Scroll => "Telemetry feed   /   1D and 2D scrolling with scrollbars"
       case Interact => "Interactive scroll   /   Click buttons, wheel scroll, chords and paste"
+      case Forms =>
+        "Typed forms   /   Text, password, select dropdown, radio, toggle and validation"
+      case Feedback =>
+        "Chrome & feedback   /   Cards, badges, spinners, alerts, toasts and popovers"
 
     def initial: Example = this match
       case Stations => Example.Report(Station.Goldstone)
@@ -52,6 +80,25 @@ object Gallery:
       case Layout => Example.Showcase(Justify.SpaceBetween, Wrap.Word, ScrollState())
       case Scroll => Example.Scroller(ScrollState(), ScrollAxes.Vertical, ScrollbarPolicy.Auto)
       case Interact => Example.Interactive(ScrollState(), HitCount.zero, "Ready 🚀", Activity.Idle)
+      case Forms =>
+        Example.FormsKit(
+          Input("lander-node"),
+          Input("s3cr3t"),
+          SelectState.Closed(RuntimeOption.Jvm),
+          RadioOption.Info,
+          ToggleState.On,
+          CheckState.Checked,
+          ScrollState()
+        )
+      case Feedback =>
+        Example.FeedbackKit(
+          SpinnerFrame.zero,
+          SpinnerStyle.Dots,
+          AlertState.Visible,
+          PopoverViewState.Closed,
+          ToastStack.empty(),
+          ScrollState()
+        )
   end Sample
 
   enum Band:
@@ -133,6 +180,22 @@ object Gallery:
     case BottomReached extends Activity("bottom reached")
     case Scrolled(offset: Rows) extends Activity(s"scroll y=${offset.count}")
 
+  enum RuntimeOption(val label: String):
+    case Jvm extends RuntimeOption("JVM 25")
+    case Js extends RuntimeOption("Scala.js")
+    case Native extends RuntimeOption("Scala Native")
+
+  enum RadioOption(val label: String):
+    case Debug extends RadioOption("Debug")
+    case Info extends RadioOption("Info")
+    case Warn extends RadioOption("Warn")
+
+  enum AlertState:
+    case Visible, Dismissed
+
+  enum PopoverViewState:
+    case Closed, Open
+
   enum Example(val sample: Sample):
     case Report(row: Station) extends Example(Sample.Stations)
     case Sheet(grid: Grid[Pass, Station]) extends Example(Sample.Schedule)
@@ -146,6 +209,24 @@ object Gallery:
         extends Example(Sample.Scroll)
     case Interactive(scroll: ScrollState, hits: HitCount, note: String, lastEvent: Activity)
         extends Example(Sample.Interact)
+    case FormsKit(
+        name: Input,
+        secret: Input,
+        runtime: SelectState[RuntimeOption],
+        level: RadioOption,
+        jsonLogs: ToggleState,
+        verifyTls: CheckState,
+        scroll: ScrollState
+    ) extends Example(Sample.Forms)
+    case FeedbackKit(
+        frame: SpinnerFrame,
+        style: SpinnerStyle,
+        alert: AlertState,
+        popover: PopoverViewState,
+        toasts: ToastStack,
+        scroll: ScrollState
+    ) extends Example(Sample.Feedback)
+  end Example
 
   final class Idle private (val example: Example)
   object Idle:
@@ -553,6 +634,144 @@ object Gallery:
       View.responsive(size =>
         if size.rows.count < 3 then scroller else View.vstack()(statusRow, scroller)
       )
+    case fk @ Example.FormsKit(name, secret, runtime, level, jsonLogs, verifyTls, scroll) =>
+      val nameErr = Option.when(name.text.trim.isEmpty)("Service name required")
+      val secretErr = Option.when(secret.size < 4)("Require 4+ characters")
+      val issues =
+        nameErr
+          .flatMap(e => ValidationIssue.parse(Some(preview / Id("name")), "Service", e))
+          .toVector ++
+          secretErr
+            .flatMap(e => ValidationIssue.parse(Some(preview / Id("secret")), "Token", e))
+            .toVector
+      val formBody = View.vstack(gap = Rows(1))(
+        Kit.validationSummary(issues),
+        Kit.field(
+          "Service",
+          Kit.textField(Id("name"), name, "lander-node")(n => Change(fk.copy(name = n))),
+          nameErr.fold[FieldNote](FieldNote.None)(FieldNote.Error.apply)
+        ),
+        Kit.field(
+          "Token",
+          Kit.passwordField(Id("secret"), secret, "secret")(n => Change(fk.copy(secret = n))),
+          secretErr.fold[FieldNote](FieldNote.None)(FieldNote.Error.apply)
+        ),
+        Kit.field(
+          "Target",
+          Kit.select(Id("target"), RuntimeOption.values.toVector, runtime)(
+            _.label,
+            next => Change(fk.copy(runtime = next))
+          )
+        ),
+        Kit.field(
+          "Level",
+          Kit.radioGroup(Id("level"), RadioOption.values.toVector, level, Orientation.Horizontal)(
+            _.label,
+            next => Change(fk.copy(level = next))
+          )
+        ),
+        Kit.toggle(Id("json"), "JSONL logs", jsonLogs)(next => Change(fk.copy(jsonLogs = next))),
+        Kit.checkbox(Id("tls"), "Verify TLS", verifyTls)(next => Change(fk.copy(verifyTls = next)))
+      )
+      Kit
+        .scroll(Id("forms-scroll"), scroll)(formBody)(next => Change(fk.copy(scroll = next)))
+        .scope(preview)
+    case fb @ Example.FeedbackKit(frame, style, alert, popover, toasts, scroll) =>
+      val nextStyle = SpinnerStyle.values((style.ordinal + 1) % SpinnerStyle.values.length)
+      val badges = View
+        .hstack(gap = Columns(1))(
+          Kit.badge("INFO", Severity.Info),
+          Kit.badge("OK", Severity.Success),
+          Kit.badge("WARN", Severity.Warning),
+          Kit.badge("ERR", Severity.Error)
+        )
+        .fitHeight
+      val stepButton = Kit
+        .button(Id("step"), "Step spinner", Change(fb.copy(frame = frame.next)))
+        .fitWidth
+      val spinnerLabel = Kit.spinner(frame, s"${style} frame ${frame.step}", style)
+      val spinnerRow = View.responsive { area =>
+        if area.columns.count >= 28 then
+          View.hstack(gap = Columns(2))(spinnerLabel, stepButton).fitHeight
+        else View.vstack()(spinnerLabel, stepButton).fitHeight
+      }.fitHeight
+      val styleButton = Kit
+        .button(
+          Id("style"),
+          s"Style: $style",
+          Change(fb.copy(style = nextStyle, frame = frame.next))
+        )
+        .fitWidth
+      val toastButton = Kit
+        .button(
+          Id("toast"),
+          "Push toast",
+          Change(
+            fb.copy(
+              toasts = toasts.push(Severity.Success, "Notification", "Click toast to dismiss")._1
+            )
+          )
+        )
+        .fitWidth
+      val popButton = Kit
+        .button(Id("pop"), "Popover", Change(fb.copy(popover = PopoverViewState.Open)))
+        .anchor(Id("pop"))
+        .fitWidth
+      val controls = View.responsive { area =>
+        if area.columns.count >= 36 then
+          View.hstack(gap = Columns(1))(styleButton, toastButton, popButton).fitHeight
+        else View.vstack()(styleButton, toastButton, popButton).fitHeight
+      }.fitHeight
+      val alertBlock: Vector[View[Msg]] = alert match
+        case AlertState.Visible =>
+          Vector(
+            Kit
+              .alert(
+                Id("alert"),
+                Severity.Warning,
+                "Simulated feedback",
+                "Dismiss this banner or push a toast.",
+                Change(fb.copy(alert = AlertState.Dismissed))
+              )
+              .fitHeight
+          )
+        case AlertState.Dismissed => Vector.empty
+      val card = Kit
+        .card(Some("Component kit"), Some(Line.plain(s" ${toasts.size} toasts ", Tone.Heading)))(
+          View.vstack(gap = Rows(1))(
+            (Vector(badges, Kit.divider(Some("Indicators")), spinnerRow, controls) ++ alertBlock)*
+          )
+        )
+        .fitHeight
+      val scrolledCard =
+        Kit.scroll(Id("fb-scroll"), scroll)(card)(next => Change(fb.copy(scroll = next)))
+      val status = Kit.statusBar(
+        left = Vector(Line.plain(" Feedback")),
+        center = Vector(Line.plain(s"Style: $style")),
+        right = Vector(Line.plain(s"Toasts: ${toasts.size} "))
+      )
+      val basePanel = View.responsive(size =>
+        if size.rows.count < 4 then scrolledCard
+        else View.vstack()(scrolledCard, status)
+      )
+      val withPop = popover match
+        case PopoverViewState.Closed => basePanel
+        case PopoverViewState.Open =>
+          basePanel.popover(
+            Id("pop"),
+            Kit.dialog(
+              Id("pop-dlg"),
+              "Anchored popover",
+              Block.line("Click outside or Esc to close"),
+              Change(fb.copy(popover = PopoverViewState.Closed)),
+              Change(fb.copy(popover = PopoverViewState.Closed))
+            ),
+            Viewport(Columns(34), Rows(4)),
+            Placement.BelowStart,
+            Some(Change(fb.copy(popover = PopoverViewState.Closed))),
+            PopoverGap.one
+          )
+      withPop.scope(preview)
   end control
 
   private def body(screen: Screen): View[Msg] =
@@ -622,6 +841,12 @@ object Gallery:
       case EditNote(_, draft) =>
         val field = Kit.input[Msg](Id("note-draft"), draft)(Edit.apply, _ => Save, Close)
         base.overlay(field.border("Edit note (paste / emoji)"), Viewport(Columns(40), Rows(3)))
+      case Live(fb: Example.FeedbackKit) if fb.toasts.nonEmpty =>
+        base.withToasts(
+          fb.toasts,
+          ToastCorner.TopRight,
+          Some(id => Change(fb.copy(toasts = fb.toasts.dismiss(id))))
+        )
       case _ => base
     end match
   }

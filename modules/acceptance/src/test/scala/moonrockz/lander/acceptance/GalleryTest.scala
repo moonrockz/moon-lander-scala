@@ -120,7 +120,10 @@ class GalleryTest extends Test[Any]:
         val small = app.resize(size)
         val inPreview =
           small.focus.exists(id => id == Id("preview") || id.stripPrefix(Id("preview")).isDefined)
-        assert(inPreview && small.conflicts.isEmpty, sample.toString)
+        assert(
+          inPreview && small.conflicts.isEmpty,
+          s"$sample size=$size focus=${small.focus} conflicts=${small.conflicts}"
+        )
         assert(small.snapshot.frame.lines.size <= size.rows.count)
         assert(small.snapshot.frame.lines.forall(_.width.count <= size.columns.count))
         var cur = small
@@ -160,5 +163,34 @@ class GalleryTest extends Test[Any]:
     val atBottom = dismissed.press(Key.Tab).press(Key.Tab).press(Key.Tab)
     assert(atBottom.focus.contains(Id("preview") / Id("bottom")))
     assert(atBottom.text.contains("Bottom command"))
+  }
+
+  "R43 R44 R45 R46 R47 JKit.settings gallery Forms and Feedback examples exercise forms, select, badges, spinner, popover and toasts" in {
+    // Forms ('f'): inline textField absorbs 'q', passwordField masks secret, select commits Scala.js
+    val forms = open('f')
+    assert(forms.focus.contains(Id("preview") / Id("name")))
+    assert(!forms.text.contains("s3cr3t") && forms.text.contains("••••••"))
+    val typedQ = forms.press(Key.Text('q'))
+    assert(!typedQ.stopped && typedQ.text.contains("lander-nodeq"))
+    val onSelect = typedQ.press(Key.Tab).press(Key.Tab)
+    assert(onSelect.focus.contains(Id("preview") / Id("target")))
+    val chosenJs = onSelect.press(Key.Enter).press(Key.Down).press(Key.Enter)
+    assert(
+      chosenJs.text.contains("Scala.js") && chosenJs.focus.contains(Id("preview") / Id("target"))
+    )
+
+    // Feedback ('p'): badges, deterministic spinner step, toast click-to-dismiss and anchored popover
+    val feedback = open('p')
+    assert(feedback.text.contains("INFO") && feedback.text.contains("WARN"))
+    val stepped = feedback.press(Key.Enter)
+    assert(stepped.text.contains("frame 1"))
+    val pushedToast = stepped.press(Key.Tab).press(Key.Tab).press(Key.Enter)
+    assert(pushedToast.text.contains("Notification") && pushedToast.text.contains("Toasts: 1"))
+    val dismissedToast = pushedToast.click(Columns(70), Rows(1))
+    assert(dismissedToast.text.contains("Toasts: 0"))
+    val popOpen = dismissedToast.press(Key.Tab).press(Key.Enter)
+    assert(popOpen.text.contains("Anchored popover"))
+    val popClosed = popOpen.click(Columns(0), Rows(0))
+    assert(!popClosed.text.contains("Anchored popover"))
   }
 end GalleryTest

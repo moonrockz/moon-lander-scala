@@ -134,3 +134,20 @@ Feature: Watch work without interfering with scripts
   Scenario: Operate the dual-pane workspace with function keys, chords, paste and mouse
     When I drive the dual-pane workspace with function keys, Alt chords, paste and pointer clicks
     Then every modal, menu, filter and rename stays bounded and F10 exits cleanly
+
+  @JKit.forms @JKit.popover @R43 @R46
+  Scenario: Typed forms validate inputs, mask secrets and float anchored select popups
+    When I edit a form with text, masked password, anchored select and validation jump
+    Then cleartext secrets stay hidden, the dropdown commits and validation jumps to the field
+
+  @JKit.chrome @JKit.feedback @R44 @R45
+  Scenario: Chrome cards, deterministic spinners, alerts and non-modal toasts compose cleanly
+    When I compose cards, badges, spinners, dismissible alerts and corner toast stacks
+    Then toasts expire deterministically, stay clickable above selects and leave base controls active
+
+  @JKit.settings @R47
+  Scenario: Settings workspace prints a masked plain summary and stays silent in machine mode
+    When I capture the settings workspace with plain output
+    Then stderr summarizes the simulated settings with a masked token and zero escapes
+    When I capture the settings workspace with machine output
+    Then the fixture emits no UI output

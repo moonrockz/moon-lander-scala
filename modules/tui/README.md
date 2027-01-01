@@ -29,7 +29,7 @@ mise exec -- java @target/tui.args
 
 Run `mise exec -- java @target/tui.args --gallery` to try the
 [component gallery](../../website/docs/journeys/terminal-gallery.md).
-Use `1` through `9` and `0` to jump to an example, `t` to switch themes and `Esc`
+Use `1` through `9`, `0`, `f` and `p` to jump to an example, `t` to switch themes and `Esc`
 to return to the list.
 
 Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
@@ -62,6 +62,11 @@ with function keys (**F1**–**F10**), modifier chords, bracketed paste and
 mouse clicks. See [Keyboard chords, paste, mouse and focus scopes](../../website/docs/journeys/terminal-interaction.md)
 and the [application skin guide](../../website/docs/journeys/terminal-skins.md).
 
+Try `--settings` for a simulated Mission Control configuration workspace
+with inline form fields, masked passwords, anchored select dropdowns,
+cards, badges, deterministic spinners, clickable toasts and help popovers.
+See [Forms, chrome, feedback and popovers](../../website/docs/journeys/terminal-component-kit.md).
+
 Press **m** or **F9** in the pane example to open [keyboard menus](../../website/docs/journeys/terminal-menus.md), including checked commands and submenus.
 
 ## Build a workflow
@@ -77,6 +82,10 @@ Press **m** or **F9** in the pane example to open [keyboard menus](../../website
 - [Keyboard chords, paste, mouse and focus scopes](../../website/docs/journeys/terminal-interaction.md)
   with `Key.chord`, `PasteText`, SGR 1006 mouse hit testing, `View.scope`,
   focus traps and interactive `Kit.scroll`.
+- [Forms, chrome, feedback and popovers](../../website/docs/journeys/terminal-component-kit.md)
+  with `Kit.textField`, `Kit.passwordField`, `Kit.select`, `Kit.multiSelect`,
+  `Kit.radioGroup`, `Kit.toggle`, `Kit.checkbox`, `Kit.card`, `Kit.badge`,
+  `Kit.statusBar`, `Kit.spinner`, `Kit.alert`, `View.withToasts` and `View.popover`.
 - [Create a dashboard and data grid](../../website/docs/journeys/terminal-grids.md)
   with `View.grid` and `Kit.grid`. The app decides whether to persist edits.
 - [Read the fixture](../tui-demo/src/main/scala/moonrockz/lander/tui/demo/Toolchain.scala)
