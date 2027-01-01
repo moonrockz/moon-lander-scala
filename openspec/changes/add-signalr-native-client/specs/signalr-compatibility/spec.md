@@ -132,7 +132,7 @@ On Linux and macOS the suite SHALL run each pair and the silent run of the Scala
 
 #### Scenario: @j36.report @R614 Required system that the runner does not read
 - **WHEN** the caller names Linux and the runner reads Windows
-- **THEN** no run of the Scala Native client starts a process, and the task ends with a nonzero exit code
+- **THEN** no run of the Scala Native client starts a process, the report names each of them as a failure with both systems, and the task ends with a nonzero exit code
 
 #### Scenario: @j36.pairs @R614 Client program that is not there
 - **WHEN** the suite runs on Linux and the linked program of the Scala Native client is missing

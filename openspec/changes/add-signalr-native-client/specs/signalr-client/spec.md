@@ -22,7 +22,7 @@ Where the hub URL has the scheme `https` or `wss`, the JVM client and the Scala 
 - **THEN** the open fails as an unreachable server, and the server gets no request
 
 #### Scenario: @j36.secure @R154 Trusted certificate on Scala Native
-- **WHEN** a Scala Native client opens a WebSocket at a `wss` URL, and `SSL_CERT_FILE` names the certificate of the server for that host
+- **WHEN** a Scala Native client opens a WebSocket at a `wss` URL, and the certificate files of OpenSSL and of the system, with the one that `SSL_CERT_FILE` adds, hold the certificate of the server for that host
 - **THEN** the upgrade request reaches the server with the bearer token, and the client reads a message
 
 #### Scenario: @j36.secure @R154 Certificates that Scala Native refuses
