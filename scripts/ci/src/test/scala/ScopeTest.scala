@@ -22,6 +22,27 @@ class ScopeTest extends Test[Any]:
       assert(Policy.select("pull_request", List("ci:windows-native"), "") == expected)
       assert(Policy.select("workflow_dispatch", Nil, "windows-native") == expected)
     }
+    "selects the SignalR peers on macOS and Windows for a label, a manual run and the night only" in {
+      val systems = List("signalr-macos" -> SignalrMacos, "signalr-windows" -> SignalrWindows)
+      systems.foreach { (name, slice) =>
+        val expected = Result.succeed(Selection(Set(Linux, slice)))
+        assert(Policy.select("pull_request", List("ci:" + name), "") == expected)
+        assert(Policy.select("workflow_dispatch", Nil, name) == expected)
+      }
+      val night = Result.succeed(Selection(Set(Linux, SignalrMacos, SignalrWindows)))
+      assert(Policy.select("schedule", List("ci:full"), "full") == night)
+      // The payload of the event names no commit before it, so no pass is reused.
+      val event = """{"schedule":"17 7 * * *","repository":{"full_name":"fixture/repo"}}"""
+      GitFixture.use { f =>
+        val selected =
+          Ci.select("schedule", event, f.repo, "", f.checkout, (_, _) => Result.succeed(Nil))
+        assert(selected == night)
+      }
+      assert(
+        Policy.select("pull_request", List("ci:signalr"), "") ==
+          Result.succeed(Selection(Set(Linux, Signalr)))
+      )
+    }
     "adds known slices to Linux and only rejects unknown manual tokens" in {
       assert(
         Policy.select(
@@ -108,6 +129,9 @@ class ScopeTest extends Test[Any]:
         f.write("modules/signalr-client/src/Client.scala", "client")
         assert(f.pr(f.merge(), Nil).slices == Set(Linux, Signalr))
         assert(f.pr(f.merge(), List("ci:js")).slices == Set(Linux, Js, Signalr))
+        assert(
+          f.pr(f.merge(), List("ci:signalr-macos")).slices == Set(Linux, Signalr, SignalrMacos)
+        )
       }
 
     "name the paths that are SignalR inputs" in {
@@ -210,7 +234,9 @@ class ScopeTest extends Test[Any]:
       "windows-native" -> "skip",
       "tck" -> "skip",
       "browser" -> "skip",
-      "signalr" -> "skip"
+      "signalr" -> "skip",
+      "signalr-macos" -> "skip",
+      "signalr-windows" -> "skip"
     )
     val jobs = states.map((s, d) => s -> (if d == "run" then "success" else "skipped")) ++
       List("scope", "lint", "docs").map(_ -> "success")

@@ -91,6 +91,22 @@ runs:
         key: ci-signalr-passed-v2-${{ steps.select.outputs.suffix }}
         lookup-only: true
 
+    - id: signalr-macos
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'signalr-macos')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-signalr-macos-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+
+    - id: signalr-windows
+      if: steps.select.outputs.suffix && contains(fromJSON(steps.select.outputs.selected), 'signalr-windows')
+      uses: actions/cache/restore@v6
+      with:
+        path: ci-passed.txt
+        key: ci-signalr-windows-passed-v2-${{ steps.select.outputs.suffix }}
+        lookup-only: true
+
     - id: resolve
       shell: bash
       env:

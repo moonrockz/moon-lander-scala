@@ -3351,7 +3351,10 @@ the changes of the review below, and the Windows run after them.
 
 CI ran the suite on the three systems for pull request #87 on 2026-12-31, at the commit
 `76ba706`, which holds the changes of the review. These are the first runs on macOS and
-on x64:
+on x64. Since then the owner asked that no pull request waits for the machines of macOS
+and Windows unasked: a pull request runs the suite on Linux, the labels
+`ci:signalr-macos` and `ci:signalr-windows` add the other two, and `main` runs them each
+night. The jobs of that day were:
 
 | Job of CI | Result |
 | --- | --- |

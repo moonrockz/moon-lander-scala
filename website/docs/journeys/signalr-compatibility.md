@@ -133,7 +133,8 @@ request that only names runs that do not run ends with 1, because nothing ran.
 The task tells the runner which system it read with `uname`:
 `--require-signal-runs linux`, `macos` or `windows`. A runner that reads
 another system fails each signal run, so a wrong reading cannot skip the leg.
-CI runs the suite on Linux, macOS and Windows.
+CI runs the suite on Linux for each change of a SignalR module, and on macOS and Windows each
+night and for the labels `ci:signalr-macos` and `ci:signalr-windows`.
 
 The hub program of the Moon-Lander runs is
 `modules/signalr-compat/.jvm/src/main/scala/signalrpeers/SignalHubProgram.scala`.

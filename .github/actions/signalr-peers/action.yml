@@ -1,0 +1,22 @@
+name: Run the SignalR peers
+description: >-
+  Run the SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes,
+  the official JavaScript client in Node.js and Bun, and the Scala.js client in Node.js, Bun and
+  Chromium.
+runs:
+  using: composite
+  steps:
+    # Only the jobs of this action install the .NET SDKs and Bun.
+    - uses: ./.github/actions/setup
+      with:
+        tools: java sbt node dotnet bun
+    # The browser pair needs Chromium with its system packages, in the version of the lock file.
+    - run: npm ci --no-audit --no-fund
+      shell: bash
+      working-directory: signalr-peers/js
+    - run: npx --no-install playwright install --with-deps chromium
+      shell: bash
+      working-directory: signalr-peers/js
+    # The task is a POSIX shell file, and it reads the system with `uname`.
+    - run: mise run check:signalr
+      shell: bash

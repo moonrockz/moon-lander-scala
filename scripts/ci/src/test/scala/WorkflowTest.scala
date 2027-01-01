@@ -61,7 +61,9 @@ class WorkflowTest extends Test[Any]:
     val workflow = Files.readString(Path.of(".github/workflows/ci.yml")).replace("\r\n", "\n")
     val action = Files.readString(Path.of(".github/actions/scope/action.yml")).replace("\r\n", "\n")
     val names = Policy.slices.map(_.name)
-    assert(workflow.contains("needs: [scope, lint, docs, " + names.mkString(", ") + "]"))
+    // The list is longer than one line of YAML.
+    val needs = "needs: [scope, lint, docs, " + names.mkString(", ") + "]"
+    assert(workflow.replaceAll("\\s+", " ").contains(needs))
     val tck = workflow.substring(workflow.indexOf("  tck:"), workflow.indexOf("  ci-ok:"))
     assert(tck.contains("tools: java sbt scala-cli"))
     assert(tck.contains("run: mise run tck:compare"))
@@ -167,16 +169,25 @@ class WorkflowTest extends Test[Any]:
     assert(prune.contains("actions: write") && !native.contains("actions: write"))
   }
 
-  "the SignalR peers run on Linux, macOS and Windows, and the task tells the runner each system" in {
+  "the SignalR peers have one job for each system, and the task tells the runner each system" in {
     def read(path: String) = Files.readString(Path.of(path)).replace("\r\n", "\n")
     val workflow = read(".github/workflows/ci.yml")
-    val job = workflow.substring(workflow.indexOf("\n  signalr:\n")).split("\n\n").head
-    // One system that fails must not cancel the result of the other two.
-    assert(job.contains("fail-fast: false"))
-    assert(job.contains("os: [ubuntu-latest, macos-latest, windows-latest]"))
-    assert(job.contains("runs-on: ${{ matrix.os }}"))
+    val jobs = List(
+      Slice.Signalr -> "ubuntu-latest",
+      Slice.SignalrMacos -> "macos-latest",
+      Slice.SignalrWindows -> "windows-latest"
+    )
+    jobs.foreach { (slice, system) =>
+      val job =
+        workflow.substring(workflow.indexOf("\n  " + slice.name + ":\n")).split("\n\n").head
+      assert(job.contains("runs-on: " + system + "\n"), slice.name)
+      assert(job.trim.endsWith("- uses: ./.github/actions/signalr-peers"), slice.name)
+    }
+    // The night runs the systems that no path rule selects.
+    assert("""\n  schedule:\n    - cron: '[^']+'\n""".r.findFirstIn(workflow).nonEmpty)
+    val action = read(".github/actions/signalr-peers/action.yml")
     // The task is a shell file that reads the system with `uname`.
-    assert(job.contains("shell: bash") && job.contains("run: mise run check:signalr"))
+    assert(action.contains("- run: mise run check:signalr\n      shell: bash"))
     val task = read("mise-tasks/check/signalr")
     val systems = List(
       "Linux) required=\" --require-signal-runs linux\"",
