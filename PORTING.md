@@ -2632,10 +2632,11 @@ limit and checks the monotonic instant at admission so a delayed callback
 cannot consume late mail. R589 publishes one outcome after cleanup.
 
 The pinned `select_test.mbt` row for an unrecovered step error also fails
-the owner scope. Scala keeps the failure local and leaves siblings running.
-R589 checks this existing difference. No rule 4 exception has been granted.
-The base `actors` capability stays partial, including broader supervision,
-services and topics.
+the owner scope. At the close of J2.12 Scala kept the failure local on direct
+ambient starts and left `actors` partial; in J2.14 below the owner approved a
+Rule 4 decision retaining that ambient isolation (`R80` / `R589`) while
+providing full structured sibling supervision through `ScopeRuntime.scope`
+(`R608` / `R609`).
 
 ## J2.13 — Named actors, immutable directories, and lifetime addressing
 
@@ -2691,8 +2692,83 @@ These cases are separate from the 50-case shared MoonSpec score.
   returning `RegistrationOutcome`.
 - **Remaining `actors` gaps:** Automatic request responders, serialized service
   actors, typed message destinations, scoped pub/sub topics, and the existing
-  actor-local sibling failure isolation difference keep `actors` marked
-  `partial` in `openspec/port.yaml`.
+  actor-local sibling failure isolation difference kept `actors` marked
+  `partial` in J2.13 and are completed in J2.14 below.
+
+## J2.14 — Request responders, serialized services, destinations, topics, structured ownership, and full `actors` parity
+
+[The actor services, destinations, and topics journey](website/docs/journeys/actor-services-topics.md)
+completes the pinned [`actors` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actors/spec.md)
+(`R603`–`R612`), adding automatic request responders (`RequestActor[Req, Res]`),
+serialized heterogeneous services (`ServiceRef[S]`), zero-queue contravariant
+destinations (`Destination[-M]`), lock-safe scoped pub/sub topics (`Topic[M]` /
+`TopicSubscription`), structured sibling supervision (`ScopeRuntime.scope` /
+`scopeWith`), two-phase mailbox termination (`Phase.ProcessingEnded` +
+`ActorEnd.MailboxClosed`), and cumulative bounded cleanup (`CleanupFailed` /
+`CleanupTimedOut`). Together with J2.2 (`R76`–`R80`), J2.12 (`R581`–`R589`),
+and J2.13 (`R590`–`R602`), all **38 requirements** and **88/90** portable
+pinned `actors` scenarios are verified across JVM, Scala.js, and Scala Native
+(with the 2 MoonBit-only `wasm-gc` scenarios explicitly excluded below). Local
+`testFull` runs verify **102 actor unit/law/boundary tests** (27 suites) and
+**240 actor TCK tests** (7 suites) on each of JVM, Scala.js, and Scala Native,
+plus **41 JVM acceptance tests** (including Cucumber-Scala journeys and
+`DirectoryGuideSyncTest`). These local Scala proofs sit alongside the unchanged
+50-case shared MoonSpec comparison (`@case.j2.counter`).
+
+### Complete 38-requirement, 90-scenario pinned `actors` parity inventory
+
+| Pinned requirement group (38 total) | Pinned scenarios (90 total) | Local requirements & executable Scala evidence (JVM, Scala.js, Scala Native) |
+| --- | --- | --- |
+| Typed actors & serialized private state (reqs 1, 15) | 4 (`Counter with default settings`, `Wrong message type`, `Concurrent producers`, `Independent actors`) | `R76`, `R611`: `ServiceAndTopicContract`, `ActorServicesConsumerBoundaryTest`, `ActorContract`, `actors.feature`, `actor_services_destinations_topics.feature`. |
+| Optional naming, rules, isolation, lifetime addressing, reservation, reuse, resolution, immutable directories, union/removal/conflict laws, operators (reqs 2–14) | 30 (all 30 directory scenarios) | `R590`–`R602` (J2.13): verified across the 16 grouped cases of `DirectoryContract` (covering all 30 scenarios by requirement group), `ActorNameLaws`, `DirectoryLaws`, `ActorScopeStateLaws`, `ActorScopeBoundaryTest`, `ActorDirectoryConsumerBoundaryTest`, `DirectoryGuideExamples`, `DirectoryGuideSyncTest`, `named_actors_directories.feature`. |
+| Composable receive programs, combinators, deterministic test runner, stack safety, FIFO/polling, selective receive (reqs 16–21) | 14 (all 14 receive scenarios) | `R581`–`R589` (J2.12): `ReceiveContract` (37 cases including 100,000-step depth cases), `ReceiveLaws`, `ReceiveStateLaws`, `ReceiveBudgetLaws`, `ReceiveBoundaryTest`, `receive_programs.feature`. |
+| Mailbox bounds, admission outcomes/cancellation, self messaging, batch fairness (reqs 22–24) | 8 (`Full mailbox`, `Non-matches still occupy capacity`, `Unbounded opt-in`, `Cancel a blocked producer`, `Cancel after admission`, `Non-waiting send on full and closed`, `Reenqueue keeps FIFO order`, `Full self mailbox`) + busy-actor & chained-receive fairness (`admission_test.mbt:267,311`) | `R77`, `R611`: `ServiceAndTopicContract`, `ActorContract`, `MailboxLaws`, `actor_services_destinations_topics.feature`, covering `actor_test.mbt` and `admission_test.mbt` fixtures. |
+| Typed one-shot request/reply, deadlines, caller cancellation, indefinite wait (reqs 25–26) | 7 (`Concurrent requests`, `Duplicate or late reply`, `Different replies in one protocol`, `Admission consumes the deadline`, `Actor fails before replying`, `Cancel a caller`, `Explicit indefinite wait`) | `R78`, `R611`: `ServiceAndTopicContract`, `ActorContract`, `ask_test.mbt` fixtures on `ActorTestClock`. |
+| Automatic request responder (req 27) | 2 (`No explicit reply plumbing`, `Expected rejection`) + handler failure propagation | `R603`: `ServiceAndTopicContract`, `ActorServicesConsumerBoundaryTest`, `ServiceAndTopicGuideExamples`, `actor_services_destinations_topics.feature`, `service_test.mbt`. |
+| Serialized service invocation & service lifecycle (reqs 28, 31) | 4 (`Heterogeneous return types`, `Ask error permits later calls`, `Tell failure reaches owner`, `Close a service with queued calls`) + drain/cancel & bounded timeout | `R604`–`R605`: `ServiceAndTopicContract`, `ActorServicesConsumerBoundaryTest`, `ServiceAndTopicGuideExamples`, `actor_services_destinations_topics.feature`, `service_test.mbt`. |
+| Typed message destinations (req 29) | 2 (`Map an event to a protocol`, `Ask a custom destination`) + reply/channel/forwarding `ActorRef` adaptation | `R606`: `ServiceAndTopicContract`, `ActorScopeBoundaryTest` (`J214-6`, `J214-C8`), `ActorServicesConsumerBoundaryTest`, `ServiceAndTopicGuideExamples`, `actor_services_destinations_topics.feature`, `ask_test.mbt`. |
+| Close & pending messages, drain & cancel, observe termination (reqs 30, 32, 35) | 5 (`Close with work in flight`, `Repeated close`, `Drain processes admitted work`, `Cancel during a wait`, `Independent joiners`) | `R79`, `R612`: `ServiceAndTopicContract`, `ActorContract`, `ActorScopeBoundaryTest` (`J214-C15`), `actor_services_destinations_topics.feature`, `close_test.mbt`. |
+| Structured actor ownership, initialization & cleanup bounds, pre-cleanup ask wakeup, `MailboxClosed` (reqs 33–34) | 7 (`Idle actor on normal scope exit`, `Parent completes normally`, `Failure cancels siblings`, `Recovered receive`, `Escaped scope handle`, `Initialization failure`, `Cleanup exceeds its budget`) + nested failure boundary, cleanup failure wrapping, and `MailboxClosed` | `R608`–`R610`: `ServiceAndTopicContract`, `ActorScopeStateLaws`, `ActorScopeBoundaryTest` (`J214-2`–`J214-4`, `J214-C1`–`J214-C6`, `J214-C9`–`J214-C10`, `J214-C14`, `J214-C17`, covering `close_test.mbt:184,389,481,537,748`, `lifetime_test.mbt:142`), `actor_services_destinations_topics.feature`. |
+| Scoped publish and subscribe (req 36) | 3 (`Fan-out to actors`, `Scope removes subscriptions`, `Subscriber backpressure and partial delivery`) + snapshot stability, closed pruning, custom errors, topic close | `R607`: `ServiceAndTopicContract`, `TopicStateLaws`, `ActorScopeBoundaryTest` (`J214-5`, `J214-C7`, including 100-cycle `lifetime_wbtest.mbt:62`), `ActorServicesConsumerBoundaryTest`, `ServiceAndTopicGuideExamples`, `actor_services_destinations_topics.feature`, `topic_test.mbt`. |
+| Checked actor policy values & supported runtime targets (reqs 37–38) | 4: 1 (`Capacity and count boundaries`) + 1 (`Runtime acceptance matrix`) + **2 excluded** (`Actor runtime on wasm-gc`, `Unsupported runtime target`) | `R612`: `ServiceAndTopicContract`, `PolicyTest`, `MailboxLaws`, `actor_services_destinations_topics.feature`, and cross-target `testFull` on JVM, Scala.js, and Scala Native. |
+
+### Owner Rule 4 parity decisions and target exclusions
+
+Under Rule 4 of the porting policy, the repository owner approved the following
+explicit Scala decisions for marking `actors` as `ported`:
+
+1. **Ambient vs. structured failure isolation (`R80`/`R589` vs. `R608`/`R609`):**
+   Direct ambient starts on `ActorRuntime` / `ReceiveRuntime` (`Actors.start`,
+   `Actors.startReceive`) retain actor-local failure isolation and
+   primary-over-cleanup precedence for source and behavioral compatibility with
+   J2.2 and J2.12. Structured `ScopeRuntime.scope` / `scopeWith` enforces the
+   full pinned supervision semantics: immediate sibling cancellation at
+   processing end, scope-body interruption, owner-scope failure propagation,
+   exact cumulative bounded cleanup, and `CleanupFailed` / `CleanupTimedOut`
+   wrapping with primary cause.
+2. **Error/end payloads omit redundant `ActorAddress`:** `ActorError` (`Closed`,
+   `DestinationClosed`, `TimedOut(limit)`, `Failed(cause)`) and `ActorEnd`
+   (`Completed`, `MailboxClosed`, `Cancelled`, `Failed(cause)`) omit redundant
+   `ActorAddress` fields because callers already hold `ref.address` or
+   `actor.address` and all runtime events carry `ActorAddress`.
+3. **Target exclusions (2/90 scenarios):** `Actor runtime on wasm-gc` and
+   `Unsupported runtime target` are MoonBit-specific `wasm-gc` host scenarios
+   with no Scala counterpart. Scala's `Runtime acceptance matrix` verifies all
+   unit, law, boundary, TCK, and guide examples across JVM, Scala.js, and Scala
+   Native.
+4. **Kyo `1.0.0-RC7` structured scope integration:** `ScopeRuntime.scope[E, A]`
+   takes `body: ActorScope => A < (Async & Scope & Abort[E])` (and `scopeWith`
+   accepts isolatable effects such as `Env[R]`), registers an idempotent
+   `Scope.acquireRelease` close backstop inside `Scope.run`, awaits both
+   `context.scope` and ambient `context.runtime` children strictly before actor
+   cleanup runs, executes `acquireRelease` releases uninterruptibly in LIFO
+   order while checking exact cumulative nanosecond deadlines via a private
+   `CleanupBudgetExpired` sentinel, and uses deregistrable `SharedSignal`
+   waiters so cancelled `join` or `PendingStart.await` callers never poison
+   shared completion or retain callbacks. `CleanupTimedOut` retains its
+   one-argument `new CleanupTimedOut(limit)` / `CleanupTimedOut(limit)`
+   constructors, `copy`, and `unapply(e): Some[TimeLimit]` extractor alongside
+   `val primary: Option[Throwable]`.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

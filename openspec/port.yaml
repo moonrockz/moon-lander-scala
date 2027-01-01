@@ -214,16 +214,20 @@ capabilities:
       - moon-lander-mediator-tck
   - source: actors
     target: actors
-    status: partial
+    status: ported
     note: >-
-      Scoped anonymous state actors, admission, replies and shutdown tested on JVM, JS and Native.
-      J2.12 covers typed receive programs, fixed input and virtual-time scripts
-      with 37 receive TCK cases on each target (R581–R589).
-      J2.13 covers checked ActorName, monotonic ActorAddress, explicit ActorScope atomic
-      reservation/cleanup, and immutable Directory[M] with explicit NameConflict across
-      16 DirectoryContract TCK cases and consumer boundary checks on each target (R590–R602).
-      See PORTING.md for R581–R602. Failure stays local. No services, destinations or topics.
-      MoonBit JS and Scala JVM share @case.j2.counter.
+      R76–R80, R581–R612 cover all 88 portable pinned actors scenarios across JVM, Scala.js,
+      and Scala Native (excluding only the 2 MoonBit wasm-gc scenarios: Actor runtime on wasm-gc
+      and Unsupported runtime target). Includes typed state actors, composable receive programs
+      with 100,000-step stack safety and virtual-time scripts, checked ActorName, monotonic
+      ActorAddress, immutable Directory[M] with NameConflict, automatic RequestActor responders,
+      serialized ServiceRef services, zero-queue Destination[-M] adapters, lock-safe scoped
+      Topic[M] pub/sub, structured ScopeRuntime.scope sibling supervision, two-phase mailbox
+      termination with MailboxClosed status, and cumulative bounded cleanup. Under rule 4 the
+      owner accepted preserving actor-local isolation on ambient ActorRuntime/ReceiveRuntime
+      starts (while ScopeRuntime.scope enforces full structured supervision and CleanupFailed/
+      CleanupTimedOut wrapping) and omitting redundant ActorAddress fields from ActorError and
+      ActorEnd. See PORTING.md J2.12–J2.14. MoonBit JS and Scala JVM share @case.j2.counter.
     wave: J2
     modules:
       - moon-lander-actors

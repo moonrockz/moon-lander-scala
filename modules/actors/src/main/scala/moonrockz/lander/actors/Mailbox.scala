@@ -9,11 +9,12 @@ import moonrockz.lander.core.TimeLimit
   */
 final private class Mailbox[M, Value](
     policy: MailboxPolicy,
-    ended: Fiber.Promise[ReceiveEnd[Value], Any],
+    ended: SharedSignal[ReceiveEnd[Value]],
     hub: Option[EventHub],
     payload: PayloadPolicy[M],
     clock: ActorClock,
     val address: ActorAddress = ActorAddress.next(),
+    onFailure: ReceiveEnd[Value] => Unit < Sync = (_: ReceiveEnd[Value]) => (),
     onRelease: () => Unit < Sync = () => (),
     onSettled: ReceiveEnd[Value] => Unit < Sync = (_: ReceiveEnd[Value]) => (),
     initialAnnouncement: Announcement = Announcement.Announced
@@ -125,7 +126,9 @@ final private class Mailbox[M, Value](
     }
 
   private enum Phase:
-    case Open, Sealed, Closed, Cancelling, Finishing
+    case Open, Sealed, Closed, Cancelling
+    case ProcessingEnded(outcome: ReceiveEnd[Value])
+    case Finishing(outcome: ReceiveEnd[Value])
     case Ended(outcome: ReceiveEnd[Value])
 
   private type Wake = Fiber.Promise[Unit, Any]
@@ -250,19 +253,21 @@ final private class Mailbox[M, Value](
     * if and only if startup is still `Starting` and the mailbox is `Open`.
     */
   def commitHandoff(
-      ready: Fiber.Promise[Result[StartError | Throwable, Unit], Any]
+      ready: SharedSignal[Result[StartError | Throwable, Unit]]
   )(using AllowUnsafe): Boolean =
     commitStartInternal(Some(ready))
 
   private def commitStartInternal(
-      ready: Option[Fiber.Promise[Result[StartError | Throwable, Unit], Any]]
+      ready: Option[SharedSignal[Result[StartError | Throwable, Unit]]]
   )(using AllowUnsafe): Boolean =
     def transition(): Boolean =
       if phase == Phase.Open then
         val (next, action) = announcement.commitStart
         announcement = next
         if action == EventAction.EmitStarted then
-          ready.foreach(_.unsafe.completeDiscard(Result.succeed(Result.succeed(()))))
+          ready.foreach { r =>
+            val _ = r.complete(Result.succeed(()))
+          }
           true
         else false
       else
@@ -284,7 +289,8 @@ final private class Mailbox[M, Value](
   def abortStartup(origin: AbortOrigin, policy: CancelPolicy)(using AllowUnsafe): AbortResult =
     def cancelLocked(): Option[Queue[Entry]] =
       phase match
-        case Phase.Finishing | Phase.Ended(_) | Phase.Cancelling => None
+        case Phase.ProcessingEnded(_) | Phase.Finishing(_) | Phase.Ended(_) | Phase.Cancelling =>
+          None
         case _ =>
           phase = Phase.Cancelling
           val removed = discardQueue()
@@ -330,7 +336,7 @@ final private class Mailbox[M, Value](
       val (next, _) = announcement.abort(origin)
       announcement = next
       phase = Phase.Ended(end)
-      ended.unsafe.completeDiscard(Result.succeed(end))
+      val _ = ended.complete(end)
     }((_, _) => ())
       .andThen(onRelease())
       .andThen(onSettled(end))
@@ -363,7 +369,8 @@ final private class Mailbox[M, Value](
       case Phase.Ended(end) => ActorStatus.Ended(end.lifecycle)
       case _ => ActorStatus.Closing
   }
-  def join: ReceiveEnd[Value] < Async = ended.uninterruptible.map(_.get)
+  def join: ReceiveEnd[Value] < Async = ended.await
+  private[actors] def joinWaiterCount: ActorCount = ended.waiterCount
 
   private def wakeConsumer()(using AllowUnsafe): Unit =
     val waiting = consumer
@@ -409,27 +416,38 @@ final private class Mailbox[M, Value](
   }
 
   private enum Attempt:
-    case Expired, Enqueued, Waiting, Rejected
+    case Expired, Enqueued, Waiting
+    case Rejected(error: ActorError)
+
+  private def closedAskError(using AllowUnsafe): ActorError = phase match
+    case Phase.ProcessingEnded(ReceiveEnd.Failed(cause)) => ActorError.Failed(cause)
+    case Phase.Finishing(ReceiveEnd.Failed(cause)) => ActorError.Failed(cause)
+    case Phase.Ended(ReceiveEnd.Failed(cause)) => ActorError.Failed(cause)
+    case _ => ActorError.Closed
 
   // Decide once under the mailbox lock. Abandonment after this point cannot
   // erase a rejection that has already occurred.
-  private def attempt(entry: Entry, gate: Option[Wake]): Admission < Sync =
+  private def attempt(entry: Entry, gate: Option[Wake]): Attempt < Sync =
     observed {
       if entry.expired then Attempt.Expired
       else
         offer(entry) match
           case Admission.Accepted => Attempt.Enqueued
-          case Admission.Closed => Attempt.Rejected
+          case Admission.Closed =>
+            val err = entry.request match
+              case Some(_) => closedAskError
+              case None => ActorError.Closed
+            Attempt.Rejected(err)
           case Admission.Full =>
             gate.foreach(g => producers += g)
             Attempt.Waiting
     } { (events, result) =>
-      if result == Attempt.Rejected then
-        events.publish(ActorEvent.Undelivered(address, Undelivered.Closed, payload(entry.message)))
-    }.map {
-      case Attempt.Expired | Attempt.Rejected => Admission.Closed
-      case Attempt.Enqueued => Admission.Accepted
-      case Attempt.Waiting => Admission.Full
+      result match
+        case Attempt.Rejected(_) =>
+          events.publish(
+            ActorEvent.Undelivered(address, Undelivered.Closed, payload(entry.message))
+          )
+        case _ => ()
     }
 
   def send(message: M) = admit(Entry(message))
@@ -441,17 +459,19 @@ final private class Mailbox[M, Value](
 
   private def admit(entry: Entry, alarm: Option[Alarm] = None): Unit < (Async & Abort[ActorError]) =
     attempt(entry, None).map {
-      case Admission.Accepted => ()
-      case Admission.Closed => Abort.fail(ActorError.Closed)
-      case Admission.Full =>
+      case Attempt.Enqueued => ()
+      case Attempt.Expired => Abort.fail(ActorError.Closed)
+      case Attempt.Rejected(err) => Abort.fail(err)
+      case Attempt.Waiting =>
         Fiber.Promise.init[Unit, Any].map { gate =>
           Sync
             .ensure(atomic(producers -= gate)) {
               // Check again under the lock to avoid missing space freed before registration.
               attempt(entry, Some(gate)).map {
-                case Admission.Accepted => false
-                case Admission.Closed => Abort.fail(ActorError.Closed)
-                case Admission.Full =>
+                case Attempt.Enqueued => false
+                case Attempt.Expired => Abort.fail(ActorError.Closed)
+                case Attempt.Rejected(err) => Abort.fail(err)
+                case Attempt.Waiting =>
                   Sync.defer(alarm.foreach(_.release())).andThen(gate.get).andThen(true)
               }
             }
@@ -555,10 +575,20 @@ final private class Mailbox[M, Value](
       }
 
   def input: ReceiveInput[M] = new ReceiveInput[M]:
+    private var budget = LocalActorScope.BatchBudget.full
+
     def read[A](request: Read[M, A], due: Option[WaitBudget]): Reading[A] < Receive.Effects =
       readOpen(request, due).map {
         case terminal @ (Reading.Closed | Reading.Expired) =>
           atomic(if phase == Phase.Cancelling then Reading.Cancelled else terminal)
+        case value @ Reading.Value(_) =>
+          LocalActorScope.BatchBudget.decrement(budget) match
+            case Some(rem) =>
+              budget = rem
+              value
+            case None =>
+              budget = LocalActorScope.BatchBudget.full
+              Fiber.use(Async.defer(()))(_.get).andThen(value)
         case other => other
       }
 
@@ -574,7 +604,9 @@ final private class Mailbox[M, Value](
             else None
           }.map {
             case Some(result) => result
-            case None => park[M](this, due.get, queue.isEmpty, Some(Reading.Value(_)))(first)
+            case None =>
+              budget = LocalActorScope.BatchBudget.full
+              park[M](this, due.get, queue.isEmpty, Some(Reading.Value(_)))(first)
           }
           first
         case Read.First() =>
@@ -692,16 +724,43 @@ final private class Mailbox[M, Value](
       case _ => Absent
   }
 
+  /** Commit processing termination and its primary cause BEFORE child teardown and actor cleanup
+    * start so active, queued, and blocked-on-full-mailbox asks wake immediately with
+    * `Failed(cause)` or `Closed` while plain sends stay `Closed` (J214-3 / R610).
+    */
+  def stopProcessing(outcome: ReceiveEnd[Value]): ReceiveEnd[Value] < Sync =
+    observed {
+      phase match
+        case Phase.ProcessingEnded(committed) => (committed, None)
+        case Phase.Finishing(committed) => (committed, None)
+        case Phase.Ended(committed) => (committed, None)
+        case _ =>
+          val primary = if phase == Phase.Cancelling then ReceiveEnd.Cancelled else outcome
+          phase = Phase.ProcessingEnded(primary)
+          stopTimers
+          val removed = discardQueue()
+          val error = primary match
+            case ReceiveEnd.Failed(cause) => ActorError.Failed(cause)
+            case _ => ActorError.Closed
+          requests.foreach(_.reject(error))
+          requests = Set.empty
+          wakeProducers()
+          wakeConsumer()
+          (primary, Some(removed))
+    }((events, res) => res._2.foreach(discarded(events, _))).map(_._1)
+
   // Mark cancellation before waking an idle consumer. It can exit normally between
   // the wakeup and the interrupt, but its observable outcome must still be Cancelled.
   def cancel(task: ActorTask[Value]): Unit < Sync =
     observed {
       phase match
-        case Phase.Finishing | Phase.Ended(_) | Phase.Cancelling => None
+        case Phase.ProcessingEnded(_) | Phase.Finishing(_) | Phase.Ended(_) | Phase.Cancelling =>
+          None
         case _ =>
           phase = Phase.Cancelling
           val removed = discardQueue()
           requests.foreach(_.reject(ActorError.Closed))
+          requests = Set.empty
           wakeProducers()
           wakeConsumer()
           Some(removed)
@@ -713,10 +772,13 @@ final private class Mailbox[M, Value](
   def finish(outcome: ReceiveEnd[Value], onStop: () => Unit < Sync): Unit < Sync =
     observed {
       phase match
-        case Phase.Finishing | Phase.Ended(_) => None
+        case Phase.Finishing(_) | Phase.Ended(_) => None
+        case Phase.ProcessingEnded(_) =>
+          phase = Phase.Finishing(outcome)
+          Some((outcome, Queue.empty[Entry]))
         case _ =>
           val primary = if phase == Phase.Cancelling then outcome.cancelled else outcome
-          phase = Phase.Finishing
+          phase = Phase.Finishing(primary)
           val removed = discardQueue()
           val error = primary match
             case ReceiveEnd.Failed(cause) => ActorError.Failed(cause)
@@ -735,12 +797,13 @@ final private class Mailbox[M, Value](
             phase = Phase.Ended(end)
             val (nextAnn, action) = announcement.complete
             announcement = nextAnn
-            ended.unsafe.completeDiscard(Result.succeed(end))
+            val _ = ended.complete(end)
             action
           } { (events, action) =>
             if action == EventAction.EmitEnded then
               events.publish(ActorEvent.Ended(address, end.lifecycle))
-          }.andThen(onRelease())
+          }.andThen(onFailure(end))
+            .andThen(onRelease())
             .andThen(onSettled(end))
             .unit
         }

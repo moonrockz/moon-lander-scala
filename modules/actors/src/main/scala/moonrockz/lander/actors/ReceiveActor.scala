@@ -9,7 +9,8 @@ enum ReceiveEnd[+A]:
   case Failed(cause: Throwable)
 
   private[actors] def lifecycle: ActorEnd = this match
-    case Finished(_) | MailboxClosed => ActorEnd.Completed
+    case Finished(_) => ActorEnd.Completed
+    case MailboxClosed => ActorEnd.MailboxClosed
     case Cancelled => ActorEnd.Cancelled
     case Failed(cause) => ActorEnd.Failed(cause)
 

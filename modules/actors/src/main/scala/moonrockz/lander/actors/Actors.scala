@@ -30,7 +30,9 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
       onStop: () => Unit < Sync,
       hub: Option[EventHub],
       payload: PayloadPolicy[M],
-      launch: ActorTask.Loop[E, Unit] => ActorTask[Unit] < Sync
+      launch: (ActorTask.Loop[E, Unit], ReceiveEnd[Unit] => ReceiveEnd[Unit] < Sync) => ActorTask[
+        Unit
+      ] < Sync
   )(
       make: Mailbox[M, Unit] => ((S, M) => Next[S] < (Async & Abort[Throwable] & E))
   ): Actor[M] < (Scope & Sync) =
@@ -56,10 +58,10 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
       onStop: () => Unit < Sync,
       hub: Option[EventHub],
       payload: PayloadPolicy[M],
-      launch: ActorTask.Loop[E, A] => ActorTask[A] < Sync
+      launch: (ActorTask.Loop[E, A], ReceiveEnd[A] => ReceiveEnd[A] < Sync) => ActorTask[A] < Sync
   )(program: Mailbox[M, A] => ActorTask.Loop[E, A]): ReceiveActor[M, A] < (Scope & Sync) =
     ActorClock.current.map { clock =>
-      Fiber.Promise.init[ReceiveEnd[A], Any].map { ended =>
+      Sync.defer(new SharedSignal[ReceiveEnd[A]]).map { ended =>
         val inbox = new Mailbox[M, A](
           mailbox,
           ended,
@@ -81,16 +83,28 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
         // Gate program execution behind `announced` so Started is committed strictly after launch
         // succeeds (no lone Started on interrupted acquire) and strictly before the program can
         // finish or seal the mailbox (no lost Started/Ended on immediate completion).
-        Fiber.Promise.init[Unit, Any].map { announced =>
+        Sync.defer(new SharedSignal[Unit]).map { announced =>
           Scope
             .acquireRelease(Sync.Unsafe.defer {
               launch(
-                Sync.ensure[ReceiveEnd[A], Throwable, Async & E](_ => inbox.finishReading)(
-                  announced.get.andThen(Async.defer(program(inbox)))
-                )
+                Sync.ensure[ReceiveEnd[A], Throwable, Async & E] {
+                  case Maybe.Present(Result.Failure(cause: Throwable)) =>
+                    inbox.stopProcessing(ReceiveEnd.Failed(cause)).unit
+                  case Maybe.Present(Result.Panic(_: Interrupted)) =>
+                    inbox.stopProcessing(ReceiveEnd.Cancelled).unit
+                  case Maybe.Present(Result.Panic(cause)) =>
+                    inbox.stopProcessing(ReceiveEnd.Failed(cause)).unit
+                  case Maybe.Present(_) =>
+                    inbox.finishReading
+                  case Maybe.Absent =>
+                    inbox.finishReading
+                }(
+                  announced.await.andThen(Async.defer(program(inbox)))
+                ),
+                inbox.stopProcessing
               ).ensureMap { task =>
                 inbox.started()
-                announced.unsafe.completeUnitDiscard()
+                val _ = announced.complete(())
                 task
               }
             }) { task =>
@@ -103,13 +117,14 @@ object Actors extends ActorPlatform with LocalCoordinator with LocalRuntime:
             }
             .map { task =>
               task.worker.onComplete(finish).andThen {
-                new ReceiveActor[M, A]:
+                new ReceiveActor[M, A] with HasJoinWaiters:
                   def ref: ActorRef[M] = inbox
                   def status = inbox.status
                   def join = inbox.join
                   def close = inbox.close
                   def drain = inbox.seal.andThen(join)
                   def cancel = inbox.cancel(task).andThen(join)
+                  def joinWaiterCount: ActorCount = inbox.joinWaiterCount
               }
             }
         }

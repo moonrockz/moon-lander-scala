@@ -19,7 +19,7 @@ object DirectoryGuideExamples:
 
   def discoverCounter(
       runtime: ScopeRuntime
-  ): Int < (Async & Abort[InvalidActorName | StartError | ActorError]) =
+  ): Int < (Async & Abort[InvalidActorName | StartError | ActorError | Throwable]) =
     runtime.scope { scope =>
       for
         name <- Abort.get(ActorName.parse("counter"))
@@ -37,7 +37,8 @@ object DirectoryGuideExamples:
   // example:compose-directories
   def composeDirectories(
       runtime: ScopeRuntime
-  ): (ActorCount, ActorCount, Boolean) < (Async & Abort[InvalidActorName | StartError]) =
+  ): (ActorCount, ActorCount, Boolean) <
+    (Async & Abort[InvalidActorName | StartError | Throwable]) =
     runtime.scope { scope =>
       for
         counterName <- Abort.get(ActorName.parse("counter"))
@@ -64,7 +65,8 @@ object DirectoryGuideExamples:
   // example:replace-named-actor
   def replaceCounter(
       runtime: ScopeRuntime
-  ): (Boolean, Admission, Int) < (Async & Abort[InvalidActorName | StartError | ActorError]) =
+  ): (Boolean, Admission, Int) <
+    (Async & Abort[InvalidActorName | StartError | ActorError | Throwable]) =
     runtime.scope { scope =>
       for
         name <- Abort.get(ActorName.parse("counter"))

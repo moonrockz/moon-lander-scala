@@ -33,12 +33,17 @@ object WaitPolicy:
 
 enum ActorError:
   case Closed
+  case DestinationClosed
   case TimedOut(limit: TimeLimit)
   case Failed(cause: Throwable)
 
 enum ActorEnd:
-  case Completed, Cancelled
+  case Completed, MailboxClosed, Cancelled
   case Failed(cause: Throwable)
+
+/** Typed outcome of a waiting send on a custom `Destination`. */
+enum SendOutcome derives CanEqual:
+  case Admitted, Rejected
 
 enum ActorStatus:
   case Running, Closing
@@ -58,6 +63,9 @@ trait Reply[-A]:
 trait ActorRef[M]:
   /** Wrap events in a protocol case. Use a pure, non-blocking constructor. */
   def eventTarget(wrap: ActorEvent => M): EventTarget
+
+  /** Adapt this mailbox reference into a zero-queue contravariant `Destination[M]`. */
+  final def toDestination: Destination[M] = Destination.fromActor(this)
   def address: ActorAddress
   def queuedCount: Int < Sync
   def waitingSenders: Int < Sync
@@ -99,9 +107,18 @@ trait ActorContext[M]:
   /** Starts in the handler's Scope inherit the parent channel. */
   def runtime: ActorRuntime
 
+  /** Child owner scope tied to this actor's lifetime. Exiting or failing the actor cancels and
+    * joins every child started in this scope before parent `join` returns.
+    */
+  def scope: ActorScope
+
+  /** Send-only reference to this actor itself. */
+  def self: ActorRef[M]
+
   /** Try the tail of this mailbox without waiting for room. Rejections follow the payload policy.
     */
   def reenqueue(message: M): Admission < Sync
+end ActorContext
 
 trait ActorRuntime:
   /** Start a scoped program with one consumer and one timer table. */
