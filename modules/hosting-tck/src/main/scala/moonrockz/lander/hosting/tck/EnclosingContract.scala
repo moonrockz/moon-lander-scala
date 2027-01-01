@@ -12,12 +12,18 @@ abstract class EnclosingContract extends Test[Async]:
   private def code(n: Int) = must(ExitCode.from(n))
   private def service(id: String, hooks: (Phase, Hook[Unit])*) =
     Service(must(ServiceName.parse(id)), hooks.toMap)
+
+  /** The time that a stop has. Most cases run on the real clock and have to end long before it, so
+    * a slow machine cannot turn a good stop into `Fault.Timeout`. The case that reaches it moves a
+    * virtual clock.
+    */
+  private val stopLimit = 30.seconds
   private def plan(entries: Service[Unit]*) =
     runner(
       entries.foldLeft(ServicePlan.empty[Unit])((p, s) =>
         p.add(s).getOrElse(sys.error("duplicate"))
       ),
-      must(TimeLimit.ofMillis(100))
+      must(TimeLimit.ofMillis(stopLimit.toMillis))
     )
   private def never: Unit < Async = Fiber.never.map(_.get)
   private type Trace = AtomicRef[Vector[String]]
@@ -375,7 +381,7 @@ abstract class EnclosingContract extends Test[Async]:
             _ <- if late then send(SignalKind.Terminate) else Kyo.unit
             _ <-
               if stage == Gate.Timeout then
-                time.awaitPendingSleepers(1).andThen(time.advance(100.millis, Duration.Zero))
+                time.awaitPendingSleepers(1).andThen(time.advance(stopLimit, Duration.Zero))
               else resume.completeUnitDiscard
             _ <- owner.get
             lease <- released.poll
