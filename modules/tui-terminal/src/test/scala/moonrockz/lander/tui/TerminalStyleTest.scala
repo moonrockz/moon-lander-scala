@@ -39,4 +39,30 @@ class TerminalStyleTest extends Test[Any]:
     assert(capture(lines.head, Tui.Palette.Mono, StandardCharsets.US_ASCII) == "+---+---+")
     assert(capture(lines(3), Tui.Palette.Mono, StandardCharsets.US_ASCII) == "| 0 | x |")
   }
+
+  "JLayout.unicode R31 unencodable Unicode preserves display column count and distinct scrollbars" in {
+    val line = Line.plain("a東京🚀e\u0301…")
+    val ascii = capture(line, Tui.Palette.Mono, StandardCharsets.US_ASCII)
+    assert(ascii == "a????????")
+    assert(ascii.length == line.width.count)
+    val utf8 = capture(line, Tui.Palette.Mono, StandardCharsets.UTF_8)
+    assert(utf8 == "a東京🚀e\u0301…")
+
+    // Windows-1252 encodes Latin-1 'é' and '…' (1 col each) while falling back combining/wide clusters
+    val win1252 = Charset.forName("windows-1252")
+    val mixed = Line.plain("é東京🚀e\u0301…")
+    val encoded = capture(mixed, Tui.Palette.Mono, win1252)
+    assert(encoded == "é???????…")
+    assert(encoded.length == mixed.width.count)
+
+    // Dashed vertical/horizontal track glyphs stay distinct from heavy thumb glyphs on US_ASCII
+    val vTrack = Line.border(BorderGlyph.parse('┆').toOption.get, Style.default)
+    val vThumb = Line.border(BorderGlyph.parse('┃').toOption.get, Style.default)
+    val hTrack = Line.border(BorderGlyph.parse('┄').toOption.get, Style.default)
+    val hThumb = Line.border(BorderGlyph.parse('━').toOption.get, Style.default)
+    assert(capture(vTrack, Tui.Palette.Mono, StandardCharsets.US_ASCII) == ":")
+    assert(capture(vThumb, Tui.Palette.Mono, StandardCharsets.US_ASCII) == "|")
+    assert(capture(hTrack, Tui.Palette.Mono, StandardCharsets.US_ASCII) == ".")
+    assert(capture(hThumb, Tui.Palette.Mono, StandardCharsets.US_ASCII) == "-")
+  }
 end TerminalStyleTest

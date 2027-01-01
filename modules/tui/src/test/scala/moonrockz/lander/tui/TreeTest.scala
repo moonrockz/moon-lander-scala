@@ -66,7 +66,8 @@ class TreeTest extends Test[Any]:
     val root =
       Tree.branch(Tree.Label("unsafe\n\u001b界"))(Tree.leaf(Tree.Label("job", Some(detail))))
     val frame = root.render(Viewport(Columns(11), Rows(2)), theme)(identity)
-    assert(frame.text == "unsafe???\n*── job okx")
+    assert(frame.text == "unsafe??界\n*── job okx")
+    assert(frame.lines.head.width == Columns(10))
     val spans = frame.lines.last.spans
     assert(spans.exists(s => s.text.value == "*" && s.style == connectors.style))
     assert(spans.exists(s => s.text.value == "ok" && s.style == theme.success))

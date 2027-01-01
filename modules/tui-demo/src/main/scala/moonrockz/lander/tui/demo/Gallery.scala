@@ -17,6 +17,17 @@ object Gallery:
     case Patch
         extends Sample("Diff viewer", "Kit.viewer", "[ ] jump to hunk   Arrows scroll or pan")
     case Actions extends Sample("Menu", "Kit.menuBar", "Enter open   Arrows browse   Esc back")
+    case Layout
+        extends Sample("Layout", "View.hstack + vstack", "a justify   w wrap   Up/Down scroll")
+    case Scroll extends Sample("Scroll", "Kit.scroll", "Arrows scroll   a axes   b scrollbars")
+    case Interact
+        extends Sample(
+          "Interact",
+          "Mouse + chords + scroll",
+          "Tab scroll focus   Click/Wheel   F5/Alt+R"
+        )
+
+    def hotkey: Char = if ordinal < 9 then ('1' + ordinal).toChar else '0'
 
     def description: String = this match
       case Stations => "Ground stations   /   Select a row for link details"
@@ -26,6 +37,9 @@ object Gallery:
       case Profile => "Flight crew   /   Change the pilot or craft name"
       case Patch => "Config.scala   /   Review the proposed changes"
       case Actions => "Open Gallery for themes or Jump for examples"
+      case Layout => "Multilingual dashboard   /   Unicode cells, bounds and wrapping"
+      case Scroll => "Telemetry feed   /   1D and 2D scrolling with scrollbars"
+      case Interact => "Interactive scroll   /   Click buttons, wheel scroll, chords and paste"
 
     def initial: Example = this match
       case Stations => Example.Report(Station.Goldstone)
@@ -35,6 +49,9 @@ object Gallery:
       case Profile => Example.Form(Field.Pilot, Map.empty)
       case Patch => Example.Diff(Review.File.Config.patch)
       case Actions => Example.Bar
+      case Layout => Example.Showcase(Justify.SpaceBetween, Wrap.Word, ScrollState())
+      case Scroll => Example.Scroller(ScrollState(), ScrollAxes.Vertical, ScrollbarPolicy.Auto)
+      case Interact => Example.Interactive(ScrollState(), HitCount.zero, "Ready 🚀", Activity.Idle)
   end Sample
 
   enum Band:
@@ -91,6 +108,31 @@ object Gallery:
     case Pilot extends Field("Nova")
     case Craft extends Field("Luna")
 
+  final class HitCount private (val value: Int):
+    def increment: HitCount = if value == Int.MaxValue then this else new HitCount(value + 1)
+    def reset: HitCount = HitCount.zero
+
+    override def equals(other: Any): Boolean = other match
+      case that: HitCount => value == that.value
+      case _ => false
+
+    override def hashCode(): Int = value.hashCode()
+    override def toString: String = value.toString
+
+  object HitCount:
+    val zero: HitCount = new HitCount(0)
+
+  enum Activity(val label: String):
+    case Idle extends Activity("idle")
+    case F5Pulse extends Activity("F5 pulse")
+    case AltRReset extends Activity("Alt+R reset")
+    case ClickedPulse extends Activity("clicked pulse")
+    case NoteSaved extends Activity("note saved")
+    case RelayTokyo extends Activity("東京基地")
+    case RelayMadrid extends Activity("Estación")
+    case BottomReached extends Activity("bottom reached")
+    case Scrolled(offset: Rows) extends Activity(s"scroll y=${offset.count}")
+
   enum Example(val sample: Sample):
     case Report(row: Station) extends Example(Sample.Stations)
     case Sheet(grid: Grid[Pass, Station]) extends Example(Sample.Schedule)
@@ -99,6 +141,11 @@ object Gallery:
     case Form(field: Field, edits: Map[Field, String]) extends Example(Sample.Profile)
     case Diff(document: Document) extends Example(Sample.Patch)
     case Bar extends Example(Sample.Actions)
+    case Showcase(justify: Justify, wrap: Wrap, scroll: ScrollState) extends Example(Sample.Layout)
+    case Scroller(scroll: ScrollState, axes: ScrollAxes, bars: ScrollbarPolicy)
+        extends Example(Sample.Scroll)
+    case Interactive(scroll: ScrollState, hits: HitCount, note: String, lastEvent: Activity)
+        extends Example(Sample.Interact)
 
   final class Idle private (val example: Example)
   object Idle:
@@ -115,6 +162,7 @@ object Gallery:
     case Search(back: Idle, query: Kit.Search) extends Screen(back.example)
     case Inspect(back: Idle, detail: String) extends Screen(back.example)
     case Rename(form: Example.Form, draft: Input) extends Screen(form)
+    case EditNote(state: Example.Interactive, draft: Input) extends Screen(state)
     case Menu(session: MenuBar.Open[Operation]) extends Screen(Example.Bar)
 
   final case class Palette(label: String, theme: Theme)
@@ -187,6 +235,10 @@ object Gallery:
       case (Rename(form, draft), Save) =>
         show(Live(form.copy(edits = form.edits.updated(form.field, draft.text))))
       case (Rename(form, _), Close) => show(Live(form))
+      case (EditNote(cur, _), Edit(draft)) => show(EditNote(cur, draft))
+      case (EditNote(cur, draft), Save) =>
+        show(Live(cur.copy(note = draft.text, lastEvent = Activity.NoteSaved)))
+      case (EditNote(cur, _), Close) => show(Live(cur))
       case (OpenMenu(_), Navigate(session)) => show(OpenMenu(session))
       case (OpenMenu(_), Close) => show(Live(Example.Bar))
       case (OpenMenu(_), Apply(Operation.Visit(item))) => focus(choose(item), preview)
@@ -202,6 +254,7 @@ object Gallery:
             case Edit(draft) =>
               example match
                 case form: Example.Form => show(Rename(form, draft))
+                case inter: Example.Interactive => show(EditNote(inter, draft))
                 case _ => Action.Continue(s)
             case Navigate(session) if example == Example.Bar => show(OpenMenu(session))
             case Back => focus(example, catalog)
@@ -301,13 +354,211 @@ object Gallery:
           Kit.menuBar[Operation, Msg](Id("menu"), session)(Navigate.apply, Apply.apply, Close)(
             button
           )
-        case _ => Kit.menuBar(bar)(button)
+        case _ => Kit.menuBar(bar, Navigate.apply)(button)
+    case Example.Showcase(justify, wrap, scroll) =>
+      val nextJustify = Justify.values((justify.ordinal + 1) % Justify.values.length)
+      val nextWrap = Wrap.values((wrap.ordinal + 1) % Wrap.values.length)
+      val p38 = Percent.parse(38).fold(sys.error, identity)
+      val badges = View
+        .hstack(gap = Columns(1), justify = justify)(
+          View.styled(" 東京基地 ", Style.bold.fg(Ink.Black).bg(Ink.Cyan)).fitWidth,
+          View.styled(" Estación ", Style.bold.fg(Ink.Black).bg(Ink.Yellow)).fitWidth,
+          View.styled(" 🚀 LIVE ", Style.bold.fg(Ink.Black).bg(Ink.Green)).fitWidth
+        )
+        .fitHeight
+      val briefing = View
+        .paragraph(
+          "Uplink nominal across 東京基地, Estación Madrid and Cafe\u0301 relay.\nWide CJK glyphs, combining accents and 🚀 emoji wrap cleanly by display width.",
+          wrap
+        )
+        .pad(Insets.symmetric(horizontal = Columns(1)))
+        .border("東京 — Résumé")
+      val metrics = View
+        .vstack()(
+          View
+            .hstack()(
+              View.text("Justify", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text(justify.toString, Tone.Active).fitWidth
+            )
+            .fitHeight,
+          View
+            .hstack()(
+              View.text("Wrap", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text(wrap.toString, Tone.Success).fitWidth
+            )
+            .fitHeight,
+          View
+            .hstack()(
+              View.text("Flags", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text("\ud83c\uddef\ud83c\uddf5 \ud83c\uddea\ud83c\uddf8").fitWidth
+            )
+            .fitHeight,
+          View
+            .hstack()(
+              View.text("Unicode", Tone.Hint).fitWidth,
+              View.spacer,
+              View.text("18.0.0", Tone.Heading).fitWidth
+            )
+            .fitHeight
+        )
+        .pad(Insets.symmetric(horizontal = Columns(1)))
+        .border("Metrics")
+        .fitHeight
+      val cards = View.responsive { area =>
+        if area.columns.count >= 44 then
+          View
+            .hstack(gap = Columns(1))(
+              briefing.fillWidth(Weight.two).minWidth(Columns(18)),
+              metrics.percentWidth(p38).minWidth(Columns(16))
+            )
+            .fitHeight
+        else View.vstack(gap = Rows(1))(briefing.fitHeight, metrics.fitHeight).fitHeight
+      }
+      val dashboard = View.vstack(gap = Rows(1))(badges, cards)
+      Kit
+        .scroll(preview, scroll, ScrollAxes.Vertical, ScrollbarPolicy.Auto)(dashboard)(next =>
+          Change(Example.Showcase(justify, wrap, next))
+        )
+        .shortcuts(
+          Shortcut(Key.Text('a'), "Justify", Change(Example.Showcase(nextJustify, wrap, scroll))),
+          Shortcut(Key.Text('w'), "Wrap", Change(Example.Showcase(justify, nextWrap, scroll)))
+        )
+    case Example.Scroller(scroll, axes, bars) =>
+      val nextAxes = ScrollAxes.values((axes.ordinal + 1) % ScrollAxes.values.length)
+      val nextBars = ScrollbarPolicy.values((bars.ordinal + 1) % ScrollbarPolicy.values.length)
+      val statusRow = View
+        .hstack(gap = Columns(2))(
+          View.text(s"Axes: $axes", Tone.Active).fitWidth,
+          View.text(s"Bars: $bars", Tone.Success).fitWidth,
+          View
+            .text(s"Offset: (${scroll.offset.x.count}, ${scroll.offset.y.count})", Tone.Hint)
+            .fitWidth
+        )
+        .fitHeight
+      val telemetryRows = Vector(
+        ("東京基地", "Ka-26GHz", "-64 dBm", "🚀 Nominal — orbital relay synchronized"),
+        ("Estación Madrid", "Ka-26GHz", "-71 dBm", "✓ Locked — downlink buffer 94%"),
+        ("Canberra DSN", "X-8GHz", "-78 dBm", "✓ Locked — carrier tracking steady"),
+        ("Svalbard SvalSat", "S-2GHz", "-85 dBm", "⚠ Polar pass — high elevation handoff"),
+        ("Résumé Relay", "X-8GHz", "-69 dBm", "✓ Cafe\u0301 checksum verified"),
+        ("宇宙センター", "Ka-26GHz", "-66 dBm", "🛰️ Telemetry frame 4096 archived")
+      )
+      val telemetryTable = Table(
+        telemetryRows,
+        Vector(
+          Table.Column[(String, String, String, String)]("Station", _._1),
+          Table.Column[(String, String, String, String)]("Band", _._2),
+          Table.Column[(String, String, String, String)]("Signal", _._3).align(Alignment.Right),
+          Table.Column[(String, String, String, String)]("Notes", _._4)
+        )
+      ).withTheme(TableTheme.rounded)
+      val logLines = Vector(
+        "00:01  東京基地 acquired Ka-band carrier (-64 dBm)",
+        "00:02  Estación Madrid synchronized frame clock",
+        "00:03  Verified Cafe\u0301 checksum across 3 shards",
+        "00:04  🚀 Telemetry burst 4096 received cleanly",
+        "00:05  宇宙センター confirmed archive replication",
+        "00:06  Svalbard polar handoff scheduled in 120s",
+        "00:07  All ground stations within thermal bounds",
+        "00:08  Mission briefing ready for operator review"
+      ).map(text => View.text(text))
+      val content = View.vstack(gap = Rows(1))(
+        View.paragraph(
+          "Scroll composed multilingual views along vertical, horizontal or both axes. Press a to switch axes and b to cycle scrollbar policy.",
+          Wrap.Word,
+          Tone.Hint
+        ),
+        View.block(telemetryTable.render(Viewport(Columns(78), Rows(12)))),
+        View.vstack()(logLines*).fitHeight
+      )
+      val scroller = Kit
+        .scroll(preview, scroll, axes, bars)(content)(next =>
+          Change(Example.Scroller(next, axes, bars))
+        )
+        .shortcuts(
+          Shortcut(
+            Key.Text('a'),
+            "Axes",
+            Change(Example.Scroller(scroll.forAxes(nextAxes), nextAxes, bars))
+          ),
+          Shortcut(Key.Text('b'), "Bars", Change(Example.Scroller(scroll, axes, nextBars)))
+        )
+      View.responsive(size =>
+        if size.rows.count < 3 then scroller else View.vstack()(statusRow, scroller)
+      )
+    case inter @ Example.Interactive(scroll, hits, note, lastEvent) =>
+      val altReset = Key.alt(ChordKey.Alpha(Letter.R))
+      val statusRow = View
+        .hstack(gap = Columns(2))(
+          View.text(s"Hits: ${hits.value}", Tone.Active).fitWidth,
+          View.text(s"Note: $note", Tone.Success).fitWidth,
+          View.text(s"Last: ${lastEvent.label}", Tone.Hint).fitWidth
+        )
+        .fitHeight
+      val chordShortcuts = Vector(
+        Shortcut(
+          Key.F5,
+          "Pulse",
+          Change(inter.copy(hits = hits.increment, lastEvent = Activity.F5Pulse))
+        ),
+        Shortcut(
+          altReset,
+          "Reset",
+          Change(inter.copy(hits = hits.reset, lastEvent = Activity.AltRReset))
+        )
+      )
+      def actionBtn(id: Id, label: String, msg: Msg): View[Msg] =
+        Kit.button(id, label, msg).shortcuts(chordShortcuts*)
+      val items = View.vstack(gap = Rows(1))(
+        View.paragraph(
+          "Tab through scrolled controls to trigger focus-driven scrolling, click buttons or drag the scrollbar, press F5 or Alt+R for chords, or edit the note with paste and emoji.",
+          Wrap.Word,
+          Tone.Hint
+        ),
+        actionBtn(
+          Id("pulse"),
+          s"Pulse action (${hits.value})",
+          Change(inter.copy(hits = hits.increment, lastEvent = Activity.ClickedPulse))
+        ),
+        actionBtn(Id("note"), s"Edit note: $note", Edit(Input(note))),
+        actionBtn(
+          Id("modal"),
+          "Open backdrop dialog",
+          Details(s"Hits: ${hits.value}   Note: $note   (click outside or Esc)")
+        ),
+        actionBtn(
+          Id("relay-a"),
+          "東京基地 relay check",
+          Change(inter.copy(hits = hits.increment, lastEvent = Activity.RelayTokyo))
+        ),
+        actionBtn(
+          Id("relay-b"),
+          "Estación Madrid sync",
+          Change(inter.copy(hits = hits.increment, lastEvent = Activity.RelayMadrid))
+        ),
+        actionBtn(
+          Id("bottom"),
+          "Bottom command (auto-scroll)",
+          Change(inter.copy(hits = hits.increment, lastEvent = Activity.BottomReached))
+        )
+      )
+      val scroller = Kit
+        .scroll(Id("scroll"), scroll, ScrollAxes.Vertical, ScrollbarPolicy.Always)(items)(next =>
+          Change(inter.copy(scroll = next, lastEvent = Activity.Scrolled(next.offset.y)))
+        )
+        .scope(preview)
+      View.responsive(size =>
+        if size.rows.count < 3 then scroller else View.vstack()(statusRow, scroller)
+      )
   end control
 
   private def body(screen: Screen): View[Msg] =
     val item = screen.example.sample
     val list = Kit.list[Sample, Sample, Msg](catalog, picker.select(item))(
-      sample => Line.plain(s"${sample.ordinal + 1}  ${sample.title}"),
+      sample => Line.plain(s"${sample.hotkey}  ${sample.title}"),
       next => Highlight(next.current.getOrElse(item)),
       Open.apply
     )
@@ -315,7 +566,8 @@ object Gallery:
       val content = control(screen)
       val hint = View.text(" " + item.hint, Tone.Active)
       if size.rows.count < 5 then content
-      else if size.rows.count >= 13 && size.columns.count > item.description.length then
+      else if size.rows.count >= 13 && size.columns.count > Line.plain(item.description).width.count
+      then
         View.column(View.text(" " + item.description, Tone.Heading), View.text(""), content, hint)
       else View.column(content, hint)
     }
@@ -329,11 +581,10 @@ object Gallery:
     val header = View
       .canvas { size =>
         val badge = s" ${s.palette.label} "
+        val badgeW = Line.plain(badge).width.count
         Block(
           Vector(
-            Line.plain(" " + title).pad(Columns(size.columns.count - badge.length)) ++ Line.plain(
-              badge
-            )
+            Line.plain(" " + title).pad(Columns(size.columns.count - badgeW)) ++ Line.plain(badge)
           )
         )
       }
@@ -344,7 +595,7 @@ object Gallery:
       case Inspect(_, _) => View.text(" Esc close   Enter confirm", Tone.Hint)
       case Live(Example.Sheet(grid)) if grid.draft.nonEmpty =>
         View.text(" Esc cancel   Enter save", Tone.Hint)
-      case Rename(_, _) => View.text(" Esc cancel   Enter save", Tone.Hint)
+      case Rename(_, _) | EditNote(_, _) => View.text(" Esc cancel   Enter save", Tone.Hint)
       case OpenMenu(_) => View.text(" Esc back   Enter choose   Arrows navigate", Tone.Hint)
       case Live(_) =>
         if area.columns.count < 60 then View.text(" q Quit  Tab Swap  / Find  t Theme", Tone.Hint)
@@ -368,6 +619,9 @@ object Gallery:
       case Rename(form, draft) =>
         val field = Kit.input[Msg](Id("draft"), draft)(Edit.apply, _ => Save, Close)
         base.overlay(field.border(s"Edit ${form.field}"), Viewport(Columns(36), Rows(3)))
+      case EditNote(_, draft) =>
+        val field = Kit.input[Msg](Id("note-draft"), draft)(Edit.apply, _ => Save, Close)
+        base.overlay(field.border("Edit note (paste / emoji)"), Viewport(Columns(40), Rows(3)))
       case _ => base
     end match
   }
@@ -387,7 +641,11 @@ object Gallery:
         ),
       (_, key) =>
         key match
-          case Key.Text(n) if n >= '1' && n <= '9' => samples.lift(n - '1').map(Open.apply)
+          case Key.Text(c) =>
+            samples
+              .find(_.hotkey == c)
+              .map(Open.apply)
+              .orElse(shortcuts.find(_.key == key).map(_.message))
           case _ => shortcuts.find(_.key == key).map(_.message),
       launch
     )

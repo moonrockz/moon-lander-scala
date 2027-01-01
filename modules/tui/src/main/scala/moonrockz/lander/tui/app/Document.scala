@@ -14,13 +14,54 @@ final case class Document private (
 
   private lazy val needle = query.toLowerCase(java.util.Locale.ROOT)
 
-  private def locate(line: Line): Option[Columns] =
-    if query.isEmpty then None
+  final private case class MatchSpan(start: Columns, width: Columns)
+
+  private def locate(line: Line): Option[MatchSpan] =
+    if needle.isEmpty then None
     else
-      val index = line.text
-        .toLowerCase(java.util.Locale.ROOT)
-        .indexOf(needle)
-      Option.when(index >= 0)(Columns(index))
+      val clusters = line.spans.flatMap(_.text.clusters)
+      if clusters.isEmpty then None
+      else
+        val fullText = line.text
+        val lowered = fullText.toLowerCase(java.util.Locale.ROOT)
+        val pos = lowered.indexOf(needle)
+        if pos < 0 then None
+        else
+          val charToCluster = new Array[Int](lowered.length)
+          if lowered.length == fullText.length then
+            var c = 0
+            var offset = 0
+            while c < clusters.size do
+              val len = clusters(c).value.length
+              var k = 0
+              while k < len do
+                charToCluster(offset + k) = c
+                k += 1
+              offset += len
+              c += 1
+          else
+            var c = 0
+            var offset = 0
+            while c < clusters.size && offset < lowered.length do
+              val partLen = clusters(c).value.toLowerCase(java.util.Locale.ROOT).length
+              var k = 0
+              while k < partLen && offset + k < lowered.length do
+                charToCluster(offset + k) = c
+                k += 1
+              offset += partLen
+              c += 1
+            while offset < lowered.length do
+              charToCluster(offset) = clusters.size - 1
+              offset += 1
+          end if
+          val startCluster = charToCluster(pos)
+          val endCluster = charToCluster((pos + needle.length - 1).min(charToCluster.length - 1))
+          val startCol = Columns(clusters.iterator.take(startCluster).map(_.width.count).sum)
+          val matchCols =
+            Columns(clusters.iterator.slice(startCluster, endCluster + 1).map(_.width.count).sum)
+          Some(MatchSpan(startCol, matchCols))
+        end if
+      end if
 
   lazy val hasMatch: Boolean = query.nonEmpty && lines.exists(line => locate(line).isDefined)
 
@@ -35,20 +76,23 @@ final case class Document private (
   private def seek(indices: Iterator[Rows]): Document =
     indices
       .flatMap { i =>
-        lines.lift(i.count).flatMap(locate).map(position => copy(cursor = i, offset = position))
+        lines
+          .lift(i.count)
+          .flatMap(locate)
+          .map(span => copy(cursor = i, offset = span.start))
       }
       .nextOption()
       .getOrElse(this)
 
   private def highlight(line: Line, theme: Theme): Line = locate(line) match
     case None => line
-    case Some(start) =>
+    case Some(MatchSpan(start, matchWidth)) =>
       val hit =
-        line.drop(start).clip(Columns(query.length)).resolve(theme).mapStyle(_.style.underline)
-      line.clip(start) ++ hit ++ line.drop(Columns(start.count + query.length))
+        line.drop(start).clip(matchWidth).resolve(theme).mapStyle(_.style.underline)
+      line.clip(start) ++ hit ++ line.drop(Columns(start.count + matchWidth.count))
 
   private def pan(to: Columns, width: Columns): Document =
-    val length = current.fold(0)(_.spans.iterator.map(_.text.width.count).sum)
+    val length = current.fold(0)(_.width.count)
     copy(offset = Columns(to.count.min(length - width.count)))
 
   private[app] def handle(key: Key, size: Viewport): Option[Document] =

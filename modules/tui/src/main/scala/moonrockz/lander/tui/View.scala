@@ -26,13 +26,17 @@ final case class TextRun private[tui] (
     private val resolved: Option[Style] = None
 ):
   private[tui] def explicitStyle: Style = resolved.getOrElse(Style.default)
+  private[tui] def resolvedStyle: Option[Style] = resolved
   def style: Style = resolved.getOrElse(Theme.dark(tone))
   private[tui] def styled(theme: Theme): TextRun =
     if resolved.isDefined then this else copy(resolved = Some(theme(tone)))
 
-/** Each cell occupies one column. Only plain constructs runs from application strings. */
+/** Each grapheme cluster occupies 1 or 2 display columns. Only plain constructs runs from
+  * application strings.
+  */
 final case class Line private (spans: Vector[TextRun]):
   def text: String = spans.iterator.map(_.text.value).mkString
+  def width: Columns = Columns(spans.iterator.map(_.text.width.count).sum)
   def tone: Tone = spans.headOption.fold(Tone.Normal)(_.tone)
   def ++(other: Line): Line = Line(spans ++ other.spans)
   private[tui] def resolve(theme: Theme): Line = Line(spans.map(_.styled(theme)))
@@ -40,28 +44,90 @@ final case class Line private (spans: Vector[TextRun]):
     Line(spans.map(span => TextRun(span.text, span.tone, Some(f(span)))))
   private[tui] def paint(style: Style): Line =
     Line(spans.map(span => TextRun(span.text, span.tone, Some(style))))
+
   def clip(columns: Columns): Line =
     val (kept, _) = spans.foldLeft((Vector.empty[TextRun], columns.count)) {
       case ((parts, left), part) =>
         if left == 0 then (parts, 0)
         else
-          (
-            parts :+ part.copy(text = part.text.take(Columns(left))),
-            (left - part.text.width.count).max(0)
-          )
+          val partWidth = part.text.width.count
+          if partWidth <= left then (parts :+ part, left - partWidth)
+          else
+            val sliced = part.text.take(Columns(left))
+            val next = if sliced.value.isEmpty then parts else parts :+ part.copy(text = sliced)
+            (next, 0)
     }
     Line(kept)
+
   private[tui] def drop(columns: Columns): Line =
     val (rest, _) = spans.foldLeft((Vector.empty[TextRun], columns.count)) {
       case ((parts, left), part) =>
-        if left >= part.text.width.count then (parts, left - part.text.width.count)
-        else (parts :+ part.copy(text = part.text.drop(Columns(left))), 0)
+        if left == 0 then (parts :+ part, 0)
+        else
+          val partWidth = part.text.width.count
+          if left >= partWidth then (parts, left - partWidth)
+          else (parts :+ part.copy(text = part.text.drop(Columns(left))), 0)
     }
     Line(rest)
+
   def pad(columns: Columns): Line =
     val clipped = clip(columns)
-    val remaining = Columns(columns.count - clipped.spans.iterator.map(_.text.width.count).sum)
-    Line(clipped.spans :+ TextRun(PrintableCells.spaces(remaining), Tone.Normal))
+    val remaining = Columns(columns.count - clipped.width.count)
+    if remaining.count == 0 then clipped
+    else Line(clipped.spans :+ TextRun(PrintableCells.spaces(remaining), Tone.Normal))
+
+  /** Fit the line within `columns`, applying an overflow marker when truncated. */
+  def truncate(columns: Columns, overflow: Overflow = Overflow.Clip): Line =
+    if width.count <= columns.count then this
+    else
+      overflow match
+        case Overflow.Clip => clip(columns)
+        case Overflow.Ellipsis(marker) =>
+          val limit = columns.count
+          val markerWidth = marker.width.count
+          if limit == 0 then Line(Vector.empty)
+          else if limit < markerWidth then clip(columns)
+          else
+            val prefix = clip(Columns(limit - markerWidth))
+            val carrier = prefix.spans.reverseIterator
+              .find(_.text.value.nonEmpty)
+              .orElse(spans.find(_.text.value.nonEmpty))
+              .orElse(spans.headOption)
+            val markerTone = carrier.fold(Tone.Normal)(_.tone)
+            val markerResolved = carrier.flatMap(_.resolvedStyle)
+            Line(prefix.spans :+ TextRun(marker.cells, markerTone, markerResolved))
+
+  /** Align a line inside `columns`, truncating according to `overflow` when wider. */
+  def align(
+      columns: Columns,
+      alignment: Alignment,
+      overflow: Overflow = Overflow.Clip
+  ): Line =
+    val fitted = truncate(columns, overflow)
+    val gap = (columns.count - fitted.width.count).max(0)
+    if gap == 0 then fitted
+    else
+      val left = alignment match
+        case Alignment.Left => 0
+        case Alignment.Right => gap
+        case Alignment.Center => gap / 2
+      val right = gap - left
+      val leading =
+        if left == 0 then Vector.empty
+        else Vector(TextRun(PrintableCells.spaces(Columns(left)), Tone.Normal))
+      val trailing =
+        if right == 0 then Vector.empty
+        else Vector(TextRun(PrintableCells.spaces(Columns(right)), Tone.Normal))
+      Line(leading ++ fitted.spans ++ trailing)
+  end align
+
+  /** Wrap this styled line within `columns`, preserving span styles across line breaks. */
+  def wrap(columns: Columns, mode: Wrap = Wrap.Word): Vector[Line] =
+    Line.PositiveColumnsScope.PositiveColumns.from(columns) match
+      case None => Vector.empty
+      case Some(limit) =>
+        if mode == Wrap.NoWrap then Vector(clip(columns))
+        else Line.wrapStyled(spans, limit, mode)
 end Line
 
 object Line:
@@ -71,9 +137,199 @@ object Line:
   def plain(raw: String, tone: Tone = Tone.Normal): Line =
     Line(Vector(TextRun(PrintableCells.sanitize(raw), tone)))
 
+  private object PositiveColumnsScope:
+    opaque type PositiveColumns = Int
+    object PositiveColumns:
+      def from(columns: Columns): Option[PositiveColumns] =
+        if columns.count > 0 then Some(columns.count) else None
+      extension (cols: PositiveColumns)
+        def count: Int = cols
+        def toColumns: Columns = Columns(cols)
+  import PositiveColumnsScope.PositiveColumns
+
+  final private case class StyledCell(
+      grapheme: Grapheme,
+      tone: Tone,
+      resolved: Option[Style]
+  ):
+    def width: Columns = grapheme.width
+    def isSpace: Boolean = grapheme.value == " "
+
+  private val questionGrapheme: Grapheme = PrintableCells.sanitize("?").clusters.head
+
+  private def buildLine(cells: Vector[StyledCell]): Line =
+    if cells.isEmpty then Line.plain("")
+    else
+      val runs = Vector.newBuilder[TextRun]
+      var i = 0
+      while i < cells.size do
+        val first = cells(i)
+        var j = i + 1
+        while j < cells.size &&
+          cells(j).tone == first.tone &&
+          cells(j).resolved == first.resolved
+        do j += 1
+        runs += TextRun(
+          PrintableCells.fromClusters(cells.slice(i, j).map(_.grapheme)),
+          first.tone,
+          first.resolved
+        )
+        i = j
+      Line(runs.result())
+
+  private def wrapStyled(spans: Vector[TextRun], limit: PositiveColumns, mode: Wrap): Vector[Line] =
+    val cells = spans.flatMap { span =>
+      span.text.clusters.map(g => StyledCell(g, span.tone, span.resolvedStyle))
+    }
+    if cells.isEmpty then Vector(Line.plain(""))
+    else
+      mode match
+        case Wrap.NoWrap => Vector(Line(spans).clip(limit.toColumns))
+        case Wrap.Character => wrapCells(cells, limit)
+        case Wrap.Word => wrapWords(cells, limit)
+
+  private def wrapCells(cells: Vector[StyledCell], limit: PositiveColumns): Vector[Line] =
+    val limitCount = limit.count
+    val lines = Vector.newBuilder[Line]
+    var current = Vector.newBuilder[StyledCell]
+    var used = 0
+
+    def flush(): Unit =
+      val built = current.result()
+      if built.nonEmpty then lines += buildLine(built)
+      current = Vector.newBuilder[StyledCell]
+      used = 0
+
+    var i = 0
+    while i < cells.size do
+      val cell = cells(i)
+      val w = cell.width.count
+      if w > limitCount then
+        if used > 0 then flush()
+        lines += buildLine(Vector(cell.copy(grapheme = questionGrapheme)))
+      else
+        if used + w > limitCount then flush()
+        current += cell
+        used += w
+      i += 1
+    if used > 0 then flush()
+    lines.result()
+  end wrapCells
+
+  private enum TokenKind:
+    case Space, Word
+
+  final private case class Token(kind: TokenKind, cells: Vector[StyledCell], width: Columns)
+
+  private def tokenize(cells: Vector[StyledCell]): Vector[Token] =
+    val out = Vector.newBuilder[Token]
+    var i = 0
+    while i < cells.size do
+      val cell = cells(i)
+      if cell.isSpace then
+        var j = i + 1
+        while j < cells.size && cells(j).isSpace do j += 1
+        val slice = cells.slice(i, j)
+        out += Token(TokenKind.Space, slice, Columns(slice.size))
+        i = j
+      else if cell.width.count > 1 then
+        // Wide glyphs (e.g. CJK / emoji) are individually breakable in word wrap.
+        out += Token(TokenKind.Word, Vector(cell), cell.width)
+        i += 1
+      else
+        var j = i + 1
+        while j < cells.size && !cells(j).isSpace && cells(j).width.count == 1 do j += 1
+        val slice = cells.slice(i, j)
+        out += Token(TokenKind.Word, slice, Columns(slice.size))
+        i = j
+      end if
+    end while
+    out.result()
+  end tokenize
+
+  private def wrapWords(cells: Vector[StyledCell], limit: PositiveColumns): Vector[Line] =
+    val limitCount = limit.count
+    val tokens = tokenize(cells)
+    val lines = Vector.newBuilder[Line]
+    var current = Vector.newBuilder[StyledCell]
+    var used = 0
+    var pendingSpace = Vector.empty[StyledCell]
+    var pendingWidth = 0
+    var emittedAnyLine = false
+
+    def flush(): Unit =
+      lines += buildLine(current.result())
+      current = Vector.newBuilder[StyledCell]
+      used = 0
+      pendingSpace = Vector.empty
+      pendingWidth = 0
+      emittedAnyLine = true
+
+    def appendCharWrapped(word: Vector[StyledCell]): Unit =
+      var k = 0
+      while k < word.size do
+        val cell = word(k)
+        val w = cell.width.count
+        if w > limitCount then
+          if used > 0 then flush()
+          lines += buildLine(Vector(cell.copy(grapheme = questionGrapheme)))
+          emittedAnyLine = true
+        else
+          if used + w > limitCount then flush()
+          current += cell
+          used += w
+        k += 1
+
+    var i = 0
+    while i < tokens.size do
+      val token = tokens(i)
+      val tokenWidth = token.width.count
+      token.kind match
+        case TokenKind.Space =>
+          if used == 0 && !emittedAnyLine then
+            // Preserve leading indentation on the first line up to limit.
+            var k = 0
+            while k < token.cells.size && used < limitCount do
+              current += token.cells(k)
+              used += 1
+              k += 1
+          else if used > 0 then
+            pendingSpace = pendingSpace ++ token.cells
+            pendingWidth += tokenWidth
+        case TokenKind.Word =>
+          if used == 0 then
+            if tokenWidth <= limitCount then
+              current ++= token.cells
+              used = tokenWidth
+            else appendCharWrapped(token.cells)
+          else if used + pendingWidth + tokenWidth <= limitCount then
+            current ++= pendingSpace
+            used += pendingWidth
+            pendingSpace = Vector.empty
+            pendingWidth = 0
+            current ++= token.cells
+            used += tokenWidth
+          else
+            flush()
+            if tokenWidth <= limitCount then
+              current ++= token.cells
+              used = tokenWidth
+            else appendCharWrapped(token.cells)
+      end match
+      i += 1
+    end while
+
+    if used > 0 || !emittedAnyLine then flush()
+    lines.result()
+  end wrapWords
+end Line
+
 /** Compose vertical sections with ++ before clipping to the viewport. */
 final case class View(lines: Vector[Line]):
   def ++(other: View): View = View(lines ++ other.lines)
+  def width: Columns = Columns(lines.iterator.map(_.width.count).maxOption.getOrElse(0))
+  def height: Rows = Rows(lines.size)
+  def size: Viewport = Viewport(width, height)
   private[tui] def resolve(theme: Theme): View =
     View(lines.map(line => line.resolve(theme)))
   def fit(size: Viewport): View =
@@ -83,6 +339,19 @@ final case class View(lines: Vector[Line]):
 object View:
   val empty: View = View(Vector.empty)
   def line(text: String, tone: Tone = Tone.Normal): View = View(Vector(Line.plain(text, tone)))
+
+  /** Split `raw` on line breaks (`\r\n` or `\n`), sanitize each paragraph, and wrap to `width`. */
+  def wrap(
+      raw: String,
+      width: Columns,
+      mode: Wrap = Wrap.Word,
+      tone: Tone = Tone.Normal
+  ): View =
+    if width.count == 0 then View.empty
+    else
+      val paragraphs = raw.replace("\r\n", "\n").split("\n", -1).toVector
+      View(paragraphs.flatMap(p => Line.plain(p, tone).wrap(width, mode)))
+end View
 
 /** Applications supply labels and detail views. Status, focus and the viewport are shared. */
 final case class ProgressView[A](title: String, label: A => String, details: A => View):

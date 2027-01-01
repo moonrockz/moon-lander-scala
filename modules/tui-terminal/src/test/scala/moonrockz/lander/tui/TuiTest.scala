@@ -7,6 +7,7 @@ import kyo.test.*
 import org.jline.terminal.{Attributes, Size}
 import org.jline.terminal.impl.DumbTerminal
 import org.jline.utils.NonBlocking
+import scala.compiletime.testing.typeChecks
 import scala.util.Using
 
 class TuiTest extends Test[Async]:
@@ -151,10 +152,10 @@ class TuiTest extends Test[Async]:
     }
   }
   "JW.act R21 decode navigation and consume an unsupported sequence as one key" in {
-    import moonrockz.lander.tui.app.{Action, App, Control, Key, View as Ui}
+    import moonrockz.lander.tui.app.{Action, App, ChordKey, Control, Key, View as Ui}
     val fixture =
       new Fixture(
-        "\u001b[H\u001bOF\u001b[5~\u001b[6~\u001b[3~\u001b[1;5C\u001b[20~\u001b[20;2~\u001bO20~z\u001b[4~\u0015\u0003"
+        "\u001b[H\u001bOF\u001b[5~\u001b[6~\u001b[3~\u001b[1;5C\u001b[20~\u001b[20;2~\u001bO20~z\u001b[999~\u001b[4~\u0015\u0003"
       )
     val program = App[Vector[Key], Key](
       Vector.empty,
@@ -179,12 +180,308 @@ class TuiTest extends Test[Async]:
           Key.PageUp,
           Key.PageDown,
           Key.Delete,
+          Key.ctrl(ChordKey.Right),
           Key.F9,
+          Key.shift(ChordKey.F9),
           Key.Text('z'),
           Key.End,
           Key.Ctrl(Control.U)
         )
       )
+    }
+  }
+
+  "JLayout.unicode R31 JInteract.keys R37 decode printable BMP and non-BMP keys while dropping hazards" in {
+    import moonrockz.lander.tui.app.{Action, App, Key, View as Ui}
+    val input =
+      "é東\u0301\u202e\u2028\u200b\u200d\ufeff\ufe0f🚀한\u0003"
+    val fixture = new Fixture(input)
+    val program = App[Vector[Key], Key](
+      Vector.empty,
+      (keys, key) => Action.Continue(keys :+ key),
+      _ => Ui.text("keys"),
+      _ => true,
+      _ => View.empty,
+      (_, key) => Some(key)
+    )
+    drive(
+      program,
+      Interactive(Mono),
+      Some(new Device(fixture.terminal, () => ())),
+      _ => fail("summary")
+    )(fail("poll")).map { keys =>
+      val rocket = Key.text("🚀").getOrElse(fail("rocket"))
+      assert(keys == Vector(Key.Text('é'), Key.Text('東'), rocket, Key.Text('한')))
+    }
+  }
+
+  "JInteract.workspace R42 MouseTracking.All coalesces 100 motion events, routes clicks/paste and tears down LIFO" in {
+    import moonrockz.lander.tui.app.{Action, App, Id, Input, Kit}
+    val motionFlood = (1 to 100).map(i => s"\u001b[<35;${(i % 40) + 1};3M").mkString
+    // Click "Open" button at (col=2, row=0 -> 1-based 3;1), paste "東京🚀\n" into input, flood 100 moves, Ctrl+C
+    val seq =
+      "\u001b[<0;3;1M\u001b[<0;3;1m" + "\u001b[200~東京🚀\n\u001b[201~" + motionFlood + "\u0003"
+    val fixture = new Fixture(seq)
+    enum St:
+      case Closed
+      case Editing(draft: Input)
+    enum Msg:
+      case Open
+      case Edit(draft: Input)
+      case Done
+    val program = App[St, Msg](
+      St.Closed,
+      (s, m) =>
+        m match
+          case Msg.Open => Action.Continue(St.Editing(Input("")))
+          case Msg.Edit(d) => Action.Continue(St.Editing(d))
+          case Msg.Done => Action.Exit(s)
+      ,
+      {
+        case St.Closed => Kit.button(Id("open"), "Open", Msg.Open)
+        case St.Editing(d) => Kit.input(Id("draft"), d)(Msg.Edit.apply, _ => Msg.Done, Msg.Done)
+      },
+      _ => true,
+      _ => View.empty
+    )
+    var restores = 0
+    drive(
+      program,
+      Interactive(Mono),
+      Some(new Device(fixture.terminal, () => restores += 1)),
+      _ => fail("summary"),
+      MouseTracking.All
+    )(fail("poll")).map { end =>
+      val out = fixture.output.toString(UTF_8)
+      assert(end == St.Editing(Input("東京🚀")))
+      assert(restores == 1)
+      assert(
+        out.startsWith(
+          "\u001b[?1049h\u001b[?2004h\u001b[?1000h\u001b[?1002h\u001b[?1003h\u001b[?1006h"
+        )
+      )
+      assert(
+        out.endsWith(
+          "\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[?2004l\u001b[?1049l"
+        )
+      )
+    }
+  }
+
+  "JInteract.workspace R42 MouseTracking.Buttons enables/disables button tracking without any-event motion" in {
+    import moonrockz.lander.tui.app.{Action, App, View as Ui}
+    val fixture = new Fixture("\u0003")
+    val program = App[Unit, Unit](
+      (),
+      (_, _) => Action.Continue(()),
+      _ => Ui.text("ok"),
+      _ => true,
+      _ => View.empty
+    )
+    var restores = 0
+    drive(
+      program,
+      Interactive(Mono),
+      Some(new Device(fixture.terminal, () => restores += 1)),
+      _ => fail("summary"),
+      MouseTracking.Buttons
+    )(fail("poll")).map { _ =>
+      val out = fixture.output.toString(UTF_8)
+      assert(restores == 1)
+      assert(out.startsWith("\u001b[?1049h\u001b[?2004h\u001b[?1000h\u001b[?1002h\u001b[?1006h"))
+      assert(!out.contains("\u001b[?1003h") && !out.contains("\u001b[?1003l"))
+      assert(out.endsWith("\u001b[?1006l\u001b[?1002l\u001b[?1000l\u001b[?2004l\u001b[?1049l"))
+    }
+  }
+
+  "JInteract.workspace R42 MouseTracking.All tears down LIFO on exception and fiber interruption" in {
+    import moonrockz.lander.tui.app.{Action, App, View as Ui}
+    val program = App[Unit, Unit](
+      (),
+      (_, _) => Action.Continue(()),
+      _ => Ui.text("ok"),
+      _ => false,
+      _ => View.empty
+    )
+    val exFixture = new Fixture("x")
+    var exRestores = 0
+    val onException = Abort
+      .run[Throwable](
+        drive(
+          program,
+          Interactive(Mono),
+          Some(new Device(exFixture.terminal, () => exRestores += 1)),
+          _ => fail("summary"),
+          MouseTracking.All
+        )(Sync.defer(throw new IllegalStateException("boom")))
+      )
+      .map { res =>
+        val out = exFixture.output.toString(UTF_8)
+        assert(!res.isSuccess && exRestores == 1)
+        assert(
+          out.endsWith(
+            "\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[?2004l\u001b[?1049l"
+          )
+        )
+      }
+    val intFixture = new Fixture("x")
+    var intRestores = 0
+    val onInterrupt = Scope.run {
+      for
+        entered <- Fiber.Promise.init[Unit, Any]
+        running <- Fiber.init(
+          drive(
+            program,
+            Interactive(Mono),
+            Some(new Device(intFixture.terminal, () => intRestores += 1)),
+            _ => fail("summary"),
+            MouseTracking.All
+          )(entered.completeUnitDiscard.andThen(Async.never))
+        )
+        _ <- entered.get
+        _ <- running.interruptAwait
+      yield
+        val out = intFixture.output.toString(UTF_8)
+        assert(intRestores == 1)
+        assert(
+          out.endsWith(
+            "\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[?2004l\u001b[?1049l"
+          )
+        )
+    }
+    onException.andThen(onInterrupt)
+  }
+
+  "JInteract.workspace R42 failed enter through Tui.drive emits zero disable sequences and close is idempotent" in {
+    import moonrockz.lander.tui.app.{Action, App, View as Ui}
+    val out = new ByteArrayOutputStream()
+    val input = NonBlocking.nonBlockingPumpInputStream(1)
+    val failingTerminal = new DumbTerminal(input, out):
+      override def enterRawMode(): Attributes = throw new IllegalStateException("raw mode denied")
+    var restores = 0
+    val program = App[Unit, Unit](
+      (),
+      (_, _) => Action.Continue(()),
+      _ => Ui.text("ok"),
+      _ => true,
+      _ => View.empty
+    )
+    Abort
+      .run[Throwable](
+        drive(
+          program,
+          Interactive(Mono),
+          Some(new Device(failingTerminal, () => restores += 1)),
+          _ => fail("summary"),
+          MouseTracking.All
+        )(fail("poll"))
+      )
+      .map { result =>
+        assert(!result.isSuccess)
+        assert(restores == 1)
+        assert(out.toString(UTF_8).isEmpty)
+
+        // Direct Screen.close idempotence & opaque ModeFrames type safety
+        val out2 = new ByteArrayOutputStream()
+        val term2 = new DumbTerminal(NonBlocking.nonBlockingPumpInputStream(1), out2):
+          override def enterRawMode(): Attributes = throw new IllegalStateException("denied")
+        var restores2 = 0
+        val screen = new Screen(new Device(term2, () => restores2 += 1), Mono, MouseTracking.All)
+        assert(screen.state == ScreenState.Acquired)
+        assert(scala.util.Try(screen.enter()).isFailure)
+        assert(screen.state == ScreenState.Acquired)
+        screen.close()
+        screen.close()
+        assert(screen.state == ScreenState.Closed)
+        assert(restores2 == 1 && out2.toString(UTF_8).isEmpty)
+        assert(!typeChecks("""val e: Tui.Screen.ModeFrames.EnableModes = "raw""""))
+        assert(!typeChecks("""val d: Tui.Screen.ModeFrames.DisableModes = "raw""""))
+      }
+  }
+
+  "JInteract.workspace R42 open input stream with no buffered characters never blocks background polling or mouse motion" in {
+    import moonrockz.lander.tui.app.{Action, App, Id, Key, Kit}
+    val out = new ByteArrayOutputStream()
+    val pump = NonBlocking.nonBlockingPumpInputStream(1024)
+    val terminal = new DumbTerminal(pump, out)
+    terminal.setSize(new Size(40, 8))
+    var restores = 0
+    var polls = 0
+
+    enum Msg:
+      case Tick
+      case Quit
+
+    final case class State(ticks: Int = 0)
+
+    val program = App[State, Msg](
+      State(),
+      (s, m) =>
+        m match
+          case Msg.Tick =>
+            val next = s.copy(ticks = s.ticks + 1)
+            if next.ticks >= 4 then Action.Exit(next) else Action.Continue(next)
+          case Msg.Quit => Action.Exit(s)
+      ,
+      s => Kit.button(Id("btn"), s"Ticks: ${s.ticks}", Msg.Quit),
+      s => s.ticks >= 4,
+      _ => View.empty,
+      (_, k) => Option.when(k == Key.Text('q'))(Msg.Quit)
+    )
+
+    Sync.acquireReleaseWith(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close())) { writer =>
+      drive(
+        program,
+        Interactive(Mono),
+        Some(new Device(terminal, () => restores += 1)),
+        _ => fail("summary"),
+        MouseTracking.All
+      )(Sync.defer {
+        polls += 1
+        if polls == 2 then
+          // Write a single mouse Move while keeping the input stream OPEN with no trailing byte.
+          writer.write("\u001b[<35;3;1M".getBytes(UTF_8))
+          writer.flush()
+        Some(Msg.Tick)
+      }).map { end =>
+        assert(end.ticks == 4)
+        assert(polls == 4)
+        assert(restores == 1)
+        assert(out.toString(UTF_8).contains("Ticks: 3"))
+      }
+    }
+  }
+
+  "JInteract.paste R38 R42 oversized paste over maxPasteDrainChars retains framing through Tui.drive without firing quit" in {
+    import moonrockz.lander.tui.app.{Action, App, Id, Input, Key, Kit}
+    val over = "a" * TerminalInput.maxPasteDrainChars
+    val seq = s"\u001b[200~${over}q\u001b[201~x\u0003"
+    val fixture = new Fixture(seq)
+    enum Msg:
+      case Edit(draft: Input)
+      case Quit
+    val program = App[(Input, Boolean), Msg](
+      (Input(""), false),
+      (s, m) =>
+        m match
+          case Msg.Edit(d) => Action.Continue((d, s._2))
+          case Msg.Quit => Action.Exit((s._1, true))
+      ,
+      s => Kit.input(Id("draft"), s._1)(Msg.Edit.apply, _ => Msg.Quit, Msg.Quit),
+      _ => true,
+      _ => View.empty,
+      (_, k) => Option.when(k == Key.Text('q'))(Msg.Quit)
+    )
+    drive(
+      program,
+      Interactive(Mono),
+      Some(new Device(fixture.terminal, () => ())),
+      _ => fail("summary"),
+      MouseTracking.All
+    )(fail("poll")).map { case (draft, quitTriggered) =>
+      assert(!quitTriggered)
+      assert(draft.text.length == TerminalInput.maxPasteChars + 1)
+      assert(draft.text.endsWith("ax"))
     }
   }
 end TuiTest

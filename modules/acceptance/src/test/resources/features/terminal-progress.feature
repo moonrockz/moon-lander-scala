@@ -104,3 +104,33 @@ Feature: Watch work without interfering with scripts
   Scenario: Keep gallery output out of machine streams
     When I capture the gallery with machine output
     Then the fixture emits no UI output
+
+  @JLayout.unicode @JLayout.wrap @R31 @R32 @R35
+  Scenario: Wrap and align multilingual text without breaking terminal columns
+    When I lay out a multilingual panel with wide CJK glyphs, accents, emoji and escapes
+    Then control escapes are neutralized and every wrapped or bordered line fits display columns
+
+  @JLayout.compose @JLayout.scroll @R33 @R34
+  Scenario: Compose a constrained layout inside a scrollable container
+    When I scroll a responsive multilingual dashboard across vertical and two-axis modes
+    Then scroll offsets clamp cleanly, scrollbars stay bounded and inactive axes reset to zero
+
+  @JLayout.explore @R36
+  Scenario: Explore the multilingual layout and scroll examples in the gallery
+    When I open the layout and scroll previews in the interactive gallery
+    Then both previews cycle their modes cleanly and remain bounded down to one cell
+
+  @JInteract.keys @JInteract.paste @R37 @R38
+  Scenario: Edit with modifier chords, non-BMP clusters and sanitized paste
+    When I apply modifier chords, emoji input and hostile multiline paste in a single-line field
+    Then redundant chords normalize cleanly and pasted escapes or newlines never trigger shortcuts
+
+  @JInteract.mouse @JInteract.focus @R39 @R40 @R41
+  Scenario: Scroll interactive controls by focus and mouse with scoped IDs
+    When I navigate scoped interactive controls inside a scroll container by Tab, click and mouse wheel
+    Then tabbing reveals off-screen controls, wheel scrolls freely and backdrop clicks restore focus
+
+  @JInteract.workspace @R42
+  Scenario: Operate the dual-pane workspace with function keys, chords, paste and mouse
+    When I drive the dual-pane workspace with function keys, Alt chords, paste and pointer clicks
+    Then every modal, menu, filter and rename stays bounded and F10 exits cleanly

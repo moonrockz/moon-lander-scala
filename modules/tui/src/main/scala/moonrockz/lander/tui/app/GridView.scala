@@ -83,8 +83,11 @@ private object GridView:
         val column = model.fields(slot.index.count)
         val value = model.draft match
           case Some(draft) if active =>
-            if inner == 1 && draft.text.nonEmpty then draft.text.takeRight(1)
-            else (draft.text + "_").takeRight(inner)
+            val sanitized = PrintableCells.sanitize(draft.text)
+            if inner == 1 && sanitized.clusters.nonEmpty then
+              val last = sanitized.clusters.last
+              if last.width.count > 1 then "?" else last.value
+            else PrintableCells.sanitize(draft.text + "_").takeRight(Columns(inner)).value
           case _ => column.value(row)
         val label = Line.plain(value, tone).pad(Columns(inner)).paint(column.appearance(row))
         if width < 3 then label
