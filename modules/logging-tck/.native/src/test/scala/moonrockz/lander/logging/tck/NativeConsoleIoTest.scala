@@ -2,6 +2,7 @@ package moonrockz.lander.logging.tck
 
 import kyo.*
 import moonrockz.lander.logging.*
+import scala.scalanative.meta.LinktimeInfo
 import scala.scalanative.unsafe.*
 
 /** The functions of `moonrockz_lander_console_test.c`, which has the meaning of each result. */
@@ -14,11 +15,15 @@ private object ConsoleTestGlue:
   @name("moonrockz_lander_console_test_signal")
   def signal(): CInt = extern
   @blocking
+  @name("moonrockz_lander_console_test_worker")
+  def worker(): CInt = extern
+  @blocking
   @name("moonrockz_lander_console_test_terminal")
   def terminal(): CInt = extern
   @blocking
   @name("moonrockz_lander_console_test_slow")
   def slow(): CInt = extern
+end ConsoleTestGlue
 
 /** The console scenarios of the TCK on the Scala Native adapter, on the standard streams of the
   * test process, and the rules that only this adapter has.
@@ -56,6 +61,10 @@ class NativeConsoleIoTest extends ConsoleIoContract with NativeRealFiles:
     Scope
       .run(unread(_.write(moonrockz.lander.logging.Stream.Stderr, "text")))
       .map(result => assert(result.isFailure && ConsoleTestGlue.signal() == 1))
+
+  if !LinktimeInfo.isWindows then
+    "R608 a worker writing to a closed pipe preserves the signal and pipe settings" in
+      assert(ConsoleTestGlue.worker() == 0)
 
   "R608 a real terminal shows colors and each character" in
     assert(ConsoleTestGlue.terminal() == 0)

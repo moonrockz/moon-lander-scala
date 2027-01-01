@@ -9,6 +9,9 @@
 //
 // `terminal` writes to a real terminal, and `slow` writes more than a pipe holds at once. Each
 // gives 0, or the number of the check that failed.
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 #if !defined(_WIN32) && !defined(_XOPEN_SOURCE)
 #define _XOPEN_SOURCE 700
 #endif
@@ -215,6 +218,7 @@ int moonrockz_lander_console_test_slow(void) {
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
@@ -285,6 +289,48 @@ int moonrockz_lander_console_test_signal(void) {
     pthread_sigmask(SIG_BLOCK, NULL, &blocked);
     return sigaction(SIGPIPE, NULL, &now) == 0 && now.sa_handler == SIG_DFL &&
            !sigismember(&pending, SIGPIPE) && !sigismember(&blocked, SIGPIPE);
+}
+
+// Run off the main thread even when the test scheduler happens to use it for the Scala call.
+// On macOS the writer can block SIGPIPE and still have the process die on another thread.
+static void *write_closed_stream(void *arg) {
+    int stream = *(int *)arg;
+    int written = -1;
+    int error = moonrockz_lander_console_write(stream, sample, sizeof(sample) - 1, &written);
+    return error == EPIPE && written == 0 && moonrockz_lander_console_test_signal() ? arg : NULL;
+}
+
+static int check_worker(int stream) {
+    pthread_t worker;
+    void *result = NULL;
+    if (pthread_create(&worker, NULL, write_closed_stream, &stream) != 0 ||
+        pthread_join(worker, &result) != 0 || result != &stream)
+        return 2;
+    return 0;
+}
+
+int moonrockz_lander_console_test_worker(void) {
+    int ends[2];
+    if (pipe(ends) != 0)
+        return 1;
+    close(ends[0]);
+    int failed = check_worker(ends[1]);
+#ifdef __APPLE__
+    if (!failed && (fcntl(ends[1], F_GETNOSIGPIPE) != 0 ||
+                    fcntl(ends[1], F_SETNOSIGPIPE, 1) < 0 ||
+                    check_worker(ends[1]) || fcntl(ends[1], F_GETNOSIGPIPE) != 1))
+        failed = 3;
+#endif
+    close(ends[1]);
+    if (failed)
+        return failed;
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends) != 0)
+        return 4;
+    close(ends[0]);
+    failed = check_worker(ends[1]);
+    close(ends[1]);
+    return failed ? 5 : 0;
 }
 
 int moonrockz_lander_console_test_terminal(void) {
