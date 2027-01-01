@@ -69,3 +69,8 @@ The aggregate `ci-ok` is the intended merge check. A default PR run only establi
 the selected coverage. Report which targets ran or reused a pass. Keep the full
 local check for delivery. Run `mise run lint:ci` when editing the workflow or scope
 policy, and include `ci:tck` for changes to shared conformance cases.
+
+Apply only the labels that the change needs, because macOS and Windows machines are few. Apply
+`ci:signalr-macos` and `ci:signalr-windows` for a change of the signal runs of the SignalR suite, of
+the process signals in `modules/hosting`, of `signalr-peers/dotnet/ConsoleEvents`, or of
+`mise-tasks/check/signalr`. The nightly run of `main` covers both systems for every other change.

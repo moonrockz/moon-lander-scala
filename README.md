@@ -162,8 +162,10 @@ selection. Changing a label alone does not start another run.
 | `ci:windows-native` | `windows-native` | [Scala Native on Windows x64](#scala-native-on-windows), both halves |
 | `ci:tck` | `tck` | Fresh JVM acceptance against pinned MoonSpec JS results |
 | `ci:browser` | `browser` | Chromium and Firefox on PRs. Manual runs also require WebKit. |
-| `ci:signalr` | `signalr` | SignalR against real ASP.NET Core hubs, .NET clients and official JavaScript clients, on Linux, macOS and Windows |
-| `ci:full` | `full` | All nine slices |
+| `ci:signalr` | `signalr` | SignalR on Linux against real ASP.NET Core hubs, .NET clients and official JavaScript clients |
+| `ci:signalr-macos` | `signalr-macos` | The same SignalR suite on macOS |
+| `ci:signalr-windows` | `signalr-windows` | The same SignalR suite on Windows |
+| `ci:full` | `full` | All eleven slices |
 
 PRs automatically select browser checks for browser modules and tests, core,
 configuration, diagnostics, logging, their contracts, build inputs and CI
@@ -174,12 +176,14 @@ cannot consume a two-engine PR pass.
 PRs automatically select the SignalR peers for a change of a SignalR module, of
 `modules/hubs`, of `signalr-peers/`, of the task that runs them, or of
 `browser-tests/package.json`, whose Playwright pin the suite compares with its own.
-The slice runs the whole suite on a Linux, a macOS and a Windows machine, because
-each system sends its own signals, and it passes only when the three passed.
+That selection is Linux only. macOS and Windows send other signals, so a change of the
+signal runs or of the host signals needs `ci:signalr-macos` and `ci:signalr-windows`.
+Without the labels the nightly run finds such a fault after the merge.
 
 Selections add to Linux. For example, **Run workflow** with `js,native` runs
 all three Scala targets. Manual runs start fresh. Main pushes run Linux,
-Scala Native on Linux and the SignalR peers, and merge groups run Linux. A verified PR or push diff confined to
+Scala Native on Linux and the SignalR peers on Linux, and merge groups run Linux. Each
+night `main` runs Linux and the SignalR peers on macOS and Windows. A verified PR or push diff confined to
 `openspec/specs/`, `openspec/changes/` and `openspec/ears.yaml` skips all code
 slices. Changes to the upstream pin, schemas, build or CI configuration still
 trigger code checks.
@@ -221,6 +225,10 @@ the local reference. When adding a module, register it in
 [`website/modules.ts`](website/modules.ts) and add its [guide](website/docs/modules/).
 The production build checks the directory and guides against the generated packages
 and search indexes.
+
+Use `scala` as the language on fenced examples. The site's [Prism rules](website/src/prism/scala.mjs)
+use syntax and naming conventions to distinguish types, calls and bindings. Run
+`npm --prefix website test` to check the highlighting and color contrast in both themes.
 
 On a push to `main`, CI publishes the checked `website/build` to GitHub Pages
 after `ci-ok` passes. Pull requests only build and check the site. A run skips

@@ -6,11 +6,15 @@ on:
   pull_request:
     branches: [main]
   merge_group:
+  # The slices that main does not run on a push, see `select` in scripts/ci/src/main/scala/Policy.scala.
+  schedule:
+    - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
       slices:
         description: >-
-          Linux plus comma-separated windows, macos, js, native, windows-native, tck, browser, signalr or full
+          Linux plus comma-separated windows, macos, js, native, windows-native, tck, browser, signalr,
+          signalr-macos, signalr-windows or full
         type: string
         default: linux
       publish_pages:
@@ -281,39 +285,45 @@ jobs:
       - run: mise run test:browser:full
         if: github.event_name == 'workflow_dispatch'
 
-  # The SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes, the
-  # official JavaScript client in Node.js and Bun, and the Scala.js client in Node.js, Bun and
-  # Chromium. Only this job installs the .NET SDKs and Bun.
-  # The suite runs on each system, because its signal runs send what that system has: SIGINT and
-  # SIGTERM on Linux and macOS, and Ctrl+C on Windows. A failure on one system does not cancel the
-  # other two. The slice passes when the three pass.
+  # The signal runs of this suite send what the system has: SIGINT and SIGTERM on Linux and macOS,
+  # and Ctrl+C on Windows. Linux runs for each pull request that changes a SignalR input. The other
+  # two run each night on main, and on a pull request only with their labels, so that no pull request
+  # waits for their machines unasked.
   signalr:
     name: SignalR peers
     needs: scope
     if: fromJSON(needs.scope.outputs.plan || '{}').signalr == 'run'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        # The task is a POSIX shell file, and it reads the system with `uname`.
-        shell: bash
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/signalr-peers
+
+  signalr-macos:
+    name: SignalR peers on macOS
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').signalr-macos == 'run'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
         with:
-          tools: java sbt node dotnet bun
-      # The browser pair needs Chromium with its system packages, in the version of the lock file.
-      - run: npm ci --no-audit --no-fund
-        working-directory: signalr-peers/js
-      - run: npx --no-install playwright install --with-deps chromium
-        working-directory: signalr-peers/js
-      - run: mise run check:signalr
+          persist-credentials: false
+      - uses: ./.github/actions/signalr-peers
+
+  signalr-windows:
+    name: SignalR peers on Windows
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan || '{}').signalr-windows == 'run'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/signalr-peers
 
   # Reject old runs before they can replace a pending deployment. Unselected CI slices skip by design.
   pages-ready:
@@ -374,7 +384,8 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [scope, lint, docs, linux, windows, macos, js, native, windows-native, tck, browser, signalr]
+    needs: [scope, lint, docs, linux, windows, macos, js, native, windows-native, tck, browser, signalr,
+            signalr-macos, signalr-windows]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -463,6 +474,26 @@ jobs:
         with:
           path: ci-passed.txt
           key: ci-signalr-passed-v2-${{ needs.scope.outputs.suffix }}
+
+      - name: Save signalr-macos pass
+        if: >-
+          steps.marker.outcome == 'success' &&
+          contains(fromJSON(steps.evaluate.outputs.passed), 'signalr-macos')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-signalr-macos-passed-v2-${{ needs.scope.outputs.suffix }}
+
+      - name: Save signalr-windows pass
+        if: >-
+          steps.marker.outcome == 'success' &&
+          contains(fromJSON(steps.evaluate.outputs.passed), 'signalr-windows')
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ci-passed.txt
+          key: ci-signalr-windows-passed-v2-${{ needs.scope.outputs.suffix }}
 
       - name: Require every selected slice and all validation jobs
         if: always() && steps.evaluate.outputs.ok != 'true'

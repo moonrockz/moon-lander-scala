@@ -151,7 +151,12 @@ covers typed results, selective reads, wait budgets and deterministic scripts.
 [J2.13 — Name actors and compose typed directories](named-actors.md) covers
 checked actor names, monotonic lifetime addresses, explicit owner scopes with
 atomic reservation and cleanup, and immutable typed directories with explicit
-name conflicts. Base actors, workers and eventing bridges remain partial.
+name conflicts.
+[J2.14 — Build actor services, destinations, topics, and structured scopes](actor-services-topics.md)
+adds automatic request responders, serialized heterogeneous services, typed
+send-only destinations, scoped publish/subscribe topics, structured sibling
+supervision, bounded cumulative cleanup, and full 90-scenario `actors` parity.
+`actors` is ported; workers and eventing bridges remain partial.
 
 ## J3 — Host and connect real-time SignalR hubs
 

@@ -37,6 +37,12 @@ final class ActorTestClock private (control: Clock.TimeControl, turn: Meter):
     work.foreach(_.add(alarm, ScriptDeadline.after(this, delay)))
     alarm
   }
+  private[actors] def registerAt(deadline: Duration)(using AllowUnsafe): Option[Alarm] =
+    synchronized {
+      val rem = deadline.minusOrZero(calendar.now)
+      if rem <= Duration.Zero then None
+      else Some(install(rem))
+    }
   // A concurrent advance must see either no park or its entire alarm, never a stale start.
   private[actors] def registerRead(left: WaitRemaining)(using AllowUnsafe): ReadWindow =
     synchronized {
@@ -134,6 +140,30 @@ private[actors] class ActorClock(val underlying: Clock, val control: Option[Acto
           ) { alarm =>
             Async.raceFirst[E, A, Any](Async.defer(body), alarm.await.andThen(Abort.fail(error)))
           }
+        }
+
+  /** Run `body` against an exact absolute monotonic `deadline` without millisecond rounding or a
+    * read-then-register gap on `ActorTestClock`.
+    */
+  def withinDeadline[E: ConcreteTag, A](deadline: Duration, error: E)(
+      body: => A < (Async & Abort[E])
+  ): A < (Async & Abort[E]) =
+    control match
+      case None =>
+        Clock.let(underlying)(
+          Clock.nowMonotonic.map { now =>
+            val rem = deadline.minusOrZero(now)
+            if rem <= Duration.Zero then Abort.fail(error)
+            else Async.timeoutWithError[E, A, Any](rem, Result.Failure(error))(body)
+          }
+        )
+      case Some(clock) =>
+        Sync.acquireReleaseWith(Sync.Unsafe.defer(clock.registerAt(deadline)))(opt =>
+          Sync.defer(opt.foreach(_.release()))
+        ) {
+          case None => Abort.fail(error)
+          case Some(alarm) =>
+            Async.raceFirst[E, A, Any](Async.defer(body), alarm.await.andThen(Abort.fail(error)))
         }
 end ActorClock
 object ActorClock:
