@@ -314,12 +314,14 @@ object Toolchain:
           sys.exit(2)
         case Right(theme) => theme
 
-    def runFixture[S, M](flag: "--workspace" | "--panes", fixture: App[S, M]): Unit =
+    def runFixture[S, M](flag: "--workspace" | "--panes" | "--gallery", base: Theme)(
+        fixture: Theme => App[S, M]
+    ): Unit =
       val options = args.toVector.filterNot(_ == flag)
       if options.contains("--table") then
         if output != Output.Machine then System.err.println("Choose one terminal example.")
         sys.exit(2)
-      val themed = fixture.copy(theme = load(options, fixture.theme))
+      val themed = fixture(load(options, base))
       val _ = Sync.Unsafe
         .evalOrThrow(
           Fiber
@@ -327,9 +329,14 @@ object Toolchain:
             .map(_.block(Duration.Infinity))
         )
         .getOrElse(sys.error("terminal demo failed"))
+    end runFixture
 
-    if args.contains("--panes") then return runFixture("--panes", Panes.app)
-    if args.contains("--workspace") then return runFixture("--workspace", Review.app)
+    if args.contains("--gallery") then
+      return runFixture("--gallery", Gallery.app.theme)(Gallery.application)
+    if args.contains("--panes") then
+      return runFixture("--panes", Panes.app.theme)(t => Panes.app.copy(theme = t))
+    if args.contains("--workspace") then
+      return runFixture("--workspace", Review.app.theme)(t => Review.app.copy(theme = t))
     if args.contains("--tree") then
       val allowed = Set("--tree", "--ascii", "--plain", "--machine", "--no-color")
       if !args.forall(allowed) then

@@ -87,6 +87,9 @@ mise exec -- java @target/tui.args
 
 [![Simulated toolchain resolution showing the failed sbt checksum in the activity log.](website/docs/journeys/img/tui-progress.png)](website/docs/journeys/img/tui-progress.png "Open full-size screenshot")
 
+Add `--gallery` to explore the [interactive component gallery](website/docs/journeys/terminal-gallery.md).
+Press `/` to find a control, `t` to change themes and `q` to quit.
+
 Add `--workspace` to the Java command for a [keyboard-driven file review](website/docs/journeys/terminal-workspaces.md).
 The example uses simulated changes. Press `?` for help.
 

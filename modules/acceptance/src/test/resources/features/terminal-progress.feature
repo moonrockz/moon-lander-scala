@@ -89,3 +89,18 @@ Feature: Watch work without interfering with scripts
   Scenario: Use the menu on the second pane
     When I use a menu to mark and inspect a file in the second pane
     Then the menu returns to that pane with exactly one marked file
+
+  @JGallery.output @R30
+  Scenario Outline: Read the gallery catalogue without a terminal
+    When I capture the gallery with <mode> output
+    Then the gallery lists the examples and their keys once on stderr
+
+    Examples:
+      | mode    |
+      | default |
+      | plain   |
+
+  @JGallery.output @R30
+  Scenario: Keep gallery output out of machine streams
+    When I capture the gallery with machine output
+    Then the fixture emits no UI output

@@ -184,11 +184,20 @@ final class HubConnection private (
           outputs <- modify(phaseRef)(_.receive(text))
           ended <- react(outputs, 0, Absent)
         yield ended).map {
-          case Present(info) => requestClose(info)
+          case Present(info) => requestClose(info).andThen(readOut)
           case Absent => receiveLoop
         }
       case ClientSocketEvent.Closed(_) =>
         requestClose(CloseInfo(CloseCause.TransportLost(TransportLostText), None, false))
+    }
+
+  /** Read on until the WebSocket ends, and drop each text. The connection is over, but the close of
+    * the WebSocket waits for the Close frame of the server, and only a reader sees that frame.
+    */
+  private def readOut: Unit < Async =
+    socket.receive.map {
+      case ClientSocketEvent.Text(_) => readOut
+      case ClientSocketEvent.Closed(_) => ()
     }
 
   /** Apply the outputs of one received text. Gives the close information once the state closed. */
