@@ -11,10 +11,11 @@ object NativeFiles:
     * absolute path with `/` separators, which `LoggingSettings.bind` gives on each target.
     *
     * The ownership of a file set is a lock of the operating system on its marker file: the lock of
-    * `flock(2)` on a POSIX platform and the lock of `LockFileEx` on Windows. The marker file stays
-    * after the release, and a marker file that no open file has locked does not stop the next
-    * writer. The lock belongs to the open file and not to the process, so the operating system also
-    * refuses a second writer of the same process.
+    * `flock(2)` on a POSIX platform and the lock of `LockFileEx` on Windows. On Linux it is also a
+    * record lock, so there and on Windows a JVM writer and this one refuse each other. The marker
+    * file stays after the release, and a marker file that no open file has locked does not stop the
+    * next writer. The lock belongs to the open file and not to the process, so the operating system
+    * also refuses a second writer of the same process.
     *
     * The value remembers the directory that it verified, so one value serves one writer: it refuses
     * a second log directory, and a second ownership while it has one.

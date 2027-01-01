@@ -305,6 +305,11 @@ lazy val root = (project in file("."))
     notebooksTck.jvm,
     notebooksTck.js,
     notebooksTck.native,
+    logPrograms.jvm,
+    logPrograms.js,
+    logPrograms.native,
+    nodeLogPrograms,
+    nativeLogPrograms,
     browser,
     browserExample,
     lander,
@@ -421,6 +426,11 @@ lazy val root = (project in file("."))
         "notebooksTckJVM" -> (notebooksTck.jvm / Test / testFull / testResultLogger).value,
         "notebooksTckJS" -> (notebooksTck.js / Test / testFull / testResultLogger).value,
         "notebooksTckNative" -> (notebooksTck.native / Test / testFull / testResultLogger).value,
+        "logProgramsJVM" -> (logPrograms.jvm / Test / testFull / testResultLogger).value,
+        "logProgramsJS" -> (logPrograms.js / Test / testFull / testResultLogger).value,
+        "logProgramsNative" -> (logPrograms.native / Test / testFull / testResultLogger).value,
+        "nodeLogPrograms" -> (nodeLogPrograms / Test / testFull / testResultLogger).value,
+        "nativeLogPrograms" -> (nativeLogPrograms / Test / testFull / testResultLogger).value,
         "browser" -> (browser / Test / testFull / testResultLogger).value,
         "lander" -> (lander / Test / testFull / testResultLogger).value,
         "acceptance" -> (acceptance / Test / testFull / testResultLogger).value
@@ -899,6 +909,76 @@ lazy val lander = (project in file("modules/lander"))
       )
     },
     exampleClasspathSettings
+  )
+
+// Programs with a log session, one for each target. The tests start them as processes. `logPrograms`
+// has the programs, the tests of their arguments on each target, and the process tests of the JVM.
+// Two more projects run the same process tests on the linked program of Node.js and of Scala Native,
+// so a run for one target links no program of another one. Not published.
+lazy val logPrograms = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/log-programs"))
+  .dependsOn(logging, testkit)
+  .settings(
+    sharedSettings,
+    name := "moon-lander-log-programs",
+    publish / skip := true,
+    Compile / mainClass := Some("moonrockz.lander.programs.LogProgram")
+  )
+  .jvmConfigure(_.dependsOn(lander, loggingTck.jvm % Test))
+  .jvmSettings(kyoTestJvmSettings, logProgramTestSettings)
+  .jsSettings(
+    kyoTestJsSettings,
+    Compile / scalaJSUseMainModuleInitializer := true,
+    Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.CommonJSModule))
+  )
+  .nativeSettings(kyoTestNativeSettings)
+
+// A process test reads the place of each program from a system property, so it runs in a JVM of its
+// own.
+lazy val logProgramTestSettings = Seq(
+  Test / fork := true,
+  Test / javaOptions += {
+    val converter = fileConverter.value
+    val paths = (LocalProject("logProgramsJVM") / Compile / fullClasspath).value
+      .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
+    "-Dlog.programs.classpath=" + paths.mkString(java.io.File.pathSeparator)
+  }
+)
+
+def logProgramsOn(target: String) = Seq(
+  name := s"moon-lander-log-programs-on-$target",
+  publish / skip := true
+)
+
+lazy val nodeLogPrograms = (project in file("modules/log-programs/on-node"))
+  .enablePlugins(TestCountPlugin)
+  .dependsOn(logPrograms.jvm % "test->test")
+  .settings(
+    sharedSettings,
+    kyoTestJvmSettings,
+    logProgramTestSettings,
+    logProgramsOn("node"),
+    Test / javaOptions += Def.uncached {
+      val _ = (logPrograms.js / Compile / fastLinkJS).value
+      val linked = (logPrograms.js / Compile / fastLinkJS / scalaJSLinkerOutputDirectory).value
+      "-Dlog.programs.script=" + (linked / "main.js").getAbsolutePath
+    }
+  )
+
+lazy val nativeLogPrograms = (project in file("modules/log-programs/on-native"))
+  .enablePlugins(TestCountPlugin)
+  .dependsOn(logPrograms.jvm % "test->test")
+  .settings(
+    sharedSettings,
+    kyoTestJvmSettings,
+    logProgramTestSettings,
+    logProgramsOn("native"),
+    Test / javaOptions += Def.uncached {
+      val linked = (logPrograms.native / Compile / nativeLink).value
+      "-Dlog.programs.executable=" + fileConverter.value.toPath(linked).toAbsolutePath
+    }
   )
 
 // JVM-only BDD acceptance module: cucumber-scala 9.x targets the JVM runtime and executes

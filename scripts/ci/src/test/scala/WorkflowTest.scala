@@ -125,6 +125,13 @@ class WorkflowTest extends Test[Any]:
     assert(windows.contains("run: mise run test:windows-native:${{ matrix.half }}"))
     val runner = read("scripts/ci/windows-native.ps1")
     assert(runner.contains("sbt --server $Commands"))
+    // The script refuses a list of commands that does not match its pattern.
+    val accepted = """ValidatePattern\('(.+)'\)""".r.findFirstMatchIn(runner).get.group(1)
+    halves.foreach { name =>
+      val run = task("test:windows-native:" + name).mkString
+      val commands = """windows-native\.ps1 "([^"]+)"""".r.findFirstMatchIn(run).get.group(1)
+      assert(commands.matches(accepted), name)
+    }
     // Without a limit the test programs of one project can take all memory that Windows has.
     assert(runner.contains("$env:GC_MAXIMUM_HEAP_SIZE = '4G'"))
     assert(runner.contains("[test-counts") && runner.contains("[error"))

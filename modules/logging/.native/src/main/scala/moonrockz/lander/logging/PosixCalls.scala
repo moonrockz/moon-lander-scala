@@ -17,9 +17,9 @@ private[logging] object PosixGlue:
   @name("moonrockz_lander_o_nofollow")
   def noFollow(): CInt = extern
 
-  /** Take the exclusive lock of `flock(2)` for the open file of `descriptor`, without a wait: 0
-    * when the open file has the lock, -1 when another open file has it, and the error number
-    * otherwise.
+  /** Take the exclusive lock for the open file of `descriptor`, without a wait: 0 when the open
+    * file has the lock, -1 when another open file has it, and the error number otherwise. It is the
+    * lock of `flock(2)`, and on Linux also a record lock, which a JVM writer takes.
     */
   @name("moonrockz_lander_lock")
   def lock(descriptor: CInt): CInt = extern
@@ -95,10 +95,10 @@ private[logging] object PosixCalls extends NativeCalls:
   def lock(marker: OpenMarker): Called[LockAnswer] =
     val state = PosixGlue.lock(marker.number)
     if state < 0 then Right(LockAnswer.Held)
-    else if state > 0 then Left(error("flock", state))
+    else if state > 0 then Left(error("lock", state))
     else Right(LockAnswer.Taken(Descriptor.locked(marker)))
 
-  // The close ends the lock of flock(2).
+  // The close ends each lock of the open file.
   def closeMarker(marker: LockedMarker): Called[Unit] = closed(marker)
 
   def close(file: Unlocked): Called[Unit] = closed(file)
