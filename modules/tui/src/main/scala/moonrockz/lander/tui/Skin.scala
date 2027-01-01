@@ -8,6 +8,7 @@ enum Role:
   case Hotkey, Caption, Menu, MenuSelected, Status
   case MenuPopup, MenuDisabled, MenuSeparator
   case ScrollbarTrack, ScrollbarThumb
+  case Card, CardFrame, CardTitle, Badge, Divider, Popover, PopoverFrame, Toast
 
 enum Mark:
   case Clear, Marked

@@ -434,7 +434,13 @@ object TestApp:
       request: Option[Id] = None,
       onFocusMode: OnFocusMode = OnFocusMode.Skip
   ): TestApp[S, M] =
-    val layout = app.view(state).layout(size, app.theme)
+    val baseFocusHint =
+      Option.when(prior.layers.size <= 1)(request).flatten.orElse(prior.layers.headOption.flatten)
+    val layerHints =
+      if prior.layers.isEmpty then Vector(baseFocusHint)
+      else prior.layers.updated(0, baseFocusHint)
+    val layout =
+      View.resolvePortals(app.view(state).layout(size, app.theme), size, app.theme, layerHints)
     val resolvedPath = prior.resolve(layout, request)
     val active = resolvedPath.active(layout)
     val baseDraw = baseDrawing(layout, resolvedPath)

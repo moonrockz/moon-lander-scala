@@ -484,4 +484,144 @@ class TuiTest extends Test[Async]:
       assert(draft.text.endsWith("ax"))
     }
   }
+
+  "JKit.settings R47 idle-initial animating app ticks interactively and terminates immediately in Plain, Silent and non-TTY Auto" in {
+    import moonrockz.lander.tui.app.{
+      Action,
+      App,
+      Key,
+      Kit,
+      PositiveTicks,
+      SpinnerFrame,
+      ToastLifetime,
+      ToastStack,
+      View as Ui
+    }
+    enum Phase:
+      case Idle
+      case Spinning(frame: SpinnerFrame, left: PositiveTicks)
+
+    final case class AnimState(
+        phase: Phase = Phase.Idle,
+        toasts: ToastStack = ToastStack.empty(),
+        completed: Int = 0
+    ):
+      def animating: Boolean = phase != Phase.Idle || toasts.hasExpiring
+
+    enum AnimMsg:
+      case Start, Tick, Quit
+
+    val program = App[AnimState, AnimMsg](
+      AnimState(),
+      (s, m) =>
+        m match
+          case AnimMsg.Start =>
+            val (ts, _) = s.toasts.push(
+              Severity.Info,
+              "Running",
+              "",
+              ToastLifetime.Expires(PositiveTicks.parse(2).getOrElse(PositiveTicks.one))
+            )
+            Action.Continue(
+              s.copy(
+                phase = Phase
+                  .Spinning(SpinnerFrame.zero, PositiveTicks.parse(2).getOrElse(PositiveTicks.one)),
+                toasts = ts
+              )
+            )
+          case AnimMsg.Tick =>
+            val nextToasts = s.toasts.tick
+            s.phase match
+              case Phase.Idle => Action.Continue(s.copy(toasts = nextToasts))
+              case Phase.Spinning(frame, rem) =>
+                rem.decrement match
+                  case Some(left) =>
+                    Action.Continue(
+                      s.copy(phase = Phase.Spinning(frame.next, left), toasts = nextToasts)
+                    )
+                  case None =>
+                    Action.Continue(
+                      s.copy(phase = Phase.Idle, toasts = nextToasts, completed = s.completed + 1)
+                    )
+          case AnimMsg.Quit => Action.Exit(s)
+      ,
+      s =>
+        val line = s.phase match
+          case Phase.Idle => Ui.text(s"Done: ${s.completed}")
+          case Phase.Spinning(frame, _) => Kit.spinner(frame, "Working")
+        line.withToasts(s.toasts)
+      ,
+      s => !s.animating,
+      s => View.line(s"Summary completed=${s.completed}"),
+      (_, k) =>
+        k match
+          case Key.Text('s') => Some(AnimMsg.Start)
+          case Key.Text('q') => Some(AnimMsg.Quit)
+          case _ => None
+    )
+
+    // 1. Plain terminates immediately without polling
+    var plainSummaries = Vector.empty[String]
+    val checkPlain =
+      drive(program, Plain, fail("acquire"), v => plainSummaries = plainSummaries :+ v.text)(
+        fail("unexpected poll")
+      ).map { end =>
+        assert(end.completed == 0 && plainSummaries == Vector("Summary completed=0"))
+      }
+
+    // 2. Silent (--machine) terminates immediately with zero output and zero polling
+    val checkSilent = drive(program, Silent, fail("acquire"), _ => fail("unexpected summary"))(
+      fail("unexpected poll")
+    ).map(end => assert(end.completed == 0))
+
+    // 3. Non-TTY Interactive (acquire = None) falls back to batch and terminates immediately
+    var nonTtySummaries = Vector.empty[String]
+    val checkNonTty = drive(
+      program,
+      Interactive(Mono),
+      None,
+      v => nonTtySummaries = nonTtySummaries :+ v.text,
+      MouseTracking.All
+    )(fail("unexpected poll")).map { end =>
+      assert(end.completed == 0 && nonTtySummaries == Vector("Summary completed=0"))
+    }
+
+    // 4. Interactive DumbTerminal starts idle, receives 's', polls Tick until animation & toast complete, then quits on 'q'
+    val checkInteractive = Sync
+      .defer {
+        val out = new ByteArrayOutputStream()
+        val pump = NonBlocking.nonBlockingPumpInputStream(256)
+        val terminal = new DumbTerminal(pump, out)
+        terminal.setSize(new Size(40, 8))
+        (out, pump, terminal)
+      }
+      .flatMap { case (out, pump, terminal) =>
+        var restores = 0
+        var ticksDelivered = 0
+        Sync.acquireReleaseWith(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close())) {
+          writer =>
+            writer.write("s".getBytes(UTF_8))
+            writer.flush()
+            drive(
+              program,
+              Interactive(Mono),
+              Some(new Device(terminal, () => restores += 1)),
+              _ => fail("summary"),
+              MouseTracking.All
+            )(Sync.defer {
+              ticksDelivered += 1
+              if ticksDelivered == 2 then
+                writer.write("q".getBytes(UTF_8))
+                writer.flush()
+              Some(AnimMsg.Tick)
+            }).map { end =>
+              assert(end.completed == 1 && !end.animating && end.toasts.isEmpty)
+              assert(ticksDelivered == 2 && restores == 1)
+              assert(out.toString(UTF_8).contains("Done: 1"))
+            }
+        }
+      }
+
+    checkPlain.andThen(checkSilent).andThen(checkNonTty).andThen(checkInteractive)
+  }
 end TuiTest

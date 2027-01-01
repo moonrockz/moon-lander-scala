@@ -179,6 +179,77 @@ class SkinTest extends Test[Any]:
     assert(colors(frame.lines.head).head.isEmpty)
     assert(colors(frame.lines.head).tail.forall(_.contains(Ink.Cyan)))
   }
+
+  "JKit.chrome R44 badges keep distinct severities across dark and midnight skins and honor TOML roles" in {
+    for theme <- Vector(Theme.dark, Theme.midnight) do
+      val rendered = Severity.values.toVector.map { sev =>
+        show(
+          Kit.badge(sev.tag, sev),
+          Viewport(Columns(12), Rows(1)),
+          theme
+        ).snapshot.frame.lines.head.spans.head.style
+      }
+      assert(rendered.distinct.size == 4, s"severities collapsed under $theme: $rendered")
+
+    val custom = Theme
+      .fromSettings(
+        Map(
+          "badge.background" -> "magenta",
+          "card_frame.foreground" -> "green",
+          "divider.foreground" -> "yellow",
+          "toast.background" -> "#102030"
+        ),
+        Theme.midnight
+      )
+      .fold(err => fail(err), identity)
+    val badgeLine =
+      show(
+        Kit.badge("OK", Severity.Success),
+        Viewport(Columns(10), Rows(1)),
+        custom
+      ).snapshot.frame.lines.head
+    assert(badgeLine.spans.head.style.background.contains(Ink.Magenta))
+    assert(badgeLine.spans.head.style.foreground.contains(Ink.Green))
+    assert(custom.roles(Role.CardFrame).foreground.contains(Ink.Green))
+    assert(custom.roles(Role.Divider).foreground.contains(Ink.Yellow))
+    assert(custom.roles(Role.Toast).background == Ink.hex("#102030").toOption)
+
+    // Role.Status, Role.Input and Role.Toast backgrounds survive Theme.midnight (normal bg = Blue) and custom TOML skins
+    val barLine = show(
+      Kit.statusBar(
+        Vector(Line.plain("left")),
+        Vector(Line.plain("mid")),
+        Vector(Line.plain("right"))
+      ),
+      Viewport(Columns(24), Rows(1)),
+      Theme.midnight
+    ).snapshot.frame.lines.head
+    assert(barLine.spans.forall(_.style.background.contains(Ink.Black)), barLine.spans.toString)
+
+    val fieldLine = show(
+      Kit.textField(Id("tf"), Input("abc"))(_ => ()),
+      Viewport(Columns(16), Rows(1)),
+      Theme.midnight
+    ).snapshot.frame.lines.head
+    assert(
+      fieldLine.spans.exists(s =>
+        s.text.value.contains("abc") && s.style.background.contains(Ink.Cyan)
+      ),
+      fieldLine.spans.toString
+    )
+
+    val (tStack, _) = ToastStack.empty().push(Severity.Success, "Saved", "ok")
+    val toastFrame = show(
+      Ui.text("bg").withToasts(tStack, ToastCorner.TopRight),
+      Viewport(Columns(40), Rows(6)),
+      custom
+    ).snapshot.frame
+    val toastBg = Ink.hex("#102030").toOption
+    assert(
+      toastFrame.lines.head.spans.exists(_.style.background == toastBg),
+      s"expected toast border bg $toastBg in ${toastFrame.lines.head.spans}"
+    )
+  }
 end SkinTest
 
 class SkinLaws extends PropertyTest[Any]:
