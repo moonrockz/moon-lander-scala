@@ -140,7 +140,7 @@ final private class HostPrograms[P](machine: Machine[P]):
       case _ => Shutdown.default
     for
       pending <- PendingSignal.init
-      loop <- AtomicRef.init(Loop.Turning)
+      sawStop <- Fiber.Promise.init[Unit, Any]
       result <- LoggedHost.run(
         app("session-host"),
         log(console, directory, Stems.session),
@@ -170,8 +170,9 @@ final private class HostPrograms[P](machine: Machine[P]):
             for
               _ <- say("diagnostic=stop")
               _ <- sayReason(ctx)
-              seen <- loop.get
-              _ <- if seen == Loop.SawStop then say("polled=true") else Kyo.unit
+              _ <-
+                if closing == Closing.Poll then sawStop.get.andThen(say("polled=true"))
+                else Kyo.unit
               _ <- logger.info("diagnostic.last")
               _ <- if closing == Closing.TimedStop then Async.sleep(LongWait) else Kyo.unit
               first <- open.close
@@ -204,7 +205,10 @@ final private class HostPrograms[P](machine: Machine[P]):
               closing match
                 case Closing.Signal => pending.raise(SignalKind.Terminate).andThen(poll(ctx))
                 case Closing.Poll =>
-                  machine.ready.andThen(poll(ctx)).andThen(loop.set(Loop.SawStop))
+                  // The stop also interrupts this fiber, maybe between the loop and its record.
+                  Async.uninterruptible(
+                    machine.ready.andThen(poll(ctx)).andThen(sawStop.completeUnitDiscard)
+                  )
                 case _ => ()
             }
         )
@@ -237,10 +241,6 @@ private object HostPrograms:
   /** When the session of a run closes, and what goes wrong around it. */
   enum Closing derives CanEqual:
     case Ordered, LateFailure, StartFailure, Skipped, TimedStop, Signal, Poll
-
-  /** How far the loop of a command that only polls came. */
-  enum Loop derives CanEqual:
-    case Turning, SawStop
 
   object Stems:
     val host: Stem = must(Stem.parse("host"))

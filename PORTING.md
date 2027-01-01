@@ -2260,6 +2260,16 @@ Seeded faults: 22 faults were put one at a time into `Override.scala`, `Discover
 test at first: an option took the next option as its value, and the test ended as wrong usage for a different
 reason. Two rows were added, and now each fault fails at least one test.
 
+The worker that only polls once lost its line `polled=true`. The stop interrupts the fiber of the command, and
+the interrupt could come between the end of the loop and the record of it. That was a fault of the test program:
+46 of 246 runs on Linux lost the line. The announcement, the loop and its record are now one step that an
+interrupt cannot split, and the stop hook waits for the record. None of 328 runs lost it.
+
+The end with `0xC0000005` and no output that J1.26 describes came again on Windows, in one run of the
+`nativeLogPrograms` suite and in 11 of 480 single starts just after that. All later starts were clean: 1199 of this
+program and 1606 of the one from before this slice. A program file that Windows never ran before made no
+difference. The cause is still not known.
+
 Not covered by a test: the three tests with a real signal on Windows, where a program cannot send a signal to
 one other process. The console events of Windows have their own test since J1.21.
 
