@@ -27,6 +27,11 @@ mise exec -- sbt "tuiDemo/prepareTui"
 mise exec -- java @target/tui.args
 ```
 
+Run `mise exec -- java @target/tui.args --gallery` to try the
+[component gallery](../../website/docs/journeys/terminal-gallery.md).
+Use `1` through `7` to jump to an example, `t` to switch themes and `Esc`
+to return to the list.
+
 Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
 edit a task plan. Press `q` on the dashboard to quit. The demo never
 installs tools or executes tasks. The sbt checksum failure is simulated.
