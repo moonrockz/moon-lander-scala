@@ -187,4 +187,27 @@ class TuiTest extends Test[Async]:
       )
     }
   }
+
+  "JLayout.unicode R31 decode printable BMP keys and drop combining, bidi, format and non-BMP input" in {
+    import moonrockz.lander.tui.app.{Action, App, Key, View as Ui}
+    val input =
+      "é東\u0301\u202e\u2028\u200b\u200d\ufeff\ufe0f🚀한\u0003"
+    val fixture = new Fixture(input)
+    val program = App[Vector[Key], Key](
+      Vector.empty,
+      (keys, key) => Action.Continue(keys :+ key),
+      _ => Ui.text("keys"),
+      _ => true,
+      _ => View.empty,
+      (_, key) => Some(key)
+    )
+    drive(
+      program,
+      Interactive(Mono),
+      Some(new Device(fixture.terminal, () => ())),
+      _ => fail("summary")
+    )(fail("poll")).map { keys =>
+      assert(keys == Vector(Key.Text('é'), Key.Text('東'), Key.Text('한')))
+    }
+  }
 end TuiTest

@@ -7,6 +7,7 @@ enum Role:
   case Dialog, DialogFrame, DialogTitle, DialogAction, Input, Caret
   case Hotkey, Caption, Menu, MenuSelected, Status
   case MenuPopup, MenuDisabled, MenuSeparator
+  case ScrollbarTrack, ScrollbarThumb
 
 enum Mark:
   case Clear, Marked

@@ -43,6 +43,146 @@ object Kit:
       }
     }
 
+  private enum ScrollBars:
+    case None, Vertical, Horizontal, Both
+    def vertical: Boolean = this == Vertical || this == Both
+    def horizontal: Boolean = this == Horizontal || this == Both
+    def withVertical: ScrollBars = if horizontal then Both else Vertical
+    def withHorizontal: ScrollBars = if vertical then Both else Horizontal
+
+  final private case class ScrollResolved(
+      inner: Viewport,
+      contentSize: Viewport,
+      bars: ScrollBars
+  )
+
+  /** Scroll any composed display view along one or two axes with optional proportional scrollbars.
+    */
+  def scroll[M](
+      id: Id,
+      state: ScrollState,
+      axes: ScrollAxes = ScrollAxes.Vertical,
+      scrollbars: ScrollbarPolicy = ScrollbarPolicy.Auto
+  )(content: View[Nothing])(onScroll: ScrollState => M): View[M] =
+    def resolve(size: Viewport, theme: Theme): ScrollResolved =
+      def measureAt(inner: Viewport): Viewport =
+        val first = content.measure(inner, theme)
+        if axes.allowsHorizontal && first.columns.count > inner.columns.count then
+          val wide = first.columns
+          val second = content.measure(Viewport(wide, inner.rows), theme)
+          Viewport(Columns(wide.count.max(second.columns.count)), second.rows)
+        else if axes.allowsVertical && !axes.allowsHorizontal then
+          Viewport(inner.columns, first.rows)
+        else first
+
+      val canV = axes.allowsVertical && size.columns.count >= 2
+      val canH = axes.allowsHorizontal && size.rows.count >= 2
+      val withInitV =
+        if scrollbars == ScrollbarPolicy.Always && canV then ScrollBars.Vertical
+        else ScrollBars.None
+      val initial =
+        if scrollbars == ScrollbarPolicy.Always && canH then withInitV.withHorizontal
+        else withInitV
+
+      @scala.annotation.tailrec
+      def loop(bars: ScrollBars, pass: Int): ScrollResolved =
+        val innerW = Columns((size.columns.count - (if bars.vertical then 1 else 0)).max(0))
+        val innerH = Rows((size.rows.count - (if bars.horizontal then 1 else 0)).max(0))
+        val inner = Viewport(innerW, innerH)
+        val measured = measureAt(inner)
+        val afterV =
+          if !bars.vertical && scrollbars == ScrollbarPolicy.Auto && canV &&
+            measured.rows.count > innerH.count
+          then bars.withVertical
+          else bars
+        val next =
+          if !afterV.horizontal && scrollbars == ScrollbarPolicy.Auto && canH &&
+            measured.columns.count > innerW.count
+          then afterV.withHorizontal
+          else afterV
+        if next == bars || pass >= 3 then ScrollResolved(inner, measured, bars)
+        else loop(next, pass + 1)
+      end loop
+
+      loop(initial, 1)
+    end resolve
+
+    View.responsive { area =>
+      View.themed { theme =>
+        val resolved = resolve(area, theme)
+        View.control(id)(key =>
+          state.handle(key, axes, resolved.contentSize, resolved.inner).map(onScroll)
+        ) { (size, focus) =>
+          if size.columns.count == 0 || size.rows.count == 0 then Block.empty
+          else
+            val inner = resolved.inner
+            val contentSize = resolved.contentSize
+            val layoutSize = Viewport(
+              Columns(
+                if axes.allowsHorizontal then contentSize.columns.count.max(inner.columns.count)
+                else inner.columns.count
+              ),
+              Rows(
+                if axes.allowsVertical then contentSize.rows.count.max(inner.rows.count)
+                else inner.rows.count
+              )
+            )
+            val rendered = content
+              .layout(layoutSize, theme)
+              .draw(Drawing(Vector.empty, Focus.Inactive))
+              .lines
+            val clamped = state.clamp(axes, contentSize, inner).offset
+            val sbTheme = theme.scrollbar
+            val trackStyle = theme.roles
+              .get(Role.ScrollbarTrack)
+              .fold(theme.normal ++ sbTheme.trackStyle)(theme.normal ++ _)
+            val thumbStyle = theme.roles
+              .get(Role.ScrollbarThumb)
+              .fold(
+                theme.normal ++ sbTheme.thumbStyle ++
+                  (if focus == Focus.Active then theme.active else Style.default)
+              )(theme.normal ++ _)
+            val vMetrics =
+              if resolved.bars.vertical then
+                ScrollbarMetrics.vertical(inner.rows, contentSize, inner, clamped)
+              else None
+            val rows = Vector.tabulate(inner.rows.count) { r =>
+              val line = rendered
+                .lift(clamped.y.count + r)
+                .getOrElse(Line.plain(""))
+                .drop(clamped.x)
+                .pad(inner.columns)
+              vMetrics match
+                case None => line
+                case Some(m) =>
+                  val active = r >= m.start.value && r < m.start.value + m.size.value
+                  val cell =
+                    if active then Line.border(sbTheme.thumbVertical, thumbStyle)
+                    else Line.border(sbTheme.trackVertical, trackStyle)
+                  line ++ cell
+            }
+            val bottom =
+              if !resolved.bars.horizontal then Vector.empty
+              else
+                val hMetrics =
+                  ScrollbarMetrics.horizontal(inner.columns, contentSize, inner, clamped)
+                val before = hMetrics.fold(0)(_.start.value)
+                val thumb = hMetrics.fold(inner.columns.count)(_.size.value)
+                val after = (inner.columns.count - before - thumb).max(0)
+                val hBar =
+                  Line.border(sbTheme.trackHorizontal, trackStyle, Columns(before)) ++
+                    Line.border(sbTheme.thumbHorizontal, thumbStyle, Columns(thumb)) ++
+                    Line.border(sbTheme.trackHorizontal, trackStyle, Columns(after))
+                val full =
+                  if resolved.bars.vertical then hBar ++ Line.border(sbTheme.corner, trackStyle)
+                  else hBar
+                Vector(full)
+            Block(rows ++ bottom)
+        }
+      }
+    }
+  end scroll
+
   def list[A, K, M](id: Id, model: Picker[A, K], mark: A => Mark = (_: A) => Mark.Clear)(
       draw: A => Line,
       change: Picker[A, K] => M,
@@ -121,8 +261,8 @@ object Kit:
                       )
                     else Line.styled(" " + label(item) + " ", theme.style(Role.Menu, Tone.Hint))
                   }
-                  val before = labels.take(index).map(_.text.length).sum
-                  val start = (before + labels(index).text.length - area.columns.count).min(before)
+                  val before = labels.take(index).map(_.width.count).sum
+                  val start = (before + labels(index).width.count - area.columns.count).min(before)
                   Block(Vector(labels.reduce(_ ++ _).drop(Columns(start))))
                 }
             }
@@ -299,8 +439,10 @@ object Kit:
     View
       .control(id) {
         case Key.Escape => Some(dismiss)
-        case Key.Text(c) if c >= ' ' && c <= '~' => Some(edit(Search(search.query + c)))
-        case Key.Backspace => Some(edit(Search(search.query.dropRight(1))))
+        case Key.Text(c) if Unicode.isKeyChar(c) => Some(edit(Search(search.query + c)))
+        case Key.Backspace =>
+          val kept = PrintableCells.sanitize(search.query).clusters.dropRight(1)
+          Some(edit(Search(PrintableCells.fromClusters(kept).value)))
         case key =>
           navigate(
             matches.indices.toVector,
@@ -310,8 +452,9 @@ object Kit:
             i => matches(i).message
           )
       } { (size, focus) =>
-        val prompt =
-          Block.line("/ " + search.query.takeRight((size.columns.count - 2).max(0)), Tone.Heading)
+        val shown =
+          PrintableCells.sanitize(search.query).takeRight(Columns((size.columns.count - 2).max(0)))
+        val prompt = Block.line("/ " + shown.value, Tone.Heading)
         val options = if matches.isEmpty then Block.line("No matches", Tone.Hint)
         else
           Block(

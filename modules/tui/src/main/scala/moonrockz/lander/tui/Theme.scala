@@ -68,7 +68,8 @@ final case class Theme(
     table: TableTheme = TableTheme.minimal,
     tree: TreeTheme = TreeTheme.unicode,
     roles: Map[Role, Style] = Map.empty,
-    borders: TableBorders = TableBorders.basic
+    borders: TableBorders = TableBorders.basic,
+    scrollbar: ScrollbarTheme = ScrollbarTheme.unicode
 ):
   def updated(role: Role, style: Style): Theme = copy(roles = roles.updated(role, style))
 
@@ -125,7 +126,9 @@ object Theme:
         MenuSelected -> Style.fg(White).bg(Black),
         Status -> Style.fg(White).bg(Black),
         Hotkey -> Style.fg(White).bg(Black),
-        Caption -> bar
+        Caption -> bar,
+        ScrollbarTrack -> Style.fg(White).bg(Blue).dim,
+        ScrollbarThumb -> Style.fg(Cyan).bg(Blue).bold
       )
     )
   end midnight

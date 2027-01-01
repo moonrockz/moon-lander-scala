@@ -14,13 +14,36 @@ final case class Document private (
 
   private lazy val needle = query.toLowerCase(java.util.Locale.ROOT)
 
-  private def locate(line: Line): Option[Columns] =
-    if query.isEmpty then None
+  final private case class MatchSpan(start: Columns, width: Columns)
+
+  private def locate(line: Line): Option[MatchSpan] =
+    if needle.isEmpty then None
     else
-      val index = line.text
-        .toLowerCase(java.util.Locale.ROOT)
-        .indexOf(needle)
-      Option.when(index >= 0)(Columns(index))
+      val clusters = line.spans.flatMap(_.text.clusters)
+      if clusters.isEmpty then None
+      else
+        val lowered = new StringBuilder(line.text.length)
+        val charToCluster = Vector.newBuilder[Int]
+        var idx = 0
+        while idx < clusters.size do
+          val part = clusters(idx).value.toLowerCase(java.util.Locale.ROOT)
+          val _ = lowered.append(part)
+          var k = 0
+          while k < part.length do
+            charToCluster += idx
+            k += 1
+          idx += 1
+        val pos = lowered.toString.indexOf(needle)
+        if pos < 0 then None
+        else
+          val map = charToCluster.result()
+          val startCluster = map(pos)
+          val endCluster = map((pos + needle.length - 1).min(map.size - 1))
+          val startCol = Columns(clusters.iterator.take(startCluster).map(_.width.count).sum)
+          val matchCols =
+            Columns(clusters.iterator.slice(startCluster, endCluster + 1).map(_.width.count).sum)
+          Some(MatchSpan(startCol, matchCols))
+      end if
 
   lazy val hasMatch: Boolean = query.nonEmpty && lines.exists(line => locate(line).isDefined)
 
@@ -35,20 +58,23 @@ final case class Document private (
   private def seek(indices: Iterator[Rows]): Document =
     indices
       .flatMap { i =>
-        lines.lift(i.count).flatMap(locate).map(position => copy(cursor = i, offset = position))
+        lines
+          .lift(i.count)
+          .flatMap(locate)
+          .map(span => copy(cursor = i, offset = span.start))
       }
       .nextOption()
       .getOrElse(this)
 
   private def highlight(line: Line, theme: Theme): Line = locate(line) match
     case None => line
-    case Some(start) =>
+    case Some(MatchSpan(start, matchWidth)) =>
       val hit =
-        line.drop(start).clip(Columns(query.length)).resolve(theme).mapStyle(_.style.underline)
-      line.clip(start) ++ hit ++ line.drop(Columns(start.count + query.length))
+        line.drop(start).clip(matchWidth).resolve(theme).mapStyle(_.style.underline)
+      line.clip(start) ++ hit ++ line.drop(Columns(start.count + matchWidth.count))
 
   private def pan(to: Columns, width: Columns): Document =
-    val length = current.fold(0)(_.spans.iterator.map(_.text.width.count).sum)
+    val length = current.fold(0)(_.width.count)
     copy(offset = Columns(to.count.min(length - width.count)))
 
   private[app] def handle(key: Key, size: Viewport): Option[Document] =

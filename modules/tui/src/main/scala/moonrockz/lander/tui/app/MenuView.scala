@@ -22,8 +22,8 @@ private object MenuView:
       else Line.styled(" " + group.title + " ", plain)
     }
     val index = active.fold(0)(_.count)
-    val start = parts.take(index).map(_.text.length).sum
-    val shift = Columns(start + parts(index).text.length.min(width.count) - width.count)
+    val start = parts.take(index).map(_.width.count).sum
+    val shift = Columns(start + parts(index).width.count.min(width.count) - width.count)
     val text = parts.reduce(_ ++ _).drop(shift).pad(width)
     Strip(text.mapStyle(span => plain ++ span.explicitStyle), Columns(start - shift.count))
   end strip
@@ -48,9 +48,13 @@ private object MenuView:
       val menu = session.menu
       val framed = height >= 4 && size.columns.count >= 7
       val frame = if framed then 2 else 0
-      val widest = menu.items.foldLeft(0)((n, item) => n.max(item.caption.length))
+      val widest =
+        menu.items.foldLeft(0)((n, item) =>
+          n.max(PrintableCells.sanitize(item.caption).width.count)
+        )
+      val titleWidth = PrintableCells.sanitize(menu.title).width.count
       val width =
-        Columns((widest.max(menu.title.length).max(7) + 3 + frame).min(size.columns.count))
+        Columns((widest.max(titleWidth).max(7) + 3 + frame).min(size.columns.count))
       val rows = Rows((menu.items.size.max(1) + frame).min(height))
       val normal = theme.roles.getOrElse(Role.MenuPopup, theme.style(Role.Menu))
       val local = theme.copy(normal = theme.normal ++ normal)

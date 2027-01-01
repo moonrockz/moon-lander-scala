@@ -34,12 +34,7 @@ final case class Table[A](
     val room = Columns(frame.available.count - columns.size * frame.spacing.count)
     val widths = Table.widths(columns, room, if selection.isEmpty then Some(rows) else None)
     def cell(text: String, field: Table.Column[A], width: Columns, tone: Tone): Line =
-      val gap = (width.count - text.length).max(0)
-      val left = field.alignment match
-        case Alignment.Left => 0
-        case Alignment.Right => gap
-        case Alignment.Center => gap / 2
-      Line.plain(" " * left + text.take(width.count) + " " * (gap - left), tone)
+      Line.plain(text, tone).align(width, field.alignment)
     val fields = columns.zip(widths)
     val body = visible.zipWithIndex.map { (item, i) =>
       val index = Rows(start + i)
@@ -91,7 +86,9 @@ object Table:
       field.width.orElse(
         measure.map(items =>
           Columns(
-            items.foldLeft(field.heading.length.max(1))((n, a) => n.max(field.value(a).length))
+            items.foldLeft(PrintableCells.sanitize(field.heading).width.count.max(1))((n, a) =>
+              n.max(PrintableCells.sanitize(field.value(a)).width.count)
+            )
           )
         )
       )

@@ -231,7 +231,8 @@ object Tui:
       case value if value >= 1 && value <= 26 =>
         Control.values.find(_.toString.head == 'A' + value - 1).map(Key.Ctrl.apply)
       case 27 => escape()
-      case value if value >= 32 && value <= 126 => Some(Key.Text(value.toChar))
+      case value if value >= 32 && value <= 0xffff && Unicode.isKeyChar(value.toChar) =>
+        Some(Key.Text(value.toChar))
       case _ => None
 
     private enum Sequence:
