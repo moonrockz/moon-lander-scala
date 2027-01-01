@@ -191,13 +191,17 @@ object Driver:
           }
         }
       case Scenario.RegularCancel =>
+        // The hub runs the calls of one connection in turn, so another connection asks whether the
+        // call runs.
         connect(target).map { connection =>
-          Fiber.init(Abort.run[ClientError](connection.invoke(ScenarioHub.slow, s"call-$key"))).map {
-            calling =>
-              Async
-                .sleep(100.millis)
-                .andThen(calling.interrupt)
-                .andThen(expectSeen(connection, s"call-$key"))
+          connect(target).map { watcher =>
+            val text = s"call-$key"
+            Fiber.init(Abort.run[ClientError](connection.invoke(ScenarioHub.slow, text))).map {
+              calling =>
+                expectSeen(watcher, ScenarioHub.started(text))
+                  .andThen(calling.interrupt)
+                  .andThen(expectSeen(connection, text))
+            }
           }
         }
       case Scenario.Others =>

@@ -125,6 +125,8 @@ public class ScenarioHub : Hub
     {
         try
         {
+            // The client cancels only a call that runs, so it waits for this text.
+            Seen[$"started-{text}"] = true;
             await Task.Delay(60000, cancelled);
         }
         finally

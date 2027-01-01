@@ -227,10 +227,16 @@ internal sealed class Driver(string hub, string shortHub, string key)
             case "regular-cancel":
             {
                 await using var connection = await Connect();
-                using var cancel = new CancellationTokenSource(100);
+                // The hub runs the calls of one connection in turn, so another connection asks
+                // whether the call runs.
+                await using var watcher = await Connect();
+                using var cancel = new CancellationTokenSource();
+                var call = connection.InvokeAsync("slow", $"call-{key}", cancel.Token);
+                await ExpectSeen(watcher, $"started-call-{key}");
+                await cancel.CancelAsync();
                 try
                 {
-                    await connection.InvokeAsync("slow", $"call-{key}", cancel.Token);
+                    await call;
                 }
                 catch (Exception error) when (error is OperationCanceledException or HubException)
                 {
