@@ -112,8 +112,12 @@ the console events of Windows on Scala Native, and that capability is
 console log on Node.js and Scala Native too, and gives the console and the text
 files the layout of Moon-Lander for MoonBit. J1.24 gives the report of a session
 the failed operation, the file and the error text of each destination, and keeps
-a failed deletion of an old file apart from lost records. The acceptance
-programs are the next part of `logging-sinks`, and `host-lifecycle` follows.
+a failed deletion of an old file apart from lost records. J1.25 runs the
+acceptance programs that have a log session and no host as processes on the
+JVM, on Node.js and on Scala Native, and on Linux a JVM writer and a Scala
+Native writer now stop each other. The acceptance programs with a host need a
+logging bridge for a host on Node.js and Scala Native. They are the next part of
+`logging-sinks`, and `host-lifecycle` follows.
 
 ## J2 — Compose in-process messaging
 

@@ -115,9 +115,10 @@ stop the next writer. Never delete a lock-rule marker while a writer
 runs: its lock stays on the unlinked inode, and a second writer can lock a
 new marker at the same path. The Native adapter does not detect that.
 
-On Windows a JVM writer and a Scala Native writer refuse each other, because
-they lock the same bytes of the marker. On Linux and macOS they take locks of
-two kinds, so do not give them the same file set there.
+On Linux and Windows a JVM writer and a Scala Native writer refuse each other.
+No test shows this on macOS, so do not give them the same file set there. A
+Node.js writer has a rule of its own, so never let it share a file set with a
+writer of another target.
 
 On Node.js the marker file is the ownership. The adapter creates it only
 when no entry has its name. Close deletes only a marker with the same
@@ -326,7 +327,9 @@ One rule is a Scala addition: a JSON Lines file with a broken last line is
 not continued. The writer reads the end of a file only for that rule, so it
 reads no text file.
 
-`logging-sinks` stays `partial` in `openspec/port.yaml`. The pinned
-acceptance programs are open. The J1.19 record names each tested system. A second JVM checks the marker lock
-after a failed release. No test starts competing Node.js or Native writers
-in different processes.
+`logging-sinks` stays `partial` in `openspec/port.yaml`. The J1.19 record names
+each tested system. The module `log-programs` has one program for the JVM,
+Node.js and Scala Native with the sessions of the upstream acceptance programs
+(R613). Its tests start the program as a process, let two processes write one
+file set, and kill a writer. The upstream programs that run a host with a log
+session are open.
