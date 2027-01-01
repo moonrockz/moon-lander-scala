@@ -2840,11 +2840,11 @@ unsigned 64-bit SplitMix64 rendezvous placement (`Membership`, `Rendezvous`),
 safe membership handoffs with key fencing, single-use `FirstAvailable` credits
 and independent growth, full managed bounded admission and single-authority
 `Clock.Deadline` timing, and isolated `ServiceDirectory[Q, A]` routing. Local
-`testFull` runs verify **136 actor unit/law/boundary tests** (34 suites) and
+`testFull` runs verify **138 actor unit/law/boundary tests** (34 suites) and
 **268 actor TCK tests** (10 suites) on each of JVM, Scala.js, and Scala Native,
-plus **44 JVM acceptance tests** (including 205 Cucumber-Scala scenarios and
+plus **55 JVM acceptance tests** (including 205 Cucumber-Scala scenarios and
 `ElasticWorkerGuideSyncTest`), 36 Playwright browser tests, and a clean
-Docusaurus/Scaladoc build (5,395 tests across 90 projects). These local Scala
+Docusaurus/Scaladoc build (5,412 tests across 90 projects). These local Scala
 proofs sit alongside the unchanged 50-case shared MoonSpec comparison
 (`@case.j2.workers`).
 

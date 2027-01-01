@@ -50,22 +50,19 @@ object ManagedSession:
               case Lifecycle.Releasing | Lifecycle.Closed => false
           }
           if shouldRelease then
-            // Run `release()` in a dedicated uninterruptible owner fiber so interrupting the
-            // caller of `close()` or `kill()` can never strand `waitExit()` observers (`J215-C4`).
-            Fiber
-              .initUnscoped(
-                Sync.ensure(
-                  Sync.Unsafe.defer {
-                    exited.synchronized {
-                      state = Lifecycle.Closed
-                    }
-                    exited.completeDiscard(())
+            // Spawn the standalone owner fiber synchronously inside the same `Sync.Unsafe.defer`
+            // step so interrupting the caller of `close()` or `kill()` can never flip `state` to
+            // `Releasing` without starting the release fiber (`J215-C4`).
+            val _ = Fiber.Unsafe.init(
+              Sync.ensure(
+                Sync.Unsafe.defer {
+                  exited.synchronized {
+                    state = Lifecycle.Closed
                   }
-                )(Abort.run[Throwable](Sync.defer(release())).unit)
-              )
-              .unit
-          else ()
-          end if
+                  exited.completeDiscard(())
+                }
+              )(Abort.run[Throwable](Sync.defer(release())).unit)
+            )
         }
       new ManagedSession(initialize, invoke, stopOnce, stopOnce, () => exited.await)
     }

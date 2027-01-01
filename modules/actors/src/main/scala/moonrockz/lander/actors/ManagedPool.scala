@@ -12,7 +12,8 @@ final private[actors] class ManagedPoolHooks(
     val beforePublishLive: SlotId => Unit < Async = _ => (),
     val beforeTeardownComplete: SlotId => Unit < Async = _ => (),
     val beforeReserveAccept: ReservationId => Unit < Async = _ => (),
-    val beforeNaturalExitCommit: SlotId => Unit < Async = _ => ()
+    val beforeNaturalExitCommit: SlotId => Unit < Async = _ => (),
+    val beforeStartGate: SlotId => Unit < Async = _ => ()
 )
 
 private[actors] object ManagedPoolHooks:
@@ -35,7 +36,7 @@ private[actors] object ManagedWorkers:
         new ManagedPoolImpl[Q, A](sizing, dispatch, limits, spec, measure, observe, hooks, clock)(
           driver
         )
-      })(_.triggerShutdownSync)
+      })(_.shutdown)
     }
 end ManagedWorkers
 
@@ -2037,176 +2038,197 @@ final private[actors] class ManagedPoolImpl[Q, A](
             }
       }
 
-    Fiber.initUnscoped(invokeEffect).map { invokeFiber =>
-      atomic {
-        active.task = Some(invokeFiber)
-        val stillAuthorized = phase.isInstanceOf[LivePoolPhase.Open] &&
-          work.state.isInstanceOf[WorkLifecycle.Running] &&
-          !expiredDeadline(work.deadline) &&
-          (slotRuntimes(slotId.value).sessionState match
-            case SlotSessionState.Live(g, _, _, _, _, Some(a)) if g == gen && (a eq active) => true
-            case _ => false)
-        active.startGate.completeDiscard(stillAuthorized)
-      }.andThen(invokeFiber.getResult).map { fiberResult =>
+    hooks.beforeStartGate(slotId).andThen {
+      Fiber.initUnscoped(invokeEffect).map { invokeFiber =>
         atomic {
-          val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
-          val now = clock.nowWorkerTime
-          val slotRt = slotRuntimes(slotId.value)
-          val startedAt = work.state match
-            case WorkLifecycle.Running(_, s) => s
-            case _ => now
-          val wasAlreadySettled = work.state == WorkLifecycle.Settled
-          val deadlineExpiredNow = expiredDeadline(work.deadline)
+          active.task = Some(invokeFiber)
+          val stillAuthorized = phase.isInstanceOf[LivePoolPhase.Open] &&
+            work.state.isInstanceOf[WorkLifecycle.Running] &&
+            !expiredDeadline(work.deadline) &&
+            (slotRuntimes(slotId.value).sessionState match
+              case SlotSessionState.Live(g, _, _, _, _, Some(a)) if g == gen && (a eq active) =>
+                true
+              case _ => false)
+          active.startGate.completeDiscard(stillAuthorized)
+        }.andThen(invokeFiber.getResult).map { fiberResult =>
+          atomic {
+            val out = scala.collection.mutable.ArrayBuffer.empty[SideEffect]
+            val now = clock.nowWorkerTime
+            val slotRt = slotRuntimes(slotId.value)
+            val startedAt = work.state match
+              case WorkLifecycle.Running(_, s) => s
+              case _ => now
+            val wasAlreadySettled = work.state == WorkLifecycle.Settled
+            val deadlineExpiredNow = expiredDeadline(work.deadline)
 
-          val exitedBeforeReply = slotRt.sessionState match
-            case SlotSessionState.ExitedWhileBusy(g, _, a) if g == gen && (a eq active) => true
-            case _ => false
+            val exitedBeforeReply = slotRt.sessionState match
+              case SlotSessionState.ExitedWhileBusy(g, _, a) if g == gen && (a eq active) => true
+              case _ => false
 
-          // Clear active invocation on slot runtime.
-          slotRt.sessionState match
-            case live @ SlotSessionState.Live(g, _, _, _, _, Some(a))
-                if g == gen && (a eq active) =>
-              slotRt.sessionState = live.copy(active = None)
-            case SlotSessionState.ExitedWhileBusy(g, c, a) if g == gen && (a eq active) =>
-              slotRt.sessionState = SlotSessionState.Empty(g, c)
-            case _ => ()
+            // Clear active invocation on slot runtime.
+            slotRt.sessionState match
+              case live @ SlotSessionState.Live(g, _, _, _, _, Some(a))
+                  if g == gen && (a eq active) =>
+                slotRt.sessionState = live.copy(active = None)
+              case SlotSessionState.ExitedWhileBusy(g, c, a) if g == gen && (a eq active) =>
+                slotRt.sessionState = SlotSessionState.Empty(g, c)
+              case _ => ()
 
-          phase match
-            case open: LivePoolPhase.Open =>
-              open.work = open.work - work.id
-              val lane = open.lanes(slotId.value)
-              fiberResult match
-                case Result.Success(InvokeRace.AbortedBeforeStart) =>
-                  if !wasAlreadySettled && deadlineExpiredNow then
-                    if work.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Execution)))
-                    then recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
-                    val (nextSup, _) = lane.supervisor.step(
-                      SupervisorEvent.WorkerCrashedOrTimedOut(
-                        "request deadline exceeded before invocation",
-                        timedOut = true,
-                        now = now
-                      )
-                    )
-                    val nextAct: LiveSlotActivity =
-                      if exitedBeforeReply then LiveSlotActivity.Cold
-                      else LiveSlotActivity.Draining(work.request)
-                    updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
-                    if !exitedBeforeReply then
-                      out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
-                    reconcileLocked(open, now, out)
-
-                case Result.Success(InvokeRace.Resulted(Result.Success(reply)))
-                    if !wasAlreadySettled && !deadlineExpiredNow =>
-                  val _ = work.settle(Result.succeed(reply))
-                  val elapsed = startedAt.remainingUntil(now)
-                  recordMeasureLocked(out, PoolEvent.Completed(slotId, elapsed))
+            phase match
+              case open: LivePoolPhase.Open =>
+                open.work = open.work - work.id
+                val lane = open.lanes(slotId.value)
+                if wasAlreadySettled then
                   if exitedBeforeReply then
-                    val (nextSup, actions) =
-                      lane.supervisor.step(SupervisorEvent.FinalReply(callId, now))
-                    actions.foreach {
-                      case SupervisorAction.RecordUnexpectedExit(reason) =>
-                        out += SideEffect.Observe(WorkerEvent.UnexpectedExit(slotId, reason))
+                    lane match
+                      case LiveLane.Member(sup, _, _: LiveSlotActivity.Draining) =>
+                        updateLaneSupervisorLocked(open, slotId, sup, LiveSlotActivity.Cold)
+                        reconcileLocked(open, now, out)
                       case _ => ()
-                    }
-                    updateLaneSupervisorLocked(open, slotId, nextSup, LiveSlotActivity.Cold)
-                  else
-                    val (readySup, _) =
-                      lane.supervisor.step(SupervisorEvent.CallFinished(callId, now))
-                    val liveStill = slotRt.sessionState match
-                      case SlotSessionState.Live(g, _, _, _, _, None) if g == gen => true
-                      case _ => false
-                    if liveStill && readySup.state.isInstanceOf[SupervisorState.Ready] then
-                      val nextOrder = open.nextCreditOrder.next
-                      open.nextCreditOrder = nextOrder
-                      val credit = ReadyCredit(slotId, gen, nextOrder)
-                      open.lanes = open.lanes.updated(
-                        slotId.value,
-                        LiveLane.Member(readySup, now, LiveSlotActivity.Ready(credit))
+                else
+                  fiberResult match
+                    case Result.Success(InvokeRace.AbortedBeforeStart) =>
+                      val err: ManagedPoolError =
+                        if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
+                        else
+                          ManagedPoolError.Failed(
+                            new RuntimeException("worker exited before invocation started")
+                          )
+                      if work.settle(Result.fail(err)) && deadlineExpiredNow then
+                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                      val reason =
+                        if deadlineExpiredNow then "request deadline exceeded before invocation"
+                        else "worker exited before invocation started"
+                      val (nextSup, _) = lane.supervisor.step(
+                        SupervisorEvent.WorkerCrashedOrTimedOut(
+                          reason,
+                          timedOut = deadlineExpiredNow,
+                          now = now
+                        )
                       )
-                    else updateLaneSupervisorLocked(open, slotId, readySup, LiveSlotActivity.Cold)
-                  end if
-                  reconcileLocked(open, now, out)
+                      if exitedBeforeReply && observe.isDefined then
+                        out += SideEffect.Observe(WorkerEvent.UnexpectedExit(slotId, reason))
+                      val nextAct: LiveSlotActivity =
+                        if exitedBeforeReply then LiveSlotActivity.Cold
+                        else LiveSlotActivity.Draining(work.request)
+                      updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
+                      if !exitedBeforeReply then
+                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                      reconcileLocked(open, now, out)
 
-                case Result.Success(InvokeRace.Resulted(Result.Success(_)))
-                    if !wasAlreadySettled && deadlineExpiredNow =>
-                  if work.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Execution))) then
-                    recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
-                  val (nextSup, _) = lane.supervisor.step(
-                    SupervisorEvent.WorkerCrashedOrTimedOut(
-                      "request deadline exceeded during execution",
-                      timedOut = true,
-                      now = now
-                    )
-                  )
-                  val nextAct: LiveSlotActivity =
-                    if exitedBeforeReply then LiveSlotActivity.Cold
-                    else LiveSlotActivity.Draining(work.request)
-                  updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
-                  if !exitedBeforeReply then
-                    out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
-                  reconcileLocked(open, now, out)
+                    case Result.Success(InvokeRace.Resulted(Result.Success(reply)))
+                        if !deadlineExpiredNow =>
+                      val _ = work.settle(Result.succeed(reply))
+                      val elapsed = startedAt.remainingUntil(now)
+                      recordMeasureLocked(out, PoolEvent.Completed(slotId, elapsed))
+                      if exitedBeforeReply then
+                        val (nextSup, actions) =
+                          lane.supervisor.step(SupervisorEvent.FinalReply(callId, now))
+                        actions.foreach {
+                          case SupervisorAction.RecordUnexpectedExit(reason) =>
+                            out += SideEffect.Observe(WorkerEvent.UnexpectedExit(slotId, reason))
+                          case _ => ()
+                        }
+                        updateLaneSupervisorLocked(open, slotId, nextSup, LiveSlotActivity.Cold)
+                      else
+                        val (readySup, _) =
+                          lane.supervisor.step(SupervisorEvent.CallFinished(callId, now))
+                        val liveStill = slotRt.sessionState match
+                          case SlotSessionState.Live(g, _, _, _, _, None) if g == gen => true
+                          case _ => false
+                        if liveStill && readySup.state.isInstanceOf[SupervisorState.Ready] then
+                          val nextOrder = open.nextCreditOrder.next
+                          open.nextCreditOrder = nextOrder
+                          val credit = ReadyCredit(slotId, gen, nextOrder)
+                          open.lanes = open.lanes.updated(
+                            slotId.value,
+                            LiveLane.Member(readySup, now, LiveSlotActivity.Ready(credit))
+                          )
+                        else
+                          updateLaneSupervisorLocked(open, slotId, readySup, LiveSlotActivity.Cold)
+                      end if
+                      reconcileLocked(open, now, out)
 
-                case Result.Success(InvokeRace.CallTimedOut) =>
-                  if !wasAlreadySettled then
-                    val err =
-                      if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
-                      else ManagedPoolError.TimedOut(spec.callTimeout)
-                    val _ = work.settle(Result.fail(err))
-                    if deadlineExpiredNow then
-                      recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
-                  val (nextSup, _) = lane.supervisor.step(
-                    SupervisorEvent.WorkerCrashedOrTimedOut(
-                      s"exceeded ${spec.callTimeout} call timeout",
-                      timedOut = true,
-                      now = now
-                    )
-                  )
-                  val nextAct: LiveSlotActivity =
-                    if exitedBeforeReply then LiveSlotActivity.Cold
-                    else LiveSlotActivity.Draining(work.request)
-                  updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
-                  if !exitedBeforeReply then
-                    out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
-                  reconcileLocked(open, now, out)
+                    case Result.Success(InvokeRace.Resulted(Result.Success(_))) =>
+                      if work.settle(Result.fail(ManagedPoolError.Expired(ExpiryPhase.Execution)))
+                      then
+                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                      val (nextSup, _) = lane.supervisor.step(
+                        SupervisorEvent.WorkerCrashedOrTimedOut(
+                          "request deadline exceeded during execution",
+                          timedOut = true,
+                          now = now
+                        )
+                      )
+                      val nextAct: LiveSlotActivity =
+                        if exitedBeforeReply then LiveSlotActivity.Cold
+                        else LiveSlotActivity.Draining(work.request)
+                      updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
+                      if !exitedBeforeReply then
+                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                      reconcileLocked(open, now, out)
 
-                case Result.Success(InvokeRace.Resulted(errRes)) =>
-                  val cause = errRes.failureOrPanic.getOrElse(new RuntimeException("worker failed"))
-                  if !wasAlreadySettled then
-                    val err =
-                      if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
-                      else ManagedPoolError.Failed(cause)
-                    val _ = work.settle(Result.fail(err))
-                    if deadlineExpiredNow then
-                      recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
-                  val reason = Option(cause.getMessage).getOrElse(cause.getClass.getSimpleName)
-                  val (nextSup, _) = lane.supervisor.step(
-                    SupervisorEvent.WorkerCrashedOrTimedOut(reason, timedOut = false, now = now)
-                  )
-                  val nextAct: LiveSlotActivity =
-                    if exitedBeforeReply then LiveSlotActivity.Cold
-                    else LiveSlotActivity.Draining(work.request)
-                  updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
-                  if !exitedBeforeReply then
-                    out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
-                  reconcileLocked(open, now, out)
+                    case Result.Success(InvokeRace.CallTimedOut) =>
+                      val err =
+                        if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
+                        else ManagedPoolError.TimedOut(spec.callTimeout)
+                      val _ = work.settle(Result.fail(err))
+                      if deadlineExpiredNow then
+                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                      val (nextSup, _) = lane.supervisor.step(
+                        SupervisorEvent.WorkerCrashedOrTimedOut(
+                          s"exceeded ${spec.callTimeout} call timeout",
+                          timedOut = true,
+                          now = now
+                        )
+                      )
+                      val nextAct: LiveSlotActivity =
+                        if exitedBeforeReply then LiveSlotActivity.Cold
+                        else LiveSlotActivity.Draining(work.request)
+                      updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
+                      if !exitedBeforeReply then
+                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                      reconcileLocked(open, now, out)
 
-                case errRes =>
-                  if !wasAlreadySettled then
-                    val cause =
-                      errRes.failureOrPanic.getOrElse(new RuntimeException("worker interrupted"))
-                    val _ = work.settle(Result.fail(ManagedPoolError.Failed(cause)))
-                  if !exitedBeforeReply then
-                    out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
-                  reconcileLocked(open, now, out)
-              end match
-            case stopping: LivePoolPhase.Stopping =>
-              val _ = work.settle(Result.fail(ManagedPoolError.Stopping))
-              if exitedBeforeReply then onReapCompletedLocked(stopping, slotId)
-            case LivePoolPhase.Stopped =>
-              val _ = work.settle(Result.fail(ManagedPoolError.Stopping))
-          end match
-          out.toVector
-        }.map(runEffects)
+                    case Result.Success(InvokeRace.Resulted(errRes)) =>
+                      val cause =
+                        errRes.failureOrPanic.getOrElse(new RuntimeException("worker failed"))
+                      val err =
+                        if deadlineExpiredNow then ManagedPoolError.Expired(ExpiryPhase.Execution)
+                        else ManagedPoolError.Failed(cause)
+                      val _ = work.settle(Result.fail(err))
+                      if deadlineExpiredNow then
+                        recordMeasureLocked(out, PoolEvent.DeadlineExpired(ExpiryPhase.Execution))
+                      val reason = Option(cause.getMessage).getOrElse(cause.getClass.getSimpleName)
+                      val (nextSup, _) = lane.supervisor.step(
+                        SupervisorEvent.WorkerCrashedOrTimedOut(reason, timedOut = false, now = now)
+                      )
+                      val nextAct: LiveSlotActivity =
+                        if exitedBeforeReply then LiveSlotActivity.Cold
+                        else LiveSlotActivity.Draining(work.request)
+                      updateLaneSupervisorLocked(open, slotId, nextSup, nextAct)
+                      if !exitedBeforeReply then
+                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                      reconcileLocked(open, now, out)
+
+                    case errRes =>
+                      val cause =
+                        errRes.failureOrPanic.getOrElse(new RuntimeException("worker interrupted"))
+                      val _ = work.settle(Result.fail(ManagedPoolError.Failed(cause)))
+                      if !exitedBeforeReply then
+                        out += SideEffect.RequestTeardown(slotId, gen, TeardownMode.ForcedKill)
+                      reconcileLocked(open, now, out)
+                  end match
+                end if
+              case stopping: LivePoolPhase.Stopping =>
+                val _ = work.settle(Result.fail(ManagedPoolError.Stopping))
+                if exitedBeforeReply then onReapCompletedLocked(stopping, slotId)
+              case LivePoolPhase.Stopped =>
+                val _ = work.settle(Result.fail(ManagedPoolError.Stopping))
+            end match
+            out.toVector
+          }.map(runEffects)
+        }
       }
     }
   end runInvocation

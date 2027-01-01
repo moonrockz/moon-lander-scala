@@ -157,22 +157,28 @@ class ManagedPoolBoundaryTest extends Test[Async]:
   }
 
   "J215-C4: interrupting ManagedSession.inMemory and fromWorkerSession release still wakes every waitExit observer once" in check {
+    def runOnce =
+      for
+        releases <- AtomicInt.init(0)
+        inMem <- ManagedSession.inMemory[Int, Int](
+          invoke = (_, n) => n,
+          release = () =>
+            // Multi-step Sync chain so interrupting the caller of close() cannot strand waitExit!
+            Sync.defer(()).andThen(releases.incrementAndGet.unit)
+        )
+        obs1 <- Fiber.init(inMem.waitExit())
+        obs2 <- Fiber.init(inMem.waitExit())
+        closer <- Fiber.init(inMem.close())
+        _ <- closer.interruptAwait
+        _ <- inMem.kill()
+        _ <- obs1.get
+        _ <- obs2.get
+        relCount <- releases.get
+      yield assert(relCount == 1)
+
     for
-      releases <- AtomicInt.init(0)
-      inMem <- ManagedSession.inMemory[Int, Int](
-        invoke = (_, n) => n,
-        release = () =>
-          // Multi-step Sync chain so interrupting the caller of close() cannot strand waitExit!
-          Sync.defer(()).andThen(releases.incrementAndGet.unit)
-      )
-      obs1 <- Fiber.init(inMem.waitExit())
-      obs2 <- Fiber.init(inMem.waitExit())
-      closer <- Fiber.init(inMem.close())
-      _ <- closer.interruptAwait
-      _ <- inMem.kill()
-      _ <- obs1.get
-      _ <- obs2.get
-      relCount <- releases.get
+      // Repeat 25 times to prove zero interruption window between `state = Releasing` and release fiber start!
+      _ <- Kyo.foreachDiscard(1 to 25)(_ => runOnce.unit)
 
       // Also verify ManagedSession.fromWorkerSession termination and single release!
       wsReleases <- AtomicInt.init(0)
@@ -189,9 +195,8 @@ class ManagedPoolBoundaryTest extends Test[Async]:
       _ <- wsObs1.get
       _ <- wsObs2.get
       wsRelCount <- wsReleases.get
-    yield
-      assert(relCount == 1)
-      assert(wsRes == 21 && wsRelCount == 1)
+    yield assert(wsRes == 21 && wsRelCount == 1)
+    end for
   }
 
   "J215-4: shutdown racing a late successful CallReply settles active caller with Stopping once" in check {
@@ -644,5 +649,117 @@ class ManagedPoolBoundaryTest extends Test[Async]:
     yield
       assert(r1 == 40 && r2 == 50)
       assert(after.failure.contains(ManagedPoolError.Stopping))
+  }
+
+  "PR98-P1: session exit between Running commit and startGate settles caller and frees slot for fresh session" in ActorTestClock
+    .run { clock =>
+      check {
+        for
+          starts <- AtomicInt.init(0)
+          invocations <- AtomicInt.init(0)
+          exitSession1 <- Fiber.Promise.init[Unit, Any]
+          gateHit <- Fiber.Promise.init[Unit, Any]
+          allowGate <- Fiber.Promise.init[Unit, Any]
+          gateCount <- AtomicInt.init(0)
+          hooks = new ManagedPoolHooks(
+            beforeStartGate = _ =>
+              gateCount.incrementAndGet.map { n =>
+                if n == 2 then gateHit.completeUnitDiscard.andThen(allowGate.get)
+                else ()
+              }
+          )
+          budget = must(RestartBudget.of(must(RestartCount.of(3)), ms(10_000), Vector(ms(10))))
+          pool <- ManagedWorkers.scoped[Int, Int](
+            PoolSizing.Fixed(size(1)),
+            DispatchPolicy.FirstAvailable,
+            limits(2, 1),
+            WorkerSpec.default.withRestartBudget(budget),
+            None,
+            None,
+            hooks
+          ) { _ =>
+            starts.incrementAndGet.map { gen =>
+              if gen == 1 then
+                ManagedSession.of[Int, Int](
+                  initialize = () => (),
+                  invoke = (_, n) => invocations.incrementAndGet.andThen(n * 10),
+                  close = () => exitSession1.completeUnitDiscard,
+                  kill = () => exitSession1.completeUnitDiscard,
+                  waitExit = () => exitSession1.get
+                )
+              else
+                ManagedSession.inMemory[Int, Int]((_, n) =>
+                  invocations.incrementAndGet.andThen(n * 100)
+                )
+            }
+          }
+          // Call 1 warms session 1 cleanly.
+          warm <- pool.call(1)
+          // Call 2 commits Running then pauses BEFORE startGate opens!
+          call2 <- Fiber.init(Abort.run[ManagedPoolError](pool.call(2)))
+          _ <- gateHit.get
+          // Session 1 exits naturally (Live -> ExitedWhileBusy) BEFORE startGate runs!
+          _ <- exitSession1.completeUnitDiscard
+          _ <- Waits.eventually(pool.metrics)(_.live.value == 0)
+          _ <- allowGate.completeUnitDiscard
+          out2 <- call2.get
+          // Slot transitions out of Busy -> Backoff(10ms); call 3 runs on fresh session 2 after backoff!
+          call3 <- Fiber.init(pool.call(3))
+          _ <- Waits.eventually(pool.metrics)(_.pending.value == 1)
+          _ <- clock.advance(ms(10))
+          r3 <- call3.get
+          totalStarts <- starts.get
+          totalInvokes <- invocations.get
+          _ <- pool.shutdown
+        yield
+          assert(warm == 10 && out2.failure.exists(_.isInstanceOf[ManagedPoolError.Failed]))
+          assert(r3 == 300 && totalStarts == 2 && totalInvokes == 2)
+      }
+    }
+
+  "PR98-P2: Scope.run awaits ManagedPool session teardown and waitExit before returning" in {
+    for
+      closed <- Fiber.Promise.init[Unit, Any]
+      allowExit <- Fiber.Promise.init[Unit, Any]
+      exited <- AtomicInt.init(0)
+      scopeFiber <- Fiber.init {
+        Scope.run {
+          Abort
+            .run[Any] {
+              for
+                pool <- ManagedWorkers.scoped[Int, Int](
+                  PoolSizing.Fixed(size(1)),
+                  DispatchPolicy.FirstAvailable,
+                  limits(2, 1),
+                  WorkerSpec.default,
+                  None,
+                  None
+                ) { _ =>
+                  ManagedSession.of[Int, Int](
+                    initialize = () => (),
+                    invoke = (_, n) => n * 2,
+                    close = () => closed.completeUnitDiscard,
+                    kill = () => closed.completeUnitDiscard,
+                    waitExit = () => allowExit.get.andThen(exited.incrementAndGet.unit)
+                  )
+                }
+                res <- pool.call(21)
+              // Exit Scope.run WITHOUT calling pool.shutdown explicitly!
+              yield res
+            }
+            .map(_.foldError(identity, e => fail(e.toString)))
+        }
+      }
+      // Scope exit must invoke close() and STAY PENDING while waitExit is gated!
+      _ <- closed.get
+      _ <- Waits.settle(30)
+      earlyPoll <- scopeFiber.poll
+      exitedBefore <- exited.get
+      _ <- allowExit.completeUnitDiscard
+      scopeResult <- scopeFiber.get
+      exitedAfter <- exited.get
+    yield
+      assert(earlyPoll.isEmpty && exitedBefore == 0)
+      assert(scopeResult == 42 && exitedAfter == 1)
   }
 end ManagedPoolBoundaryTest
