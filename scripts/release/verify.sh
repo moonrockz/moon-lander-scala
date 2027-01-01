@@ -8,7 +8,10 @@ modules=(
   hosting hosting-tck hubs logging logging-tck mediator mediator-tck notebooks notebooks-tck
   openrpc openrpc-tck signalr signalr-client signalr-server signalr-tck signalr-testkit testkit tui
 )
-artifacts=(moon-lander_3 moon-lander-browser_sjs1_3 moon-lander-tui-terminal_3)
+artifacts=(
+  moon-lander_3 moon-lander-browser_sjs1_3 moon-lander-tui-terminal_3
+  moon-lander-signalr-client-net_native0.5_3
+)
 for module in "${modules[@]}"; do
   artifacts+=("moon-lander-$module"_{3,sjs1_3,native0.5_3})
 done

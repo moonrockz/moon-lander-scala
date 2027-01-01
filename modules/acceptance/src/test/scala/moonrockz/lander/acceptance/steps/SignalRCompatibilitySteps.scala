@@ -63,12 +63,13 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     judged = Pair.all.map(pair => runOf(pair))
   }
 
-  Then("sixteen pairs can run, and each of them runs at least one scenario of the one list") { () =>
-    assert(Pair.all.length == 16, s"${Pair.all.length} pairs can run")
-    assert(Pair.all.map(_.name).distinct.length == 16)
-    assert(Pair.all.forall(pair => Support.expected(pair).nonEmpty))
-    assert(Pair.all.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
-    assert(Scenario.values.map(_.id.text).distinct.length == Scenario.values.length)
+  Then("nineteen pairs can run, and each of them runs at least one scenario of the one list") {
+    () =>
+      assert(Pair.all.length == 19, s"${Pair.all.length} pairs can run")
+      assert(Pair.all.map(_.name).distinct.length == 19)
+      assert(Pair.all.forall(pair => Support.expected(pair).nonEmpty))
+      assert(Pair.all.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
+      assert(Scenario.values.map(_.id.text).distinct.length == Scenario.values.length)
   }
 
   Then(
@@ -126,8 +127,10 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     assert(Judge.exitCode(silentVerdict.toVector) != 0)
   }
 
-  Then("the suite has three silent runs, each with the three silent checks") { () =>
-    assert(Run.silent.map(_.name) == Vector("silent-jvm", "silent-node", "silent-bun"))
+  Then("the suite has four silent runs, each with the three silent checks") { () =>
+    assert(
+      Run.silent.map(_.name) == Vector("silent-jvm", "silent-native", "silent-node", "silent-bun")
+    )
     assert(Run.silent.forall(_.expected == SilentCheck.values.toVector))
   }
 
@@ -321,20 +324,26 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
 
   /** The plan or the reason of each signal run of `runs` on `host` under `rule`. */
   private def plansOn(
-      host: SignalHost,
-      rule: SignalRuns,
+      host: SuiteHost,
+      rule: RequiredRuns,
       runs: Vector[Run]
   ): Vector[Either[NotRun, SignalPlan]] =
     runs.map(Asked.of(_)).collect { case signal: Asked.Signal => SignalPlan.of(host, rule, signal) }
 
+  private def listedOn(host: SuiteHost, rule: RequiredRuns, asked: Asked.Listed): SuiteResult =
+    ClientPlan.of(host, rule, asked) match
+      case Left(notRun) => SuiteResult.NativeDidNotRun(notRun)
+      case Right(plan) => SuiteResult.Ran(plan.asked, passedRun)
+
   /** Every run of `runs` that ran passed, and each signal run as `host` gives it under `rule`. */
-  private def suiteOn(host: SignalHost, rule: SignalRuns, runs: Vector[Run]): Vector[SuiteResult] =
+  private def suiteOn(host: SuiteHost, rule: RequiredRuns, runs: Vector[Run]): Vector[SuiteResult] =
     runs.map(Asked.of(_)).map {
       case signal: Asked.Signal =>
         SignalPlan.of(host, rule, signal) match
           case Left(notRun) => SuiteResult.SignalNotRun(notRun)
           case Right(plan) => SuiteResult.Ran(plan.asked, passedRun)
-      case listed => SuiteResult.Ran(listed, passedRun)
+      case pair: Asked.OfPair => listedOn(host, rule, pair)
+      case silent: Asked.Silent => listedOn(host, rule, silent)
     }
 
   When("the suite lists its signal runs") { () =>
@@ -405,7 +414,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   }
 
   When("the suite runs on FreeBSD with every pair and every silent run passed") { () =>
-    suiteResults = suiteOn(SignalHost.named("FreeBSD"), SignalRuns.WhereSupported, Run.all)
+    suiteResults = suiteOn(SuiteHost.named("FreeBSD"), RequiredRuns.WhereSupported, Run.all)
   }
 
   Then(
@@ -413,35 +422,36 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   ) { () =>
     val lines = suiteResults.flatMap(Judge.reportOf(_))
     assert(
-      lines.filter(_.startsWith("not run ")) ==
+      lines.filter(_.startsWith("not run signal-")) ==
         Run.signals.map(run => s"not run ${run.name}: $noSignals"),
       lines.toString
     )
     assert(!lines.exists(line => line.startsWith("pass signal-")), lines.toString)
     assert(
       Judge.summaryOf(suiteResults) ==
-        "16 of 16 pairs passed, 3 of 3 silent runs passed, 6 signal runs not run"
+        "16 of 16 pairs passed, 3 of 3 silent runs passed, 6 signal runs not run, " +
+        "4 native runs not run"
     )
   }
 
   Then(
     "the task ends with the exit code 0, and with a nonzero exit code when only signal runs were asked for"
   ) { () =>
-    val free = SignalRuns.WhereSupported
+    val free = RequiredRuns.WhereSupported
     assert(Judge.exitOf(suiteResults) == 0)
-    val only = suiteOn(SignalHost.named("FreeBSD"), free, Run.signals.take(1))
+    val only = suiteOn(SuiteHost.named("FreeBSD"), free, Run.signals.take(1))
     assert(Judge.exitOf(only) != 0)
     // On Linux the same request runs, so the rule is about the system and not about the run.
-    assert(Judge.exitOf(suiteOn(SignalHost.named("Linux"), free, Run.signals.take(1))) == 0)
+    assert(Judge.exitOf(suiteOn(SuiteHost.named("Linux"), free, Run.signals.take(1))) == 0)
   }
 
-  When("the suite runs with --require-signal-runs linux on a runner that reads macOS") { () =>
-    val (required, rule) = Runner.parse(Vector(Runner.RequireSignalRuns, "linux")) match
+  When("the suite runs with --require-runs linux on a runner that reads macOS") { () =>
+    val (required, rule) = Runner.parse(Vector(Runner.RequireRuns, "linux")) match
       case Right(Runner.Request.Runs(asked, signalRuns)) =>
-        assert(signalRuns == SignalRuns.Required(SignalSystem.Linux))
+        assert(signalRuns == RequiredRuns.Required(SuiteSystem.Linux))
         (asked.map(_.run), signalRuns)
       case other => sys.error(s"Unexpected request: $other")
-    suiteResults = suiteOn(SignalHost.named("Mac OS X"), rule, required)
+    suiteResults = suiteOn(SuiteHost.named("Mac OS X"), rule, required)
   }
 
   Then(
@@ -462,7 +472,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   // ---- j35.signal -------------------------------------------------------------------------------
 
   When("the suite plans its signal runs on macOS") { () =>
-    val plans = plansOn(SignalHost.named("Mac OS X"), SignalRuns.WhereSupported, Run.signals)
+    val plans = plansOn(SuiteHost.named("Mac OS X"), RequiredRuns.WhereSupported, Run.signals)
     assert(plans.forall(_.isRight), plans.toString)
     signalPlans = plans.flatMap(_.toOption)
   }
@@ -480,10 +490,10 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   }
 
   When(
-    "the suite runs on Windows with --require-signal-runs windows and every run that ran passed"
+    "the suite runs on Windows with --require-runs windows and every run that ran passed"
   ) { () =>
-    val rule = SignalRuns.Required(SignalSystem.Windows)
-    val windows = SignalHost.named("Windows 11")
+    val rule = RequiredRuns.Required(SuiteSystem.Windows)
+    val windows = SuiteHost.named("Windows 11")
     suiteResults = suiteOn(windows, rule, Run.all)
     signalPlans = plansOn(windows, rule, Run.signals).flatMap(_.toOption)
   }
@@ -518,8 +528,58 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     assert(
       Judge.summaryOf(suiteResults) ==
         "16 of 16 pairs passed, 3 of 3 silent runs passed, 3 of 3 signal runs passed, " +
-        "3 signal runs not run"
+        "3 signal runs not run, 4 native runs not run"
     )
     assert(Judge.exitOf(suiteResults) == 0)
+  }
+
+  // ---- j36.report -------------------------------------------------------------------------------
+
+  private val nativeNames =
+    Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native")
+
+  Then(
+    "it lists the three pairs and the silent run of the Scala Native client as not run with the reason"
+  ) { () =>
+    val lines = suiteResults.flatMap(Judge.reportOf(_)).filter(_.contains("-native: "))
+    assert(
+      lines == nativeNames.map(name =>
+        s"not run $name: the Scala Native client has a network backend on Linux and macOS only"
+      ),
+      lines.toString
+    )
+  }
+
+  Then(
+    "its summary counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0"
+  ) { () =>
+    val summary = Judge.summaryOf(suiteResults)
+    assert(
+      summary.startsWith("16 of 16 pairs passed, 3 of 3 silent runs passed, ") &&
+        summary.endsWith(", 4 native runs not run"),
+      summary
+    )
+    assert(Judge.exitOf(suiteResults) == 0)
+  }
+
+  When("the suite runs with --require-runs linux on a runner that reads Windows") { () =>
+    suiteResults = suiteOn(
+      SuiteHost.named("Windows 11"),
+      RequiredRuns.Required(SuiteSystem.Linux),
+      Run.all
+    )
+  }
+
+  Then(
+    "its report names each run of the Scala Native client as a failure with both systems, and the task ends with a nonzero exit code"
+  ) { () =>
+    val lines = suiteResults.flatMap(Judge.reportOf(_)).filter(_.contains("-native: "))
+    assert(
+      lines == nativeNames.map(name =>
+        s"FAIL $name: the native run did not run: the task read Linux, and the runner read Windows"
+      ),
+      lines.toString
+    )
+    assert(Judge.exitOf(suiteResults) != 0)
   }
 end SignalRCompatibilitySteps

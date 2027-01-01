@@ -20,6 +20,7 @@ export const groups = {
     hubs: 'Bind handlers and route calls to clients',
     'signalr-server': 'Expose a hub over HTTP and WebSockets',
     'signalr-client': 'Connect to a hub and invoke a method',
+    'signalr-client-net': 'Carry the client over the network on Scala Native',
   },
   'Documents and terminals': {
     openrpc: 'Read, edit and validate API descriptions',

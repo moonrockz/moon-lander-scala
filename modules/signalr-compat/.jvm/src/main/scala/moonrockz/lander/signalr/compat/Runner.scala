@@ -14,6 +14,10 @@ final case class Layout(root: Path, classpath: String, java: Path):
   def scalaJsClient: Path =
     root.resolve("signalr-peers").resolve("scala-js").resolve("linked").resolve("main.js")
 
+  /** The linked client of Scala Native. The build of the runner puts it there on Linux and macOS. */
+  def nativeClient: Path =
+    root.resolve("signalr-peers").resolve("scala-native").resolve("linked").resolve("client")
+
 object Layout:
   /** System property with the root directory of the repository. */
   val RootProperty = "signalr.compat.root"
@@ -168,6 +172,8 @@ object Launches:
   def ourClient(client: OurClient, layout: Layout, arguments: Vector[String]): Launch =
     client match
       case OurClient.Jvm => ours(layout, "moonrockz.lander.signalr.compat.ClientProgram", arguments)
+      case OurClient.Native =>
+        Launch(Program(layout.nativeClient.toString), arguments, layout.root, Map.empty)
       // The linked script of Scala.js, the same file for each host.
       case OurClient.Js(host) =>
         Launch(
@@ -304,9 +310,9 @@ object Launches:
       pid => signalSender(plan.way, pid, layout)
     )
 
-  /** The two processes of the run that asks for `asked`. */
-  def of(asked: Asked.Listed, layout: Layout, runKey: RunKey, limit: Duration): PairLaunch =
-    asked match
+  /** The two processes of the run of `plan`. */
+  def of(plan: ClientPlan, layout: Layout, runKey: RunKey, limit: Duration): PairLaunch =
+    plan.asked match
       case Asked.OfPair(pair, scenarios) =>
         PairLaunch(
           server(pair, layout),
@@ -443,10 +449,10 @@ object Runner extends KyoApp:
     }
   end started
 
-  /** Run the pair or the silent run that `asked` asks for, with the fixtures of `layout`. */
-  def run(asked: Asked.Listed, layout: Layout, runKey: RunKey): Verdict < Async =
-    val within = limits(asked.checks)
-    run(asked, Launches.of(asked, layout, runKey, within.clientRun), within)
+  /** Run the pair or the silent run of `plan`, with the fixtures of `layout`. */
+  def run(plan: ClientPlan, layout: Layout, runKey: RunKey): Verdict < Async =
+    val within = limits(plan.asked.checks)
+    run(plan.asked, Launches.of(plan, layout, runKey, within.clientRun), within)
 
   /** Run the signal run of `plan`, with the fixtures of `layout`. */
   def run(plan: SignalPlan, layout: Layout): Verdict < Async =
@@ -560,19 +566,20 @@ object Runner extends KyoApp:
     /** Compare the SDK pins and run nothing. The task asks for this before it builds a fixture. */
     case Pins
 
-    /** Run what each of `asked` asks for. `signalRuns` holds the system that the task read, when it
+    /** Run what each of `asked` asks for. `required` holds the system that the task read, when it
       * told one.
       */
-    case Runs(asked: Vector[Asked], signalRuns: SignalRuns = SignalRuns.WhereSupported)
+    case Runs(asked: Vector[Asked], required: RequiredRuns = RequiredRuns.WhereSupported)
 
   /** The argument with the system that the task read: `linux`, `macos` or `windows`. */
-  val RequireSignalRuns = "--require-signal-runs"
+  val RequireRuns = "--require-runs"
 
-  private val systemWords: String = SignalSystem.values.map(_.word).mkString(", ")
+  private val systemWords: String = SuiteSystem.values.map(_.word).mkString(", ")
 
   /** Read `--pair <name>` and `--scenario <name>`, each any number of times. `--pair` names a pair,
     * a silent run or a signal run. No `--pair` means every run, and with `--scenario` every pair.
-    * `--require-signal-runs <system>` fails each signal run when the runner reads another system.
+    * `--require-runs <system>` fails each signal run and each run of the Scala
+    * Native client when the runner reads another system.
     * `--pins` stands alone.
     */
   def parse(arguments: Vector[String]): Either[String, Request] =
@@ -580,35 +587,35 @@ object Runner extends KyoApp:
         rest: List[String],
         pairs: Vector[Run],
         scenarios: Vector[Scenario],
-        signalRuns: SignalRuns
+        required: RequiredRuns
     ): Either[String, Request] =
       rest match
         case "--pins" :: tail =>
-          // The task adds the system of the signal runs to the arguments of its caller, and
+          // The task adds the system that it read to the arguments of its caller, and
           // `--pins` can be one of them. The pins start no run, so the system changes nothing
           // for them, but it has to be one that the suite knows.
           val alone = pairs.isEmpty && scenarios.isEmpty
           val system = tail match
             case Nil => true
-            case RequireSignalRuns :: word :: Nil => SignalSystem.named(word).nonEmpty
+            case RequireRuns :: word :: Nil => SuiteSystem.named(word).nonEmpty
             case _ => false
           if alone && system then Right(Request.Pins)
           else Left("The argument --pins stands alone.")
-        case RequireSignalRuns :: word :: tail =>
-          SignalSystem.named(word) match
-            case Some(system) => loop(tail, pairs, scenarios, SignalRuns.Required(system))
+        case RequireRuns :: word :: tail =>
+          SuiteSystem.named(word) match
+            case Some(system) => loop(tail, pairs, scenarios, RequiredRuns.Required(system))
             case None =>
-              Left(s"The system '$word' of $RequireSignalRuns is not one of $systemWords.")
-        case RequireSignalRuns :: Nil =>
-          Left(s"The argument $RequireSignalRuns takes one of $systemWords.")
+              Left(s"The system '$word' of $RequireRuns is not one of $systemWords.")
+        case RequireRuns :: Nil =>
+          Left(s"The argument $RequireRuns takes one of $systemWords.")
         case "--pair" :: name :: tail =>
           Run.named(name) match
-            case Some(run) => loop(tail, pairs :+ run, scenarios, signalRuns)
+            case Some(run) => loop(tail, pairs :+ run, scenarios, required)
             case None =>
               Left(s"The pair '$name' is not one of ${Run.all.map(_.name).mkString(", ")}.")
         case "--scenario" :: name :: tail =>
           Scenario.named(name) match
-            case Some(scenario) => loop(tail, pairs, scenarios :+ scenario, signalRuns)
+            case Some(scenario) => loop(tail, pairs, scenarios :+ scenario, required)
             case None =>
               Left(
                 s"The scenario '$name' is not one of ${Scenario.values.map(_.id.text).mkString(", ")}."
@@ -627,13 +634,13 @@ object Runner extends KyoApp:
                 if pairs.nonEmpty then pairs.distinct
                 else if only.isEmpty then Run.all
                 else Run.pairs
-              Right(Request.Runs(runs.map(Asked.of(_, only)), signalRuns))
+              Right(Request.Runs(runs.map(Asked.of(_, only)), required))
         case other :: _ =>
           Left(
             s"The argument '$other' is not known. Use --pair, --scenario, " +
-              s"$RequireSignalRuns with one of $systemWords, or --pins alone."
+              s"$RequireRuns with one of $systemWords, or --pins alone."
           )
-    loop(arguments.toList, Vector.empty, Vector.empty, SignalRuns.WhereSupported)
+    loop(arguments.toList, Vector.empty, Vector.empty, RequiredRuns.WhereSupported)
   end parse
 
   /** Compare the SDK of `global.json` with the first `dotnet` pin of mise, and the Playwright of
@@ -653,18 +660,22 @@ object Runner extends KyoApp:
       yield sdk
     }
 
-  /** The result of `asked` on `host` under `rule`. `listed` runs a pair or a silent run, and
-    * `signal` a signal run that has a plan. A signal run with no plan starts no process: neither of
+  /** The result of `asked` on `host` under `rule`. `listed` runs the plan of a pair or of a silent
+    * run, and `signal` the plan of a signal run. A run with no plan starts no process: neither of
     * the two is looked at for it.
     */
-  def result(host: SignalHost, rule: SignalRuns, asked: Asked)(
-      listed: Asked.Listed => Verdict < Async,
+  def result(host: SuiteHost, rule: RequiredRuns, asked: Asked)(
+      listed: ClientPlan => Verdict < Async,
       signal: SignalPlan => Verdict < Async
   ): SuiteResult < Async =
     def ran(verdict: Verdict < Async): SuiteResult < Async = verdict.map(SuiteResult.Ran(asked, _))
+    def planned(run: Asked.Listed): SuiteResult < Async =
+      ClientPlan.of(host, rule, run) match
+        case Left(notRun) => SuiteResult.NativeDidNotRun(notRun)
+        case Right(plan) => ran(listed(plan))
     asked match
-      case pair: Asked.OfPair => ran(listed(pair))
-      case silent: Asked.Silent => ran(listed(silent))
+      case pair: Asked.OfPair => planned(pair)
+      case silent: Asked.Silent => planned(silent)
       case run: Asked.Signal =>
         SignalPlan.of(host, rule, run) match
           case Left(notRun) => SuiteResult.SignalNotRun(notRun)
@@ -700,14 +711,14 @@ object Runner extends KyoApp:
                     "package files pin one Playwright"
                 )
                   .andThen(exit(0))
-              case Request.Runs(asked, signalRuns) =>
+              case Request.Runs(asked, required) =>
                 val stamp = java.lang.System.currentTimeMillis()
-                // The system is read one time, before any process of a signal run starts.
-                val host = SignalHost.named(sys.props.getOrElse("os.name", ""))
+                // The system is read one time, before any process starts.
+                val host = SuiteHost.named(sys.props.getOrElse("os.name", ""))
                 Kyo
                   .foreach(asked.zipWithIndex) { case (each, index) =>
                     val key = RunKey.parse(s"run-$stamp-$index").getOrElse(sys.error("run key"))
-                    result(host, signalRuns, each)(run(_, layout, key), run(_, layout)).map {
+                    result(host, required, each)(run(_, layout, key), run(_, layout)).map {
                       known => Kyo.foreachDiscard(Judge.reportOf(known))(say).andThen(known)
                     }
                   }

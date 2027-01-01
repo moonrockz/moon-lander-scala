@@ -1,0 +1,17 @@
+#!/usr/bin/env sh
+#MISE description="Check the network backend that the Scala Native SignalR client takes on Linux"
+# `kyo-net` chooses its backend one time for a process, so each case has a process of its own.
+# SIGNALR_RING=ready or =missing says if io_uring can run in a program of this machine. The check
+# then fails on another machine, so no case passes by the absence of io_uring.
+set -eu
+if [ "$(uname -s)" != Linux ]; then
+  echo "check:signalr-backend: only Linux has more than one backend, so nothing is checked here"
+  exit 0
+fi
+sbt "signalrCompatNative/linkNativeClient"
+check() {
+  signalr-peers/scala-native/linked/client backend-check "$1" ${SIGNALR_RING:+--ring "$SIGNALR_RING"}
+}
+check no-name
+check after-http
+KYO_NET_BACKEND=io_uring check io-uring
