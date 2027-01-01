@@ -39,7 +39,7 @@ A pair is one server and one client, and at least one of them is ours.
 | `aspnet10-jvm`, `aspnet10-native`, `aspnet10-node`, `aspnet10-bun` | ASP.NET Core hub on .NET 10 | Moon-Lander client on the JVM, on Scala Native, and on Scala.js in Node.js and in Bun |
 | `aspnet11-jvm`, `aspnet11-native`, `aspnet11-node`, `aspnet11-bun` | ASP.NET Core hub on .NET 11 | Moon-Lander client on the JVM, on Scala Native, and on Scala.js in Node.js and in Bun |
 
-These are nineteen pairs. Our server runs on the JVM in each of them.
+These are nineteen pairs. Our server runs on the JVM.
 
 The Scala Native client runs on Linux and macOS, because `kyo-net` has no
 Scala Native backend for Windows. On Windows the report lists its three pairs

@@ -19,7 +19,7 @@ Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
 | `HubEndpoint`: one request in, one response or one upgrade out | yes | yes | yes |
 | `HubConnection`: the typed client over a `ClientTransport` | yes | yes | yes |
 | `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | no |
-| `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | no |
+| `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | Linux and macOS |
 | `FetchTransport`: the client transport on `fetch` and `WebSocket` | no | yes | no |
 
 `HubEndpoint` and `HubConnection` hold the SignalR rules and do no network I/O.

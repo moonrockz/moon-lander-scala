@@ -10,7 +10,8 @@ export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
 # Before any build of a fixture: global.json and the mise pins name the same SDK, and the peers and
 # the browser tests pin one Playwright, or the task says which two versions differ. `dotnet` alone
-# would name only the version that it cannot find. The runner links the Scala.js client first.
+# would name only the version that it cannot find. The build links our clients before the runner
+# starts, so a machine without the OpenSSL headers fails there, with no result of the pin check.
 sbt "signalrCompatJVM/run --pins"
 npm ci --prefix signalr-peers/js --no-audit --no-fund
 # The browser pair runs in the Chromium of the Playwright that the lock file pins. `--no-install`

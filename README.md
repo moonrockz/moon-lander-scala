@@ -106,6 +106,14 @@ Run `mise run tck:compare` from a clean checkout to compare fresh JVM results
 with the [pinned MoonSpec evidence](website/docs/architecture/testing-and-tcks.md).
 The Scala checkout needs no MoonBit installation.
 
+## Scala Native on Linux and macOS
+
+`mise run test:native:protocols` and `mise run check:signalr` link the network
+client of SignalR, which needs Clang and the OpenSSL headers. Install
+`libssl-dev` on Debian and Ubuntu, or `openssl@3` with Homebrew on macOS. Set
+`OPENSSL_PREFIX` when OpenSSL is in another directory. The build adds `-luring`
+by itself when `/usr/include/liburing.h` is there.
+
 ## Scala Native on Windows
 
 Use the [repository toolchain](AGENTS.md#toolchain-and-tasks) and PowerShell 7.
@@ -141,7 +149,9 @@ A Scala Native program on Windows commits 1/16 of its largest heap when it
 starts, and the default of that heap is the memory of the machine. sbt starts
 one test program for each processor, so the tasks set `GC_MAXIMUM_HEAP_SIZE` to
 `4G` unless you set it. Set it too when you call sbt yourself on a busy machine.
-The Windows tasks run the same projects as the Linux tasks. A developer
+The Windows tasks run the same projects as the Linux tasks, without
+`signalrClientNetNative` and `signalrCompatNative`, because `kyo-net` has no
+Scala Native backend for Windows. A developer
 without the right to create a symbolic link needs the Developer Mode of
 Windows for the tests of `loggingTckNative` and `loggingNative`.
 

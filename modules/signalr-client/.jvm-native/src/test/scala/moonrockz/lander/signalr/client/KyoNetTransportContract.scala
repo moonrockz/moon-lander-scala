@@ -11,10 +11,10 @@ import moonrockz.lander.signalr.{AccessToken, HubUrl, SizeLimit}
 import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
 import moonrockz.lander.testkit.{OwnThread, must}
 
-/** `KyoNetTransport` against a server on plain Java sockets (`R136`, `R141`, `R152`), on the JVM and
-  * on Scala Native. The server writes and reads frame bytes by hand, so it shares no code with the
-  * client it checks. The cases run one after another, because each one blocks a thread in a socket
-  * read.
+/** `KyoNetTransport` against a server on plain Java sockets (`R136`, `R141`, `R152`), on the JVM
+  * and on Scala Native. The server writes and reads frame bytes by hand, so it shares no code with
+  * the client it checks. The cases run one after another, because each one blocks a thread in a
+  * socket read.
   */
 abstract class KyoNetTransportContract extends Test[Async]:
   import RawServer.*

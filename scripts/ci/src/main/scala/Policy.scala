@@ -81,7 +81,9 @@ object Policy:
       "modules/hubs/",
       "modules/hosting/",
       "mise-tasks/check/signalr"
-    ).exists(path.startsWith) || path == "browser-tests/package.json"
+    ).exists(path.startsWith) || path == "browser-tests/package.json" ||
+      // The link settings of the Scala Native client.
+      path == "project/OpenSsl.scala"
 
   def plan(selection: Selection, hits: Set[Slice]): Map[Slice, Decision] =
     slices.map { slice =>

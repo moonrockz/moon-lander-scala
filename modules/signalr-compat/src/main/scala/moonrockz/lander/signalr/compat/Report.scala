@@ -409,8 +409,8 @@ enum NativeNotRun derives CanEqual:
       s"the task read ${expected.title}, and the runner read ${found.title}"
 end NativeNotRun
 
-/** A pair or a silent run that its system runs. Only `ClientPlan.of` makes one, and the runner
-  * starts the processes of a plan only.
+/** A pair or a silent run that its system runs. Only `ClientPlan.of` makes one, and the suite takes
+  * a plan for each run of this kind that it starts.
   */
 final case class ClientPlan private (asked: Asked.Listed) derives CanEqual
 

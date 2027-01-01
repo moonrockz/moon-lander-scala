@@ -1,10 +1,8 @@
 package moonrockz.lander.signalr.client
 
-import java.net.{InetAddress, ServerSocket}
 import kyo.*
 import kyo.test.*
-import moonrockz.lander.signalr.testkit.{Names, Tokens}
-import moonrockz.lander.signalr.client.NetHost.Ring
+import moonrockz.lander.signalr.client.NetHost.{NamedBackend, Ring}
 import scala.scalanative.meta.LinktimeInfo
 
 /** What the transport takes of Scala Native: the backend of `kyo-net` and the random source
@@ -28,14 +26,14 @@ class NetHostTest extends Test[Async]:
       ("Epoll", Ring.Missing, Absent)
     )
     table.foreach((name, ring, expected) =>
-      assert(NetHost.judge(name, ring) == expected, s"'$name' with $ring")
+      assert(NetHost.judge(NamedBackend.of(name), ring) == expected, s"'$name' with $ring")
     )
   }
 
   "R613 a name that decides by itself does not ask the machine" in {
     def asked: Ring = throw new IllegalStateException("asked")
-    assert(NetHost.judge("epoll", asked) == Absent)
-    assert(NetHost.judge("io_uring", asked) == refused)
+    assert(NetHost.judge(NamedBackend.Epoll, asked) == Absent)
+    assert(NetHost.judge(NamedBackend.IoUring, asked) == refused)
   }
 
   "R613 a program that names no backend gets a transport, on Linux by the name epoll" in
@@ -62,17 +60,5 @@ class NetHostTest extends Test[Async]:
       first <- NetHost.entropy.bytes(16)
       second <- NetHost.entropy.bytes(16)
     yield assert(first != second)
-  }
-
-  "R136 a port with no listener is an unreachable server, named by the class of the error only" in {
-    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
-    val port = server.getLocalPort
-    server.close()
-    val url = Names.url(s"http://127.0.0.1:$port/chat?id=abc")
-    Abort.run[TransportFailure](new KyoNetTransport().open(url, Some(Tokens.access("t-ana")))).map {
-      case Result.Failure(TransportFailure.Unreachable(detail)) =>
-        assert(detail.nonEmpty && detail.forall(_.isLetterOrDigit))
-      case other => assert(false, s"The open gave $other.")
-    }
   }
 end NetHostTest

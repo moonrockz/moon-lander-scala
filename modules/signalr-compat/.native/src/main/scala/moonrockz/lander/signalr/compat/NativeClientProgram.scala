@@ -1,8 +1,8 @@
 package moonrockz.lander.signalr.compat
 
 /** The program that Scala Native links for the suite. With `backend-check` it checks the network
-  * backend of the client in its own process (`R613`), and with other arguments it is the client of a
-  * run.
+  * backend of the client in its own process (`R613`), and with other arguments it is the client of
+  * a run.
   */
 object NativeClientProgram:
   /** The first argument of the self-check. */

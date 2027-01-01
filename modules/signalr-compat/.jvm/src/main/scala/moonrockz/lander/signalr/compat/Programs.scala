@@ -96,18 +96,24 @@ object HubProgram extends KyoApp:
         _ <- short.stop(drainLimit)
       yield ()
     Abort.run[ServerError](served).map {
-      case Result.Success(_) => Lines.exit(0)
+      case Result.Success(_) => Lines.exit(ProgramEnd.Passed)
       case Result.Failure(error) =>
-        Sync.defer(java.lang.System.err.println(error.message)).andThen(Lines.exit(1))
+        Sync
+          .defer(java.lang.System.err.println(error.message))
+          .andThen(Lines.exit(ProgramEnd.Failed))
       case Result.Panic(error) =>
-        Sync.defer(java.lang.System.err.println(error.toString)).andThen(Lines.exit(1))
+        Sync
+          .defer(java.lang.System.err.println(error.toString))
+          .andThen(Lines.exit(ProgramEnd.Failed))
     }
   end serve
 
   run {
     pagesOf(args.toVector) match
       case Left(problem) =>
-        Sync.defer(java.lang.System.err.println(problem)).andThen(Lines.exit(2))
+        Sync
+          .defer(java.lang.System.err.println(problem))
+          .andThen(Lines.exit(ProgramEnd.BadArguments))
       case Right(pages) => serve(pages)
   }
 end HubProgram

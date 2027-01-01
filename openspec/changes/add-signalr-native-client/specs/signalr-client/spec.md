@@ -7,7 +7,7 @@
 
 ### Requirement: R154 WebSocket over TLS on the JVM and Scala Native
 
-Where the hub URL has the scheme `https` or `wss`, the JVM client and the Scala Native client SHALL open the WebSocket over TLS, SHALL accept the server certificate only when the trust store of the platform trusts it, and SHALL verify that the certificate names the host of the URL. If the TLS handshake fails, then the open of the WebSocket SHALL fail before the upgrade request is sent, and the failure SHALL hold no token.
+Where the hub URL has the scheme `https` or `wss`, the JVM client and the Scala Native client SHALL open the WebSocket over TLS, SHALL accept the server certificate only when the trust store of the JVM, or on Scala Native the certificate files of OpenSSL and of the system, trust it, and SHALL verify that the certificate names the host of the URL. If the TLS handshake fails, then the open of the WebSocket SHALL fail before the upgrade request is sent, and the failure SHALL hold no token.
 
 #### Scenario: @j33.secure @R154 Trusted certificate
 - **WHEN** a JVM client opens a WebSocket at a `wss` URL whose server has a certificate that the client trusts for that host

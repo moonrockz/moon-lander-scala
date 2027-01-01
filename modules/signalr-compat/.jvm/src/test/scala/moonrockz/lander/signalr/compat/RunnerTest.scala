@@ -604,6 +604,30 @@ class RunnerTest extends Test[Async]:
     }
   }
 
+  "R614 each run of the Scala Native client fails when its program is missing, and names the program" in {
+    val root = Files.createTempDirectory("signalr-compat-no-client")
+    root.toFile.deleteOnExit()
+    val empty = layout.copy(root = root)
+    val asked = Run.all.map(Asked.of(_)).collect {
+      case listed: Asked.Listed if NativeRun.of(listed).nonEmpty => listed
+    }
+    assert(asked.length == 4)
+    Kyo
+      .foreach(Chunk.from(asked)) { run =>
+        val client = Launches.of(planOf(run), empty, key, 60.seconds).client
+        Runner.run(run, PairLaunch(playing("hub", "0"), client), quick)
+      }
+      .map(_.foreach { verdict =>
+        val named = verdict.failures.collect { case Failure.NotStarted(side, program, _) =>
+          side -> program
+        }
+        assert(
+          named == Vector(Side.Client -> Program(empty.nativeClient.toString)),
+          verdict.toString
+        )
+      })
+  }
+
   private val ourTerm = new Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
   private val afterClose = "pass signal-reconnect-after-close"
   private val signalQuick: SignalLimits =

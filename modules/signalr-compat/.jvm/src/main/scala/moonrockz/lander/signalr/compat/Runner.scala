@@ -14,7 +14,8 @@ final case class Layout(root: Path, classpath: String, java: Path):
   def scalaJsClient: Path =
     root.resolve("signalr-peers").resolve("scala-js").resolve("linked").resolve("main.js")
 
-  /** The linked client of Scala Native. The build of the runner puts it there on Linux and macOS. */
+  /** The linked client of Scala Native. The build of the runner puts it there on Linux and macOS.
+    */
   def nativeClient: Path =
     root.resolve("signalr-peers").resolve("scala-native").resolve("linked").resolve("client")
 
@@ -526,9 +527,14 @@ object Runner extends KyoApp:
   end run
 
   /** Run what `asked` asks for with the processes of `launch`. Each process ends with the scope,
-    * whatever a step met.
+    * whatever a step met. The suite calls the `run` that takes a plan, and a test calls this one
+    * with programs of its own.
     */
-  def run(asked: Asked.Listed, launch: PairLaunch, limits: RunLimits): Verdict < Async =
+  private[compat] def run(
+      asked: Asked.Listed,
+      launch: PairLaunch,
+      limits: RunLimits
+  ): Verdict < Async =
     /** The server listens: run the client, and then end the server. */
     def withClient(
         server: Child,
@@ -578,9 +584,8 @@ object Runner extends KyoApp:
 
   /** Read `--pair <name>` and `--scenario <name>`, each any number of times. `--pair` names a pair,
     * a silent run or a signal run. No `--pair` means every run, and with `--scenario` every pair.
-    * `--require-runs <system>` fails each signal run and each run of the Scala
-    * Native client when the runner reads another system.
-    * `--pins` stands alone.
+    * `--require-runs <system>` fails each signal run and each run of the Scala Native client when
+    * the runner reads another system. `--pins` stands alone.
     */
   def parse(arguments: Vector[String]): Either[String, Request] =
     def loop(
@@ -680,6 +685,7 @@ object Runner extends KyoApp:
         SignalPlan.of(host, rule, run) match
           case Left(notRun) => SuiteResult.SignalNotRun(notRun)
           case Right(plan) => ran(signal(plan))
+  end result
 
   private def exit(code: Int): Unit < Sync = Sync.defer(java.lang.System.exit(code))
 
@@ -718,8 +724,8 @@ object Runner extends KyoApp:
                 Kyo
                   .foreach(asked.zipWithIndex) { case (each, index) =>
                     val key = RunKey.parse(s"run-$stamp-$index").getOrElse(sys.error("run key"))
-                    result(host, required, each)(run(_, layout, key), run(_, layout)).map {
-                      known => Kyo.foreachDiscard(Judge.reportOf(known))(say).andThen(known)
+                    result(host, required, each)(run(_, layout, key), run(_, layout)).map { known =>
+                      Kyo.foreachDiscard(Judge.reportOf(known))(say).andThen(known)
                     }
                   }
                   .map { results =>

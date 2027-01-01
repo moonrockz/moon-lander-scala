@@ -787,12 +787,12 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform, NativePlatform)
     Compile / run / fork := true,
     Compile / run / mainClass := Some("moonrockz.lander.signalr.compat.Runner"),
     // The runner starts the linked clients of Scala.js and Scala Native, so a run links them first
-    // and never starts an old file. Scala Native has no network backend on Windows.
+    // and never starts an old file. Scala Native has a network backend on Linux and macOS only.
     Compile / run := (Compile / run)
       .dependsOn(
         (LocalProject("signalrCompatJS") / Compile / fastLinkJS) +:
           Option
-            .when(!scala.util.Properties.isWin)(
+            .when(scala.util.Properties.isLinux || scala.util.Properties.isMac)(
               LocalProject("signalrCompatNative") / linkNativeClient
             )
             .toSeq*

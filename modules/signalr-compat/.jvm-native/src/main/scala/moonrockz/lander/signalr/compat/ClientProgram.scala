@@ -13,30 +13,27 @@ private[compat] object Lines:
       java.lang.System.out.flush()
     }
 
-  def exit(code: Int): Unit < Sync = Sync.defer(java.lang.System.exit(code))
+  def exit(how: ProgramEnd): Unit < Sync = Sync.defer(java.lang.System.exit(how.code))
 
-/** The client of this port as a program of the JVM and of Scala Native. Its arguments are `<hub URL> <short hub URL> <peer> <run
-  * key> <scenario>…`, as for each client of the suite, and it writes one result line for each
-  * scenario.
+/** The client of this port as a program of the JVM and of Scala Native. Its arguments are `<hub
+  * URL> <short hub URL> <peer> <run key> <scenario>…`, as for each client of the suite, and it
+  * writes one result line for each scenario.
   */
 object ClientProgram extends KyoApp:
-  /** The socket of `KyoNetTransport` waits for the Close frame of the server before it ends. The silent
-    * server sends none, so a silent run waits only this long.
+  /** The socket of `KyoNetTransport` waits for the Close frame of the server before it ends. The
+    * silent server sends none, so a silent run waits only this long.
     */
   private val SilentCloseWait: TimeLimit =
     TimeLimit.ofMillis(500).getOrElse(sys.error("The close wait is no time limit."))
 
-  private def ended(lines: Vector[ReportLine]): Unit < Sync =
-    val failed = lines.exists {
-      case _: ReportLine.Failed => true
-      case _ => false
-    }
-    Lines.exit(if failed then 1 else 0)
+  private def ended(lines: Vector[ReportLine]): Unit < Sync = Lines.exit(ProgramEnd.of(lines))
 
   run {
     ClientArguments.parse(args.toVector) match
       case Left(problem) =>
-        Sync.defer(java.lang.System.err.println(problem)).andThen(Lines.exit(2))
+        Sync
+          .defer(java.lang.System.err.println(problem))
+          .andThen(Lines.exit(ProgramEnd.BadArguments))
       case Right(ClientTask.Scenarios(target, scenarios)) =>
         given ClientTransport = new KyoNetTransport()
         Driver.runAll(scenarios, target)(Lines.write).map(ended)

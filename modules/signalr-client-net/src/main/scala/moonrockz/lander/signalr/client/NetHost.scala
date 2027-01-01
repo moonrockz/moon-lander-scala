@@ -1,8 +1,11 @@
 package moonrockz.lander.signalr.client
 
+import java.io.IOException
+import java.nio.file.{Files, Path}
 import kyo.*
 import kyo.net.{NetBackendUnavailableException, NetPlatform, Transport}
 import moonrockz.lander.signalr.client.wire.WireEntropy
+import scala.jdk.CollectionConverters.*
 import scala.scalanative.meta.LinktimeInfo
 import scala.scalanative.unsafe.*
 import scala.scalanative.unsigned.*
@@ -22,13 +25,48 @@ private[client] object NetHost:
   private val EntropyCall = 256
 
   /** The smallest queue depth of an `io_uring` that `kyo-net` asks for. A machine that refuses it
-    * refuses each deeper one, so a wrong answer can only be `Ready`.
+    * refuses each deeper one.
     */
   private val RingDepth = 256
 
   /** Whether `kyo-net` can run on `io_uring` in this process. */
   enum Ring derives CanEqual:
     case Ready, Missing
+
+  /** The name of a backend as `kyo-net` takes it: it compares the text as it is. */
+  enum NamedBackend derives CanEqual:
+    case Unnamed, Epoll, IoUring, Kqueue
+
+    /** `kyo-net` knows no such backend, and chooses one as if the program named none. */
+    case Unknown(text: String)
+
+  object NamedBackend:
+    def of(text: String): NamedBackend = text match
+      case "" => Unnamed
+      case "epoll" => Epoll
+      case "io_uring" => IoUring
+      case "kqueue" => Kqueue
+      case other => Unknown(other)
+
+  /** Which name decides. `kyo-net` reads it one time, when it loads, and a later change of the
+    * property has no effect.
+    */
+  private enum Deciding derives CanEqual:
+    /** `kyo-net` did not load yet and will read this name. */
+    case Open(chosen: NamedBackend)
+
+    /** `kyo-net` read this name. */
+    case Settled(read: NamedBackend)
+
+    def backend: NamedBackend = this match
+      case Open(chosen) => chosen
+      case Settled(read) => read
+
+  private object Deciding:
+    def now(): Deciding =
+      Flag.get(BackendName).collect { case flag: StaticFlag[?] => flag.value.toString } match
+        case Some(read) => Settled(NamedBackend.of(read))
+        case None => Open(NamedBackend.of(Flag(BackendName, "")))
 
   /** Random source of the operating system. An error of it is a panic: a masking key that a reader
     * can guess must not leave the client.
@@ -56,45 +94,63 @@ private[client] object NetHost:
       for
         _ <- Sync.defer(chooseEpoll())
         // A refused name must not load `kyo-net`: its choice stays for the whole process.
-        _ <- accepted(loadedName.getOrElse(chosenName))
+        _ <- accepted
         built <- build
         // Another fiber can have loaded `kyo-net` before the choice above.
-        _ <- accepted(loadedName.getOrElse(chosenName))
+        _ <- accepted
       yield built
     else Abort.fail(KyoNetTransport.UnsupportedBackend)
 
-  /** The reason why this client does not run where `kyo-net` read this name. */
-  def judge(name: String, ring: => Ring): Maybe[TransportFailure] = name match
-    case "epoll" => Absent
-    case "io_uring" | "kqueue" => Present(KyoNetTransport.UnsupportedBackend)
-    // No name, or one that `kyo-net` does not know. It then takes the best backend that it finds.
-    case _ =>
+  /** The reason why this client does not run where this name decides. */
+  def judge(backend: NamedBackend, ring: => Ring): Maybe[TransportFailure] = backend match
+    case NamedBackend.Epoll => Absent
+    case NamedBackend.IoUring | NamedBackend.Kqueue =>
+      Present(KyoNetTransport.UnsupportedBackend)
+    // `kyo-net` takes the best backend that it finds.
+    case NamedBackend.Unnamed | NamedBackend.Unknown(_) =>
       ring match
         case Ring.Missing => Absent
         case Ring.Ready => Present(KyoNetTransport.UnsupportedBackend)
 
-  /** The answer of the C function that `kyo-net` asks for its own choice. It does not change while
-    * the process runs, and `kyo-net` keeps its first answer too.
+  /** The C function that `kyo-net` asks for its own choice says it. It says no as well when the
+    * process reached a limit, for example by the rings that it holds. So where `kyo-net` already
+    * runs, a ring that the process holds decides too.
     */
-  lazy val ring: Ring =
-    if KyoNetShim.kyo_uring_probe_available(RingDepth) != 0 then Ring.Ready else Ring.Missing
+  private def ringFor(deciding: Deciding): Ring =
+    if KyoNetShim.kyo_uring_probe_available(RingDepth) != 0 then Ring.Ready
+    else
+      deciding match
+        case Deciding.Settled(_) if holdsRing() => Ring.Ready
+        case _ => Ring.Missing
 
-  /** The name that `kyo-net` read when it loaded, and `None` before that. */
-  private def loadedName: Option[String] =
-    Flag.get(BackendName).collect { case flag: StaticFlag[?] => flag.value.toString }
+  /** Whether this process holds an `io_uring`. No, where the system does not say it. */
+  private def holdsRing(): Boolean =
+    try
+      val entries = Files.list(Path.of("/proc/self/fd"))
+      try
+        entries.iterator.asScala.exists { entry =>
+          // The descriptor of this listing is closed when its turn comes.
+          try Files.readSymbolicLink(entry).toString.contains("io_uring")
+          catch case _: IOException => false
+        }
+      finally entries.close()
+    catch case _: IOException => false
 
-  /** The name that the program chose, and an empty one when it chose none. */
-  private def chosenName: String = Flag(BackendName, "")
-
-  private def chooseEpoll(): Unit =
-    if loadedName.isEmpty && chosenName.isEmpty then
+  private def chooseEpoll(): Unit = Deciding.now() match
+    case Deciding.Open(NamedBackend.Unnamed) =>
       val _ = java.lang.System.setProperty(BackendName, "epoll")
+    case _ => ()
 
-  private def accepted(name: => String): Unit < (Sync & Abort[TransportFailure]) =
-    Sync.defer(judge(name, ring)).map {
-      case Present(refused) => Abort.fail(refused)
-      case Absent => ()
-    }
+  private def accepted: Unit < (Sync & Abort[TransportFailure]) =
+    Sync
+      .defer {
+        val deciding = Deciding.now()
+        judge(deciding.backend, ringFor(deciding))
+      }
+      .map {
+        case Present(refused) => Abort.fail(refused)
+        case Absent => ()
+      }
 
   private def build: Transport < (Sync & Abort[TransportFailure]) =
     Abort

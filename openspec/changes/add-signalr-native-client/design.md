@@ -23,7 +23,16 @@
 | With the liburing headers on the machine, a link without `-luring` fails | `undefined reference to io_uring_queue_init` |
 | `java.security.MessageDigest` is not in the library of Scala Native 0.5.12 | Link error `Unknown type` |
 
-Not proven yet: macOS, Linux x64, musl, an ASP.NET Core hub as the server, a silent server, and the shared tests of `signalr-compat` on Scala Native.
+Not proven yet by the trial: macOS, Linux x64, musl, an ASP.NET Core hub as the server, a silent server, and the shared tests of `signalr-compat` on Scala Native.
+
+### What CI showed on 2027-01-01
+
+Run 53129360545, commit `0c638d4`:
+
+- Linux x64 with liburing: 19 of 19 pairs, 4 of 4 silent runs, 6 of 6 signal runs, and the three cases of the backend check with `--ring ready`. So `io_uring` is permitted on that runner.
+- macOS ARM64: the program links with the OpenSSL of Homebrew, and then each connection fails with `UnsupportedNetBackend`. The published `kyo-net_native0.5_3` 1.0.0-RC7 holds stubs in the place of its `kqueue` bindings, because Kyo generates them on Linux, which has no `sys/event.h`. So no Scala Native program opens a connection on macOS with the published artifact. This is [Kyo issue 2283](https://github.com/getkyo/kyo/issues/2283), and [pull request 2292](https://github.com/getkyo/kyo/pull/2292) is open for it.
+
+The reason is outside this repository, so task 1.4 stops here for the decision of the owner.
 
 ## Goals / Non-Goals
 
@@ -91,14 +100,20 @@ The judgement is a pure function of the name and of whether `io_uring` can run h
 enum Ring:
   case Ready, Missing
 
-def judge(name: String, ring: Ring): Maybe[TransportFailure] = name match
-  case "epoll" => Absent
-  case "io_uring" | "kqueue" => Present(refused)
-  // No name, or one that `kyo-net` does not know: it takes the best backend that it finds.
-  case _ => if ring == Ring.Missing then Absent else Present(refused)
+enum NamedBackend:
+  case Unnamed, Epoll, IoUring, Kqueue
+  case Unknown(text: String)
+
+def judge(backend: NamedBackend, ring: => Ring): Maybe[TransportFailure] = backend match
+  case Epoll => Absent
+  case IoUring | Kqueue => Present(refused)
+  // `kyo-net` takes the best backend that it finds.
+  case Unnamed | Unknown(_) => if ring == Ring.Missing then Absent else Present(refused)
 ```
 
-`refused` is `TransportFailure.Unreachable("UnsupportedNetBackend")`. `Ring` comes from `kyo_uring_probe_available`, the C function of `kyo-net` that its own choice asks. The client declares it as an external function. A program linked without liburing has it too, and it says no there. The client asks it with the smallest depth that `kyo-net` uses, 256, and one time for a process, when it first judges a name other than the three above. `kyo-net` chooses `epoll` itself when a deeper ring fails or the build of `io_uring` fails; the client then refuses a program that would have been fine, and names the remedy. The other error is possible only when the process has no free descriptor at that one moment. It is not a public API of Kyo: when a later version drops it, the link fails and no check goes missing.
+Which name decides is a state of its own, `Deciding`: `Open(chosen)` before `kyo-net` loaded and `Settled(read)` after it. One function reads it, so the chosen name cannot be judged where the read one decides.
+
+`refused` is `TransportFailure.Unreachable("UnsupportedNetBackend")`. `Ring` comes from `kyo_uring_probe_available`, the C function of `kyo-net` that its own choice asks. The client declares it as an external function. A program linked without liburing has it too, and it says no there. The client asks it with the smallest depth that `kyo-net` uses, 256, each time that it judges no name or an unknown one. `kyo-net` chooses `epoll` itself when a deeper ring fails or the build of `io_uring` fails; the client then refuses a program that would have been fine, and names the remedy. The function can also say no where `kyo-net` already runs on a ring, when the process reached a limit, for example by the rings that it holds. So where `kyo-net` read its name already, an `io_uring` descriptor in `/proc/self/fd` decides too. It is not a public API of Kyo: when a later version drops it, the link fails and no check goes missing.
 
 So a program that used `kyo-http` first, for example in its access token function, still connects where `epoll` is the only choice. Where `io_uring` is there too, such a program has to name `epoll` itself, and the failure and the guide say so. `kyo-net` has one transport for a process, so the choice also holds for other code of the program that uses `kyo-net` or `kyo-http`.
 
@@ -144,6 +159,7 @@ The native program reads the same arguments as the others through `ClientArgumen
 `kyo-net` reads its backend once for a process, so one test program cannot show the cases of R613. The native client program has a mode `backend-check <case>` with one process for each case: no name, no name after an HTTP call, and `io_uring` by name. It connects to a listener of its own.
 
 - The expected outcome of each case is written down for a machine with a ring and for one without. It does not come from `judge`, which is the code under test.
+- The case after an HTTP call first checks that this call reached the server and that `kyo-net` read no name with it. Without that the client would choose by itself, and the case would show nothing.
 - Where the connection has to succeed, the program reads `/proc/self/fd`: an `io_uring` descriptor there fails the case. A first step shows that this reading finds one when `io_uring` runs by name.
 - The caller states which machine it is, with `--ring ready` or `--ring missing`, and the program fails when the machine is another one. Without the option it takes what it finds, so a developer needs no liburing.
 - CI runs the cases in two jobs: with `--ring ready` in the Linux job of the SignalR peers, which installs `liburing-dev`, and with `--ring missing` in the job of the Scala Native tests, which does not.
