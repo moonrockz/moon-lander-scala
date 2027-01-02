@@ -21,7 +21,10 @@ final private class Coordinator[S](
   def requestStop = control.requestStop()
   private def finish(cause: StopReason) = control.finish(cause)
 
-  private def attempt[E](where: Fault, startup: Boolean = false)(
+  /** Run one step. A wrong use or a wrong configuration value is that fault in each step, and
+    * `where` gives the fault of any other failure.
+    */
+  private def attempt[E](where: Option[PublicText] => Fault, startup: Boolean = false)(
       body: => Unit < (Async & Abort[HostedCommandError] & E)
   ): Boolean < (Async & E) =
     def failed(fault: Fault) =
@@ -31,10 +34,11 @@ final private class Coordinator[S](
     Abort.run[HostedCommandError](Async.defer(body)).map {
       case Result.Success(_) => control.sample.map(_ => true)
       case Result.Failure(HostedCommandError.StopRequested) => requestStop.map(_ => false)
-      case Result.Failure(HostedCommandError.Usage) if where == Fault.Command => failed(Fault.Usage)
-      case Result.Failure(HostedCommandError.Configuration(error)) if where == Fault.Command =>
+      case Result.Failure(HostedCommandError.Usage(text)) => failed(Fault.Usage(text))
+      case Result.Failure(HostedCommandError.Configuration(error)) =>
         failed(Fault.Configuration(error))
-      case _ => failed(where)
+      case Result.Failure(HostedCommandError.Failed(text)) => failed(where(text))
+      case Result.Panic(_) => failed(where(None))
     }
   end attempt
 
@@ -46,23 +50,23 @@ final private class Coordinator[S](
           handlers.updated(event, handlers.getOrElse(event, Vector.empty) :+ (() => handler))
         false
     }
-    if late then attempt[Any](Fault.Observer(event))(handler).unit else ()
+    if late then attempt[Any](Fault.Observer(event, _))(handler).unit else ()
   }
 
   private def publish(event: Lifetime, notify: => Unit < Async): Unit < Async =
-    attempt[Any](Fault.Observer(event))(notify).map { _ =>
+    attempt[Any](Fault.Observer(event, _))(notify).map { _ =>
       val pending = synchronized {
         published += event
         val batch = handlers.getOrElse(event, Vector.empty)
         handlers -= event
         batch
       }
-      Kyo.foreachDiscard(pending)(f => attempt[Any](Fault.Observer(event))(f()).unit)
+      Kyo.foreachDiscard(pending)(f => attempt[Any](Fault.Observer(event, _))(f()).unit)
     }
 
   def fork(name: ServiceName)(body: => Work): Unit < (Scope & Async & Abort[HostedCommandError]) =
     check.map { _ =>
-      Fiber.init(check.map(_ => attempt[Scope](Fault.Worker(name))(body).unit)).unit
+      Fiber.init(check.map(_ => attempt[Scope](Fault.Worker(name, _))(body).unit)).unit
     }
 
   // Fiber.init registers its interrupt, join and asynchronous scope drain with the parent.
@@ -71,7 +75,7 @@ final private class Coordinator[S](
     Scope.run {
       Fiber
         .init {
-          attempt[Scope](Fault.Command)(check.map(_ => command(this))).map { success =>
+          attempt[Scope](Fault.Command(_))(check.map(_ => command(this))).map { success =>
             if success then finish(StopReason.Completed) else ()
           }
         }
@@ -92,7 +96,7 @@ final private class Coordinator[S](
       val service = services(index)
       service.hooks.get(phase) match
         case None => true
-        case Some(hook) => attempt[Scope](Fault.Hook(service.name, phase), startup)(hook(this))
+        case Some(hook) => attempt[Scope](Fault.Hook(service.name, phase, _), startup)(hook(this))
 
     def start: Unit < (Async & Scope) =
       Kyo.foreachDiscard(Vector(Starting, Start, Started)) { phase =>
@@ -122,7 +126,7 @@ final private class Coordinator[S](
     def lifecycle: Unit < (Async & Scope) =
       for
         _ <- Kyo.foreachDiscard(origins.toVector.sortBy(_._1.dotted)) { (key, origin) =>
-          attempt[Any](Fault.Source, true)(observe(HostEvent.Source(app, key, origin))).unit
+          attempt[Any](_ => Fault.Source, true)(observe(HostEvent.Source(app, key, origin))).unit
         }
         _ <- start
         pending <- cancelled
@@ -132,7 +136,7 @@ final private class Coordinator[S](
         _ <- if stopping then Kyo.unit else supervise(command)
         _ <- Abort.run[Timeout](Async.timeout(timeout.toKyoDuration)(teardown)).map {
           case Result.Success(_) => ()
-          case _ => finish(StopReason.Failed(Fault.Timeout))
+          case _ => finish(StopReason.Failed(Fault.Timeout(timeout)))
         }
       yield ()
 

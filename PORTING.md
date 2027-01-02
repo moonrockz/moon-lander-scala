@@ -2454,12 +2454,128 @@ slice on top of the output of `main` leaves none of the 208 old files of the set
 The release check has its own list of the published modules. It now has the two new ones and
 `moon-lander-hosting-logging`, which J1.26 had left out.
 
+## J1.30 — Host lifecycle evidence
+
+The pinned `host-lifecycle` specification has 121 scenarios. This slice gives 69 of them a local scenario with the
+pinned name and a test for it (R641 to R654). Eight have no Scala equivalent. The other 44 wait for three more slices:
+12 about the command line, 23 about the inputs of a host and where it looks for files, and 9 about the entry point.
+
+| Pinned requirements | Scenarios | Scala |
+| --- | --- | --- |
+| Typed services record | 2 | R641 |
+| Arguments are parsed before configuration, standard flags, empty values, help in an embedded run | 4 | R642 |
+| Environment name resolution order, environment files | 6 | R643 |
+| Parsed names and exit codes, and their rules | 6 | R644 |
+| Unique service names | 3 | R645 |
+| The sources of a configuration, a file that is absent, empty or partial | 9 | R646 |
+| Start order, stop order, optional hooks | 3 | R647 |
+| What counts as started, failed starts and failed stops | 5 | R648 |
+| Lifetime events, stop requests, checks and cancellation | 8 | R649 |
+| Synchronous code that sees a signal, and a stop in an embedded run | 3 | R650 |
+| Shutdown timeout, also from a named key | 5 | R651 |
+| Console signals, their identity and the second signal | 8 | R652 |
+| Exit codes and their precedence | 6 | R653 |
+| Unhandled failure report | 1 | R654 |
+
+Most tests are in three suites. `ServiceParityContract` runs against `ServicePlan.run` and against the enclosed entry.
+`HostParityTest` runs a configured host whose arguments, variables and files are values. `NamesParityTest` has the
+names and the codes. Eight scenarios about signals have tests that were there before, and one has new tests:
+
+| Scenario | Test |
+| --- | --- |
+| Synchronous native code sees a signal | `ProcessSignalsTest` R364 "a command that only polls sees the signal" on Scala Native, and `HostProgramsContract` R625 "real parent signals stop a non-yielding logging worker and drain before telemetry" on each target |
+| Ctrl-C during a command | `HostProgramsContract` R625 "a first signal stops gracefully and the stop hook logs reach the outputs" |
+| SIGTERM on js | the same test in `nodeLogPrograms` |
+| SIGQUIT on native | the same test in `nativeLogPrograms`, and `ProcessSignalsTest` R364 "a signal of the process stops the run, and the actions from before come back" |
+| Ctrl-Break on Windows, Ctrl-C on Windows | that test of `ProcessSignalsTest` on Windows, where a Scala Native process sends the console events to itself |
+| Stop hook reads the signal | the same test, where each `stopping` hook writes the reason |
+| Two Ctrl-C presses | `HostProgramsContract` R625 "a second signal still ends the process at once" |
+| Second signal during synchronous native code | new: `HostProgramsContract` R652 on the JVM and on Scala Native, and `WorkerProcessTest` R652 on the JVM of each system |
+
+The rows of the pinned tests:
+
+| Pinned source | Tests | Scala evidence |
+| --- | --- | --- |
+| `names_test.mbt` | 9 | `NamesParityTest` R644 |
+| `host_test.mbt` | 8 | R644 and R645 have the four about names. The type of the services is a parameter of `ServicePlan`. The standard flags and the formats wait for the command line and the discovery |
+| `engine_wbtest.mbt` | 24 | R647, R648, R649, R651 and R653 have the tables. `ServiceParityLaws` and `StopDecisionLaws` have the two laws and the signals that come late. Eight are about a reply of a driver that cannot occur, see below |
+| `report_wbtest.mbt` | 4 | R653 and R654, but for the text of an exception |
+| `lifetime_wbtest.mbt` | 5 | R649, and `EnclosingParityContract` R360 to R364 for the probes |
+| `shutdown_timeout_wbtest.mbt` | 10 | R651 has six. R44 and R361 have the two about a cancellation of the parent. "signal codes report only the timeout" is about a code that Scala does not give. The last one has no equivalent, see below |
+| `run_test.mbt` | 21 | The same scenarios again through the builder: R641, R647 to R649, R653 and R654. `LoggedHostTest` has the failed factory |
+
+What has no Scala equivalent:
+
+- The five scenarios about the Moonrun driver. Moonrun runs MoonBit programs as WebAssembly.
+- "Omitted settings on wasm". Scala has no such target.
+- "Caller changes a supplied variable map". A Scala `Map` does not change.
+- "Bare builder without a factory passed to lander run". A Scala host without a factory does not compile.
+- Eight pinned tests in which a driver gives the engine a reply that Scala does not have: six with a reply that
+  does not fit its step, one where a start hook is interrupted, and one where a hook fails and runs out of time in
+  one reply. The Scala host has no driver between its steps, and a stop lets a start hook finish.
+- "a hook that absorbs timeout cancellation cannot run later hooks". A Kyo fiber cannot go on after an interrupt.
+
+Differences:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| A run that a signal stopped ends with 130, 143 or 131, also above a fault and above the code of the application | A signal is a reason and gives no code. The run ends with 2 or 1 for a fault, then with the code of the application, then with 0 | Owner decision, J3.4. "Timeout after a signal" gives 1 and "Signal wins over application code" gives 3 |
+| The report shows the message of each error | It shows a `PublicText` that the program chose. For an exception it says only what failed | Owner decision in this slice. An exception can hold a secret |
+| The message of the argument parser says which argument is wrong | The usage of the program | The model of the command line in the next slice gives typed errors |
+| A report line starts with the name of the program | It has no name | The line goes through the logger, which has its own layout |
+| A command that asks for a stop and then fails has its failure in the outcome | The stop interrupts the command, so a failure after that can be lost | Kyo interrupts at once. The source cancels at the next wait |
+| The services factory can raise a stop request | It fails with a `Fault` | There is no run to stop before the services exist |
+
+**Changes for a caller.**
+
+- `ServicePlan.run` ends with the last code that `ctx.exit` gave, and not with the first one. The first stop request
+  can give a code also after the command ended or failed.
+- A usage or configuration error of a hook, a worker or a handler ends the run with 2, and not with 1.
+- `HostedCommandError.Failed()` and `Usage()` are now calls, and take a `PublicText`. So are `Fault.Command()` and
+  `Fault.Usage()`. `Fault.Hook`, `Worker` and `Observer` have a last field for the text, and `Fault.Timeout` has the
+  limit.
+- `ServiceName.parse` fails with a `ServiceNameError`, which has the input and its `ServiceNameRule`.
+  `RegistrationError.InvalidName` has that error, and `ExitCode.OutOfRange` has the number. Each has a `message`.
+- `ServicePlan.add` also takes a name as text with the hooks.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `hostingJVM` | 39 passed | 39 passed |
+| `hostingJS` | 47 passed | 47 passed |
+| `hostingNative` | 44 passed | 44 passed |
+| `hostingTckJVM` | 157 passed | 157 passed |
+| `hostingTckJS` | 157 passed | 157 passed |
+| `hostingTckNative` | 157 passed | 157 passed |
+| `hostingLoggingJVM` | 62 passed | 62 passed |
+| `hostingLoggingJS` | 62 passed | 62 passed |
+| `hostingLoggingNative` | 62 passed | 62 passed |
+| `eventingTck`, on each of the three targets | 21 passed | 21 passed |
+| `logProgramsJVM` | 45 passed | 50 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 51 passed |
+| `signalrServerJVM` | 78 passed | 78 passed |
+| `lander` | 32 passed | 32 passed |
+| `acceptance` | 57 passed | 64 passed |
+
+One run of `acceptance` on Linux reached the two minutes that the suite of all user journeys has, while two other builds
+ran on the same machine. The same sources passed in one minute when it was alone.
+
+Seeded faults: 35 faults were put one at a time into `RunControl.scala`, `Coordinator.scala`, `ServiceName.scala`,
+`ServicePlan.scala` and `HostReports.scala`. Six failed no test at first. Two of them change nothing that a caller can
+see: the observer of a run cannot fail with a text, and a stop request after the reason and the last hook has no
+effect. Two tests were added for the other four: a late signal that did not count as the first request, and the lost
+text of a handler, of a late handler and of a worker. Those four now fail too.
+
+The runs also showed a race in three older tests of R363. Their command published a signal in one step and looked for it
+in the next, and the host could interrupt it between the two. Then the test waited for ever. A pause between the steps
+made all three fail each time. They now do both in one step.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth, J1.28 is the sixteenth and J1.29 is the seventeenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth, J1.28 is the sixteenth, J1.29 is the seventeenth and J1.30 is the eighteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2472,7 +2588,7 @@ one in its own slice.
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. J1.28 adds the local scenario and the test for each name that was missing, so 58 of 59 have one and one has no Scala equivalent. J1.29 splits the log into three modules, as upstream. | None. `ported` since J1.29. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
-| `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
+| `host-lifecycle` | 121 | 69 after J1.30. Eight have no Scala equivalent. | The command line model (12), the inputs of a host and the discovery of files (23), and one entry point for each target (9). |
 
 Decisions the owner must make before the slice that needs them:
 
@@ -2532,12 +2648,15 @@ Decisions the owner must make before the slice that needs them:
 - **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
   prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
   with no fraction, which also needs a JSON writer for nested values.
-- **First or last write.** `ServicePlan.run` keeps the first application exit code and the
-  first signal. Upstream keeps the last of each.
-- **Command line.** Upstream requires subcommands, application options, `--version`,
+- **First or last write (decided).** `ServicePlan.run` kept the first application exit code. Upstream keeps
+  the last one. On 2027-01-01 the owner chose the upstream rule, and J1.30 does it. The outcome still has the
+  first signal, which gives no code.
+- **Text of a failure (decided).** Upstream shows the message of each error. On 2027-01-01 the owner chose
+  that a command can fail with a text for people, and that an exception shows none. J1.30 does it.
+- **Command line (decided).** Upstream requires subcommands, application options, `--version`,
   `--isolated`, `--project` and argument overrides. J1.27 has argument overrides with one text
-  value for each option. Port the rest of the argument model, or define a smaller one and record
-  the rest as a difference.
+  value for each option. On 2027-01-01 the owner chose to port the whole argument model. An option
+  then declares the type of its value, so `--port 8080` is a number only for an option of numbers.
 - **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
   The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
   `partial`.

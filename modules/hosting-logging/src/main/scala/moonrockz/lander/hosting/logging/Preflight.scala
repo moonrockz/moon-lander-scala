@@ -62,7 +62,7 @@ object Preflight:
       case Exit.ConfigurationFailed(error) =>
         problem(error.message, HostReports.configuration(error))
       case Exit.CommandFailed =>
-        problem("Command failed", HostReports.fault(moonrockz.lander.hosting.Fault.Command))
+        problem("Command failed", HostReports.fault(moonrockz.lander.hosting.Fault.Command()))
   end notice
 
   private val usageCode = Code.parse("command.usage").getOrElse(sys.error("invalid internal code"))

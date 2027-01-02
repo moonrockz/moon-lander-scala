@@ -15,8 +15,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `moon-lander-logging-sinks` has `JvmConsole` and `JvmFiles`, so a JVM program can log to a console and to
   files without `moon-lander`.
 
+- A hosted command, hook, worker or event handler can say why it failed:
+  `HostedCommandError.Failed(Some(PublicText("disk full")))`. The report then ends with that text. An
+  exception still shows only what failed.
+
+- `ServicePlan.add("inbox", hooks)` parses the name and adds the service.
+
 ### Changed
 
+- `ServicePlan.run` ends with the last exit code that the application set. Before, it kept the first one.
+  The first stop request can also give a code after the command has ended or failed.
+- A usage or configuration error of a hook, a worker or an event handler ends the run with 2. It was 1.
+- `HostedCommandError.Failed()` and `Usage()` take an optional text, so add the parentheses. `Fault.Command()`
+  and `Fault.Usage()` are the same. `Fault.Hook`, `Worker` and `Observer` have one more field for the text, and
+  `Fault.Timeout` has the time limit that ended.
+- `ServiceName.parse` fails with a `ServiceNameError`, which has the input and its `ServiceNameRule`.
+  `RegistrationError.InvalidName` has that error, and `ExitCode.OutOfRange` has the number.
 - `moon-lander-logging` is now three modules. It keeps the events, the logger, the formats and the rolling
   plan. Add `moon-lander-logging-sinks` for a session, a console or log files, and
   `moon-lander-logging-config` to read the log settings from a configuration. The package and the imports

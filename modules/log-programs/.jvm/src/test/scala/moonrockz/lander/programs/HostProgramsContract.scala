@@ -97,7 +97,11 @@ abstract class HostProgramsContract extends ProcessContract:
 
   "R620 a shutdown timeout skips hooks but not the final drain" in inDirectory { directory =>
     host(HostScenario.Timeout, directory, 1).map { ran =>
-      assertLogged(ran, directory, Vector("INF] slow", "ERR] host.timeout Shutdown timed out"))
+      assertLogged(
+        ran,
+        directory,
+        Vector("INF] slow", "ERR] host.timeout Shutdown timed out after 2s")
+      )
       assert(!ran.out.contains("b.stop.end") && !ran.out.contains("hook=a.stopped"), ran.out)
       assertNoOwner(directory)
     }
@@ -184,8 +188,8 @@ abstract class HostProgramsContract extends ProcessContract:
 
   for (scenario, report, reached) <- Vector(
       (HostScenario.SessionStartFailure, "diagnostic Start failed", "diagnostic=start"),
-      (HostScenario.SessionSkipped, "Shutdown timed out", "blocker=stop"),
-      (HostScenario.SessionTimedStop, "Shutdown timed out", "diagnostic=stop")
+      (HostScenario.SessionSkipped, "Shutdown timed out after 2s", "blocker=stop"),
+      (HostScenario.SessionTimedStop, "Shutdown timed out after 2s", "diagnostic=stop")
     )
   do
     s"R622 session-aware finalization drains after startup failure and skipped or timed-out stop hooks: ${scenario.name}" in
@@ -288,6 +292,19 @@ abstract class HostProgramsContract extends ProcessContract:
           }
         }
       }
+
+    // JavaScript has one thread, so Node.js cannot handle a signal while a command computes.
+    program match
+      case _: Launcher.Node => ()
+      case _ =>
+        "R652 Second signal during synchronous native code" in
+          Kyo.foreachDiscard(signals) { kind =>
+            inDirectory { directory =>
+              meet(program, HostScenario.Busy, directory, kind.haltStatus)(running =>
+                running.await("busy").andThen(running.signalUntilEnd(kind))
+              ).map(ran => assert(!ran.out.contains("hook=a.stop"), ran.out))
+            }
+          }
 
     "R625 real parent signals stop a non-yielding logging worker and drain before telemetry" in
       Kyo.foreachDiscard(Vector(SignalKind.Interrupt, SignalKind.Terminate)) { kind =>

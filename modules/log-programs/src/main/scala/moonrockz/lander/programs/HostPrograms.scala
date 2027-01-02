@@ -33,6 +33,7 @@ final private class HostPrograms[P](machine: Machine[P]):
     case HostScenario.SessionSignal => session(directory, Closing.Signal)
     case HostScenario.Wait => hosted(directory, Variant.Wait)
     case HostScenario.SlowStop => hosted(directory, Variant.SlowStop)
+    case HostScenario.Busy => hosted(directory, Variant.Busy)
     case HostScenario.SessionPoll => session(directory, Closing.Poll)
 
   private def log(console: Destination, directory: LogDirectory, stem: Stem): HostLog =
@@ -46,7 +47,7 @@ final private class HostPrograms[P](machine: Machine[P]):
   private def hosted(directory: LogDirectory, variant: Variant): ExitCode < Async =
     val limit = if variant == Variant.Timeout then ShortLimit else Shutdown.default
     val signals = variant match
-      case Variant.Wait | Variant.SlowStop => machine.signals
+      case Variant.Wait | Variant.SlowStop | Variant.Busy => machine.signals
       case _ => SignalSource.Quiet
     LoggedHost
       .run(
@@ -63,7 +64,7 @@ final private class HostPrograms[P](machine: Machine[P]):
           Phase.Starting -> hook("a.starting"),
           Phase.Start -> hook(
             "a.start",
-            if variant == Variant.StartFailure then Abort.fail(HostedCommandError.Failed) else ()
+            if variant == Variant.StartFailure then Abort.fail(HostedCommandError.Failed()) else ()
           ),
           Phase.Started -> hook("a.started"),
           Phase.Stopping -> hook("a.stopping"),
@@ -84,12 +85,13 @@ final private class HostPrograms[P](machine: Machine[P]):
           Phase.Stopped -> hook("b.stopped")
         )
         val command: Work = variant match
-          case Variant.Usage => Abort.fail(HostedCommandError.Usage)
+          case Variant.Usage => Abort.fail(HostedCommandError.Usage())
           case Variant.Wait | Variant.SlowStop =>
             logger
               .info("ready")
               .andThen(Async.sleep(LongWait))
               .andThen(logger.info("command must be cancelled"))
+          case Variant.Busy => say("busy").andThen(Sync.defer(while true do ()))
           case _ => logger.info("command")
         if variant == Variant.ConfigFailure then
           Abort.fail(Fault.Configuration(ConfigError.LoadFailed))
@@ -154,7 +156,8 @@ final private class HostPrograms[P](machine: Machine[P]):
           Phase.Stop -> (ctx =>
             stopTelemetry(open, closing).andThen(sayReason(ctx)).andThen {
               say("telemetry=stop").andThen {
-                if closing == Closing.LateFailure then Abort.fail(HostedCommandError.Failed) else ()
+                if closing == Closing.LateFailure then Abort.fail(HostedCommandError.Failed())
+                else ()
               }
             }
           )
@@ -163,7 +166,8 @@ final private class HostPrograms[P](machine: Machine[P]):
           "diagnostic",
           Phase.Start -> (_ =>
             logger.info("diagnostic.start").andThen(say("diagnostic=start")).andThen {
-              if closing == Closing.StartFailure then Abort.fail(HostedCommandError.Failed) else ()
+              if closing == Closing.StartFailure then Abort.fail(HostedCommandError.Failed())
+              else ()
             }
           ),
           Phase.Stop -> (ctx =>
@@ -236,7 +240,7 @@ end HostPrograms
 private object HostPrograms:
   /** What is not clean in a run of the two services. */
   enum Variant derives CanEqual:
-    case Clean, Usage, ConfigFailure, StartFailure, Timeout, Wait, SlowStop
+    case Clean, Usage, ConfigFailure, StartFailure, Timeout, Wait, SlowStop, Busy
 
   /** When the session of a run closes, and what goes wrong around it. */
   enum Closing derives CanEqual:

@@ -74,7 +74,7 @@ final private class CompletionPrograms[P](machine: Machine[P]):
                 Sync.ensure(logger.info("command.cleanup")) {
                   pending.raise(SignalKind.Interrupt).andThen(Async.sleep(LongWait))
                 }
-              case CommandFailure => Abort.fail(HostedCommandError.Failed)
+              case CommandFailure => Abort.fail(HostedCommandError.Failed())
               case AlreadyClosed => open.close.unit
               case _ => ()
           }

@@ -80,6 +80,9 @@ enum HostScenario(val name: String) derives CanEqual:
   /** As `Wait`, and the `stop` hook of the service `b` does not end in time. */
   case SlowStop extends HostScenario("host-slow-stop")
 
+  /** The command computes for ever, and never waits or looks for a stop request. */
+  case Busy extends HostScenario("host-busy")
+
   /** As `SessionOrdered`, with a command that only polls until a signal of the process comes. */
   case SessionPoll extends HostScenario("session-poll")
 end HostScenario

@@ -85,7 +85,7 @@ object Enclosing:
       case _ => None
     for
       wake <- Fiber.Promise.init[Unit, Any]
-      control = new RunState(wake, true, probe, initial)
+      control = new RunState(wake, probe, initial)
       gate <- Fiber.Promise.init[Unit, Any]
       fiber <- Scope.acquireRelease(Fiber.initUnscoped {
         Sync.ensure(control.close) {
