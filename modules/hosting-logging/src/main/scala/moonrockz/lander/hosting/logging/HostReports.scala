@@ -2,11 +2,11 @@ package moonrockz.lander.hosting.logging
 
 import moonrockz.lander.config.{ConfigError, DecodePath, KeyPath}
 import moonrockz.lander.diagnostics.*
-import moonrockz.lander.hosting.Fault
+import moonrockz.lander.hosting.{Fault, PublicText}
 import moonrockz.lander.logging.Delivery
 
-/** What a host tells people about a run. The texts hold rules, names and places, and never a source
-  * value or the text of an exception.
+/** What a host tells people about a run. The texts hold rules, names, places and each `PublicText`
+  * of the program, and never a source value or the text of an exception.
   */
 object HostReports:
   private object Codes:
@@ -33,18 +33,26 @@ object HostReports:
   private def error(code: Code, message: String): Diagnostic =
     Diagnostic(code, Severity.Error, message)
 
+  /** What failed, and then the text that the program gave for it. */
+  private def because(what: String, text: Option[PublicText]): String =
+    text.fold(what)(reason => s"$what: ${reason.value}")
+
   /** One fault of a run. A configuration fault can have more than one place. */
   def fault(fault: Fault): Vector[Diagnostic] = fault match
     case Fault.Configuration(problem) => configuration(problem)
-    case Fault.Usage => Vector(error(Codes.usage, "Invalid command usage"))
-    case Fault.Timeout => Vector(error(Codes.timeout, "Shutdown timed out"))
-    case Fault.Command => Vector(error(Codes.command, "Command failed"))
-    case Fault.Hook(service, phase) =>
-      Vector(error(Codes.hook, s"${service.value} $phase failed"))
-    case Fault.Worker(worker) => Vector(error(Codes.worker, s"${worker.value} failed"))
+    case Fault.Usage(text) =>
+      Vector(error(Codes.usage, because("Invalid command usage", text)))
+    case Fault.Timeout(limit) =>
+      Vector(error(Codes.timeout, s"Shutdown timed out after ${limit.canonical}"))
+    case Fault.Command(text) => Vector(error(Codes.command, because("Command failed", text)))
+    case Fault.Hook(service, phase, text) =>
+      Vector(error(Codes.hook, because(s"${service.value} $phase failed", text)))
+    case Fault.Worker(worker, text) =>
+      Vector(error(Codes.worker, because(s"${worker.value} failed", text)))
     case Fault.SignalOwnership =>
       Vector(error(Codes.signals, "Could not acquire signal handlers"))
-    case Fault.Observer(event) => Vector(error(Codes.observer, s"$event handler failed"))
+    case Fault.Observer(event, text) =>
+      Vector(error(Codes.observer, because(s"$event handler failed", text)))
     case Fault.Source => Vector(error(Codes.source, "Source handler failed"))
 
   private def field(key: KeyPath): Location =

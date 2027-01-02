@@ -68,11 +68,13 @@ abstract class EnclosingContract extends Test[Async]:
       }
       .andThen {
         plan(service("one", Phase.Stop -> (_.control.stopFromEmbedder(Some(code(9))))))
-          .run(app, ())(_ => ())(_ => Abort.fail(HostedCommandError.Failed))
+          .run(app, ())(_ => ())(_ => Abort.fail(HostedCommandError.Failed()))
           .map { r =>
             assert(
               r.outcome.reason == StopReason
-                .Failed(Fault.Command) && r.outcome.application.isEmpty && r.selected.value == 1
+                .Failed(Fault.Command()) && r.selected.value == 1 && r.outcome.application
+                .map(_.value)
+                .contains(9)
             )
           }
       }
@@ -290,7 +292,8 @@ abstract class EnclosingContract extends Test[Async]:
                     .andThen(if finalizeFails then Kyo.unit else Abort.fail(ReportingError.Failed))
               )
               result <- plan().run(app, (), source, reporting)(_ => ())(ctx =>
-                if status == 2 then Abort.fail(HostedCommandError.Usage) else ctx.exit(code(status))
+                if status == 2 then Abort.fail(HostedCommandError.Usage())
+                else ctx.exit(code(status))
               )
               seen <- entries.get
             yield seen == Vector(
@@ -405,8 +408,10 @@ abstract class EnclosingContract extends Test[Async]:
             )
             assert(result.outcome.reason == (if late then StopReason.Completed
                                              else StopReason.Embedder))
+            val limit = must(TimeLimit.ofMillis(stopLimit.toMillis))
             assert(
-              result.outcome.faults == Option.when(stage == Gate.Timeout)(Fault.Timeout).toVector
+              result.outcome.faults ==
+                Option.when(stage == Gate.Timeout)(Fault.Timeout(limit)).toVector
             )
             assert(result.selected.value == observed && result.outcome.signal.isEmpty)
         }

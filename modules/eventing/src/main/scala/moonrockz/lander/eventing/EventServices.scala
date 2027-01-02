@@ -27,7 +27,7 @@ object EventServices:
   ): Service[S] =
     def start(ctx: RunContext[S]): Work =
       def fail(error: StartupFailure): Operation =
-        Sync.defer(onStartupFailure(error)).andThen(Abort.fail(HostedCommandError.Failed))
+        Sync.defer(onStartupFailure(error)).andThen(Abort.fail(HostedCommandError.Failed()))
 
       Abort.run[EventStoreError](Async.defer(build(ctx))).map {
         case Result.Failure(error) => fail(StartupFailure.BuildFailed(name, error))

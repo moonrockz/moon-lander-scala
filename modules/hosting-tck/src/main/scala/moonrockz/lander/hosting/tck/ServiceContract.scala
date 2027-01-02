@@ -96,7 +96,7 @@ abstract class ServiceContract extends Test[Async]:
         "A",
         Phase.Start -> (ctx =>
           ctx.state.get.map { trace =>
-            if trace.isEmpty then Abort.fail(HostedCommandError.Failed) else ()
+            if trace.isEmpty then Abort.fail(HostedCommandError.Failed()) else ()
           }
         ),
         Phase.Stop -> (ctx => note(ctx.state, "A"))
@@ -156,7 +156,7 @@ abstract class ServiceContract extends Test[Async]:
                 .map(_ => Fiber.never.map(_.get))
             }
             _ <- active.get
-            _ <- ctx.fork(name("bad"))(Abort.fail(HostedCommandError.Failed))
+            _ <- ctx.fork(name("bad"))(Abort.fail(HostedCommandError.Failed()))
             _ <- Fiber.never.map(_.get)
           yield ()
         })
@@ -216,10 +216,14 @@ abstract class ServiceContract extends Test[Async]:
     )
     for
       t <- AtomicRef.init(Vector.empty[String])
-      out <- p.run(app, t, signals = signals)(events(t))(_ => Abort.fail(HostedCommandError.Failed))
+      out <- p.run(app, t, signals = signals)(events(t))(_ =>
+        Abort.fail(HostedCommandError.Failed())
+      )
       trace <- t.get
     yield
-      assert(out.reason == StopReason.Failed(Fault.Command) && out.faults == Vector(Fault.Command))
+      assert(
+        out.reason == StopReason.Failed(Fault.Command()) && out.faults == Vector(Fault.Command())
+      )
       assert(out.signal.contains(SignalKind.Terminate))
       assert(
         out.status == 1 && trace == Vector(
@@ -236,7 +240,7 @@ abstract class ServiceContract extends Test[Async]:
     val p = plan(
       service(
         "A",
-        Phase.Start -> (ctx => ctx.requestStop.map(_ => Abort.fail(HostedCommandError.Failed))),
+        Phase.Start -> (ctx => ctx.requestStop.map(_ => Abort.fail(HostedCommandError.Failed()))),
         Phase.Stop -> (ctx => note(ctx.state, "wrong"))
       )
     )
@@ -282,7 +286,7 @@ abstract class ServiceContract extends Test[Async]:
         trace <- t.get
       yield
         assert(before.isEmpty && out.status == 1 && out.reason == StopReason.Completed)
-        assert(out.faults == Vector(Fault.Hook(name("B"), Phase.Stopping), Fault.Timeout))
+        assert(out.faults == Vector(Fault.Hook(name("B"), Phase.Stopping), Fault.Timeout(limit)))
         assert(trace == Vector("Started", "Stopping", "Stopped"))
     }
   }
@@ -291,7 +295,7 @@ abstract class ServiceContract extends Test[Async]:
     val p = plan(
       service(
         "A",
-        Phase.Started -> (ctx => ctx.on(Lifetime.Started)(Abort.fail(HostedCommandError.Failed))),
+        Phase.Started -> (ctx => ctx.on(Lifetime.Started)(Abort.fail(HostedCommandError.Failed()))),
         Phase.Stop -> (ctx => note(ctx.state, "close"))
       )
     )

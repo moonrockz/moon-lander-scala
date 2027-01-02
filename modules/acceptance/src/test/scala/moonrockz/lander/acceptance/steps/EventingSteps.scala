@@ -99,7 +99,7 @@ final class EventingSteps extends ScalaDsl with EN:
             .map {
               case Result.Success(CommandOutcome.Accepted(_, _)) =>
                 ready.get.map(_.wake).andThen(done.get)
-              case _ => Abort.fail(HostedCommandError.Failed)
+              case _ => Abort.fail(HostedCommandError.Failed())
             }
         }
         count <- actor.state

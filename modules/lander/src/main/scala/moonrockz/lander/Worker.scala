@@ -67,7 +67,7 @@ object Worker:
               val iterator = stream.iterator()
               Option.when(iterator.hasNext)(iterator.next())
             }
-            if ctx.state.settings.once && job.isEmpty then Abort.fail(HostedCommandError.Failed)
+            if ctx.state.settings.once && job.isEmpty then Abort.fail(HostedCommandError.Failed())
             else ()
           }
         )
