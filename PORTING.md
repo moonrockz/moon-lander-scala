@@ -2535,11 +2535,13 @@ Differences:
   `Fault.Usage()`. `Fault.Hook`, `Worker` and `Observer` have a last field for the text, and `Fault.Timeout` has the
   limit.
 - `ServiceName.parse` fails with a `ServiceNameError`, which has the input and its `ServiceNameRule`.
-  `RegistrationError.InvalidName` has that error, and `ExitCode.OutOfRange` has the number. Each has a `message`.
+  `RegistrationError.InvalidName` has that error, and `ExitCode.OutOfRange` has the number. Each has a `message`. A rule
+  about a character has a `CodePoint`, which is a new type of `moon-lander-core`.
 - `ServicePlan.add` also takes a name as text with the hooks.
 
 | Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
 | --- | --- | --- |
+| `core`, on the JVM, on Node.js and on Scala Native | 71 passed | 71 passed |
 | `hostingJVM` | 39 passed | 39 passed |
 | `hostingJS` | 47 passed | 47 passed |
 | `hostingNative` | 44 passed | 44 passed |

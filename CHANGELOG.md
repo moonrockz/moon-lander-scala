@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `ServicePlan.add("inbox", hooks)` parses the name and adds the service.
 
+- `CodePoint` in `moon-lander-core` is one code point of Unicode.
+
 ### Changed
 
 - `ServicePlan.run` ends with the last exit code that the application set. Before, it kept the first one.

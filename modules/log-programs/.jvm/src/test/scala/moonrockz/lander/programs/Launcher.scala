@@ -104,15 +104,6 @@ final class Running private[programs] (process: Process, name: String):
       val _ = sender.destroyForcibly()
   }
 
-  /** Send a signal again and again until the program ends. Two signals of one kind that come close
-    * together are one for the system, so a fixed number of them proves nothing.
-    */
-  def signalUntilEnd(kind: SignalKind): Unit < Async =
-    OwnThread.run(process.waitFor(200, TimeUnit.MILLISECONDS)).map {
-      case true => ()
-      case false => signal(kind).andThen(signalUntilEnd(kind))
-    }
-
   /** Wait for the end of the program. */
   def ended: Ran < Async = OwnThread.run {
     val inTime = process.waitFor(LimitSeconds, TimeUnit.SECONDS)

@@ -300,11 +300,17 @@ abstract class HostProgramsContract extends ProcessContract:
         "R652 Second signal during synchronous native code" in
           Kyo.foreachDiscard(signals) { kind =>
             inDirectory { directory =>
-              meet(program, HostScenario.Busy, directory, kind.haltStatus)(running =>
-                running.await("busy").andThen(running.signalUntilEnd(kind))
-              ).map(ran => assert(!ran.out.contains("hook=a.stop"), ran.out))
+              meet(program, HostScenario.Busy, directory, kind.haltStatus) { running =>
+                for
+                  _ <- running.await("busy")
+                  _ <- running.signal(kind)
+                  _ <- running.await("signal=taken")
+                  _ <- running.signal(kind)
+                yield ()
+              }.map(ran => assert(!ran.out.contains("hook=a.stop"), ran.out))
             }
           }
+    end match
 
     "R625 real parent signals stop a non-yielding logging worker and drain before telemetry" in
       Kyo.foreachDiscard(Vector(SignalKind.Interrupt, SignalKind.Terminate)) { kind =>

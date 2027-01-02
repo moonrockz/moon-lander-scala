@@ -43,11 +43,25 @@ final private class HostPrograms[P](machine: Machine[P]):
       limits = LogPrograms.patient
     )
 
+  /** No fiber runs on the thread of a signal, so this writes without the console of the program. */
+  private def announce(): Unit =
+    println("signal=taken")
+    scala.Console.out.flush()
+
+  /** The signals of `source`. The program says when the host has taken the first one. */
+  private def announced(source: SignalSource): SignalSource = source match
+    case SignalSource.Installed(owner) =>
+      SignalSource.Installed(receive =>
+        owner.install(kind => receive(kind).andThen(Sync.defer(announce())))
+      )
+    case other => other
+
   /** Two services whose hooks log their names. */
   private def hosted(directory: LogDirectory, variant: Variant): ExitCode < Async =
     val limit = if variant == Variant.Timeout then ShortLimit else Shutdown.default
     val signals = variant match
-      case Variant.Wait | Variant.SlowStop | Variant.Busy => machine.signals
+      case Variant.Wait | Variant.SlowStop => machine.signals
+      case Variant.Busy => announced(machine.signals)
       case _ => SignalSource.Quiet
     LoggedHost
       .run(

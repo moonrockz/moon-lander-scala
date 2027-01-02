@@ -1,14 +1,14 @@
 package moonrockz.lander.hosting
 
 import kyo.Result
-import moonrockz.lander.core.Quoted
+import moonrockz.lander.core.{CodePoint, Quoted}
 
 /** The rule of a service name that a text breaks. */
 enum ServiceNameRule derives CanEqual:
   case Empty
   case FirstNotLetter
-  case CharNotAllowed(codePoint: Int)
-  case Invisible(codePoint: Int)
+  case CharNotAllowed(codePoint: CodePoint)
+  case Invisible(codePoint: CodePoint)
   case TrailingDot
   case TooLong(bytes: Int)
   case DeviceName
@@ -16,21 +16,19 @@ enum ServiceNameRule derives CanEqual:
 /** A text that is not a service name, and the rule that it breaks. */
 final case class ServiceNameError(input: String, rule: ServiceNameRule) derives CanEqual:
   def message: String =
-    def quoted(codePoint: Int) = Quoted.text(new String(Character.toChars(codePoint)))
     val reason = rule match
       case ServiceNameRule.Empty => "the name is empty"
       case ServiceNameRule.FirstNotLetter => "the name must start with a letter"
       case ServiceNameRule.CharNotAllowed(codePoint) =>
-        s"the character ${quoted(codePoint)} is not allowed; " +
+        s"the character ${Quoted.text(codePoint.text)} is not allowed; " +
           "use letters, combining marks, digits, '_', '-' and '.'"
       case ServiceNameRule.Invisible(codePoint) =>
-        s"the character ${quoted(codePoint)} is not allowed; it is invisible"
+        s"the character ${Quoted.text(codePoint.text)} is not allowed; it is invisible"
       case ServiceNameRule.TrailingDot => "the name must not end with '.'"
       case ServiceNameRule.TooLong(bytes) =>
         s"the name is $bytes bytes in UTF-8; the limit is ${ServiceName.MaxBytes}"
       case ServiceNameRule.DeviceName => "the name is a Windows device name"
     s"Invalid service name ${Quoted.text(input)}: $reason"
-  end message
 end ServiceNameError
 
 /** Why a plan refuses a service. */
@@ -72,13 +70,6 @@ object ServiceName:
     val after = if i < 0 then -i - 1 else i + 1
     after % 2 == 1
 
-  /** The code points of `text`. A surrogate with no partner is one too. */
-  private def characters(text: String): Iterator[Int] =
-    Iterator
-      .iterate(0)(i => i + Character.charCount(text.codePointAt(i)))
-      .takeWhile(_ < text.length)
-      .map(text.codePointAt)
-
   private def invisible(c: Int) =
     c == 0x34f || c == 0x115f || c == 0x1160 || c == 0x17b4 || c == 0x17b5 ||
       (c >= 0x180b && c <= 0x180f) || c == 0x200c || c == 0x200d || c == 0x3164 ||
@@ -92,19 +83,21 @@ object ServiceName:
 
   private[hosting] def folded(name: ServiceName): String =
     val result = new StringBuilder
-    characters(name).foreach { cp =>
-      result.append(mappings.getOrElse(cp, new String(Character.toChars(cp))))
+    CodePoint.all(name).foreach { point =>
+      result.append(mappings.getOrElse(point.value, point.text))
     }
     result.toString
 
   def parse(text: String): Result[ServiceNameError, ServiceName] =
     def refused(rule: ServiceNameRule) = Result.fail(ServiceNameError(text, rule))
     def brokenCharacter: Option[ServiceNameRule] =
-      characters(text)
-        .flatMap { cp =>
+      CodePoint
+        .all(text)
+        .flatMap { point =>
+          val cp = point.value
           if !(cp == '-' || cp == '.' || contains(continues, cp)) then
-            Some(ServiceNameRule.CharNotAllowed(cp))
-          else if invisible(cp) then Some(ServiceNameRule.Invisible(cp))
+            Some(ServiceNameRule.CharNotAllowed(point))
+          else if invisible(cp) then Some(ServiceNameRule.Invisible(point))
           else None
         }
         .nextOption()

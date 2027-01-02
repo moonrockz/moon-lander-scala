@@ -2,7 +2,7 @@ package moonrockz.lander.hosting
 
 import kyo.{ExitCode as _, *}
 import kyo.test.*
-import moonrockz.lander.core.{AppName, AppNameError, AppNameRule, Quoted}
+import moonrockz.lander.core.{AppName, AppNameError, AppNameRule, CodePoint, Quoted}
 import moonrockz.lander.testkit.must
 
 /** The scenarios of the pinned `host-lifecycle` specification about names and exit codes, and the
@@ -11,6 +11,7 @@ import moonrockz.lander.testkit.must
 class NamesParityTest extends Test[Any]:
   private def refused(text: String): ServiceNameError =
     ServiceName.parse(text).failure.getOrElse(sys.error(s"accepted: $text"))
+  private def point(value: Int): CodePoint = must(CodePoint.from(value))
   private def message(text: String): String = refused(text).message
   private def one(text: String): ServicePlan[Unit] =
     must(ServicePlan.empty[Unit].add(text, Map.empty))
@@ -27,7 +28,7 @@ class NamesParityTest extends Test[Any]:
       val first = one("db")
       val second = first.add("my db", Map.empty)
       assert(names(first) == Vector("db"))
-      val error = ServiceNameError("my db", ServiceNameRule.CharNotAllowed(' '))
+      val error = ServiceNameError("my db", ServiceNameRule.CharNotAllowed(point(' ')))
       assert(second == Result.fail(RegistrationError.InvalidName(error)))
       assert(second.failure.map(_.message) == Maybe(error.message))
     }
@@ -36,7 +37,7 @@ class NamesParityTest extends Test[Any]:
       assert(refused(" db") == ServiceNameError(" db", ServiceNameRule.FirstNotLetter))
 
     "Invisible character" in {
-      assert(refused("d\u200db").rule == ServiceNameRule.Invisible(0x200d))
+      assert(refused("d\u200db").rule == ServiceNameRule.Invisible(point(0x200d)))
       for text <- List(
           "d\u200cb",
           "d\u200db",

@@ -25,7 +25,8 @@ into a `Fault`, so no caller can choose another code.
 ## HLC-4. An error has the input and a rule
 
 `ServiceNameError` is a pair of the input and a `ServiceNameRule`, as `AppNameError` is. `RegistrationError` is either
-such an error or a duplicate with both names. `Fault.Timeout` has the limit that ended.
+such an error or a duplicate with both names. `Fault.Timeout` has the limit that ended. A rule about a character has a
+`CodePoint` of the core and not a number, because a number outside Unicode has no text for the message.
 
 ## HLC-5. A test says what one step does
 
