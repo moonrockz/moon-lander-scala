@@ -61,6 +61,40 @@ object Load:
 /** What a negotiate response gives a client for its WebSocket. */
 final private case class ConnectionToken(text: String)
 
+/** What a client of a load sends on its WebSocket. Each one is written by hand here, so the load
+  * shares no codec with the server.
+  */
+private[compat] enum ClientMessage derives CanEqual:
+  /** The handshake request of the hub protocol. */
+  case Handshake
+
+  /** An invocation of `add` with `number` and 1. `number` is also its ID. */
+  case Add(number: Int)
+
+  /** A Close frame with the code 1000. */
+  case Leave
+
+  /** The frame of the message, with a mask of four zeros. */
+  def frame: Vector[Byte] = this match
+    case Handshake => text("""{"protocol":"json","version":1}""")
+    case Add(number) =>
+      text(s"""{"type":1,"invocationId":"$number","target":"add","arguments":[$number,1]}""")
+    case Leave => Vector[Byte](0x88.toByte, 0x82.toByte, 0, 0, 0, 0, 0x03, 0xe8.toByte)
+
+  /** A text frame with one record. Each record of this type is shorter than 126 bytes. */
+  private def text(record: String): Vector[Byte] =
+    val payload = s"$record\u001e".getBytes(StandardCharsets.US_ASCII).toVector
+    Vector[Byte](0x81.toByte, (0x80 | payload.length).toByte, 0, 0, 0, 0) ++ payload
+end ClientMessage
+
+/** What a client of a load waits for. */
+private enum Answer(val part: String) derives CanEqual:
+  /** The handshake response of a hub that accepts the client. */
+  case Accepted extends Answer("{}")
+
+  /** The result of `ClientMessage.Add`. */
+  case Sum(number: Int) extends Answer(s""""invocationId":"$number","result":${number + 1}""")
+
 /** A client on a plain socket. It shares no code with the server that it loads. */
 final private class RawPeer(port: Port) extends AutoCloseable:
   private val socket = new Socket(InetAddress.getLoopbackAddress, port.number)
@@ -100,21 +134,12 @@ final private class RawPeer(port: Port) extends AutoCloseable:
       case s"""$_"connectionToken":"$token"$_""" if status == 200 => ConnectionToken(token)
       case _ => throw new IOException(s"The negotiate request got $status $body")
 
-  /** A masked frame with a mask of four zeros. */
-  private def frame(opcode: Int, payload: Array[Byte]): Array[Byte] =
-    require(payload.length < 126, "A frame of the load is short.")
-    Array[Byte]((0x80 | opcode).toByte, (0x80 | payload.length).toByte, 0, 0, 0, 0) ++ payload
-
   /** Send each message in a frame of its own, all in one write. */
-  private def texts(messages: Vector[String]): Unit =
-    socket.getOutputStream.write(
-      messages
-        .flatMap(message => frame(1, s"$message\u001e".getBytes(StandardCharsets.UTF_8)))
-        .toArray
-    )
+  private def put(messages: Vector[ClientMessage]): Unit =
+    socket.getOutputStream.write(messages.flatMap(_.frame).toArray)
 
-  /** Read frames until a text holds `part`. */
-  private def await(part: String): Unit =
+  /** Read frames until a text holds `answer`. */
+  private def await(answer: Answer): Unit =
     var seen = false
     while !seen do
       val opcode = next() & 0x0f
@@ -123,8 +148,8 @@ final private class RawPeer(port: Port) extends AutoCloseable:
         case 127 => throw new IOException("The load expects no long frame.")
         case short => short
       val payload = new String(in.readNBytes(length), StandardCharsets.UTF_8)
-      if opcode == 8 then throw new EOFException(s"The server closed the WebSocket before $part")
-      seen = opcode == 1 && payload.contains(part)
+      if opcode == 8 then throw new EOFException(s"The server closed the WebSocket before $answer")
+      seen = opcode == 1 && payload.contains(answer.part)
 
   /** Negotiate, open the WebSocket and complete the handshake of the hub, as the clients of
     * Microsoft do.
@@ -138,14 +163,12 @@ final private class RawPeer(port: Port) extends AutoCloseable:
     )
     val (status, _) = response()
     if status != 101 then throw new IOException(s"The upgrade got $status")
-    texts(Vector("""{"protocol":"json","version":1}"""))
-    await("{}")
+    put(Vector(ClientMessage.Handshake))
+    await(Answer.Accepted)
 
   private def invokeAll(numbers: Vector[Int]): Unit =
-    texts(
-      numbers.map(n => s"""{"type":1,"invocationId":"$n","target":"add","arguments":[$n,1]}""")
-    )
-    numbers.foreach(n => await(s""""invocationId":"$n","result":${n + 1}"""))
+    put(numbers.map(ClientMessage.Add(_)))
+    numbers.foreach(n => await(Answer.Sum(n)))
 
   /** Invoke `add` with numbers of this step, and read its result. */
   def invoke(step: Int): Unit = invokeAll(Vector(step))
@@ -156,7 +179,7 @@ final private class RawPeer(port: Port) extends AutoCloseable:
 
   /** Send a Close frame, and read to the end of the connection. */
   def leave(): Unit =
-    socket.getOutputStream.write(frame(8, Array[Byte](0x03, 0xe8.toByte)))
+    put(Vector(ClientMessage.Leave))
     while in.read() >= 0 do ()
 
   def close(): Unit = socket.close()

@@ -40,4 +40,22 @@ class LoadCheckTest extends Test[Async]:
     )
     wrong.foreach(arguments => assert(LoadCheck.parse(arguments).isLeft, arguments.toString))
   }
+
+  "R671 each message of the load is one masked frame, also with the longest number" in {
+    def payload(message: ClientMessage, opcode: Int): String =
+      val frame = message.frame
+      assert((frame(0) & 0xff) == (0x80 | opcode))
+      assert((frame(1) & 0xff) == (0x80 | (frame.length - 6)) && frame.length - 6 < 126)
+      assert(frame.slice(2, 6).forall(_ == 0))
+      new String(frame.drop(6).toArray, "ISO-8859-1")
+    assert(
+      payload(ClientMessage.Handshake, 1) == "{\"protocol\":\"json\",\"version\":1}\u001e"
+    )
+    assert(
+      payload(ClientMessage.Add(7), 1) ==
+        "{\"type\":1,\"invocationId\":\"7\",\"target\":\"add\",\"arguments\":[7,1]}\u001e"
+    )
+    assert(payload(ClientMessage.Add(Int.MinValue), 1).endsWith("[-2147483648,1]}\u001e"))
+    assert(payload(ClientMessage.Leave, 8) == "\u0003\u00e8")
+  }
 end LoadCheckTest
