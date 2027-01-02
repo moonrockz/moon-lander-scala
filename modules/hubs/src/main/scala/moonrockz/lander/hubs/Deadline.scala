@@ -16,8 +16,8 @@ object Deadline:
     * The timer is armed before the work starts. So the bound never starts late, and under
     * `Clock.withTimeControl` a test that sees an effect of the work knows that the timer is set.
     * `Async.timeout` gives that order; it guards only the wait for the work here, because the work
-    * itself must be interrupted and awaited. A timer whose work ended is cancelled at once, so no
-    * sleeper of an ended bound stays pending.
+    * itself must be interrupted and awaited. A timer whose work ended is cancelled, so no sleeper
+    * of an ended bound stays pending. The cancel can take effect an instant after the call returns.
     *
     * The work runs on its own fiber, which ends with this call. A fiber that the work starts with
     * `Fiber.initUnscoped`, such as the session of an opened socket, is not tied to that fiber and

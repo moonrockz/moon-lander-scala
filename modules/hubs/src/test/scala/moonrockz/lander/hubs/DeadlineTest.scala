@@ -4,7 +4,7 @@ import kyo.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.testkit.Limits
-import moonrockz.lander.testkit.Waits.settle
+import moonrockz.lander.testkit.Waits.{eventually, settle}
 
 /** Unit tests for the time bound that the SignalR server and client put on each wait, on a virtual
   * clock (`R125`, `R130`, `R136`).
@@ -78,17 +78,19 @@ class DeadlineTest extends Test[Async]:
   "a timer whose work ended does not stay pending" in
     Clock.withTimeControl { control =>
       Scope.run {
+        def timerPending: Boolean < (Scope & Async) =
+          for
+            waiter <- Fiber.init(control.awaitPendingSleepers(1))
+            _ <- settle()
+            seen <- waiter.poll
+            _ <- waiter.interrupt
+          yield seen.nonEmpty
         for
           _ <- Kyo.foreachDiscard(1 to 20)(_ => Deadline.within(fiveSeconds)(Sync.defer(1)))
-          marker <- Fiber.init(Async.sleep(1.second))
-          // Only the marker is pending. A count of 2 would need a timer that an ended bound left.
-          _ <- control.awaitPendingSleepers(1)
-          waiter <- Fiber.init(control.awaitPendingSleepers(2))
-          _ <- settle()
-          leftover <- waiter.poll
-          _ <- control.advance(1.second, Duration.Zero)
-          _ <- marker.get
-        yield assert(leftover.isEmpty)
+          // Kyo wakes the caller before it cancels the timer, so the last one can still be pending
+          // for an instant. The clock does not move, so a timer that nobody cancels stays.
+          stays <- eventually(timerPending, tries = 200)(!_)
+        yield assert(!stays)
       }
     }
 
