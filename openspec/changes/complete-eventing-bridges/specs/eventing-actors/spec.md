@@ -76,6 +76,10 @@ While a projection runs, the actor SHALL poll on its timer, run at once when it 
 - **WHEN** a caller stops the actor while it polls, backs off or runs a batch
 - **THEN** no timer remains, a batch that runs saves its checkpoint, and the stop returns after the end
 
+#### Scenario: @j217.project @R668 A wake during a retry
+- **WHEN** a caller wakes the projection while it tries a failed batch again
+- **THEN** one more batch runs at once if that try succeeds, and the full backoff applies if it fails
+
 #### Scenario: @j217.project @R668 A cancelled projection reports its end
 - **WHEN** the owning scope closes during a batch
 - **THEN** the status is stopped by cancellation and the observer gets one stop with that reason
@@ -113,7 +117,7 @@ When a decider actor has a snapshot configuration, it SHALL start from a usable 
 - **THEN** the store gets a snapshot only when three or more events are after the last one, and a read-only configuration saves none
 
 #### Scenario: @j217.decide @R670 A failed save keeps the commit
-- **WHEN** the commit succeeds and the snapshot does not encode or its save fails
+- **WHEN** the commit succeeds and the snapshot does not encode, its save fails, or the clock, the codec or the snapshot store throws
 - **THEN** the caller gets Accepted, the observer gets the failed save, and the next commit uses the state in memory and tries to save again
 
 #### Scenario: @j217.decide @R670 A failed save of a terminal commit

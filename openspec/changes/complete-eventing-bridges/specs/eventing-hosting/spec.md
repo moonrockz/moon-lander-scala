@@ -57,6 +57,10 @@ When a hosted worker uses up its failure policy, the service SHALL log the error
 - **WHEN** a worker with `StopServiceOnly` reaches its failure limit
 - **THEN** its handle shows the stop and its reason, and the host continues and ends with success
 
+#### Scenario: @j217.host @R675 A first catch-up that fails after the host began to stop
+- **WHEN** a service with `CatchUpBeforeReady` gets a stop during its first catch-up, and that catch-up then reaches a terminal failure
+- **THEN** the host gets the failure under `StopHost` and ends with a failure exit code, the host ends with success under `StopServiceOnly`, and the log has no record of a start
+
 #### Scenario: @j217.host @R675 The records of a hosted worker
 - **WHEN** a worker starts, retries, fails, stops or is cancelled, or its first catch-up fails
 - **THEN** each log record has the template, the level, the service and the projection of the pinned source, and a failure has the safe properties of its error
