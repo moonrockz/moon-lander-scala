@@ -2600,7 +2600,7 @@ Differences:
 | --- | --- | --- |
 | An argument and a mapping with an action. A mapping of another kind fails in the run | The option has its key, and its case has the kind | Such a mapping does not compile |
 | The result has maps from names to texts, flags and counts | `parsed.value(option)` has the type of the option | A wrong name or type does not compile |
-| A conversion gets the text of a count or flag, such as `0` | It gets the number or the boolean | The type says what it is |
+| A conversion gets the text of a count or flag, such as `0` | It gets `Occurrences`, which is never below zero, or the boolean | The type says what it is |
 | Two options with one name fail in the parse | `CommandLine.of` fails before a run, with the path and the name | The parser takes only a checked description |
 | The message has the argument as the user wrote it, and a failed conversion has the value | The message has the name of the option or the place of the argument, and the rule | An argument can be a secret. Public failures have no source values |
 | A message proposes a similar option | It does not | No scenario needs it |
@@ -2622,9 +2622,9 @@ Differences:
 | --- | --- | --- |
 | `config`, on each of the three targets | 59 passed | 59 passed |
 | `configTck`, on each of the three targets | 26 passed | 26 passed |
-| `hostingJVM` | 56 passed | 56 passed |
-| `hostingJS` | 64 passed | 64 passed |
-| `hostingNative` | 61 passed | 61 passed |
+| `hostingJVM` | 60 passed | 60 passed |
+| `hostingJS` | 68 passed | 68 passed |
+| `hostingNative` | 65 passed | 65 passed |
 | `hostingTck`, on each of the three targets | 157 passed | 157 passed |
 | `hostingLogging`, on each of the three targets | 75 passed | 75 passed |
 | `logProgramsJVM` | 45 passed | 50 passed |
@@ -2641,6 +2641,11 @@ Seeded faults: 48 faults were put one at a time into the new files of `moon-land
 `Override.scala`, `Preflight.scala` and `ConfiguredHost.scala`. One changes nothing that a caller can see. Five failed
 no test at first: a lone `--`, an option after `--`, `-V`, a short name that is a punctuation mark, and the JSON record
 of a wrong argument. Three tests were added and two were extended, and the other 47 now fail.
+
+The review of the pull request found two more defects. A count was a plain `Int`, so the parser could hold one below
+zero, and a wrong `--environment` after a subcommand showed the help of the root. A count is now `Occurrences`, and
+`Parsed` has the help of the selected command. Six more faults were put into these lines. One failed no test at first,
+a count that goes below zero after the largest number, and a test was added for it.
 
 ## Hosting, core and logging parity campaign
 

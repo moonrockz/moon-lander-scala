@@ -246,7 +246,7 @@ Each option is a case of `CliOption`:
 | Case | Arguments | Value |
 | --- | --- | --- |
 | `Flag` | `--cache`, and `--no-cache` when it has `Negation.Allowed` | `Boolean` |
-| `Count` | `-vvv` | `Int` |
+| `Count` | `-vvv` | `Occurrences`, whose `value` is never below zero |
 | `Single` | `--port 8080` or `--port=8080`, at most one time | what its `Reader` makes |
 | `Repeated` | `--item a --item b` | a `Vector`, also with one item |
 

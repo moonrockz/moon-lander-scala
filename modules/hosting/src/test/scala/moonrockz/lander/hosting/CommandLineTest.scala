@@ -2,12 +2,13 @@ package moonrockz.lander.hosting
 
 import kyo.Result
 import kyo.test.*
+import kyo.test.prop.*
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.testkit.must
 
 /** The grammar of a command line, with the rows of the pinned tests of `pkgs/hosting`. */
-class CommandLineTest extends Test[Any]:
+class CommandLineTest extends PropertyTest[Any]:
   private val app = must(AppName.parse("acme"))
   private def key(text: String) = must(KeyPath.parse(text))
   private def option(text: String) = must(OverrideOption.parse(text))
@@ -218,7 +219,7 @@ class CommandLineTest extends Test[Any]:
       )
     val both = select(Vector("--port=1", "-v"), variables = variables)
     assert(both.exists(_.arguments.find(port) == Found.Argument(1L)))
-    assert(both.exists(_.arguments.find(verbose) == Found.Argument(1)))
+    assert(both.exists(_.arguments.find(verbose) == Found.Argument(must(Occurrences.from(1)))))
     assert(
       both.exists(
         _.arguments.find(items) == Found.Variable(must(VariableName.parse("ITEM")), Vector("one"))
@@ -244,7 +245,7 @@ class CommandLineTest extends Test[Any]:
         option("verbose"),
         key("log.verbosity"),
         count =>
-          if count > 0 then Result.succeed(Value.Whole(count))
+          if count != Occurrences.none then Result.succeed(Value.Whole(count.value))
           else Result.fail(PublicText("positive count required"))
       ),
       Details(variable = variable("VERBOSE"))
@@ -444,6 +445,51 @@ class CommandLineTest extends Test[Any]:
         .isSuccess
     )
   }
+
+  "R658 a wrong standard option shows the help of the selected command" in {
+    val nested = CommandSpec(subcommands =
+      Subcommands.Optional(
+        Vector(
+          Subcommand(command("build"), CommandSpec(Some("Build it."), options = Vector(level)))
+        )
+      )
+    )
+    for args <- Vector(
+        Vector("build", "--environment=Local"),
+        Vector("--environment=Local", "build"),
+        Vector("build", "--profiles=a", "--no-profiles")
+      )
+    do
+      select(args, nested) match
+        case Left(Exit.Usage(error)) =>
+          assert(error.page.usage == "Usage: acme build [options]", args.toString)
+          assert(error.page.text.contains("Build it.") && error.page.text.contains("--log-level"))
+        case other => fail(s"$args $other")
+  }
+
+  "R657 a count is never below zero" -
+    forAll(Gen.int) { number =>
+      val count = Occurrences.from(number)
+      if number < 0 then assert(count == Result.fail(Occurrences.Negative(number)))
+      else
+        assert(count.map(_.value) == Result.succeed(number))
+        assert(count.map(_.next.value >= number) == Result.succeed(true))
+    }
+
+  "R657 the largest count stays the largest" in {
+    val largest = must(Occurrences.from(Int.MaxValue))
+    assert(largest.next == largest)
+  }
+
+  "R657 the count of an option is how often it is written" -
+    forAll(Gen.list(Gen.oneOf("--verbose", "-v", "-vv", "-vvv"))) { words =>
+      val args = words.toVector
+      val written = args.map(word => if word == "--verbose" then 1 else word.length - 1).sum
+      val expected =
+        if written == 0 then Found.Absent
+        else Found.Argument(must(Occurrences.from(written)))
+      assert(select(args).map(_.arguments.find(verbose)) == Right(expected))
+    }
 
   "R659 a name that no user can write is refused" in {
     for character <- Vector('-', '=', ' ', 'é', '_', '[', '@', '{', '/', ':') do

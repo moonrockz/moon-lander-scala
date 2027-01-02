@@ -88,14 +88,7 @@ object Host extends Host with DiscoveryHost:
   ): Either[Exit, Selected] =
     for
       parsed <- CommandParser.parse(app, line, invocation)
-      // A standard option belongs to the root, so its help is a help for each command.
-      refuse = (problem: UsageProblem) =>
-        Exit.Usage(
-          UsageError(
-            problem,
-            HelpPage(app, Vector.empty, line.root, line.root.shared ++ line.root.options)
-          )
-        )
+      refuse = (problem: UsageProblem) => Exit.Usage(UsageError(problem, parsed.page))
       environment <- parsed.value(Standard.environment) match
         case None => Right(options.environment)
         case Some(text) =>

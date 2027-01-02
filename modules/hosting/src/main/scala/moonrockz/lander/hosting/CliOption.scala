@@ -36,6 +36,28 @@ object VariableName:
 
   extension (name: VariableName) def value: String = name
 
+/** How often an option is written, which is never below zero. */
+opaque type Occurrences = Int
+
+object Occurrences:
+  given CanEqual[Occurrences, Occurrences] = CanEqual.derived
+  given Ordering[Occurrences] = Ordering.Int
+
+  /** The number is below zero. */
+  final case class Negative(number: Int) derives CanEqual
+
+  val none: Occurrences = 0
+
+  def from(number: Int): Result[Negative, Occurrences] =
+    if number >= 0 then Result.succeed(number) else Result.fail(Negative(number))
+
+  extension (count: Occurrences)
+    def value: Int = count
+
+    /** One more, up to the largest number. */
+    def next: Occurrences = if count == Int.MaxValue then count else count + 1
+end Occurrences
+
 /** Turns the text of an option into a value of the program, or says which rule the text breaks. The
   * rule goes to standard error, so it must not repeat the text.
   */
@@ -62,6 +84,7 @@ object Setting:
   given Setting[Int] = number => Value.Whole(number.toLong)
   given Setting[Double] = Value.Decimal(_)
   given Setting[Boolean] = Value.Flag(_)
+  given Setting[Occurrences] = count => Value.Whole(count.value.toLong)
 
 /** Who reads the value of an option. */
 enum Target[A]:
@@ -111,7 +134,8 @@ enum CliOption[A]:
   ) extends CliOption[Boolean]
 
   /** `-vvv`, whose value is how often it is written. */
-  case Count(target: Target[Int], details: Details = Details()) extends CliOption[Int]
+  case Count(target: Target[Occurrences], details: Details = Details())
+      extends CliOption[Occurrences]
 
   /** `--port 8080` or `--port=8080`, at most one time. */
   case Single[V](

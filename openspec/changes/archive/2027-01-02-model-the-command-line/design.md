@@ -3,7 +3,7 @@
 ## CLM-1. An option is a case, and the case says how it is written
 
 `CliOption` is `Flag`, `Count`, `Single` or `Repeated`. Each case fixes the type of the value, so a list option gives
-a `Vector` and a count an `Int`. The source has an argument and a separate mapping with an action, and a mapping whose
+a `Vector` and a count gives `Occurrences`, which is never below zero. The source has an argument and a separate mapping with an action, and a mapping whose
 action does not match the argument fails in the run. Here the key is part of the option, so the two cannot differ.
 
 **Rejected:** a builder with a method for each property. It can make an option that is a flag and has a default text.

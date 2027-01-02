@@ -27,12 +27,12 @@ private object CommandParser:
   /** What the arguments say, before any text is read as a value. */
   final private case class Written(
       flags: Map[CliOption.Flag, Boolean] = Map.empty,
-      counts: Map[CliOption.Count, Int] = Map.empty,
+      counts: Map[CliOption.Count, Occurrences] = Map.empty,
       texts: Map[Valued, Vector[String]] = Map.empty
   ):
     def flag(option: CliOption.Flag, on: Boolean): Written = copy(flags.updated(option, on))
     def count(option: CliOption.Count): Written =
-      copy(counts = counts.updated(option, counts.getOrElse(option, 0) + 1))
+      copy(counts = counts.updated(option, counts.getOrElse(option, Occurrences.none).next))
     def text(option: Valued, text: String): Written =
       copy(texts = texts.updated(option, texts.getOrElse(option, Vector.empty) :+ text))
 
@@ -62,7 +62,7 @@ private object CommandParser:
           at.spec.subcommands match
             case Subcommands.Required(_, _) => wrong(UsageProblem.MissingCommand)
             case Subcommands.Optional(_) =>
-              resolve(at.path, declared, written, invocation.variables).left
+              resolve(page(at), declared, written, invocation.variables).left
                 .map(problem => Exit.Usage(UsageError(problem, page(at))))
         case "--" :: more => unexpected(more)
         case ("-h" | "--help") :: _ => Left(Exit.Help(page(at)))
@@ -189,12 +189,12 @@ private object CommandParser:
   final private case class Entry[A](found: Found[A], setting: Option[Override])
 
   private def resolve(
-      path: Vector[CommandName],
+      page: HelpPage,
       declared: Vector[CliOption[?]],
       written: Written,
       variables: Map[String, String]
   ): Either[UsageProblem, Parsed] =
-    val start: Either[UsageProblem, Parsed] = Right(Parsed(path, Vector.empty, Map.empty))
+    val start: Either[UsageProblem, Parsed] = Right(Parsed(page, Vector.empty, Map.empty))
     declared.foldLeft(start)((all, option) =>
       for
         parsed <- all
@@ -245,7 +245,7 @@ private object CommandParser:
         )(target, Found.Absent)(identity)((on, write) => write(on))
       case count @ CliOption.Count(target, _) =>
         explicit(
-          written.counts.get(count).map(times => Result.succeed[PublicText, Int](times)),
+          written.counts.get(count).map(times => Result.succeed[PublicText, Occurrences](times)),
           times
         )(target, Found.Absent)(identity)((times, write) => write(times))
       case single @ CliOption.Single(reader, target, _, value) =>
@@ -281,8 +281,8 @@ private object CommandParser:
     case "0" | "false" | "no" | "off" => Result.succeed(false)
     case _ => Result.fail(PublicText("expected one of: 1, 0, true, false, yes, no, on, off"))
 
-  private def times(text: String): Result[PublicText, Int] =
-    text.toIntOption.filter(_ >= 0) match
-      case Some(number) => Result.succeed(number)
-      case None => Result.fail(PublicText("expected a non-negative integer"))
+  private def times(text: String): Result[PublicText, Occurrences] =
+    text.toIntOption.map(Occurrences.from) match
+      case Some(Result.Success(count)) => Result.succeed(count)
+      case _ => Result.fail(PublicText("expected a non-negative integer"))
 end CommandParser

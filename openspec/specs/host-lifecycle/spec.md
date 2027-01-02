@@ -830,6 +830,16 @@ A flag SHALL give a boolean, a count a whole number, and a list option a list, a
 - **WHEN** the variables of a flag, a count, a single value and a list are set
 - **THEN** each has the same type as from an argument, and an argument wins over the variable
 
+#### Scenario: @j1.command-line @R657 a count is never below zero
+
+- **WHEN** a number becomes the count of an option
+- **THEN** a number below zero is refused
+
+#### Scenario: @j1.command-line @R657 the count of an option is how often it is written
+
+- **WHEN** a count is written in a group and alone
+- **THEN** its value is the sum
+
 #### Scenario: @j1.command-line @R657 a variable with a wrong value is wrong usage that names the variable
 
 - **WHEN** a variable has no word for a flag, a count below zero or a text for a whole number
@@ -848,6 +858,11 @@ Help SHALL show the usage of the selected command, its text, its subcommands and
 
 - **WHEN** a wrong argument comes after `--help`, or before it
 - **THEN** the first run shows the help, and the second one ends with 2
+
+#### Scenario: @j1.command-line @R658 a wrong standard option shows the help of the selected command
+
+- **WHEN** `build` is selected, and `--environment` has a wrong name or the profile options conflict
+- **THEN** the help after the message is the one of `build`
 
 #### Scenario: @j1.command-line @R658 nothing after two hyphens is an option
 

@@ -148,8 +148,8 @@ class CommandLineParityTest extends Test[Async]:
                     must(OverrideOption.parse("verbose")),
                     key("verbosity"),
                     count =>
-                      counts += count
-                      Result.succeed(Value.Text(s"level $count"))
+                      counts += count.value
+                      Result.succeed(Value.Text(s"level ${count.value}"))
                   ),
                   variable("VERBOSE")
                 )

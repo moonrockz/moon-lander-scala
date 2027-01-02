@@ -19,16 +19,19 @@ enum Found[+A]:
 
 /** What the arguments and the variables say.
   *
-  * @param path
-  *   the words of the selected command, without any for the root
+  * @param page
+  *   the help of the selected command
   * @param overrides
   *   the configuration values, from the root to the selected command. A later one wins
   */
 final class Parsed private[hosting] (
-    val path: Vector[CommandName],
+    val page: HelpPage,
     val overrides: Vector[Override],
     found: Map[CliOption[?], Found[?]]
 ):
+  /** The words of the selected command, without any for the root. */
+  def path: Vector[CommandName] = page.path
+
   /** The value of `option` and its source. It is absent when the selected command is not at or
     * below the one that has the option.
     */
@@ -45,7 +48,7 @@ final class Parsed private[hosting] (
       option: CliOption[A],
       value: Found[A],
       setting: Option[Override]
-  ): Parsed = Parsed(path, overrides ++ setting, found.updated(option, value))
+  ): Parsed = Parsed(page, overrides ++ setting, found.updated(option, value))
 
   /** True when the arguments select `command` or one below it. */
   def selects(command: CommandName*): Boolean = command.nonEmpty && path.startsWith(command)
