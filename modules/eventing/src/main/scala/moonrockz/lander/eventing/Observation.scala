@@ -51,6 +51,9 @@ object EventLog:
   end failure
 end EventLog
 
+/** Positions can only come from traversing a nonempty committed batch. */
+final class PublishPosition private[eventing] (val count: Int, val index: Int)
+
 enum CommandResult:
   case Accepted, NoOp, Rejected
 
@@ -70,6 +73,23 @@ final class EventingObserver private (receive: Telemetry => Unit < Sync):
   def record(event: Telemetry): Unit < Sync = Abort.run[Throwable](Sync.defer(receive(event))).unit
   def combine(next: EventingObserver): EventingObserver =
     EventingObserver(e => record(e).andThen(next.record(e)))
+
+  /** Both the command sender and the decider actor report an outcome with this function. */
+  private[eventing] def outcome[S, E, R](
+      id: StreamId,
+      result: Result[EventStoreError, CommandOutcome[S, E, R]]
+  ): Unit < Sync =
+    result match
+      case Result.Success(outcome) =>
+        val kind = outcome match
+          case CommandOutcome.Accepted(_, _) => CommandResult.Accepted
+          case CommandOutcome.NoOp(_) => CommandResult.NoOp
+          case CommandOutcome.Rejected(_) => CommandResult.Rejected
+        record(Telemetry.CommandExecuted(id, kind))
+      case Result.Failure(error) =>
+        record(Telemetry.CommandFailed(id, StoreErrorKind.classify(error)))
+      case Result.Panic(_) => ()
+end EventingObserver
 
 object EventingObserver:
   def apply(receive: Telemetry => Unit < Sync): EventingObserver = new EventingObserver(receive)

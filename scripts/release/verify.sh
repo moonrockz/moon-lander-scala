@@ -4,7 +4,8 @@ set -euo pipefail
 version=${1:?provide the release version}
 cd target/sona-staging
 modules=(
-  actors actors-tck auth auth-tck config config-tck core diagnostics eventing eventing-tck
+  actors actors-tck auth auth-tck config config-tck core diagnostics eventing
+  eventing-actors eventing-mediator eventing-tck
   hosting hosting-logging hosting-tck hubs logging logging-config logging-sinks logging-tck
   mediator mediator-tck notebooks notebooks-tck openrpc openrpc-tck signalr signalr-client
   signalr-server signalr-tck signalr-testkit testkit tui

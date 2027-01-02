@@ -96,7 +96,7 @@ object EventServices:
           checkpoints,
           projectionName,
           batchSize,
-          EventBridge.projection(reactor)((c, m) => dispatch(ctx, c, m))
+          Reactions.projection(reactor)((c, m) => dispatch(ctx, c, m))
         ),
       options,
       startup,

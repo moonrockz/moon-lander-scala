@@ -4,7 +4,7 @@ Tracking: GitHub issue `#37` (Wave J2.17).
 
 ## 1. The modules
 
-- [ ] 1.1 Move the sources into three modules with no change of behavior, move the pure members, `PublishPosition` and the outcome report to the base, and export the members (EVT-1, EVT-2). Give each module its isolation test with `typeChecks` (R650). Add the modules to `build.sbt`, `checkTestCounts`, the mise lists, `verify.sh` and `website/modules.ts`. Verify with `sbt "eventingJVM/testFull; eventingMediatorJVM/testFull; eventingActorsJVM/testFull; eventingTckJVM/testFull; acceptance/testFull"` and with `mise run lint`.
+- [x] 1.1 Move the sources into three modules with no change of behavior, move the pure members, `PublishPosition` and the outcome report to the base, and export the members (EVT-1, EVT-2). Give each module its isolation test with `typeChecks` (R650). Add the modules to `build.sbt`, `checkTestCounts`, the mise lists, `verify.sh` and `website/modules.ts`. Verify with `sbt "eventingJVM/testFull; eventingMediatorJVM/testFull; eventingActorsJVM/testFull; eventingTckJVM/testFull; acceptance/testFull"` and with `mise run lint`.
 
 ## 2. The base
 

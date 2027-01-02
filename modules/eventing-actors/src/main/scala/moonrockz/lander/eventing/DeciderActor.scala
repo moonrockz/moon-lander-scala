@@ -122,8 +122,8 @@ object DeciderActor:
             case Message.Execute(command, metadata, reply) =>
               attempt(cursor, command, metadata, retry.maxAttempts).map { (fresh, result) =>
                 val rows = result.foldError(_.events, _ => Chunk.empty)
-                EventBridge
-                  .observe(id, result, observer)
+                observer
+                  .outcome(id, result)
                   .andThen(publish(rows))
                   .andThen(reply.send(result))
                   .map { _ =>
