@@ -76,7 +76,10 @@ object Workspace:
         None,
         focus => activePane(focus).fold(Vector.empty)(_.anchorsFor(focus)),
         Vector.empty,
-        focus => activePane(focus).fold(Vector.empty)(_.toastsFor(focus))
+        focus => activePane(focus).fold(Vector.empty)(_.toastsFor(focus)),
+        inspectFor = focus => activePane(focus).fold(Vector.empty)(_.inspectFor(focus)),
+        activeBindingsFor =
+          Some(focus => activePane(focus).fold(Vector.empty)(_.activeBindings(focus)))
       )
     }
   )

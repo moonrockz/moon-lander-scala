@@ -206,6 +206,125 @@ final class TestApp[S, M] private (
     case Phase.Running(_, layout, _, _) => layout.conflicts
     case _ => Set.empty
 
+  /** Lazily capture the full hierarchical `LayoutTree` for the current mounted frame. */
+  def inspect: LayoutTree = phase match
+    case Phase.Stopped(_) => LayoutTree.empty(snapshot.size)
+    case Phase.Running(_, layout, path, pointer) =>
+      val baseDraw = TestApp.baseDrawing(layout, path)
+      val hover = TestApp.hoveredId(layout, path, pointer)
+      val drawing = baseDraw.copy(hovered = hover)
+      val nodes = layout.inspectFor(drawing)
+      val rDepth = LayerDepth.parse(layout.routing.depth).getOrElse(LayerDepth.base)
+      LayoutTree.build(
+        viewport = snapshot.size,
+        children = nodes,
+        focus = path.active(layout).map(_.id),
+        hovered = hover,
+        conflicts = layout.conflicts,
+        routingDepth = rDepth
+      )
+
+  /** Run automated frame, layout, overlap, occlusion, focus, hover, and `Tab`-cycle audits. */
+  def audit: AuditReport = auditWith(AuditConfig())
+
+  /** Run automated audits with custom rule exclusions or `Tab`-cycle policy. */
+  def audit(config: AuditConfig): AuditReport = auditWith(config)
+
+  /** Sweep this app across `viewports` without mutating caller state and audit each viewport. */
+  def auditViewports(
+      viewports: Vector[Viewport],
+      config: AuditConfig = AuditConfig()
+  ): Vector[AuditReport] =
+    viewports.map(vp => resize(vp).audit(config))
+
+  private[app] def hasLocalTabHandler(id: Id): Boolean = phase match
+    case Phase.Running(_, layout, _, _) =>
+      layout.targets.find(_.id == id).exists(_.local(Key.Tab).isDefined)
+    case Phase.Stopped(_) => false
+
+  private[app] def auditWith(config: AuditConfig): AuditReport = phase match
+    case Phase.Stopped(_) =>
+      val subject = AuditSubject(
+        viewport = snapshot.size,
+        frame = snapshot.frame,
+        tree = LayoutTree.empty(snapshot.size),
+        allBindingIds = Vector.empty,
+        activeTargets = Vector.empty,
+        rawRegions = Vector.empty,
+        focus = None,
+        hovered = None,
+        pointerPosition = None
+      )
+      FrameAudit.auditModel(subject, config)
+    case Phase.Running(_, layout, path, pointer) =>
+      val baseDraw = TestApp.baseDrawing(layout, path)
+      val hover = TestApp.hoveredId(layout, path, pointer)
+      val drawing = baseDraw.copy(hovered = hover)
+      val tree = inspect
+      val rawRegs = layout.regionsFor(drawing).map { r =>
+        val focusability = r.target match
+          case HitTarget.Control(_, PressFocus.Focus, _) => RegionFocusability.Focusable
+          case _ => RegionFocusability.Passive
+        AuditRegion(r.id, focusability, r.rect, r.layer)
+      }
+      val activeBinds = layout.activeBindings(drawing).map { b =>
+        val vis =
+          if b.visibility == BindingVisibility.Visible then TargetVisibility.Visible
+          else TargetVisibility.Deferred
+        AuditTarget(b.id, b.rect, vis)
+      }
+      val subject = AuditSubject(
+        viewport = snapshot.size,
+        frame = snapshot.frame,
+        tree = tree,
+        allBindingIds = layout.bindings.map(_.id),
+        activeTargets = activeBinds,
+        rawRegions = rawRegs,
+        focus = path.active(layout).map(_.id),
+        hovered = hover,
+        pointerPosition = pointer.positionOption
+      )
+      val baseReport = FrameAudit.auditModel(subject, config)
+      if config.tabAudit == TabAuditPolicy.SkipCycle || layout.targets.size <= 1 then baseReport
+      else
+        val tabFindings = Vector.newBuilder[AuditFinding]
+        val startFocus = focus
+        val visited = scala.collection.mutable.HashSet.empty[Id]
+        startFocus.foreach(visited += _)
+        var cur = this
+        var steps = 0
+        val maxSteps = layout.targets.size + 1
+        var trapped = false
+        var done = false
+        while steps < maxSteps && !done do
+          val prevFocus = cur.focus
+          val next = cur.press(Key.Tab)
+          steps += 1
+          if next.stopped then done = true
+          else
+            val nf = next.focus
+            nf.foreach(visited += _)
+            if nf == prevFocus then
+              prevFocus.foreach { id =>
+                if cur.hasLocalTabHandler(id) then
+                  trapped = true
+                  if !config.excludedRules.contains(AuditRule.TabTrapped) then
+                    tabFindings += AuditFinding.TabTrapped(id)
+              }
+              done = true
+            else if nf == startFocus then done = true
+            else cur = next
+        end while
+        if !trapped && !config.excludedRules.contains(AuditRule.UnreachableByTab) then
+          layout.targets.foreach { t =>
+            if !visited.contains(t.id) then tabFindings += AuditFinding.UnreachableByTab(t.id)
+          }
+        val extra = tabFindings.result()
+        if extra.isEmpty then baseReport
+        else AuditReport(baseReport.viewport, baseReport.findings ++ extra)
+      end if
+  end auditWith
+
   def text: String = snapshot.frame.text
   def press(key: Key): TestApp[S, M] = step(Event.Press(key))
 

@@ -285,6 +285,41 @@ object Kit:
 
           val interactive = childLayout.bindings.nonEmpty
           val innerRect = Rect.atOrigin(inner)
+          def projectBinding(b: Binding[M]): Binding[M] =
+            val ensured = clampedState
+              .ensureVisible(b.rect.y, b.rect.height, axes, contentSize, inner)
+              .ensureVisibleColumn(b.rect.x, b.rect.width, axes, contentSize, inner)
+            val ensureMsg = Option.when(ensured != clampedState)(onScroll(ensured))
+            // Project child rect into this scroll container's viewport space for outer containers.
+            val vx = (b.rect.x.count.toLong - ensured.offset.x.count.toLong)
+              .max(0L)
+              .min(inner.columns.count.toLong)
+              .toInt
+            val vy = (b.rect.y.count.toLong - ensured.offset.y.count.toLong)
+              .max(0L)
+              .min(inner.rows.count.toLong)
+              .toInt
+            val vw = b.rect.width.count.min((inner.columns.count - vx).max(0))
+            val vh = b.rect.height.count.min((inner.rows.count - vy).max(0))
+            val visibleInScroll = !b.rect
+              .intersect(
+                Rect(Point(clamped.x, clamped.y), inner)
+              )
+              .isEmpty
+            val nextVisibility =
+              if b.visibility != BindingVisibility.Visible then b.visibility
+              else if visibleInScroll then BindingVisibility.Visible
+              else BindingVisibility.ScrolledOut
+            b.copy(
+              onFocus = ensureMsg.toVector ++ b.onFocus,
+              fallback = key =>
+                b.fallback(key)
+                  .orElse(state.handlePage(key, axes, contentSize, inner).map(onScroll)),
+              rect = Rect(Point(Columns(vx), Rows(vy)), Viewport(Columns(vw), Rows(vh))),
+              visibility = nextVisibility
+            )
+          end projectBinding
+
           val bindings: Vector[Binding[M]] =
             if !interactive then
               Vector(
@@ -294,31 +329,11 @@ object Kit:
                   rect = Rect.atOrigin(area)
                 )
               )
-            else
-              childLayout.bindings.map { b =>
-                val ensured = clampedState
-                  .ensureVisible(b.rect.y, b.rect.height, axes, contentSize, inner)
-                  .ensureVisibleColumn(b.rect.x, b.rect.width, axes, contentSize, inner)
-                val ensureMsg = Option.when(ensured != clampedState)(onScroll(ensured))
-                // Project child rect into this scroll container's viewport space for outer containers.
-                val vx = (b.rect.x.count.toLong - ensured.offset.x.count.toLong)
-                  .max(0L)
-                  .min(inner.columns.count.toLong)
-                  .toInt
-                val vy = (b.rect.y.count.toLong - ensured.offset.y.count.toLong)
-                  .max(0L)
-                  .min(inner.rows.count.toLong)
-                  .toInt
-                val vw = b.rect.width.count.min((inner.columns.count - vx).max(0))
-                val vh = b.rect.height.count.min((inner.rows.count - vy).max(0))
-                b.copy(
-                  onFocus = ensureMsg.toVector ++ b.onFocus,
-                  fallback = key =>
-                    b.fallback(key)
-                      .orElse(state.handlePage(key, axes, contentSize, inner).map(onScroll)),
-                  rect = Rect(Point(Columns(vx), Rows(vy)), Viewport(Columns(vw), Rows(vh)))
-                )
-              }
+            else childLayout.bindings.map(projectBinding)
+
+          val activeBindingsOpt: Option[Drawing => Vector[Binding[M]]] =
+            if !interactive then None
+            else childLayout.activeBindingsFor.map(fn => d => fn(d).map(projectBinding))
 
           val regionsFn: Drawing => Vector[HitRegion[M]] =
             if !interactive then
@@ -426,7 +441,28 @@ object Kit:
             childLayout.backdrop,
             anchorsFn,
             childLayout.portals,
-            drawing => childLayout.toastsFor(drawing).flatMap(_.clip(innerRect))
+            drawing => childLayout.toastsFor(drawing).flatMap(_.clip(innerRect)),
+            inspectFor = drawing =>
+              val childFocus =
+                if interactive then drawing else Drawing(Vector.empty, Focus.Inactive)
+              val childNodes = childLayout
+                .inspectFor(childFocus)
+                .map(_.scrollClip(clamped.x, clamped.y, inner))
+              val identity =
+                if interactive then NodeIdentity.Passive(Some(id))
+                else NodeIdentity.Focusable(id)
+              Vector(
+                RawLayoutNode(
+                  kind = NodeKind.Scroll,
+                  label = None,
+                  identity = identity,
+                  assigned = Rect.atOrigin(area),
+                  intrinsic = contentSize,
+                  children = childNodes
+                )
+              )
+            ,
+            activeBindingsFor = activeBindingsOpt
           )
         end if
       ,
@@ -504,7 +540,17 @@ object Kit:
         val child = active.layout(area, theme)
         if child.bindings.nonEmpty || child.routing != Routing.Normal || area.columns.count == 0 || area.rows.count == 0
         then child
-        else child.copy(bindings = Vector(Binding(id, _ => None, rect = Rect.atOrigin(area))))
+        else
+          child.copy(bindings =
+            Vector(
+              Binding(
+                id,
+                _ => None,
+                rect = Rect.atOrigin(area),
+                visibility = BindingVisibility.KeyboardOnly
+              )
+            )
+          )
       ).shortcuts(
         Shortcut(
           Key.Text('['),

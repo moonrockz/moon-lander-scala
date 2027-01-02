@@ -470,8 +470,21 @@ private[app] object VirtualListView:
         }
 
         val laid = baseCtrl.layout(area, theme)
+        val vlistInspect: Drawing => Vector[RawLayoutNode] = _ =>
+          Vector(
+            RawLayoutNode(
+              kind = NodeKind.VirtualList,
+              label = None,
+              identity = NodeIdentity.Focusable(id),
+              assigned = Rect.atOrigin(area),
+              intrinsic = Viewport(
+                area.columns,
+                Rows(heights.totalRowsLong.min(Int.MaxValue.toLong).toInt)
+              )
+            )
+          )
         vMetrics match
-          case None => laid
+          case None => laid.copy(inspectFor = vlistInspect)
           case Some(m) =>
             val trackRect = Rect(Point(innerCols, Rows(0)), Viewport(Columns(1), area.rows))
             val thumbRect = Rect(
@@ -526,14 +539,18 @@ private[app] object VirtualListView:
                     else None
                   case _ => None
             )
-            laid.copy(regionsFor = drawing =>
-              val baseRegions = laid.regionsFor(drawing).map { reg =>
-                if reg.id.contains(id) then
-                  val clipped = reg.rect.copy(size = Viewport(innerCols, reg.rect.size.rows))
-                  reg.copy(rect = clipped, referenceRect = clipped)
-                else reg
-              }
-              baseRegions ++ Vector(trackRegion, thumbRegion))
+            laid.copy(
+              regionsFor = drawing =>
+                val baseRegions = laid.regionsFor(drawing).map { reg =>
+                  if reg.id.contains(id) then
+                    val clipped = reg.rect.copy(size = Viewport(innerCols, reg.rect.size.rows))
+                    reg.copy(rect = clipped, referenceRect = clipped)
+                  else reg
+                }
+                baseRegions ++ Vector(trackRegion, thumbRegion)
+              ,
+              inspectFor = vlistInspect
+            )
         end match
       ,
       LayoutSpec(),
