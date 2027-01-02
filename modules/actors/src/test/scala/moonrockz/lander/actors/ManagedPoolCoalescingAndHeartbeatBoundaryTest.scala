@@ -1,6 +1,7 @@
 package moonrockz.lander.actors
 
 import kyo.*
+import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.testkit.{Waits, must}
@@ -412,7 +413,7 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
   "J216-A8 shutdown with gated waitExit exits retry backoff immediately on both ManagedPool and ProgressivePool, and cancellation leaks zero alarms" in ActorTestClock
     .run { clock =>
       check {
-        val policy = RetryPolicy.Idempotent(
+        val policy = WorkerRetryPolicy.Idempotent(
           must(RetryBudget.of(retries(3), Vector(ms(5_000)))),
           _ => true
         )
@@ -519,7 +520,7 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
 
         def runStage(stage: FailureStage, usePanic: Boolean): Unit < (Async & Scope & Abort[Any]) =
           val retryChecks = new java.util.concurrent.atomic.AtomicInteger(0)
-          val retryAll = RetryPolicy.Idempotent(
+          val retryAll = WorkerRetryPolicy.Idempotent(
             must(RetryBudget.of(retries(1), Vector(ms(10)))),
             _ =>
               val _ = retryChecks.incrementAndGet()
@@ -598,7 +599,7 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
   "J216-A10 gated clock jump before retry scheduling respects absolute deadline, and retry re-admission honors WaitUntil and FIFO waiter order" in ActorTestClock
     .run { clock =>
       check {
-        val retryPolicy = RetryPolicy.Idempotent(
+        val retryPolicy = WorkerRetryPolicy.Idempotent(
           must(RetryBudget.of(retries(2), Vector(ms(10)))),
           _ => true
         )
@@ -1298,7 +1299,7 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
     .run { _ =>
       check {
         val retryChecks = new java.util.concurrent.atomic.AtomicInteger(0)
-        val retryAll = RetryPolicy.Idempotent(
+        val retryAll = WorkerRetryPolicy.Idempotent(
           must(RetryBudget.of(retries(2), Vector(ms(10)))),
           _ =>
             val _ = retryChecks.incrementAndGet()
@@ -1358,7 +1359,7 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
   "J216-C11 advancing 6ms between target construction and deadline check inside a 15ms window still allows 10ms retry" in ActorTestClock
     .run { clock =>
       check {
-        val retryPolicy = RetryPolicy.Idempotent(
+        val retryPolicy = WorkerRetryPolicy.Idempotent(
           must(RetryBudget.of(retries(1), Vector(ms(10)))),
           _ => true
         )
@@ -1571,7 +1572,7 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
           order <- AtomicRef.init(Vector.empty[String])
           failOnce <- AtomicInt.init(0)
           released <- AtomicInt.init(0)
-          retryPolicy = RetryPolicy.Idempotent(
+          retryPolicy = WorkerRetryPolicy.Idempotent(
             must(RetryBudget.of(retries(1), Vector(ms(10)))),
             _ => true
           )

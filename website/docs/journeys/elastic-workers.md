@@ -201,7 +201,7 @@ def runCoalescingAndRetry(
     holdRelease <- Fiber.Promise.init[Unit, Any]
     profileRuns <- AtomicInt.init(0)
     retryAttempts <- AtomicInt.init(0)
-    retryPolicy = RetryPolicy.Idempotent(
+    retryPolicy = WorkerRetryPolicy.Idempotent(
       budget = budget,
       retryable = {
         case ManagedPoolError.Failed(_) => true
@@ -251,9 +251,9 @@ end runCoalescingAndRetry
   declares them fully interchangeable (including caller authorization and
   freshness context). Each caller keeps its own pending permit, `Clock.Deadline`,
   and independent cancellation.
-- `RetryPolicy.NoRetry` remains the default on every `ManagedPool`,
+- `WorkerRetryPolicy.NoRetry` remains the default on every `ManagedPool`,
   `ProgressivePool`, and `ServiceDirectory`. Opting in via `callWithRetry` with
-  `RetryPolicy.Idempotent(budget, retryable)` retries only failures accepted by
+  `WorkerRetryPolicy.Idempotent(budget, retryable)` retries only failures accepted by
   the classifier within `maxRetries` and the caller's original absolute
   `Clock.Deadline` and never replays worker `Abort.panic` defects. Built-in
   pools wake waiting retries immediately on pool shutdown; custom external

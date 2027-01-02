@@ -707,7 +707,7 @@ final class ElasticWorkerSteps extends ScalaDsl with EN:
     val fatalErr = new IllegalArgumentException("fatal")
     val panicErr = new IllegalStateException("bug")
     val budget = must(RetryBudget.of(retries(2), Vector(ms(15), ms(30))))
-    val policy = RetryPolicy.Idempotent(
+    val policy = WorkerRetryPolicy.Idempotent(
       budget,
       {
         case ManagedPoolError.Failed(err) => err eq transientErr

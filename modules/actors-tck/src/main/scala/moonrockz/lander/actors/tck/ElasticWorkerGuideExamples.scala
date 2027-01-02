@@ -155,7 +155,7 @@ object ElasticWorkerGuideExamples:
       holdRelease <- Fiber.Promise.init[Unit, Any]
       profileRuns <- AtomicInt.init(0)
       retryAttempts <- AtomicInt.init(0)
-      retryPolicy = RetryPolicy.Idempotent(
+      retryPolicy = WorkerRetryPolicy.Idempotent(
         budget = budget,
         retryable = {
           case ManagedPoolError.Failed(_) => true

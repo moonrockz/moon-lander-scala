@@ -83,7 +83,7 @@ trait ProgressivePool[Q, P, A]:
   def callWithRetry(
       request: Q,
       onPartial: P => Unit,
-      retry: RetryPolicy,
+      retry: WorkerRetryPolicy,
       priority: CallPriority = CallPriority.Batch,
       admission: AdmissionPolicy = AdmissionPolicy.Reject,
       deadline: Option[Clock.Deadline] = None
@@ -111,7 +111,7 @@ private[actors] object RetryRunner:
     deadline.fold(Duration.Infinity)(_.unsafe.timeLeft())
 
   def run[A](
-      retry: RetryPolicy,
+      retry: WorkerRetryPolicy,
       deadline: Option[Clock.Deadline],
       clock: ActorClock,
       admissionSealed: Option[SharedSignal[Unit]],
@@ -122,8 +122,8 @@ private[actors] object RetryRunner:
       attempt: => A < (Async & Abort[ManagedPoolError])
   ): A < (Async & Abort[ManagedPoolError]) =
     retry match
-      case RetryPolicy.NoRetry => attempt
-      case RetryPolicy.Idempotent(budget, retryable) =>
+      case WorkerRetryPolicy.NoRetry => attempt
+      case WorkerRetryPolicy.Idempotent(budget, retryable) =>
         def loop(progress: RetryProgress): A < (Async & Abort[ManagedPoolError]) =
           Abort.run[ManagedPoolError](attempt).map {
             case Result.Success(reply) => reply
@@ -203,13 +203,13 @@ private[actors] object RetryRunner:
     * `ManagedPoolImpl` (`J216-A2`).
     */
   def runFallback[A](
-      retry: RetryPolicy,
+      retry: WorkerRetryPolicy,
       deadline: Option[Clock.Deadline]
   )(
       attempt: => A < (Async & Abort[ManagedPoolError])
   ): A < (Async & Abort[ManagedPoolError]) =
     retry match
-      case RetryPolicy.NoRetry => attempt
+      case WorkerRetryPolicy.NoRetry => attempt
       case _ =>
         ActorClock.current.map { clock =>
           run(
@@ -350,7 +350,7 @@ private[actors] object ProgressiveWorkers:
       def callWithRetry(
           request: Q,
           onPartial: P => Unit,
-          retry: RetryPolicy,
+          retry: WorkerRetryPolicy,
           priority: CallPriority = CallPriority.Batch,
           admission: AdmissionPolicy = AdmissionPolicy.Reject,
           deadline: Option[Clock.Deadline] = None

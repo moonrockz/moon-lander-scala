@@ -1,6 +1,7 @@
 package moonrockz.lander.actors.tck
 
 import kyo.*
+import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.actors.AdmissionPolicy.*
@@ -89,7 +90,7 @@ abstract class CoalescingAndRetryContract extends Test[Async]:
     val pool: ManagedPool[Int, Int] = new LegacyPool[Int, Int]
     for
       res <- Abort.run[ManagedPoolError](pool.call(1))
-      retryRes <- Abort.run[ManagedPoolError](pool.callWithRetry(1, RetryPolicy.NoRetry))
+      retryRes <- Abort.run[ManagedPoolError](pool.callWithRetry(1, WorkerRetryPolicy.NoRetry))
     yield
       assert(p != null && ofRef != null && inMemoryRef != null && workerSpecOfRef != null)
       assert(res.failure.contains(ManagedPoolError.Stopping))
@@ -530,7 +531,7 @@ abstract class CoalescingAndRetryContract extends Test[Async]:
           case ManagedPoolError.Failed(_: TransientNetworkError) => true
           case _ => false
         }
-        val policy = RetryPolicy.Idempotent(retryBudget, retryable)
+        val policy = WorkerRetryPolicy.Idempotent(retryBudget, retryable)
 
         for
           attempts <- AtomicInt.init(0)
@@ -631,7 +632,7 @@ abstract class CoalescingAndRetryContract extends Test[Async]:
     .run { clock =>
       check {
         val defect = new IllegalStateException("worker bug")
-        val retryAll = RetryPolicy.Idempotent(
+        val retryAll = WorkerRetryPolicy.Idempotent(
           must(RetryBudget.of(retries(2), Vector(ms(20)))),
           _ => true
         )

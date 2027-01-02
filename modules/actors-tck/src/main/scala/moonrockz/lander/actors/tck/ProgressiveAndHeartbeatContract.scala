@@ -1,6 +1,7 @@
 package moonrockz.lander.actors.tck
 
 import kyo.*
+import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.core.TimeLimit
@@ -131,7 +132,7 @@ abstract class ProgressiveAndHeartbeatContract extends Test[Async]:
     .run { clock =>
       check {
         val partials = scala.collection.mutable.ArrayBuffer.empty[String]
-        val policy = RetryPolicy.Idempotent(
+        val policy = WorkerRetryPolicy.Idempotent(
           must(RetryBudget.of(retries(1), Vector(ms(10)))),
           {
             case ManagedPoolError.Failed(_) => true

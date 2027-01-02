@@ -304,10 +304,10 @@ WHEN a consumer opts into a coalescing predicate, the pool SHALL share one invoc
 
 ### Requirement: R622 Opt-in idempotent retry policy
 
-By default, `ManagedPool`, `ProgressivePool`, and `ServiceDirectory` calls SHALL use `RetryPolicy.NoRetry` and SHALL never replay active work. WHEN a caller supplies `RetryPolicy.Idempotent(budget, retryable)` via `callWithRetry` with a checked `RetryBudget` (`RetryCount >= 1`, non-empty backoff), the pool SHALL retry only typed retryable failures (never worker panics) within the budget and remaining `Clock.Deadline`, stopping on shutdown or cancellation.
+By default, `ManagedPool`, `ProgressivePool`, and `ServiceDirectory` calls SHALL use `WorkerRetryPolicy.NoRetry` and SHALL never replay active work. WHEN a caller supplies `WorkerRetryPolicy.Idempotent(budget, retryable)` via `callWithRetry` with a checked `RetryBudget` (`RetryCount >= 1`, non-empty backoff), the pool SHALL retry only typed retryable failures (never worker panics) within the budget and remaining `Clock.Deadline`, stopping on shutdown or cancellation.
 
 #### Scenario: @j216.retry @R622 Default policy never replays
-- **WHEN** an active call fails under the default `RetryPolicy.NoRetry`
+- **WHEN** an active call fails under the default `WorkerRetryPolicy.NoRetry`
 - **THEN** the pool fails the caller immediately without re-invoking the request
 
 #### Scenario: @j216.retry @R622 Opt-in retry respects deadline and budget
@@ -319,7 +319,7 @@ By default, `ManagedPool`, `ProgressivePool`, and `ServiceDirectory` calls SHALL
 - **THEN** the pool returns that failure immediately without sleeping or spending the remaining retry budget
 
 #### Scenario: @j216.retry @R622 Worker panics never enter the retry classifier
-- **WHEN** a session acquisition, initialization, or invocation raises a defect via `Abort.panic` under `RetryPolicy.Idempotent`
+- **WHEN** a session acquisition, initialization, or invocation raises a defect via `Abort.panic` under `WorkerRetryPolicy.Idempotent`
 - **THEN** the pool tears down the session, charges the slot supervisor, and propagates the panic immediately without invoking the retry classifier
 
 #### Scenario: @j216.retry @R622 Retry backoff stops on deadline expiry, cancellation, or shutdown seal

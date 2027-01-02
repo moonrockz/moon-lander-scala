@@ -363,7 +363,7 @@ object RetryBudget:
 /** Explicit retry policy for managed pool calls (`R622`). `NoRetry` is always the default so
   * non-idempotent work is never replayed automatically.
   */
-enum RetryPolicy:
+enum WorkerRetryPolicy:
   case NoRetry
   case Idempotent(budget: RetryBudget, retryable: ManagedPoolError => Boolean)
 

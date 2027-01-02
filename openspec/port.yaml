@@ -287,7 +287,7 @@ capabilities:
       and single-authority Clock.Deadline timing, isolated ServiceDirectory routing, opt-in
       coalescing of waiting reads (managedPoolWithCoalescing), ordered progressive partial
       replies (ProgressivePool / ProgressiveSession) with post-terminal suppression, opt-in
-      idempotent retries (RetryPolicy.Idempotent / callWithRetry) keeping NoRetry default
+      idempotent retries (WorkerRetryPolicy.Idempotent / callWithRetry) keeping NoRetry default
       and non-retryable worker panics, and optional idle session heartbeats (HeartbeatSpec
       / ManagedSession.withProbe). See PORTING.md J2.15–J2.16 for Rule 4 owner decisions.
       MoonBit JS and Scala JVM share @case.j2.workers.

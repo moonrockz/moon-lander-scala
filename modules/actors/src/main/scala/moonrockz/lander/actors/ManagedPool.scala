@@ -946,7 +946,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
 
   override def callWithRetry(
       request: Q,
-      retry: RetryPolicy,
+      retry: WorkerRetryPolicy,
       priority: CallPriority = CallPriority.Batch,
       admission: AdmissionPolicy = AdmissionPolicy.Reject,
       deadline: Option[Clock.Deadline] = None
@@ -3103,7 +3103,7 @@ final private[actors] class ManagedPoolImpl[Q, A](
                       reconcileLocked(open, now, out)
 
                     case Result.Success(InvokeRace.Resulted(Result.Panic(cause))) =>
-                      // Preserve worker panic provenance so `RetryPolicy.Idempotent` never retries defects (`J216-A9`).
+                      // Preserve worker panic provenance so `WorkerRetryPolicy.Idempotent` never retries defects (`J216-A9`).
                       val _ = settlePerRecipient(Result.panic(cause))
                       val reason = Option(cause.getMessage).getOrElse(cause.getClass.getSimpleName)
                       val (nextSup, _) = lane.supervisor.step(

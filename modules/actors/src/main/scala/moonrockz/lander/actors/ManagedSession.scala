@@ -91,14 +91,14 @@ trait ManagedPool[Q, A]:
       deadline: Option[Clock.Deadline] = None
   ): A < (Async & Abort[ManagedPoolError])
 
-  /** Submit a call with an explicit `RetryPolicy` (`R622`). Defaults to `RetryRunner.runFallback`
-    * for external `ManagedPool` implementations so existing subclasses remain source-compatible
-    * (`J216-A2`). Built-in pools override this to race retry backoff against immediate admission
-    * sealing.
+  /** Submit a call with an explicit `WorkerRetryPolicy` (`R622`). Defaults to
+    * `RetryRunner.runFallback` for external `ManagedPool` implementations so existing subclasses
+    * remain source-compatible (`J216-A2`). Built-in pools override this to race retry backoff
+    * against immediate admission sealing.
     */
   def callWithRetry(
       request: Q,
-      retry: RetryPolicy,
+      retry: WorkerRetryPolicy,
       priority: CallPriority = CallPriority.Batch,
       admission: AdmissionPolicy = AdmissionPolicy.Reject,
       deadline: Option[Clock.Deadline] = None

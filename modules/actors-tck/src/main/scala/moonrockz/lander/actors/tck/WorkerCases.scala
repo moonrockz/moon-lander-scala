@@ -1,6 +1,7 @@
 package moonrockz.lander.actors.tck
 
 import kyo.{Admission as _, *}
+import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.actors.*
 

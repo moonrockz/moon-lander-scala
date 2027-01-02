@@ -176,7 +176,7 @@ bounded admission and deadlines, and isolated `ServiceDirectory` routing.
 adds opt-in coalescing of equivalent waiting reads (`managedPoolWithCoalescing`),
 ordered progressive partial replies (`ProgressivePool` / `ProgressiveSession`)
 with authoritative post-terminal suppression, opt-in idempotent retry policies
-(`RetryPolicy.Idempotent`, `callWithRetry`) keeping `NoRetry` default and
+(`WorkerRetryPolicy.Idempotent`, `callWithRetry`) keeping `NoRetry` default and
 never retrying worker panics, and optional idle session heartbeats
 (`HeartbeatSpec`, `ManagedSession.withProbe`) with full 43-scenario parity.
 `actor-workers` is ported; eventing bridges remain partial.

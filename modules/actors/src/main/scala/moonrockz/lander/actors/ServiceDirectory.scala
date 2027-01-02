@@ -41,12 +41,13 @@ final class ServiceDirectory[Q, A] private (
             case Result.Panic(cause) => Abort.panic(cause)
           }
 
-  /** Dispatch one call with an explicit `RetryPolicy` (`R622`) to the pool registered under `name`.
+  /** Dispatch one call with an explicit `WorkerRetryPolicy` (`R622`) to the pool registered under
+    * `name`.
     */
   def callWithRetry(
       name: ServiceName,
       request: Q,
-      retry: RetryPolicy,
+      retry: WorkerRetryPolicy,
       priority: CallPriority = CallPriority.Batch,
       admission: AdmissionPolicy = AdmissionPolicy.Reject,
       deadline: Option[Clock.Deadline] = None
