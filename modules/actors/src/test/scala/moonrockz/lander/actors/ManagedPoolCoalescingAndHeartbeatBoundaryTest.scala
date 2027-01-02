@@ -502,7 +502,9 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
           _ <- Waits.eventually(released.get)(_ == 1)
           _ <- clock.awaitPending()
           _ <- retrying.interruptAwait
-          pendingAfterCancel <- clock.pending
+          // The backoff sleeps in a child fiber of `Async.raceFirst`. The caller can end before that
+          // child releases its alarm, so wait for the release. A leaked alarm still fails the check.
+          pendingAfterCancel <- Waits.eventually(clock.pending)(_ == ActorCount.zero)
           _ <- pool.shutdown
         yield assert(pendingAfterCancel.value == 0)
 
@@ -1684,7 +1686,9 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
           hookHit <- Fiber.Promise.init[Unit, Any]
           hookOpen <- Fiber.Promise.init[Unit, Any]
           probeRan <- AtomicInt.init(0)
+          accepted <- AtomicInt.init(0)
           hooks = new ManagedPoolHooks(
+            beforeStartGate = _ => accepted.incrementAndGet.unit,
             beforeProbeInvoke = _ => hookHit.completeUnitDiscard.andThen(hookOpen.get)
           )
           pool <- ManagedWorkers.scoped[Int, Int](
@@ -1704,9 +1708,11 @@ class ManagedPoolCoalescingAndHeartbeatBoundaryTest extends Test[Async]:
           _ <- clock.awaitPending(must(MessageCount.of(2)))
           _ <- clock.advance(ms(20))
           _ <- hookHit.get
-          // Live call arrives while probe is paused BEFORE probeFn -> wait for slot revocation, then release hook; probeFn MUST NOT execute!
+          // A live call arrives while the probe is paused before `probeFn`. The pool cancels the probe
+          // when it accepts the reservation, not when it makes it, so wait for the second accepted
+          // call before the hook opens. `probeFn` must not run.
           callFiber <- Fiber.init(pool.call(5))
-          _ <- Waits.eventually(pool.metrics)(_.ready.value == 0)
+          _ <- Waits.eventually(accepted.get)(_ == 2)
           _ <- hookOpen.completeUnitDiscard
           r5 <- callFiber.get
           ran <- probeRan.get

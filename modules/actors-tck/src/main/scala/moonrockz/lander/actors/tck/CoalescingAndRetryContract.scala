@@ -387,6 +387,8 @@ abstract class CoalescingAndRetryContract extends Test[Async]:
       active <- Fiber.init(pool.call(AuthRead("k0", "sys", 0, "hold")))
       _ <- holdStarted.get
       c1 <- Fiber.init(pool.call(AuthRead("k1", "alice", 1, "read")))
+      // Admit the first read before the second starts, so that the order of the calls is fixed.
+      _ <- Waits.eventually(pool.metrics)(_.pending.value == 1)
       c2 <- Fiber.init(pool.call(AuthRead("k2", "alice", 1, "read")))
       _ <- Waits.eventually(pool.metrics)(_.pending.value == 2)
       _ <- holdRelease.completeUnitDiscard

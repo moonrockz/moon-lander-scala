@@ -96,8 +96,8 @@ def runFirstAvailableWithDeadlines(
     ) { _ =>
       ManagedSession.inMemory[Int, Int]((_, n) => n * 10)
     }
-    cutoff <- Clock.deadline(100.millis)
-    budget <- Clock.deadline(1.second)
+    cutoff <- Clock.deadline(5.seconds)
+    budget <- Clock.deadline(10.seconds)
     fast <- pool.call(
       2,
       priority = CallPriority.Interactive,
