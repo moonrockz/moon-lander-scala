@@ -1251,6 +1251,61 @@ object View:
       )
     )
 
+  /** Typed available axis budget for `View.zstack` layer resolution (unswappable with intrinsic or
+    * the perpendicular axis).
+    */
+  final private[app] case class LayerAvailable[D](value: D)
+
+  /** Typed intrinsic axis measurement for `View.zstack` layer resolution (unswappable with
+    * available or the perpendicular axis).
+    */
+  final private[app] case class LayerIntrinsic[D](value: D)
+
+  /** Closed typeclass restricting `View.zstack` axis resolution to typed `Columns` and `Rows`. */
+  sealed private[app] trait AxisDimension[D]:
+    def percentOf(p: Percent, available: LayerAvailable[D]): D
+    def clamp(target: D, spec: AxisSpec[D], available: LayerAvailable[D]): D
+
+  private[app] object AxisDimension:
+    given AxisDimension[Columns] with
+      def percentOf(p: Percent, available: LayerAvailable[Columns]): Columns =
+        p.ofColumns(available.value)
+      def clamp(
+          target: Columns,
+          spec: AxisSpec[Columns],
+          available: LayerAvailable[Columns]
+      ): Columns =
+        val avail = available.value.count
+        val lo = spec.min.fold(0)(_.count)
+        val hi = spec.max.fold(avail)(_.count)
+        Columns(target.count.max(lo).min(hi).min(avail))
+
+    given AxisDimension[Rows] with
+      def percentOf(p: Percent, available: LayerAvailable[Rows]): Rows =
+        p.ofRows(available.value)
+      def clamp(
+          target: Rows,
+          spec: AxisSpec[Rows],
+          available: LayerAvailable[Rows]
+      ): Rows =
+        val avail = available.value.count
+        val lo = spec.min.fold(0)(_.count)
+        val hi = spec.max.fold(avail)(_.count)
+        Rows(target.count.max(lo).min(hi).min(avail))
+  end AxisDimension
+
+  private[app] def resolveLayerExtent[D](
+      axisSpec: AxisSpec[D],
+      available: LayerAvailable[D],
+      intrinsic: LayerIntrinsic[D]
+  )(using dim: AxisDimension[D]): D =
+    val target: D = axisSpec.sizing match
+      case Some(Sizing.Fixed(n)) => n
+      case Some(Sizing.Percent(p)) => dim.percentOf(p, available)
+      case Some(Sizing.Fill(_)) => available.value
+      case _ => intrinsic.value
+    dim.clamp(target, axisSpec, available)
+
   /** Layer non-modal overlays over `base` without trapping keyboard focus, compositing each layer's
     * resolved rectangle with wide-Unicode cell boundary safety and viewport clamping.
     */
@@ -1258,52 +1313,19 @@ object View:
     val overlayVec = overlays.toVector
     if overlayVec.isEmpty then base
     else
-      def resolveAxis(
-          axisSpec: AxisSpec[Int],
-          avail: Int,
-          measuredVal: Int,
-          pct: Percent => Int
-      ): Int =
-        val base = axisSpec.sizing match
-          case Some(Sizing.Fixed(n)) => n
-          case Some(Sizing.Percent(p)) => pct(p)
-          case Some(Sizing.Fill(_)) => avail
-          case _ => measuredVal
-        val lo = axisSpec.min.getOrElse(0)
-        val hi = axisSpec.max.getOrElse(avail)
-        base.max(lo).min(hi).min(avail).max(0)
-
       def resolveLayerArea(child: View[M], size: Viewport, theme: Theme): Viewport =
         val measured = child.measure(size, theme)
-        val wSpec = AxisSpec(
-          child.spec.width.sizing.map {
-            case Sizing.Fixed(c) => Sizing.Fixed(c.count)
-            case Sizing.Fit => Sizing.Fit
-            case Sizing.Fill(wt) => Sizing.Fill(wt)
-            case Sizing.Percent(p) => Sizing.Percent(p)
-          },
-          child.spec.width.min.map(_.count),
-          child.spec.width.max.map(_.count)
+        val w = resolveLayerExtent(
+          child.spec.width,
+          LayerAvailable(size.columns),
+          LayerIntrinsic(measured.columns)
         )
-        val hSpec = AxisSpec(
-          child.spec.height.sizing.map {
-            case Sizing.Fixed(r) => Sizing.Fixed(r.count)
-            case Sizing.Fit => Sizing.Fit
-            case Sizing.Fill(wt) => Sizing.Fill(wt)
-            case Sizing.Percent(p) => Sizing.Percent(p)
-          },
-          child.spec.height.min.map(_.count),
-          child.spec.height.max.map(_.count)
+        val h = resolveLayerExtent(
+          child.spec.height,
+          LayerAvailable(size.rows),
+          LayerIntrinsic(measured.rows)
         )
-        val w = resolveAxis(
-          wSpec,
-          size.columns.count,
-          measured.columns.count,
-          _.ofColumns(size.columns).count
-        )
-        val h = resolveAxis(hSpec, size.rows.count, measured.rows.count, _.ofRows(size.rows).count)
-        Viewport(Columns(w), Rows(h))
-      end resolveLayerArea
+        Viewport(w, h)
 
       new View(
         (size, theme) =>
@@ -1421,7 +1443,7 @@ object View:
             activeBindingsOpt
           )
         ,
-        LayoutSpec(),
+        base.spec,
         (available, theme) => base.measure(available, theme)
       )
     end if

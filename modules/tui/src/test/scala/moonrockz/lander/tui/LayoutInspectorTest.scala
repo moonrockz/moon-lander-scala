@@ -381,6 +381,23 @@ class LayoutInspectorTest extends Test[Any]:
     // Offset layer button extending past right edge is clamped inside 10x4
     val hudClamped = zMaxTree.findById(idHud).get.assigned
     assert(hudClamped.x.count + hudClamped.width.count <= 10)
+
+    // View.zstack preserves base.spec constraints inside surrounding stacks (e.g. 1-row header above filling body)
+    val headerZ = Ui.zstack(
+      Ui.text("Header").height(Rows(1)),
+      ZLayer(Ui.text("HUD"), LayerOrigin.Aligned(Alignment.Right, VerticalAlignment.Top))
+    )
+    val stackWithZHeader = screen[Unit, Unit](
+      (),
+      (s, _) => Action.Continue(s),
+      _ => Ui.column(headerZ, Kit.button(idA, "Body", ()).panel("Body")),
+      Viewport(Columns(30), Rows(10))
+    )
+    val stackTree = stackWithZHeader.inspect
+    val zNode = stackTree.flatten.find(_.kind == NodeKind.ZStack).get
+    val bodyPanel = stackTree.flatten.find(_.kind == NodeKind.Panel).get
+    assert(zNode.assigned.height == Rows(1), s"expected 1-row zstack header, got ${zNode.assigned}")
+    assert(bodyPanel.assigned.y == Rows(1) && bodyPanel.assigned.height == Rows(9))
   }
 end LayoutInspectorTest
 
