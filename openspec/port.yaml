@@ -305,10 +305,9 @@ capabilities:
       - moon-lander-actors-tck
   - source: eventing-bridges
     target: eventing-bridges
-    status: partial
+    status: ported
     note: >-
-      R104 checks typed failures, safe clocks, observer isolation and retry laws on JVM, JS and Native.
-      Combined artifact. No independent dependency surface or upstream formatting guarantee.
+      R104 and R650-657 cover all 18 pinned scenarios on JVM, JS and Native.
       MoonBit JS and Scala JVM share @case.j2.retry.
     wave: J2
     modules:
@@ -316,36 +315,36 @@ capabilities:
       - moon-lander-eventing-tck
   - source: eventing-mediator
     target: eventing-mediator
-    status: partial
+    status: ported
     note: >-
-      R105-106 exercise commit, notification errors, middleware and lineage with eventing-core 0.7.0.
-      One Kyo pipeline on JVM, JS and Native. No separate synchronous topic.
+      R105-106 and R658-663 cover all 13 pinned scenarios on JVM, JS and Native.
+      One Kyo pipeline serves immediate and suspended work.
       MoonBit JS and Scala JVM share @case.j2.shipment.
     wave: J2
     modules:
-      - moon-lander-eventing
+      - moon-lander-eventing-mediator
       - moon-lander-eventing-tck
   - source: eventing-actors
     target: eventing-actors
-    status: partial
+    status: ported
     note: >-
-      R107-108 exercise warm decisions, conflicts and timed catch-up with eventing-memory.
-      JVM, JS and Native. No actor snapshot policy or standalone Receive interpreter.
+      R107-108 and R664-670 cover all 12 pinned scenarios on JVM, JS and Native.
+      A failed snapshot save keeps the commit.
       MoonBit JS and Scala JVM share @case.j2.shipment.
     wave: J2
     modules:
-      - moon-lander-eventing
+      - moon-lander-eventing-actors
       - moon-lander-eventing-tck
   - source: eventing-hosting
     target: eventing-hosting
-    status: partial
+    status: ported
     note: >-
-      R109 covers service readiness, stop policy, drain and timeout on JVM, JS and Native.
-      JVM order journey. No external backend, Wasm or Native Image qualification.
+      R109 and R671-676 cover 10 of 11 pinned scenarios on JVM, JS and Native.
+      The wasm-gc target is excluded.
       MoonBit JS and Scala JVM share @case.j2.shipment.
     wave: J2
     modules:
-      - moon-lander-eventing
+      - moon-lander-eventing-actors
       - moon-lander-eventing-tck
 
   # Journey 3: Real-time hubs and SignalR compatibility

@@ -28,7 +28,7 @@ journey
 | **J0** | Walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `core`, `acceptance`, `website/` |
 | **J0.1** | Prioritize Scala CLI automation and pinned upstream conformance evidence | Repository scripts, CI and acceptance |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` |
-| **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) |
+| **J2** | In-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing`, `eventing-mediator`, `eventing-actors` (+ TCK) |
 | **J3** | Real-time hubs & SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) |
 | **J4+** | Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks (+ TCK), Sigstore (+ TCK) | Dedicated modules per capability |
 
@@ -179,7 +179,11 @@ with authoritative post-terminal suppression, opt-in idempotent retry policies
 (`WorkerRetryPolicy.Idempotent`, `callWithRetry`) keeping `NoRetry` default and
 never retrying worker panics, and optional idle session heartbeats
 (`HeartbeatSpec`, `ManagedSession.withProbe`) with full 43-scenario parity.
-`actor-workers` is ported; eventing bridges remain partial.
+`actor-workers` is ported.
+[J2.17 — Complete the eventing bridges](eventing.md) splits the bridges into
+three modules and adds snapshots for decider actors, a receive program for
+tests, one report for each projection end, and the log records of the source.
+The four eventing capabilities are ported, and only the wasm-gc target is excluded.
 
 ## J3 — Host and connect real-time SignalR hubs
 

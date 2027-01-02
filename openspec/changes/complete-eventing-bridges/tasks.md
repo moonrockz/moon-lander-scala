@@ -29,9 +29,9 @@ Tracking: GitHub issue `#37` (Wave J2.17).
 
 ## 6. The journey and the records
 
-- [ ] 6.1 Add the steps `@j217.decide` and `@j217.host` to `eventing.feature`: an order actor starts again from a snapshot, and a host stops with its checkpoint saved. Verify with `mise run test:acceptance`.
-- [ ] 6.2 Update the eventing guide, the module pages, the roadmap and the changelog with the table of names. Verify with `mise run check:docs`.
-- [ ] 6.3 Map the 54 pinned scenarios in the J2.17 section of `PORTING.md` and set the four capabilities to `ported`. Verify with `mise run validate`.
+- [x] 6.1 Add the steps `@j217.decide` and `@j217.host` to `eventing.feature`: an order actor starts again from a snapshot, and a host stops with its checkpoint saved. Verify with `mise run test:acceptance`.
+- [x] 6.2 Update the eventing guide, the module pages, the roadmap and the changelog with the table of names. Verify with `mise run check:docs`.
+- [x] 6.3 Map the 54 pinned scenarios in the J2.17 section of `PORTING.md` and set the four capabilities to `ported`. Verify with `mise run validate`.
 
 ## 7. Evidence
 
