@@ -1,8 +1,8 @@
 # Explore the component gallery
 
-Try sixteen interactive examples in a single terminal. Each preview uses the
+Try seventeen interactive examples in a single terminal. Each preview uses the
 same controls you can compose in your own application. The station readings,
-transfer, forms, commit draft, 100,000-row stream and edits are all simulated.
+transfer, forms, commit draft, 100,000-row stream, debugger targets and edits are all simulated.
 
 Run these commands from the repository root. Start Java separately so the
 gallery can read your keyboard directly.
@@ -22,7 +22,7 @@ the station. **Esc** closes the dialog. A second **Esc** returns to the list.
 
 Use **Up** and **Down** in the list to change examples. **Tab** moves between
 panes. A narrow window shows only the focused pane. Press a hotkey (`1`–`9`,
-`0`, `f`, `p`, `e`, `z`, `v`, `h`) to jump straight to a preview, or press **/**, type part of
+`0`, `f`, `p`, `e`, `z`, `v`, `h`, `d`) to jump straight to a preview, or press **/**, type part of
 its name and press **Enter**.
 
 | Key | Example | Try this in the preview |
@@ -43,6 +43,7 @@ its name and press **Enter**.
 | **z** | [Fuzzy](terminal-editing.md) | Press **Enter** to open the ranked Unicode `Kit.fuzzyPalette`, try queries like `csc`, `fms`, `café` or `東京` and inspect highlighted matches. |
 | **v** | [Virtual](terminal-scale-highlighting.md) | Browse 100,000 uniform or 2,000 variable-height rows in `O(visible)` with **Up**/**Down**/**PgDn**, toggle `FollowTail` with **f** and heights with **h**. |
 | **h** | [Syntax](terminal-scale-highlighting.md) | Edit live syntax-highlighted code inside `Kit.textArea`, **Tab** to switch between Tree-sitter AST, Lexical, Grammar, Semantic Overlay and Plain engines. |
+| **d** | [Debugger](terminal-developer-tooling.md) | Toggle `LayoutDebugger` wireframes with **o**, inject intentional layout defects with **b**, capture a golden baseline with **g** and switch golden mode with **m**. |
 
 Changing examples resets the previous fixture. Switching focus or themes
 keeps its state. Press **q** to quit. While a dialog, menu, search or editor

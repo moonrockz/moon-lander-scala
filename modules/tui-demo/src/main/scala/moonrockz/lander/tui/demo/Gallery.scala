@@ -62,6 +62,12 @@ object Gallery:
           "Kit.textArea + Syntax",
           "Type code   Tab mode   Alt+C copy"
         )
+    case Debugger
+        extends Sample(
+          "Debugger",
+          "LayoutDebugger + Audit",
+          "o overlay   b defect   g golden   m mode"
+        )
 
     def hotkey: Char = this match
       case Stations => '1'
@@ -80,6 +86,7 @@ object Gallery:
       case Fuzzy => 'z'
       case Virtual => 'v'
       case Syntax => 'h'
+      case Debugger => 'd'
 
     def description: String = this match
       case Stations => "Ground stations   /   Select a row for link details"
@@ -104,6 +111,8 @@ object Gallery:
         "100,000-row virtual list   /   O(visible) uniform and variable heights"
       case Syntax =>
         "Pluggable syntax highlighting   /   Tree-sitter, lexical, grammar and semantic"
+      case Debugger =>
+        "Layout debugger & audits   /   Wireframe overlay, defect injection and golden diff"
 
     def initial: Example = this match
       case Stations => Example.Report(Station.Goldstone)
@@ -163,6 +172,13 @@ object Gallery:
             "// 東京 highlight demo 🚀\nfinal case class Probe(id: Int)\ndef launch(p: Probe): String = s\"ok ${p.id}\""
           ),
           SyntaxMode.TreeSitterOrLexical
+        )
+      case Debugger =>
+        Example.DebuggerKit(
+          Playground.OverlayMode.Enabled,
+          Playground.DefectMode.Clean,
+          GoldenMode.Styled,
+          None
         )
   end Sample
 
@@ -325,6 +341,12 @@ object Gallery:
         editor: EditorState,
         mode: SyntaxMode
     ) extends Example(Sample.Syntax)
+    case DebuggerKit(
+        overlay: Playground.OverlayMode,
+        defect: Playground.DefectMode,
+        goldenMode: GoldenMode,
+        baseline: Option[GoldenFrame]
+    ) extends Example(Sample.Debugger)
   end Example
 
   final class Idle private (val example: Example)
@@ -1105,6 +1127,86 @@ object Gallery:
         }
         View
           .responsive(size => if size.rows.count < 3 then area else View.vstack()(area, headerRow))
+          .scope(preview)
+      case dbg @ Example.DebuggerKit(overlay, defect, goldenMode, baseline) =>
+        View
+          .responsive { size =>
+            View.themed { theme =>
+              val stageH = Rows((size.rows.count - 2).max(1))
+              val stageVp = Viewport(Columns(size.columns.count.min(54)), stageH)
+              val mounted =
+                TestApp(
+                  Playground.targetApp(Playground.TargetPreset.DashboardGrid, defect, theme),
+                  stageVp
+                )
+              val tree = mounted.inspect
+              val report = mounted.audit
+              val currentGolden = GoldenFrame.capture(mounted.snapshot, goldenMode)
+              val rendered = overlay match
+                case Playground.OverlayMode.Disabled => mounted.snapshot
+                case Playground.OverlayMode.Enabled =>
+                  LayoutDebugger.annotate(
+                    mounted.snapshot,
+                    tree,
+                    theme,
+                    DebugOverlayOptions(highlightFindings = report.findings)
+                  )
+              val goldenLabel = baseline match
+                case None => "Golden: none (g)"
+                case Some(b) =>
+                  if Golden.compare(b, currentGolden).isMatch then "Golden: Match"
+                  else "Golden: Diff!"
+              val nextMode = goldenMode match
+                case GoldenMode.PlainText => GoldenMode.Styled
+                case GoldenMode.Styled => GoldenMode.PlainText
+              val stage = View
+                .clickableControl(Id("dbg-stage"))(
+                  handle = {
+                    case Key.Text('o') | Key.Enter | Key.Text(' ') =>
+                      Some(Change(dbg.copy(overlay = overlay.toggle)))
+                    case Key.Text('b') =>
+                      Some(Change(dbg.copy(defect = defect.toggle)))
+                    case Key.Text('g') =>
+                      Some(Change(dbg.copy(baseline = Some(currentGolden))))
+                    case Key.Text('m') =>
+                      Some(Change(dbg.copy(goldenMode = nextMode)))
+                    case _ => None
+                  },
+                  onMouse = (ev, _) =>
+                    ev.action match
+                      case MouseAction.Press(MouseButton.Left) =>
+                        Some(Change(dbg.copy(overlay = overlay.toggle)))
+                      case _ => None
+                )((sz, _) => rendered.frame.fit(sz))
+                .shortcuts(
+                  Shortcut(Key.Text('o'), "Overlay", Change(dbg.copy(overlay = overlay.toggle))),
+                  Shortcut(Key.Text('b'), "Defect", Change(dbg.copy(defect = defect.toggle))),
+                  Shortcut(
+                    Key.Text('g'),
+                    "Golden",
+                    Change(dbg.copy(baseline = Some(currentGolden)))
+                  ),
+                  Shortcut(Key.Text('m'), "Mode", Change(dbg.copy(goldenMode = nextMode)))
+                )
+              if size.rows.count < 3 then stage
+              else
+                val auditStatus =
+                  if report.isClean then s"Audit: Clean (${tree.flatten.size} nodes)"
+                  else s"Audit: ${report.errors.size} err(s)"
+                val statusRow = View
+                  .hstack(gap = Columns(1))(
+                    Kit.badge(overlay.label, Severity.Info),
+                    Kit.badge(
+                      auditStatus,
+                      if report.isClean then Severity.Success else Severity.Error
+                    ),
+                    Kit.badge(goldenLabel, Severity.Warning)
+                  )
+                  .fitHeight
+                View.column(stage, statusRow)
+              end if
+            }
+          }
           .scope(preview)
   end control
 

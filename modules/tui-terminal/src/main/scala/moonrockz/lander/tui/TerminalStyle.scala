@@ -1,7 +1,7 @@
 package moonrockz.lander.tui
 
 import java.nio.charset.Charset
-import moonrockz.lander.tui.app.{EffectiveStyle, TailErase}
+import moonrockz.lander.tui.app.{CellStyle, TailErase}
 
 /** Only the SGR encoder can turn a parameter into wire text. */
 private[tui] object Sgr:
@@ -74,10 +74,10 @@ private[tui] object TerminalStyle:
       else out.print(cells)
   end write
 
-  /** Write a contiguous sequence of runs with normalized `EffectiveStyle` SGR delta coalescing.
-    * Skips empty runs without changing SGR, suppresses redundant resets across matching effective
-    * styles (including `Emphasis.Off`), preserves charset fallback and `Palette.Mono`, and always
-    * resets SGR before `\u001b[K` when `tail == TailErase.ClearToEol` (BCE-safe).
+  /** Write a contiguous sequence of runs with normalized `CellStyle` SGR delta coalescing. Skips
+    * empty runs without changing SGR, suppresses redundant resets across matching effective styles
+    * (including `Emphasis.Off`), preserves charset fallback and `Palette.Mono`, and always resets
+    * SGR before `\u001b[K` when `tail == TailErase.ClearToEol` (BCE-safe).
     */
   def writeSequence(
       spans: Vector[TextRun],
@@ -95,13 +95,13 @@ private[tui] object TerminalStyle:
           i += 1
         if tail == TailErase.ClearToEol then out.print("\u001b[K")
       case Tui.Palette.Colorful =>
-        var active = EffectiveStyle.default
+        var active = CellStyle.default
         var i = 0
         while i < spans.size do
           val span = spans(i)
           val cells = encodeText(span.text, charset)
           if cells.nonEmpty then
-            val next = EffectiveStyle.of(span.style)
+            val next = CellStyle.of(span.style)
             if next != active then
               if next.isDefault then out.print("\u001b[0m")
               else

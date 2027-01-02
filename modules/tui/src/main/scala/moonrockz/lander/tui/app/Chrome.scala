@@ -16,14 +16,25 @@ private object Chrome:
     semantic ++ theme.roles.getOrElse(Role.Badge, Style.default.reverse)
 
   def badge(label: String, severity: Severity): View[Nothing] =
-    val text = " " + PrintableCells.sanitize(label).value + " "
+    val clean = PrintableCells.sanitize(label)
+    val text = " " + clean.value + " "
     val natural = Line.plain(text).width
     new View(
       (size, theme) =>
         val style = semanticBadgeStyle(theme, severity)
         Layout(
           Vector.empty,
-          _ => Block(Vector(Line.styled(text, style).clip(size.columns))).fit(size)
+          _ => Block(Vector(Line.styled(text, style).clip(size.columns))).fit(size),
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = Option.when(clean.value.nonEmpty)(clean),
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(natural, Rows(1))
+              )
+            )
         )
       ,
       LayoutSpec(
@@ -35,13 +46,24 @@ private object Chrome:
   end badge
 
   def styledBadge(label: String, style: Style): View[Nothing] =
-    val text = " " + PrintableCells.sanitize(label).value + " "
+    val clean = PrintableCells.sanitize(label)
+    val text = " " + clean.value + " "
     val natural = Line.plain(text).width
     new View(
       (size, _) =>
         Layout(
           Vector.empty,
-          _ => Block(Vector(Line.styled(text, style).clip(size.columns))).fit(size)
+          _ => Block(Vector(Line.styled(text, style).clip(size.columns))).fit(size),
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = Option.when(clean.value.nonEmpty)(clean),
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(natural, Rows(1))
+              )
+            )
         ),
       LayoutSpec(
         width = AxisSpec(Some(Sizing.Fit)),
@@ -52,6 +74,7 @@ private object Chrome:
   end styledBadge
 
   def divider(label: Option[String]): View[Nothing] =
+    val cleanOpt = label.map(PrintableCells.sanitize).filter(_.value.nonEmpty)
     new View(
       (size, theme) =>
         val ruleStyle = theme.style(Role.Divider, Tone.Hint)
@@ -59,9 +82,10 @@ private object Chrome:
         val rendered =
           if size.columns.count == 0 then Line.plain("")
           else
-            label.map(l => PrintableCells.sanitize(l).value).filter(_.nonEmpty) match
+            cleanOpt match
               case Some(clean) =>
-                val caption = Line.styled(" " + clean + " ", theme.style(Role.Title, Tone.Heading))
+                val caption =
+                  Line.styled(" " + clean.value + " ", theme.style(Role.Title, Tone.Heading))
                 val capW = caption.width.count
                 if size.columns.count >= capW + 4 then
                   val left = Line.border(glyph, ruleStyle, Columns(2))
@@ -70,15 +94,28 @@ private object Chrome:
                 else Line.border(glyph, ruleStyle, size.columns)
               case None =>
                 Line.border(glyph, ruleStyle, size.columns)
-        Layout(Vector.empty, _ => Block(Vector(rendered)).fit(size))
+        Layout(
+          Vector.empty,
+          _ => Block(Vector(rendered)).fit(size),
+          inspectFor = _ =>
+            val minW = cleanOpt.map(_.width.count + 6).getOrElse(1)
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = cleanOpt,
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(Columns(size.columns.count.min(minW)), Rows(1))
+              )
+            )
+        )
       ,
       LayoutSpec(height = AxisSpec(Some(Sizing.Fixed(Rows(1))))),
       (available, _) =>
-        val minW = label
-          .map(l => PrintableCells.sanitize(l).width.count + 6)
-          .getOrElse(1)
+        val minW = cleanOpt.map(_.width.count + 6).getOrElse(1)
         Viewport(Columns(available.columns.count.min(minW)), Rows(1))
     )
+  end divider
 
   val verticalDivider: View[Nothing] =
     new View(
@@ -91,6 +128,17 @@ private object Chrome:
             if size.columns.count == 0 || size.rows.count == 0 then Block.empty
             else
               Block(Vector.fill(size.rows.count)(Line.border(glyph, ruleStyle).clip(size.columns)))
+          ,
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = None,
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(Columns(1), Rows(1))
+              )
+            )
         )
       ,
       LayoutSpec(width = AxisSpec(Some(Sizing.Fixed(Columns(1))))),
@@ -272,7 +320,24 @@ private object Chrome:
               .clip(Columns(w))
               .pad(Columns(w))
               .resolve(barTheme)
-        Layout(Vector.empty, _ => Block(Vector(rendered)).fit(size))
+        Layout(
+          Vector.empty,
+          _ => Block(Vector(rendered)).fit(size),
+          inspectFor = _ =>
+            val minW =
+              (leftLine.width.count.toLong + centerLine.width.count.toLong + rightLine.width.count.toLong)
+                .min(Int.MaxValue.toLong)
+                .toInt
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = None,
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(Columns(minW), Rows(1))
+              )
+            )
+        )
       ,
       LayoutSpec(height = AxisSpec(Some(Sizing.Fixed(Rows(1))))),
       (_, _) =>

@@ -132,6 +132,7 @@ end Line
 
 object Line:
   def styled(raw: String, style: Style): Line = plain(raw).paint(style)
+  private[tui] def fromRuns(spans: Vector[TextRun]): Line = Line(spans)
   private[tui] def border(glyph: BorderGlyph, style: Style, count: Columns = Columns(1)): Line =
     Line(Vector(TextRun(PrintableCells.border(glyph, count), Tone.Normal, Some(style))))
   def plain(raw: String, tone: Tone = Tone.Normal): Line =

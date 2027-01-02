@@ -40,6 +40,7 @@ const sidebars: SidebarsConfig = {
             'journeys/terminal-component-kit',
             'journeys/terminal-editing',
             'journeys/terminal-scale-highlighting',
+            'journeys/terminal-developer-tooling',
             'journeys/terminal-progress',
             'journeys/terminal-apps',
             'journeys/terminal-workspaces',

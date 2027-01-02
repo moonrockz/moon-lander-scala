@@ -135,6 +135,22 @@ final class TuiSteps extends ScalaDsl with EN:
   When("I capture the scale explorer with machine output")(() =>
     capture(Vector("--explorer", "--machine"))
   )
+  When("I capture the developer playground with plain output")(() =>
+    capture(Vector("--playground", "--plain"))
+  )
+  When("I capture the developer playground with machine output")(() =>
+    capture(Vector("--playground", "--machine"))
+  )
+  Then("stderr summarizes the simulated developer playground with zero escapes") { () =>
+    assert(
+      result.exists { r =>
+        r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+        r.err.contains("Moon Lander developer tooling playground (simulated)") &&
+        r.err.contains("# moon-lander-tui-golden v1")
+      },
+      result
+    )
+  }
   Then("stderr summarizes the simulated scale explorer with zero escapes and zero native warnings") {
     () =>
       assert(
@@ -881,3 +897,49 @@ final class ScaleHighlightingSteps extends ScalaDsl with EN:
     assert(scaleChecks.nonEmpty && scaleChecks.forall(identity), scaleChecks)
   }
 end ScaleHighlightingSteps
+
+final class DeveloperToolingSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.*
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.Playground
+
+  private var devChecks = Vector.empty[Boolean]
+
+  When(
+    "I run a scripted developer tooling session with layout inspection, frame audit, golden codec and raw input"
+  ) { () =>
+    val h0 = TestHarness.start(Playground.app, Viewport(Columns(100), Rows(26)))
+    val h1 = h0.run(
+      Vector(
+        ScriptStep.Press(Key.Text('g')),
+        ScriptStep.Press(Key.Text('b')),
+        ScriptStep.Press(Key.Text('o')),
+        ScriptStep.Resize(Viewport(Columns(40), Rows(12))),
+        ScriptStep.Resize(Viewport(Columns(100), Rows(26)))
+      )
+    )
+    val tree = h1.app.inspect
+    val golden = h1.captureGolden(GoldenMode.Styled, ThemeTag.parse("orbit"))
+    val decoded = GoldenCodec.encode(golden).flatMap(GoldenCodec.decode)
+
+    val driver = RawInputDriver.create
+    val fed1 = driver.feed("\u001b", h1.app)
+    val fed2 = driver.feed("[A", fed1.app)
+    val finished = driver.finish(fed2.app)
+
+    devChecks = Vector(
+      tree.flatten.nonEmpty,
+      h1.allAuditsClean,
+      h1.verifyCellDiffEquivalence,
+      decoded == Right(golden),
+      fed1.events.isEmpty && fed2.events == Vector(Event.Press(Key.Up)),
+      finished.status == RawDecoderStatus.Finished && finished.app.stopped
+    )
+  }
+
+  Then(
+    "the layout tree, frame audit, golden round-trip, cell-diff equivalence and split ANSI feed all pass"
+  ) { () =>
+    assert(devChecks.nonEmpty && devChecks.forall(identity), devChecks)
+  }
+end DeveloperToolingSteps

@@ -27,7 +27,8 @@ final private[app] case class Binding[+M](
     onPaste: PasteText => Option[M] = (_: PasteText) => None,
     onFocus: Vector[M] = Vector.empty,
     fallback: Key => Option[M] = (_: Key) => None,
-    rect: Rect = Rect.empty
+    rect: Rect = Rect.empty,
+    visibility: BindingVisibility = BindingVisibility.Visible
 ):
   def handle(key: Key): Option[M] =
     local(key)
@@ -65,9 +66,12 @@ final private[app] case class HitRegion[+M](
     rect: Rect,
     referenceRect: Rect,
     clipOffset: Point,
-    onMouse: (MouseEvent, Point, Rect, Focus) => Option[M]
+    onMouse: (MouseEvent, Point, Rect, Focus) => Option[M],
+    layer: LayerDepth = LayerDepth.base
 ):
   def id: Option[Id] = target.idOption
+  def shiftLayer(delta: LayerDepth): HitRegion[M] =
+    if delta.depth == 0 then this else copy(layer = layer.shiftBy(delta))
   def localPoint(screenPos: Point): Point =
     Point(
       Columns((screenPos.column.count - rect.x.count + clipOffset.column.count).max(0)),
@@ -175,7 +179,9 @@ final private[app] case class Layout[+M](
     backdrop: Option[M] = None,
     anchorsFor: Drawing => Vector[(Id, Rect)] = (_: Drawing) => Vector.empty,
     portals: Vector[Portal[M]] = Vector.empty,
-    toastsFor: Drawing => Vector[ToastOverlay[M]] = (_: Drawing) => Vector.empty
+    toastsFor: Drawing => Vector[ToastOverlay[M]] = (_: Drawing) => Vector.empty,
+    inspectFor: Drawing => Vector[RawLayoutNode] = (_: Drawing) => Vector.empty,
+    activeBindingsFor: Option[Drawing => Vector[Binding[M]]] = None
 ):
   lazy val conflicts: Set[Id] = bindings
     .groupBy(_.id)
@@ -184,6 +190,9 @@ final private[app] case class Layout[+M](
     }
     .toSet
   lazy val targets: Vector[Binding[M]] = bindings.filterNot(b => conflicts(b.id))
+
+  def activeBindings(drawing: Drawing): Vector[Binding[M]] =
+    activeBindingsFor.fold(bindings)(_(drawing))
 
   def validRegions(drawing: Drawing): Vector[HitRegion[M]] =
     val raw = regionsFor(drawing)
@@ -202,7 +211,9 @@ final private[app] case class Layout[+M](
         bindings = bindings.map(_.translate(dx, dy)),
         regionsFor = drawing => regionsFor(drawing).map(_.translate(dx, dy)),
         anchorsFor = drawing => anchorsFor(drawing).map((id, r) => id -> r.translate(dx, dy)),
-        toastsFor = drawing => toastsFor(drawing).map(_.translate(dx, dy))
+        toastsFor = drawing => toastsFor(drawing).map(_.translate(dx, dy)),
+        inspectFor = drawing => inspectFor(drawing).map(_.translate(dx, dy)),
+        activeBindingsFor = activeBindingsFor.map(fn => d => fn(d).map(_.translate(dx, dy)))
       )
 
   def clipRegions(bounds: Rect): Layout[M] =
@@ -213,7 +224,8 @@ final private[app] case class Layout[+M](
           val c = r.intersect(bounds)
           Option.when(!c.isEmpty)(id -> c)
         },
-      toastsFor = drawing => toastsFor(drawing).flatMap(_.clip(bounds))
+      toastsFor = drawing => toastsFor(drawing).flatMap(_.clip(bounds)),
+      inspectFor = drawing => inspectFor(drawing).map(_.clip(bounds))
     )
 end Layout
 
@@ -338,8 +350,19 @@ final class View[+M] private[app] (
         val shifted = child
           .translate(Columns(left), Rows(top))
           .clipRegions(Rect(Point(Columns(left), Rows(top)), inner))
-        shifted.copy(draw =
-          focus =>
+        shifted.copy(
+          inspectFor = drawing =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Padding,
+                label = None,
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = measure(size, theme),
+                children = shifted.inspectFor(drawing)
+              )
+            ),
+          draw = focus =>
             if left == 0 && right == 0 && top == 0 && bottom == 0 then child.draw(focus)
             else
               val body = child.draw(focus).lines
@@ -396,15 +419,28 @@ final class View[+M] private[app] (
       val shifted = child
         .translate(Columns(dx), Rows(dy))
         .clipRegions(Rect(Point(Columns(dx), Rows(dy)), childArea))
-      shifted.copy(draw = focus =>
-        val lines = child.draw(focus).lines
-        val blank = Line.plain("")
-        val topPad = Vector.fill(dy)(blank)
-        val body = lines.map { line =>
-          val shiftedLine = if dx == 0 then line else Line.plain(" " * dx) ++ line
-          shiftedLine.clip(size.columns)
-        }
-        Block(topPad ++ body).fit(size))
+      shifted.copy(
+        inspectFor = drawing =>
+          Vector(
+            RawLayoutNode(
+              kind = NodeKind.Align,
+              label = None,
+              identity = NodeIdentity.Passive(None),
+              assigned = Rect.atOrigin(size),
+              intrinsic = wanted,
+              children = shifted.inspectFor(drawing)
+            )
+          ),
+        draw = focus =>
+          val lines = child.draw(focus).lines
+          val blank = Line.plain("")
+          val topPad = Vector.fill(dy)(blank)
+          val body = lines.map { line =>
+            val shiftedLine = if dx == 0 then line else Line.plain(" " * dx) ++ line
+            shiftedLine.clip(size.columns)
+          }
+          Block(topPad ++ body).fit(size)
+      )
     ,
     LayoutSpec(),
     (available, theme) => measure(available, theme)
@@ -462,7 +498,19 @@ final class View[+M] private[app] (
         child.backdrop,
         drawing => child.anchorsFor(drawing.stripScope(prefix)).map((id, r) => (prefix / id) -> r),
         child.portals.map(_.scope(prefix)),
-        drawing => child.toastsFor(drawing.stripScope(prefix))
+        drawing => child.toastsFor(drawing.stripScope(prefix)),
+        drawing =>
+          Vector(
+            RawLayoutNode(
+              kind = NodeKind.Scope,
+              label = None,
+              identity = NodeIdentity.Passive(Some(prefix)),
+              assigned = Rect.atOrigin(size),
+              intrinsic = measure(size, theme),
+              children = child.inspectFor(drawing.stripScope(prefix)).map(_.scope(prefix))
+            )
+          ),
+        child.activeBindingsFor.map(fn => d => fn(d.stripScope(prefix)).map(_.scope(prefix)))
       )
     ,
     spec,
@@ -622,34 +670,54 @@ final class View[+M] private[app] (
         val shifted = child
           .translate(Columns(1), Rows(1))
           .clipRegions(Rect(Point(Columns(1), Rows(1)), inner))
-        shifted.copy(draw = focus =>
-          val body = child.draw(focus).lines
-          val hot =
-            kind == View.Frame.Panel && focus.active.exists(id => child.targets.exists(_.id == id))
-          val dialog = kind == View.Frame.Dialog
-          val rule =
-            if dialog then Role.DialogFrame else if hot then Role.FocusFrame else Role.Frame
-          val label =
-            if dialog then Role.DialogTitle else if hot then Role.FocusTitle else Role.Title
-          val accent = theme.style(rule, if hot then Tone.Active else Tone.Hint)
-          val heading = theme.style(label, if hot then Tone.Active else Tone.Heading)
-          val borders = theme.borders
-          def glyph(g: BorderGlyph) = Line.border(g, accent)
-          val edge = glyph(borders.vertical)
-          val mark = if hot then Line.styled("*", accent) else glyph(borders.top.horizontal)
-          val captionBudget = Columns((width - 3).max(0))
-          val captionLine = Line.styled(" " + title + " ", heading).clip(captionBudget)
-          val fillWidth = Columns((captionBudget.count - captionLine.width.count).max(0))
-          val top = glyph(borders.top.left) ++ mark ++ captionLine ++
-            Line.border(borders.top.horizontal, accent, fillWidth) ++ glyph(borders.top.right)
-          val bottom = glyph(borders.bottom.left) ++
-            Line.border(borders.bottom.horizontal, accent, inner.columns) ++ glyph(
-              borders.bottom.right
+        val frameKind = kind match
+          case View.Frame.Panel => NodeKind.Panel
+          case View.Frame.Border => NodeKind.Border
+          case View.Frame.Dialog => NodeKind.Dialog
+        val cleanTitle = PrintableCells.sanitize(title)
+        shifted.copy(
+          inspectFor = drawing =>
+            Vector(
+              RawLayoutNode(
+                kind = frameKind,
+                label = Option.when(cleanTitle.value.nonEmpty)(cleanTitle),
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = measure(size, theme),
+                children = shifted.inspectFor(drawing)
+              )
+            ),
+          draw = focus =>
+            val body = child.draw(focus).lines
+            val hot =
+              kind == View.Frame.Panel && focus.active.exists(id =>
+                child.targets.exists(_.id == id)
+              )
+            val dialog = kind == View.Frame.Dialog
+            val rule =
+              if dialog then Role.DialogFrame else if hot then Role.FocusFrame else Role.Frame
+            val label =
+              if dialog then Role.DialogTitle else if hot then Role.FocusTitle else Role.Title
+            val accent = theme.style(rule, if hot then Tone.Active else Tone.Hint)
+            val heading = theme.style(label, if hot then Tone.Active else Tone.Heading)
+            val borders = theme.borders
+            def glyph(g: BorderGlyph) = Line.border(g, accent)
+            val edge = glyph(borders.vertical)
+            val mark = if hot then Line.styled("*", accent) else glyph(borders.top.horizontal)
+            val captionBudget = Columns((width - 3).max(0))
+            val captionLine = Line.styled(" " + title + " ", heading).clip(captionBudget)
+            val fillWidth = Columns((captionBudget.count - captionLine.width.count).max(0))
+            val top = glyph(borders.top.left) ++ mark ++ captionLine ++
+              Line.border(borders.top.horizontal, accent, fillWidth) ++ glyph(borders.top.right)
+            val bottom = glyph(borders.bottom.left) ++
+              Line.border(borders.bottom.horizontal, accent, inner.columns) ++ glyph(
+                borders.bottom.right
+              )
+            val lines = Vector.tabulate(inner.rows.count)(i =>
+              edge ++ body.lift(i).getOrElse(Line.plain("")).pad(inner.columns) ++ edge
             )
-          val lines = Vector.tabulate(inner.rows.count)(i =>
-            edge ++ body.lift(i).getOrElse(Line.plain("")).pad(inner.columns) ++ edge
-          )
-          Block((top +: lines) :+ bottom))
+            Block((top +: lines) :+ bottom)
+        )
       end if
     ,
     if kind == View.Frame.Panel then LayoutSpec() else View.shiftSpec(spec, Columns(2), Rows(2)),
@@ -737,11 +805,27 @@ object View:
 
   def styled(raw: String, style: Style): View[Nothing] =
     val rendered = Line.styled(raw, style)
+    val label = PrintableCells.sanitize(raw)
     new View(
-      (size, _) => Layout(Vector.empty, _ => Block(Vector(rendered)).fit(size)),
+      (size, _) =>
+        Layout(
+          Vector.empty,
+          _ => Block(Vector(rendered)).fit(size),
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = Option.when(label.value.nonEmpty)(label),
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(rendered.width, Rows(1))
+              )
+            )
+        ),
       LayoutSpec(height = AxisSpec(Some(Sizing.Fixed(Rows(1))))),
       (_, _) => Viewport(rendered.width, Rows(1))
     )
+  end styled
 
   /** Resolve breakpoints against the actual space assigned to this subtree. */
   def responsive[M](choose: Viewport => View[M]): View[M] =
@@ -752,12 +836,41 @@ object View:
     )
 
   def canvas(draw: Viewport => Block): View[Nothing] =
-    new View((size, _) => Layout(Vector.empty, _ => draw(size).fit(size)))
+    new View((size, _) =>
+      Layout(
+        Vector.empty,
+        _ => draw(size).fit(size),
+        inspectFor = _ =>
+          Vector(
+            RawLayoutNode(
+              kind = NodeKind.Leaf,
+              label = None,
+              identity = NodeIdentity.Passive(None),
+              assigned = Rect.atOrigin(size),
+              intrinsic = size
+            )
+          )
+      )
+    )
 
   /** Render an existing pre-built block with exact intrinsic dimensions. */
   def block(content: Block): View[Nothing] =
     new View(
-      (size, _) => Layout(Vector.empty, _ => content.fit(size)),
+      (size, _) =>
+        Layout(
+          Vector.empty,
+          _ => content.fit(size),
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = None,
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = content.size
+              )
+            )
+        ),
       LayoutSpec(height = AxisSpec(Some(Sizing.Fit))),
       (_, _) => content.size
     )
@@ -773,11 +886,27 @@ object View:
 
   def text(raw: String, tone: Tone = Tone.Normal): View[Nothing] =
     val rendered = Line.plain(raw, tone)
+    val label = PrintableCells.sanitize(raw)
     new View(
-      (size, _) => Layout(Vector.empty, _ => Block(Vector(rendered)).fit(size)),
+      (size, _) =>
+        Layout(
+          Vector.empty,
+          _ => Block(Vector(rendered)).fit(size),
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = Option.when(label.value.nonEmpty)(label),
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(rendered.width, Rows(1))
+              )
+            )
+        ),
       LayoutSpec(height = AxisSpec(Some(Sizing.Fixed(Rows(1))))),
       (_, _) => Viewport(rendered.width, Rows(1))
     )
+  end text
 
   /** Single styled line with alignment and overflow policy. */
   def line(
@@ -789,7 +918,18 @@ object View:
       (size, _) =>
         Layout(
           Vector.empty,
-          _ => Block(Vector(value.align(size.columns, align, overflow))).fit(size)
+          _ => Block(Vector(value.align(size.columns, align, overflow))).fit(size),
+          inspectFor = _ =>
+            val lbl = PrintableCells.sanitize(value.text)
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = Option.when(lbl.value.nonEmpty)(lbl),
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(value.width, Rows(1))
+              )
+            )
         ),
       LayoutSpec(height = AxisSpec(Some(Sizing.Fixed(Rows(1))))),
       (_, _) => Viewport(value.width, Rows(1))
@@ -826,6 +966,20 @@ object View:
               if align == Alignment.Left then wrapped
               else wrapped.map(_.align(size.columns, align))
             Block(aligned).fit(size)
+          ,
+          inspectFor = _ =>
+            val wrapped =
+              if wrap == Wrap.NoWrap then lines
+              else renderWrapped(size.columns)
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = None,
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Block(wrapped).size
+              )
+            )
         ),
       LayoutSpec(height = AxisSpec(Some(Sizing.Fit))),
       (available, _) =>
@@ -840,6 +994,16 @@ object View:
   def control[M](id: Id)(handle: Key => Option[M])(draw: (Viewport, Focus) => Block): View[M] =
     interactiveControl(id)(handle = handle)(draw = draw)
 
+  /** Focusable control accepting both keyboard input and control-local pointer events. */
+  def clickableControl[M](id: Id)(
+      handle: Key => Option[M],
+      onMouse: (MouseEvent, Point) => Option[M]
+  )(draw: (Viewport, Focus) => Block): View[M] =
+    interactiveControl(id)(
+      handle = handle,
+      onMouse = (_, ev, local, _, _) => onMouse(ev, local)
+    )(draw = draw)
+
   private[app] def interactiveControl[M](id: Id)(
       handle: Key => Option[M],
       onPaste: PasteText => Option[M] = (_: PasteText) => None,
@@ -850,7 +1014,7 @@ object View:
       measure: (Viewport, Theme) => Viewport = (size, _) => size
   )(draw: (Viewport, Focus) => Block): View[M] =
     new View(
-      (size, _) =>
+      (size, theme) =>
         val visible = size.columns.count > 0 && size.rows.count > 0
         val bounds = Rect.atOrigin(size)
         Layout(
@@ -872,7 +1036,17 @@ object View:
               )
               .toVector,
           backdrop,
-          _ => Option.when(visible)(id -> bounds).toVector
+          _ => Option.when(visible)(id -> bounds).toVector,
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Control,
+                label = None,
+                identity = NodeIdentity.Focusable(id),
+                assigned = bounds,
+                intrinsic = measure(size, theme)
+              )
+            )
         )
       ,
       LayoutSpec(),
@@ -888,7 +1062,8 @@ object View:
       limit: Viewport,
       anchor: Option[(Columns, Rows)],
       onBackdrop: Option[M] = None,
-      extraRegions: Vector[HitRegion[M]] = Vector.empty
+      extraRegions: Vector[HitRegion[M]] = Vector.empty,
+      overlayKind: NodeKind = NodeKind.Overlay
   ): Layout[M] =
     val paintedBase = Feedback.applyToastsDynamic(base, base.toastsFor)
     val width = size.columns.count.min(limit.columns.count)
@@ -913,9 +1088,41 @@ object View:
     )
     shifted.copy(
       routing = above.routing.overlayOn(paintedBase.routing),
-      regionsFor = drawing => (shield.toVector ++ shifted.regionsFor(drawing)) ++ extraRegions,
+      regionsFor = drawing =>
+        val baseLayer = paintedBase
+          .regionsFor(drawing.background(paintedBase.routing))
+          .foldLeft(LayerDepth.parse(paintedBase.routing.depth).getOrElse(LayerDepth.base))(
+            (acc, r) => if r.layer.depth > acc.depth then r.layer else acc
+          )
+          .next
+        ((shield.toVector ++ shifted.regionsFor(drawing)) ++ extraRegions).map(
+          _.shiftLayer(baseLayer)
+        )
+      ,
       backdrop = onBackdrop.orElse(above.backdrop),
       portals = above.portals,
+      inspectFor = drawing =>
+        val bgDraw = drawing.background(paintedBase.routing)
+        val baseNodes = paintedBase.inspectFor(bgDraw)
+        val baseMax = baseNodes.foldLeft(
+          LayerDepth.parse(paintedBase.routing.depth).getOrElse(LayerDepth.base)
+        )((acc, n) =>
+          val m = n.maxLayer
+          if m.depth > acc.depth then m else acc
+        )
+        val nextLayer = baseMax.next
+        val aboveNodes = shifted.inspectFor(drawing).map(_.shiftLayer(nextLayer))
+        val overlayNode = RawLayoutNode(
+          kind = overlayKind,
+          label = None,
+          identity = NodeIdentity.Passive(None),
+          assigned = aboveRect,
+          intrinsic = top.measure(aboveArea, theme),
+          layer = nextLayer,
+          children = aboveNodes
+        )
+        baseNodes :+ overlayNode
+      ,
       draw = focus =>
         val below = paintedBase.draw(focus.background(paintedBase.routing)).lines
         val lines = above.draw(focus).lines
@@ -983,7 +1190,8 @@ object View:
             portal.popup,
             limit,
             anchorPos,
-            portal.onBackdrop
+            portal.onBackdrop,
+            overlayKind = NodeKind.Popover
           )
           val ovToasts = overlaid.toastsFor
           val prevToasts = nextToastsFor
@@ -1002,7 +1210,22 @@ object View:
       regions: Viewport => Vector[HitRegion[M]]
   ): View[M] =
     new View((size, _) =>
-      Layout(Vector.empty, _ => draw(size).fit(size), Routing.Normal, _ => regions(size))
+      Layout(
+        Vector.empty,
+        _ => draw(size).fit(size),
+        Routing.Normal,
+        _ => regions(size),
+        inspectFor = _ =>
+          Vector(
+            RawLayoutNode(
+              kind = NodeKind.Leaf,
+              label = None,
+              identity = NodeIdentity.Passive(None),
+              assigned = Rect.atOrigin(size),
+              intrinsic = size
+            )
+          )
+      )
     )
 
   private[app] def contextualHitRegions[M](
@@ -1014,9 +1237,217 @@ object View:
         Vector.empty,
         drawing => draw(size, drawing).fit(size),
         Routing.Normal,
-        drawing => regions(size, drawing)
+        drawing => regions(size, drawing),
+        inspectFor = _ =>
+          Vector(
+            RawLayoutNode(
+              kind = NodeKind.Leaf,
+              label = None,
+              identity = NodeIdentity.Passive(None),
+              assigned = Rect.atOrigin(size),
+              intrinsic = size
+            )
+          )
       )
     )
+
+  /** Typed available axis budget for `View.zstack` layer resolution (unswappable with intrinsic or
+    * the perpendicular axis).
+    */
+  final private[app] case class LayerAvailable[D](value: D)
+
+  /** Typed intrinsic axis measurement for `View.zstack` layer resolution (unswappable with
+    * available or the perpendicular axis).
+    */
+  final private[app] case class LayerIntrinsic[D](value: D)
+
+  /** Closed typeclass restricting `View.zstack` axis resolution to typed `Columns` and `Rows`. */
+  sealed private[app] trait AxisDimension[D]:
+    def percentOf(p: Percent, available: LayerAvailable[D]): D
+    def clamp(target: D, spec: AxisSpec[D], available: LayerAvailable[D]): D
+
+  private[app] object AxisDimension:
+    given AxisDimension[Columns] with
+      def percentOf(p: Percent, available: LayerAvailable[Columns]): Columns =
+        p.ofColumns(available.value)
+      def clamp(
+          target: Columns,
+          spec: AxisSpec[Columns],
+          available: LayerAvailable[Columns]
+      ): Columns =
+        val avail = available.value.count
+        val lo = spec.min.fold(0)(_.count)
+        val hi = spec.max.fold(avail)(_.count)
+        Columns(target.count.max(lo).min(hi).min(avail))
+
+    given AxisDimension[Rows] with
+      def percentOf(p: Percent, available: LayerAvailable[Rows]): Rows =
+        p.ofRows(available.value)
+      def clamp(
+          target: Rows,
+          spec: AxisSpec[Rows],
+          available: LayerAvailable[Rows]
+      ): Rows =
+        val avail = available.value.count
+        val lo = spec.min.fold(0)(_.count)
+        val hi = spec.max.fold(avail)(_.count)
+        Rows(target.count.max(lo).min(hi).min(avail))
+  end AxisDimension
+
+  private[app] def resolveLayerExtent[D](
+      axisSpec: AxisSpec[D],
+      available: LayerAvailable[D],
+      intrinsic: LayerIntrinsic[D]
+  )(using dim: AxisDimension[D]): D =
+    val target: D = axisSpec.sizing match
+      case Some(Sizing.Fixed(n)) => n
+      case Some(Sizing.Percent(p)) => dim.percentOf(p, available)
+      case Some(Sizing.Fill(_)) => available.value
+      case _ => intrinsic.value
+    dim.clamp(target, axisSpec, available)
+
+  /** Layer non-modal overlays over `base` without trapping keyboard focus, compositing each layer's
+    * resolved rectangle with wide-Unicode cell boundary safety and viewport clamping.
+    */
+  def zstack[M](base: View[M], overlays: ZLayer[M]*): View[M] =
+    val overlayVec = overlays.toVector
+    if overlayVec.isEmpty then base
+    else
+      def resolveLayerArea(child: View[M], size: Viewport, theme: Theme): Viewport =
+        val measured = child.measure(size, theme)
+        val w = resolveLayerExtent(
+          child.spec.width,
+          LayerAvailable(size.columns),
+          LayerIntrinsic(measured.columns)
+        )
+        val h = resolveLayerExtent(
+          child.spec.height,
+          LayerAvailable(size.rows),
+          LayerIntrinsic(measured.rows)
+        )
+        Viewport(w, h)
+
+      new View(
+        (size, theme) =>
+          val viewportRect = Rect.atOrigin(size)
+          val baseLayout = base.layout(size, theme).clipRegions(viewportRect)
+          val placedOverlays = overlayVec.map { layer =>
+            val area = resolveLayerArea(layer.view, size, theme)
+            val (dx, dy) = layer.origin match
+              case LayerOrigin.Aligned(h, v) =>
+                val x = h match
+                  case Alignment.Left => 0
+                  case Alignment.Center => (size.columns.count - area.columns.count) / 2
+                  case Alignment.Right => (size.columns.count - area.columns.count).max(0)
+                val y = v match
+                  case VerticalAlignment.Top => 0
+                  case VerticalAlignment.Middle => (size.rows.count - area.rows.count) / 2
+                  case VerticalAlignment.Bottom => (size.rows.count - area.rows.count).max(0)
+                (Columns(x), Rows(y))
+              case LayerOrigin.Offset(pt) =>
+                (
+                  Columns(pt.column.count.min(size.columns.count)),
+                  Rows(pt.row.count.min(size.rows.count))
+                )
+            val visibleRect = Rect(Point(dx, dy), area).intersect(viewportRect)
+            val rawLayout = layer.view.layout(area, theme)
+            val translated = rawLayout.translate(dx, dy).clipRegions(visibleRect)
+            def clipBindings(binds: Vector[Binding[M]]): Vector[Binding[M]] =
+              binds.flatMap { b =>
+                val clamped = b.rect.intersect(visibleRect)
+                Option.when(!clamped.isEmpty)(b.copy(rect = clamped))
+              }
+            val clippedLayout = translated.copy(
+              bindings = clipBindings(translated.bindings),
+              activeBindingsFor = translated.activeBindingsFor.map(fn => d => clipBindings(fn(d)))
+            )
+            (dx, dy, visibleRect, area, rawLayout, clippedLayout)
+          }
+          val allLayouts = baseLayout +: placedOverlays.map(_._6)
+          val modal = allLayouts.reverseIterator.find(_.routing != Routing.Normal)
+          val controls = modal.fold(allLayouts.flatMap(_.bindings))(_.bindings)
+          val activeBindingsOpt: Option[Drawing => Vector[Binding[M]]] = modal match
+            case Some(m) => m.activeBindingsFor
+            case None =>
+              if allLayouts.exists(_.activeBindingsFor.isDefined) then
+                Some(drawing => allLayouts.flatMap(_.activeBindings(drawing)))
+              else None
+          val regionFn: Drawing => Vector[HitRegion[M]] = modal match
+            case Some(m) => m.regionsFor
+            case None => drawing => allLayouts.flatMap(_.regionsFor(drawing))
+          val anchorFn: Drawing => Vector[(Id, Rect)] = modal match
+            case Some(m) => m.anchorsFor
+            case None => drawing => allLayouts.flatMap(_.anchorsFor(drawing))
+          val portals = modal.fold(allLayouts.flatMap(_.portals))(_.portals)
+          val toastFn: Drawing => Vector[ToastOverlay[M]] = modal match
+            case Some(m) => m.toastsFor
+            case None => drawing => allLayouts.flatMap(_.toastsFor(drawing))
+          val inspectFn: Drawing => Vector[RawLayoutNode] = drawing =>
+            val childNodes = allLayouts.flatMap { part =>
+              val partDraw =
+                if modal.forall(_ eq part) then drawing else drawing.background(part.routing)
+              part.inspectFor(partDraw)
+            }
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.ZStack,
+                label = None,
+                identity = NodeIdentity.Passive(None),
+                assigned = viewportRect,
+                intrinsic = base.measure(size, theme),
+                children = childNodes
+              )
+            )
+          Layout(
+            controls,
+            active =>
+              val baseDraw = baseLayout
+                .draw(
+                  if modal.forall(_ eq baseLayout) then active
+                  else active.background(baseLayout.routing)
+                )
+                .resolve(theme)
+              if size.columns.count == 0 || size.rows.count == 0 then Block.empty
+              else
+                val canvas = CellCanvas.fromBlock(baseDraw, size, theme.normal)
+                placedOverlays.foreach { (dx, dy, visRect, area, rawLayout, clippedLayout) =>
+                  if !visRect.isEmpty then
+                    val layerDrawing =
+                      if modal.forall(_ eq clippedLayout) then active
+                      else active.background(clippedLayout.routing)
+                    val lines = rawLayout.draw(layerDrawing).resolve(theme).lines
+                    val blitW = visRect.width
+                    var rowIdx = 0
+                    val maxRows = visRect.height.count
+                    while rowIdx < maxRows do
+                      val srcLine =
+                        lines
+                          .lift(rowIdx)
+                          .getOrElse(Line.plain(""))
+                          .pad(area.columns)
+                          .resolve(theme)
+                      val srcRow = CellRow.fromLine(srcLine, area.columns, theme.normal)
+                      canvas.blitRow(dx, Rows(dy.count + rowIdx), srcRow, blitW)
+                      rowIdx += 1
+                }
+                canvas.toBlock
+              end if
+            ,
+            modal.fold(Routing.Normal)(_.routing),
+            regionFn,
+            modal.flatMap(_.backdrop),
+            anchorFn,
+            portals,
+            toastFn,
+            inspectFn,
+            activeBindingsOpt
+          )
+        ,
+        base.spec,
+        (available, theme) => base.measure(available, theme)
+      )
+    end if
+  end zstack
 
   def row[M](children: View[M]*): View[M] =
     hstack()(children*)
@@ -1118,6 +1549,49 @@ object View:
     val colGap = FlexSolver.Gap.fromColumns(columnGap)
     val rGap = FlexSolver.Gap.fromRows(rowGap)
 
+    val measureGrid: (Viewport, Theme) => Viewport = (available, theme) =>
+      if columns.isEmpty || rows.isEmpty then Viewport(Columns(0), Rows(0))
+      else
+        val naturalColWidths = columns.zipWithIndex.map { (track, c) =>
+          track match
+            case Track.Fixed(n) => n.count
+            case Track.Percent(p) => p.ofColumns(available.columns).count
+            case _ =>
+              matrix.iterator
+                .map(row => row(c).measure(available, theme).columns.count)
+                .maxOption
+                .getOrElse(0)
+        }
+        val totalW = naturalColWidths.foldLeft(0L)(_ + _.toLong) +
+          (columns.size - 1).max(0).toLong * columnGap.count.toLong
+        val resolvedCols =
+          FlexSolver
+            .distribute(
+              FlexSolver.Extent.fromColumns(available.columns),
+              colGap,
+              Justify.Start,
+              colSpecs(available, theme)
+            )
+            .map(p => Columns(p.extent.toInt))
+        val naturalRowHeights = rows.zipWithIndex.map { (track, r) =>
+          track match
+            case Track.Fixed(n) => n.count
+            case Track.Percent(p) => p.ofRows(available.rows).count
+            case _ =>
+              matrix(r)
+                .zip(resolvedCols)
+                .iterator
+                .map((cell, cw) => cell.measure(Viewport(cw, available.rows), theme).rows.count)
+                .maxOption
+                .getOrElse(0)
+        }
+        val totalH = naturalRowHeights.foldLeft(0L)(_ + _.toLong) +
+          (rows.size - 1).max(0).toLong * rowGap.count.toLong
+        Viewport(
+          Columns(totalW.min(Int.MaxValue.toLong).toInt),
+          Rows(totalH.min(Int.MaxValue.toLong).toInt)
+        )
+
     new View(
       (size, theme) =>
         if columns.isEmpty || rows.isEmpty then Layout(Vector.empty, _ => Block.empty)
@@ -1199,52 +1673,34 @@ object View:
             modal.flatMap(_.backdrop),
             anchorFn,
             portals,
-            toastFn
+            toastFn,
+            drawing =>
+              val childNodes = flatLayouts.flatMap { part =>
+                val partDraw =
+                  if modal.forall(_ eq part) then drawing else drawing.background(part.routing)
+                part.inspectFor(partDraw)
+              }
+              Vector(
+                RawLayoutNode(
+                  kind = NodeKind.Grid,
+                  label = None,
+                  identity = NodeIdentity.Passive(None),
+                  assigned = Rect.atOrigin(size),
+                  intrinsic = measureGrid(size, theme),
+                  children = childNodes
+                )
+              )
+            ,
+            modal match
+              case Some(m) => m.activeBindingsFor
+              case None =>
+                if flatLayouts.exists(_.activeBindingsFor.isDefined) then
+                  Some(drawing => flatLayouts.flatMap(_.activeBindings(drawing)))
+                else None
           )
       ,
       LayoutSpec(),
-      (available, theme) =>
-        if columns.isEmpty || rows.isEmpty then Viewport(Columns(0), Rows(0))
-        else
-          val naturalColWidths = columns.zipWithIndex.map { (track, c) =>
-            track match
-              case Track.Fixed(n) => n.count
-              case Track.Percent(p) => p.ofColumns(available.columns).count
-              case _ =>
-                matrix.iterator
-                  .map(row => row(c).measure(available, theme).columns.count)
-                  .maxOption
-                  .getOrElse(0)
-          }
-          val totalW = naturalColWidths.foldLeft(0L)(_ + _.toLong) +
-            (columns.size - 1).max(0).toLong * columnGap.count.toLong
-          val resolvedCols =
-            FlexSolver
-              .distribute(
-                FlexSolver.Extent.fromColumns(available.columns),
-                colGap,
-                Justify.Start,
-                colSpecs(available, theme)
-              )
-              .map(p => Columns(p.extent.toInt))
-          val naturalRowHeights = rows.zipWithIndex.map { (track, r) =>
-            track match
-              case Track.Fixed(n) => n.count
-              case Track.Percent(p) => p.ofRows(available.rows).count
-              case _ =>
-                matrix(r)
-                  .zip(resolvedCols)
-                  .iterator
-                  .map((cell, cw) => cell.measure(Viewport(cw, available.rows), theme).rows.count)
-                  .maxOption
-                  .getOrElse(0)
-          }
-          val totalH = naturalRowHeights.foldLeft(0L)(_ + _.toLong) +
-            (rows.size - 1).max(0).toLong * rowGap.count.toLong
-          Viewport(
-            Columns(totalW.min(Int.MaxValue.toLong).toInt),
-            Rows(totalH.min(Int.MaxValue.toLong).toInt)
-          )
+      measureGrid
     )
   end gridWith
 
@@ -1322,6 +1778,49 @@ object View:
               _.count
             )
       }
+
+    val measureSplit: (Viewport, Theme) => Viewport = (available, theme) =>
+      if children.isEmpty then Viewport(Columns(0), Rows(0))
+      else
+        axis match
+          case Axis.Vertical =>
+            val measured = children.map { child =>
+              val cross = resolveCross(
+                child.spec.width,
+                FlexSolver.Extent.fromColumns(available.columns),
+                align,
+                p => FlexSolver.Extent.fromColumns(p.ofColumns(available.columns)),
+                FlexSolver.Extent.fromColumns(child.measure(available, theme).columns),
+                _.count
+              )
+              child.measure(Viewport(Columns(cross.extent.toInt), available.rows), theme)
+            }
+            val maxW = measured.iterator.map(_.columns.count).maxOption.getOrElse(0)
+            val sumH = measured.foldLeft(0L)(_ + _.rows.count.toLong) +
+              (children.size - 1).max(0).toLong * requestedGap.cells.toLong
+            Viewport(Columns(maxW), Rows(sumH.min(Int.MaxValue.toLong).toInt))
+          case Axis.Horizontal =>
+            val naturalW = children.foldLeft(0L)((acc, child) =>
+              acc + child.measure(available, theme).columns.count.toLong
+            ) + (children.size - 1).max(0).toLong * requestedGap.cells.toLong
+            val placements = FlexSolver.distribute(
+              FlexSolver.Extent.fromColumns(available.columns),
+              requestedGap,
+              justify,
+              specsFor(available, theme)
+            )
+            val maxH = children
+              .zip(placements)
+              .iterator
+              .map { (child, place) =>
+                val w =
+                  if place.extent.toInt > 0 then Columns(place.extent.toInt)
+                  else available.columns
+                child.measure(Viewport(w, available.rows), theme).rows.count
+              }
+              .maxOption
+              .getOrElse(0)
+            Viewport(Columns(naturalW.min(Int.MaxValue.toLong).toInt), Rows(maxH))
 
     new View(
       (size, theme) =>
@@ -1446,52 +1945,37 @@ object View:
             modal.flatMap(_.backdrop),
             anchorFn,
             portals,
-            toastFn
+            toastFn,
+            drawing =>
+              val childNodes = parts.flatMap { (_, _, _, part) =>
+                val partDraw =
+                  if modal.forall(_ eq part) then drawing else drawing.background(part.routing)
+                part.inspectFor(partDraw)
+              }
+              val stackKind = axis match
+                case Axis.Horizontal => NodeKind.HStack
+                case Axis.Vertical => NodeKind.VStack
+              Vector(
+                RawLayoutNode(
+                  kind = stackKind,
+                  label = None,
+                  identity = NodeIdentity.Passive(None),
+                  assigned = Rect.atOrigin(size),
+                  intrinsic = measureSplit(size, theme),
+                  children = childNodes
+                )
+              )
+            ,
+            modal match
+              case Some(m) => m.activeBindingsFor
+              case None =>
+                if parts.exists(_._4.activeBindingsFor.isDefined) then
+                  Some(drawing => parts.flatMap(_._4.activeBindings(drawing)))
+                else None
           )
       ,
       LayoutSpec(),
-      (available, theme) =>
-        if children.isEmpty then Viewport(Columns(0), Rows(0))
-        else
-          axis match
-            case Axis.Vertical =>
-              val measured = children.map { child =>
-                val cross = resolveCross(
-                  child.spec.width,
-                  FlexSolver.Extent.fromColumns(available.columns),
-                  align,
-                  p => FlexSolver.Extent.fromColumns(p.ofColumns(available.columns)),
-                  FlexSolver.Extent.fromColumns(child.measure(available, theme).columns),
-                  _.count
-                )
-                child.measure(Viewport(Columns(cross.extent.toInt), available.rows), theme)
-              }
-              val maxW = measured.iterator.map(_.columns.count).maxOption.getOrElse(0)
-              val sumH = measured.foldLeft(0L)(_ + _.rows.count.toLong) +
-                (children.size - 1).max(0).toLong * requestedGap.cells.toLong
-              Viewport(Columns(maxW), Rows(sumH.min(Int.MaxValue.toLong).toInt))
-            case Axis.Horizontal =>
-              val naturalW = children.foldLeft(0L)((acc, child) =>
-                acc + child.measure(available, theme).columns.count.toLong
-              ) + (children.size - 1).max(0).toLong * requestedGap.cells.toLong
-              val placements = FlexSolver.distribute(
-                FlexSolver.Extent.fromColumns(available.columns),
-                requestedGap,
-                justify,
-                specsFor(available, theme)
-              )
-              val maxH = children
-                .zip(placements)
-                .iterator
-                .map { (child, place) =>
-                  val w =
-                    if place.extent.toInt > 0 then Columns(place.extent.toInt)
-                    else available.columns
-                  child.measure(Viewport(w, available.rows), theme).rows.count
-                }
-                .maxOption
-                .getOrElse(0)
-              Viewport(Columns(naturalW.min(Int.MaxValue.toLong).toInt), Rows(maxH))
+      measureSplit
     )
   end split
 end View

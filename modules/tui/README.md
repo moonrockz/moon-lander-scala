@@ -11,7 +11,7 @@ Only the JVM driver acquires a terminal.
 | Render and test in memory | `tui.jvm`, `tui.js`, `tui.native` | `moon-lander-tui` |
 | Run a JVM terminal session | `tuiTerminal` | `moon-lander-tui-terminal` |
 | Add JVM Tree-sitter AST highlighting | `tuiTreesitter` | `moon-lander-tui-treesitter` |
-| Try the simulated toolchain, gallery and explorer | `tuiDemo` | Local example only |
+| Try the simulated toolchain, gallery, explorer and playground | `tuiDemo` | Local example only |
 
 In this build, use `.dependsOn(tuiTerminal)` for a JVM app. The driver
 includes the portable model, Kyo and JLine. Shared sources can use the
@@ -30,7 +30,7 @@ mise exec -- java @target/tui.args
 
 Run `mise exec -- java @target/tui.args --gallery` to try the
 [component gallery](../../website/docs/journeys/terminal-gallery.md).
-Use `1` through `9`, `0`, `f`, `p`, `e`, `z`, `v` and `h` to jump to an example, `t` to switch themes and `Esc`
+Use `1` through `9`, `0`, `f`, `p`, `e`, `z`, `v`, `h` and `d` to jump to an example, `t` to switch themes and `Esc`
 to return to the list.
 
 Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
@@ -80,6 +80,13 @@ Overlay and Plain), cell-granularity diffing, DEC Mode 2026 synchronized
 output and Kyo `Channel`-driven `Tui.runEventDriven`.
 See [Scale, virtual lists, syntax highlighting and event-driven runtime](../../website/docs/journeys/terminal-scale-highlighting.md).
 
+Try `--playground` for an interactive developer tooling workbench with lazy
+`LayoutTree` inspection, toggleable `LayoutDebugger` wireframe overlays,
+click-to-inspect hit testing, automated `FrameAudit` checks with live defect
+injection, canonical `# moon-lander-tui-golden v1` capture/diff, virtual-time
+`TestHarness`, and framing-preserving `RawInputDriver`.
+See [Developer tooling: layout debugger, frame audits, goldens and harnesses](../../website/docs/journeys/terminal-developer-tooling.md).
+
 Press **m** or **F9** in the pane example to open [keyboard menus](../../website/docs/journeys/terminal-menus.md), including checked commands and submenus.
 
 ## Build a workflow
@@ -106,6 +113,10 @@ Press **m** or **F9** in the pane example to open [keyboard menus](../../website
   with `SyntaxHighlighter`, `LexicalHighlighter`, `GrammarHighlighter`,
   `SemanticHighlighter`, `TreeSitterHighlighter`, `Kit.virtualList`,
   `Snapshot.diffCells` and `Tui.runEventDriven`.
+- [Developer tooling: layout debugger, frame audits, goldens and harnesses](../../website/docs/journeys/terminal-developer-tooling.md)
+  with `LayoutTree`, `LayoutDebugger`, `View.zstack`, `FrameAudit`,
+  `GoldenFrame`, `GoldenCodec`, `GoldenFiles`, `VirtualClock`, `TestHarness`
+  and `RawInputDriver`.
 - [Create a dashboard and data grid](../../website/docs/journeys/terminal-grids.md)
   with `View.grid` and `Kit.grid`. The app decides whether to persist edits.
 - [Read the fixture](../tui-demo/src/main/scala/moonrockz/lander/tui/demo/Toolchain.scala)

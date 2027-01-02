@@ -10,14 +10,24 @@ private object Feedback:
       tone: Tone
   ): View[Nothing] =
     val glyph = frame.glyph(style)
-    val cleanLabel = PrintableCells.sanitize(label).value
-    val text = if cleanLabel.isEmpty then glyph else s"$glyph $cleanLabel"
+    val cleanLabel = PrintableCells.sanitize(label)
+    val text = if cleanLabel.value.isEmpty then glyph else s"$glyph ${cleanLabel.value}"
     val naturalW = Line.plain(text).width
     new View(
       (size, _) =>
         Layout(
           Vector.empty,
-          _ => Block(Vector(Line.plain(text, tone).clip(size.columns))).fit(size)
+          _ => Block(Vector(Line.plain(text, tone).clip(size.columns))).fit(size),
+          inspectFor = _ =>
+            Vector(
+              RawLayoutNode(
+                kind = NodeKind.Leaf,
+                label = Option.when(cleanLabel.value.nonEmpty)(cleanLabel),
+                identity = NodeIdentity.Passive(None),
+                assigned = Rect.atOrigin(size),
+                intrinsic = Viewport(naturalW, Rows(1))
+              )
+            )
         ),
       LayoutSpec(
         width = AxisSpec(Some(Sizing.Fit)),
@@ -228,12 +238,32 @@ private object Feedback:
       base: Layout[M],
       overlaysFor: Drawing => Vector[ToastOverlay[M]]
   ): Layout[M] =
+    def toastLayerFor(drawing: Drawing): LayerDepth =
+      val regMax = base
+        .regionsFor(drawing)
+        .foldLeft(LayerDepth.parse(base.routing.depth).getOrElse(LayerDepth.base))((acc, r) =>
+          if r.layer.depth > acc.depth then r.layer else acc
+        )
+      val nodeMax = base
+        .inspectFor(drawing)
+        .foldLeft(regMax)((acc, n) =>
+          val m = n.maxLayer
+          if m.depth > acc.depth then m else acc
+        )
+      nodeMax.next
+
     base.copy(
       toastsFor = _ => Vector.empty,
       regionsFor = drawing =>
         val overlays = overlaysFor(drawing)
         if overlays.isEmpty then base.regionsFor(drawing)
         else
+          val baseRegs = base.regionsFor(drawing)
+          val regLayer = baseRegs
+            .foldLeft(LayerDepth.parse(base.routing.depth).getOrElse(LayerDepth.base))((acc, r) =>
+              if r.layer.depth > acc.depth then r.layer else acc
+            )
+            .next
           val toastRegions = overlays.flatMap { overlay =>
             overlay.onDismiss match
               case None => Vector.empty
@@ -248,10 +278,33 @@ private object Feedback:
                       ev.action match
                         case MouseAction.Press(MouseButton.Left) => Some(dismiss(item.toast.id))
                         case _ => None
+                    ,
+                    layer = regLayer
                   )
                 }
           }
-          base.regionsFor(drawing) ++ toastRegions
+          baseRegs ++ toastRegions
+        end if
+      ,
+      inspectFor = drawing =>
+        val baseNodes = base.inspectFor(drawing)
+        val overlays = overlaysFor(drawing)
+        if overlays.isEmpty then baseNodes
+        else
+          val tLayer = toastLayerFor(drawing)
+          val toastNodes = overlays.flatMap { overlay =>
+            placeToastOverlay(overlay).map { item =>
+              RawLayoutNode(
+                kind = NodeKind.Toast,
+                label = Some(PrintableCells.sanitize(item.toast.title)),
+                identity = NodeIdentity.Passive(None),
+                assigned = item.rect,
+                intrinsic = item.rect.size,
+                layer = tLayer
+              )
+            }
+          }
+          baseNodes ++ toastNodes
         end if
       ,
       draw = focus =>

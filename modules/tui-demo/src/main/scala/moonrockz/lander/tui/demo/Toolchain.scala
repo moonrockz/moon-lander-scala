@@ -432,6 +432,35 @@ object Toolchain:
         .getOrElse(sys.error("terminal demo failed"))
     end runExplorer
 
+    def runPlayground(): Unit =
+      val options = args.toVector.filterNot(_ == "--playground")
+      if options.contains("--table") then
+        if output != Output.Machine then System.err.println("Choose one terminal example.")
+        sys.exit(2)
+      val theme = load(options, Playground.app.theme)
+      val programEffect: Unit < Async = Scope.run {
+        for
+          ch <- Channel.init[Playground.Msg](32)
+          themed = Playground.application(theme)
+          _ <- Tui.runEventDriven(
+            themed,
+            ch,
+            output,
+            color,
+            MouseTracking.All,
+            RedrawSchedule.OnDemand
+          )
+        yield ()
+      }
+      val _ = Sync.Unsafe
+        .evalOrThrow(
+          Fiber
+            .initUnscoped(programEffect)
+            .map(_.block(Duration.Infinity))
+        )
+        .getOrElse(sys.error("terminal demo failed"))
+    end runPlayground
+
     def runGallery(): Unit =
       val options = args.toVector.filterNot(_ == "--gallery")
       if options.contains("--table") then
@@ -454,6 +483,7 @@ object Toolchain:
         .getOrElse(sys.error("terminal demo failed"))
     end runGallery
 
+    if args.contains("--playground") then return runPlayground()
     if args.contains("--explorer") then return runExplorer()
     if args.contains("--commit") then
       return runTickedFixture("--commit", CommitEditor.app.theme, CommitEditor.Msg.Tick)(

@@ -4,19 +4,26 @@ import moonrockz.lander.tui.{View as Block, *}
 
 /** Normalized SGR-equivalent style identity (ignoring `Emphasis.Off` flags that emit no SGR code).
   */
-final private[tui] case class EffectiveStyle(
+final case class CellStyle(
     foreground: Option[Ink],
     background: Option[Ink],
     attributes: Set[Attribute]
 ):
   def isDefault: Boolean = foreground.isEmpty && background.isEmpty && attributes.isEmpty
 
-private[tui] object EffectiveStyle:
-  val default: EffectiveStyle = EffectiveStyle(None, None, Set.empty)
+  def toStyle: Style =
+    Style(
+      foreground = foreground,
+      background = background,
+      modifiers = attributes.iterator.map(_ -> Emphasis.On).toMap
+    )
 
-  def of(style: Style): EffectiveStyle =
+object CellStyle:
+  val default: CellStyle = CellStyle(None, None, Set.empty)
+
+  def of(style: Style): CellStyle =
     val attrs = Attribute.values.iterator.filter(style.attributes).toSet
-    EffectiveStyle(style.foreground, style.background, attrs)
+    CellStyle(style.foreground, style.background, attrs)
 
 /** Single display-column cell preserving 2-column wide Unicode lead + continuation pairing. */
 enum CellEntry:
@@ -29,27 +36,81 @@ enum CellEntry:
 final class CellRow private (val cells: Vector[CellEntry]):
   def width: Columns = Columns(cells.size)
 
+  /** Concatenated display text of all glyph cells in this row (display width equals `width`
+    * columns).
+    */
+  def text: String =
+    val sb = new StringBuilder(cells.size)
+    var i = 0
+    while i < cells.size do
+      cells(i) match
+        case CellEntry.Glyph(g, _) => sb.append(g.value)
+        case CellEntry.Continuation(_) => ()
+      i += 1
+    sb.toString
+
+  /** Reconstruct a styled `Line` with adjacent equivalent-style runs coalesced. */
+  def toLine: Line =
+    if cells.isEmpty then Line.plain("")
+    else
+      val runs = Vector.newBuilder[TextRun]
+      var i = 0
+      while i < cells.size do
+        cells(i) match
+          case CellEntry.Glyph(g, style) =>
+            val eff = CellStyle.of(style)
+            val clusters = Vector.newBuilder[Grapheme]
+            clusters += g
+            i += g.width.count.max(1)
+            var same = true
+            while i < cells.size && same do
+              cells(i) match
+                case CellEntry.Glyph(ng, nStyle) if CellStyle.of(nStyle) == eff =>
+                  clusters += ng
+                  i += ng.width.count.max(1)
+                case CellEntry.Continuation(_) =>
+                  i += 1
+                case _ =>
+                  same = false
+            runs += TextRun(
+              PrintableCells.fromClusters(clusters.result()),
+              Tone.Normal,
+              Some(style)
+            )
+          case CellEntry.Continuation(_) =>
+            i += 1
+      end while
+      Line.fromRuns(runs.result())
+
   override def equals(other: Any): Boolean = other match
     case that: CellRow => cells == that.cells
     case _ => false
 
   override def hashCode(): Int = cells.hashCode()
   override def toString: String = s"CellRow(${cells.size} cols)"
+end CellRow
 
 object CellRow:
   private[app] val blankGrapheme: Grapheme = PrintableCells.spaces(Columns(1)).clusters.head
   val blankCell: CellEntry = CellEntry.Glyph(blankGrapheme, Style.default)
 
-  def blank(width: Columns): CellRow =
-    new CellRow(Vector.fill(width.count)(blankCell))
+  def blank(width: Columns, defaultStyle: Style = Style.default): CellRow =
+    val cell =
+      if defaultStyle == Style.default then blankCell
+      else CellEntry.Glyph(blankGrapheme, defaultStyle)
+    new CellRow(Vector.fill(width.count)(cell))
 
   /** Materialize a resolved `Line` into exact `width` display-column cells, clipping any width-2
-    * glyph that would overflow `width - 1` into a single styled space.
+    * glyph that would overflow `width - 1` into a single styled space and padding any remaining
+    * columns with `defaultStyle`.
     */
-  def fromLine(line: Line, width: Columns): CellRow =
+  def fromLine(line: Line, width: Columns, defaultStyle: Style = Style.default): CellRow =
     val cols = width.count
     if cols == 0 then new CellRow(Vector.empty)
     else
+      val padCell =
+        if defaultStyle == Style.default then blankCell
+        else CellEntry.Glyph(blankGrapheme, defaultStyle)
       val out = Vector.newBuilder[CellEntry]
       var x = 0
       var sIdx = 0
@@ -79,7 +140,7 @@ object CellRow:
         sIdx += 1
       end while
       while x < cols do
-        out += blankCell
+        out += padCell
         x += 1
       new CellRow(out.result())
     end if
@@ -111,13 +172,13 @@ object CellDiff:
 
   private def cellEquivalent(a: CellEntry, b: CellEntry): Boolean = (a, b) match
     case (CellEntry.Glyph(ga, sa), CellEntry.Glyph(gb, sb)) =>
-      ga == gb && EffectiveStyle.of(sa) == EffectiveStyle.of(sb)
+      ga == gb && CellStyle.of(sa) == CellStyle.of(sb)
     case (CellEntry.Continuation(sa), CellEntry.Continuation(sb)) =>
-      EffectiveStyle.of(sa) == EffectiveStyle.of(sb)
+      CellStyle.of(sa) == CellStyle.of(sb)
     case _ => false
 
   private def isDefaultBlank(cell: CellEntry): Boolean = cell match
-    case CellEntry.Glyph(g, st) => g.value == " " && EffectiveStyle.of(st).isDefault
+    case CellEntry.Glyph(g, st) => g.value == " " && CellStyle.of(st).isDefault
     case CellEntry.Continuation(_) => false
 
   /** Ordered half-open column range `[start, end)` with `start.count <= end.count`. */
@@ -179,14 +240,14 @@ object CellDiff:
       while i < endExcl do
         row.cells(i) match
           case CellEntry.Glyph(g, style) =>
-            val eff = EffectiveStyle.of(style)
+            val eff = CellStyle.of(style)
             val clusters = Vector.newBuilder[Grapheme]
             clusters += g
             i += g.width.count.max(1)
             var same = true
             while i < endExcl && same do
               row.cells(i) match
-                case CellEntry.Glyph(ng, nStyle) if EffectiveStyle.of(nStyle) == eff =>
+                case CellEntry.Glyph(ng, nStyle) if CellStyle.of(nStyle) == eff =>
                   clusters += ng
                   i += ng.width.count.max(1)
                 case CellEntry.Continuation(_) =>
@@ -281,8 +342,11 @@ object CellDiff:
 
   /** Reference in-memory virtual screen grid proving patch-application equivalence in tests. */
   final class Grid private (val size: Viewport, val rows: Vector[CellRow]):
-    def applyDamage(damage: CellDamage): Grid = damage match
-      case CellDamage.Repaint(frame) => Grid.fromSnapshot(Snapshot(size, frame))
+    def applyDamage(damage: CellDamage): Grid = applyDamage(damage, size)
+
+    /** Apply cell damage with an explicit target viewport (preserving resizes on `Repaint`). */
+    def applyDamage(damage: CellDamage, targetSize: Viewport): Grid = damage match
+      case CellDamage.Repaint(frame) => Grid.fromSnapshot(Snapshot(targetSize, frame))
       case CellDamage.Patches(patches) =>
         val mutable = rows.map(_.cells.toArray).toArray
         val cols = size.columns.count

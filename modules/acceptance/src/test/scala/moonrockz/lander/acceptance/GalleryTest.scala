@@ -272,4 +272,40 @@ class GalleryTest extends Test[kyo.Async]:
         )
       }
   }
+
+  "R58 R59 R60 R62 JDev.playground gallery Debugger (d) example toggles overlay/defect/golden and all 17 gallery examples audit cleanly across viewports" in {
+    val dbg = open('d')
+    assert(dbg.focus.contains(Id("preview") / Id("dbg-stage")), s"focus=${dbg.focus}")
+    assert(dbg.text.contains("Overlay ON") && dbg.text.contains("Audit: Clean"), dbg.text)
+
+    val captured = dbg.press(Key.Text('g'))
+    assert(captured.text.contains("Golden: Match"), captured.text)
+    val defected = captured.press(Key.Text('b'))
+    assert(
+      defected.text.contains("err(s)") && defected.text.contains("Golden: Diff!"),
+      defected.text
+    )
+    val overlayOff = defected.press(Key.Text('o'))
+    assert(overlayOff.text.contains("Overlay OFF"), overlayOff.text)
+
+    // Multi-viewport FrameAudit sweep proving zero Error findings across all 17 gallery examples!
+    val viewports = Vector(
+      Viewport(Columns(120), Rows(36)),
+      Viewport(Columns(80), Rows(24)),
+      Viewport(Columns(40), Rows(12)),
+      Viewport(Columns(1), Rows(1))
+    )
+    assert(Gallery.Sample.values.length == 17)
+    Gallery.Sample.values.foreach { sample =>
+      val base = open(sample.hotkey)
+      val reports = base.auditViewports(viewports)
+      reports.foreach { report =>
+        assert(
+          report.isClean,
+          s"Gallery sample $sample failed FrameAudit at ${report.viewport.columns.count}x${report.viewport.rows.count}:\n${report.render}"
+        )
+      }
+    }
+    succeed
+  }
 end GalleryTest
