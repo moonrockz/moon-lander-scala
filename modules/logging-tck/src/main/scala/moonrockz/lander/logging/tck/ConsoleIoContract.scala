@@ -34,7 +34,7 @@ abstract class ConsoleIoContract extends Test[Async] with RealConsole:
   /** `line` without its time, which is the only part that the clock decides. */
   private def body(line: String): String = line.replaceFirst("^\\[[0-9:.]{12}Z ", "[")
 
-  "R606 the default console writes to standard error, and standard output stays free" in
+  "R606 Application output stays separate: the default console writes to standard error" in
     Scope
       .run(captured { io =>
         io.write(Target.Stdout, "{\"count\":1}\n")

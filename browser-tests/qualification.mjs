@@ -12,6 +12,7 @@ export const cases = [
   'Serialization',
   'Ownership',
   'Console',
+  'Rendering',
 ]
 export function complete(engines, results) {
   return (

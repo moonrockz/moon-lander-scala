@@ -807,6 +807,29 @@ class FileWriterParityTest extends Test[Async]:
         assert(report.delivered && report.delivery.successful)
         assert(report.counts("acme.log") == SinkCounts(1, 0, 0))
     }
+    "Retention deletion fails" in {
+      for
+        fs <- MemoryFiles.init
+        _ <- fs.add("/logs", Folder)
+        _ <- fs.add("/logs/acme.log", Regular, "old\n")
+        _ <- fs.update(_.copy(failRemove = Map("acme.log" -> "EBUSY: resource busy")))
+        report <- run(
+          fs,
+          Vector(sink(policy = RollingPolicy.Size(limit(4L)), retention = keep(1)))
+        ) { r =>
+          r.session.logger.info("first").andThen(r.session.logger.info("second"))
+        }
+        names <- fs.names("/logs")
+        text <- fs.text("/logs/acme_002.log")
+      yield
+        // The active file takes its record, and the next roll tries the deletion again.
+        assert(names == Vector("acme.log", "acme_002.log"), names.toString)
+        assert(text == Some(line("second")))
+        val busy =
+          SinkFault(SinkOperation.DeleteOldFile, Some("acme.log"), "EBUSY: resource busy")
+        assert(report.warnings == Vector(busy, busy) && report.stopping.isEmpty)
+        assert(report.counts("acme.log") == SinkCounts(2, 0, 0) && report.delivery.successful)
+    }
     "retention leaves links, directories, unrelated files and other sets (pinned test)" in {
       for
         fs <- MemoryFiles.init

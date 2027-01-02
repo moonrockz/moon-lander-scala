@@ -1910,14 +1910,14 @@ The pinned `logging-sinks` scenarios about the console and the text:
 | Pinned requirement and scenario | Scala evidence |
 | --- | --- |
 | Literate console output: "Styled values are distinct from text" | R605 "each JSON type of a value has its own style" and "literate output without styles equals plain output for each event" |
-| Literate console output: "Application output stays separate" | R606 "the default console writes to standard error, and standard output stays free", and `console_output.feature` |
+| Literate console output: "Application output stays separate" | R606 "Application output stays separate: the default console writes to standard error", and `console_output.feature` |
 | Explicit console color policy: "Redirected and unknown terminals stay plain" | R605 "Auto colors need a color terminal, no NO_COLOR and a terminal that is not dumb", and R606 "redirected output is plain for Auto and has styles for Always" |
 | Explicit console color policy: "NO_COLOR and explicit force" | R605, the same test, and R607 "the hint comes from the environment of the process" |
 | Log text cannot inject terminal commands: "A property contains an ANSI sequence" | R604 "control characters become visible text before any style", the law "no input adds a style, a control character or a line without its indent", and `console_output.feature` |
 | Readable and JSON Lines file formats: "Human-readable file output" | R604 "text file output matches the examples byte for byte" |
 | Opt-in console and text context rendering: both scenarios | R604 "console and text formatting omit context by default and render escaped context on opt-in" |
 | Sink failures are observable and isolated: "File output fails but console output survives" | In part. R606 "a console without a reader stops, and another destination goes on" has the two roles exchanged. |
-| Portable formatting and host-only I/O: "Unsupported browser runtime" | R607 "a runtime without process streams has an unknown terminal and a failed write". No session installs a console by itself. |
+| Portable formatting and host-only I/O: "Unsupported browser runtime" | R607 "a runtime without process streams has an unknown terminal and a failed write". No session installs a console by itself. Since J1.28 R640 shows it in three browsers. |
 
 `ConsoleIoContract` reads what the streams got without the adapter. On the JVM and Node.js its two
 streams are real streams that lead to files. On Scala Native they are the standard streams of the
@@ -2273,12 +2273,110 @@ difference. The cause is still not known.
 Not covered by a test: the three tests with a real signal on Windows, where a program cannot send a signal to
 one other process. The console events of Windows have their own test since J1.21.
 
+## J1.28 — Logging sinks scenario evidence
+
+The pinned `logging-sinks` specification has 59 scenarios. Before this slice 19 had a local scenario with
+the pinned name and 5 had a longer name that holds it. Now 58 have one, each with a test, and one has no
+Scala equivalent.
+
+| Pinned requirement | Scenarios | Scala |
+| --- | --- | --- |
+| Portable formatting and host-only I/O | 2 | R640, the same names. `console.spec.mjs` proves "Unsupported browser runtime" in Chromium, Firefox and WebKit |
+| Standalone logging runtime | 3 | R640 has two. "A command under Moonrun writes a log file" has no equivalent, see below |
+| Typed sink settings | 2 | R629 |
+| One captured record per accepted event | 2 | R631 |
+| Literate console output | 2 | R605 "Styled values are distinct from text", R606 "Application output stays separate" |
+| Explicit console color policy | 2 | R605 |
+| Log text cannot inject terminal commands | 1 | R604 |
+| Readable and JSON Lines file formats | 3 | R637 |
+| Bounded non-raising delivery | 2 | R632 |
+| Sink failures are observable and isolated | 2 | R613 "File output fails but console output survives", R347 "Retention deletion fails" |
+| The scenarios about rolling files, retention and ownership | 11 | R353 and R613. J1.18 and J1.19 have their tables |
+| Explicit drain and close | 2 | R633 |
+| The scenarios of a host | 11 | R620 to R628. J1.26 and J1.27 have their tables |
+| Session and per-sink category filtering | 3 | R634, R613 |
+| Dynamic sink filtering | 1 | R634 |
+| Context in formatted outputs | 2 | R638 |
+| Opt-in console and text context rendering | 2 | R639 |
+| Portable four-target async logging sessions | 2 | R636 |
+| Record-aware pluggable destinations | 2 | R635 |
+| Validated custom sink names | 2 | R630 |
+
+The rows of the pinned tests:
+
+| Pinned source | Tests | Scala evidence |
+| --- | --- | --- |
+| `session/session_cases_wbtest.mbt`, which two test files run | 19 | `SessionParityTest`, R631 to R635, one leaf for each case |
+| `settings_test.mbt` | 17 | `SinkSettingsParityTest` R629 and R630 has 11, where "Typed defaults" has the two tests of the defaults. The two tests of the colors are R605. The live switch is R634 and `FileWriterParityTest`. Two tests of a report are in J1.24, and the third changes an array, see below |
+| `formatting/json_test.mbt` | 5 | `RecordFormatParityTest` R637 has 4. The fifth is about number text, see below |
+| `formatting/context_format_test.mbt` | 6 | R638, R639, R604, R334 and R335 |
+| `formatting/record_test.mbt` | 4 | R631, R637 and the byte limit of R632. The fourth changes a mutable copy, see below |
+| `formatting/timestamp_test.mbt` | 7 | `TextEncodingTest` and `RollingLaws` have the text forms, the day boundary and the leap days. The other rows are about the limits of a type, see below |
+
+What has no Scala equivalent:
+
+- "A command under Moonrun writes a log file". Moonrun runs MoonBit programs as WebAssembly. R613 writes
+  the same records with a program on the JVM, on Node.js and on Scala Native.
+- The `wasm-gc` part of two scenarios: a session that runs there, and an import that fails there. Scala
+  has no such target. R636 runs on each target of Scala, and R640 shows that an adapter compiles only on
+  its own target.
+- `LogTimestamp` refuses a time before 1970 and after 9999. Scala has the `Instant` of Kyo. J1.17 lists
+  the rule for a time outside that range.
+- `Json` keeps the text of a number and can hold a text that is no number. A Scala `LogValue` has typed
+  numbers.
+- Two tests change an array that a record or a report gave. A Scala `Vector` does not change.
+
+Differences:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| The root of the log has only the core as a dependency, and the sinks are a module of their own that does not import the configuration | `moon-lander-logging` has the API, the sinks and the reader of settings. It brings `moon-lander-config`, `moon-lander-diagnostics` and `kyo-core` | **Open.** It is the result of the pinned scenarios "A library imports only logging" and "Standalone sinks do not import the application host". The owner decides, see [the decisions](#hosting-core-and-logging-parity-campaign) |
+| A console or a file takes `minimum=` beside its rules | It takes `FilterRules.fromLevel(level)` | One value says it. The result is the same, as "Existing minimum parameter stays compatible" shows |
+| The pinned test of the switch changes it when the session reads its clock | The Scala test changes it when the destination renders the event | Kyo lets no test make a clock. Both are steps of the same capture |
+| `validate_files` is part of the constructor of the settings | `LoggingSettings.withFiles` refuses two destinations of one file set | Before this slice a Scala program could not put files into the settings without a configuration |
+
+**Changes for a caller.** `LimitError` has the refused value in each case, and the new case
+`RecordAboveQueue` has both limits. `SinkName.parse` fails with a `SinkNameError`, which has the input and
+its `SinkNameRule`, and not with `SinkName.Invalid`. Each has a `message`.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `loggingJVM` | 378 passed | 378 passed |
+| `loggingJS` | 394 passed | 394 passed |
+| `loggingNative` | 391 passed | 392 passed |
+| `loggingTckJVM` | 29 passed | 29 passed |
+| `loggingTckJS` | 81 passed | 81 passed |
+| `loggingTckNative` | 86 passed | 85 passed |
+| `hostingLoggingJVM` | 33 passed | 33 passed |
+| `hostingLoggingJS` | 33 passed | 33 passed |
+| `hostingLoggingNative` | 33 passed | 33 passed |
+| `logProgramsJVM` | 45 passed | 49 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 50 passed |
+| `lander` | 78 passed | 78 passed |
+| `mediatorJVM` | 9 passed | 9 passed |
+| `acceptance` | 52 passed | 59 passed |
+| `browser-tests` | 13 passed in Chromium and 13 in Firefox, and 2 of the console in WebKit | not run |
+
+Seeded faults: 28 faults were put one at a time into `Session.scala` and `Settings.scala`, against `loggingJVM`.
+Three failed no test at first: a record at its own limit, a record that fills the queue to its limit, and bytes
+that a written record does not give back. One test was added for them. Now 27 fail at least one test. The last
+one changes nothing that a caller can see: a drain after a close that timed out waits for a gate that the close
+has opened.
+
+One run of `loggingNative` on Windows lost three of its suites. Scala Native could not get the memory for its heap at
+the start of those processes, while Linux ran its suites on the same machine. With `GC_MAXIMUM_HEAP_SIZE=4G` no run
+lost one.
+
+Not covered by a test: a program whose class path has only `moon-lander-logging`. `typeChecks` sees the class path of
+the tests, which shows that the host is absent and does not show what the module brings.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth and J1.27 is the fifteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth and J1.28 is the sixteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2289,7 +2387,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. | A local scenario for each pinned scenario name. The shared-kit overload cases stay apart (rule 5). |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. J1.28 adds the local scenario and the test for each name that was missing, so 58 of 59 have one and one has no Scala equivalent. | The decision of the owner about the modules of the log. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -2361,6 +2459,12 @@ Decisions the owner must make before the slice that needs them:
 - **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
   The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
   `partial`.
+- **The modules of the log.** Upstream has three: the log API with no dependency but the core, the sinks
+  that need no configuration, and the reader of settings. Scala has one. The owner asks for the split,
+  which changes what a published artifact brings, or accepts the one module. The recommendation is the
+  split into `moon-lander-logging` (API, formats and rolling plan), a module for the session and the
+  sinks, and a module for the settings of a configuration. It also settles where the file system
+  adapters live. Until then `logging-sinks` stays `partial`.
 - **Exit code after a failed deletion of an old log file.** J1.24 takes the upstream rule: the
   failure is a warning and the exit code does not change. It was 1. The owner confirms the rule.
 
