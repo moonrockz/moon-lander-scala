@@ -203,7 +203,7 @@ class ConfiguredHostTest extends Test[Async]:
                 name,
                 Map(
                   Phase.Start -> (_ =>
-                    if mode == Mode.Startup then Abort.fail(HostedCommandError.Failed) else ()
+                    if mode == Mode.Startup then Abort.fail(HostedCommandError.Failed()) else ()
                   ),
                   Phase.Stop -> (_ =>
                     if mode == Mode.Timeout then gate.completeUnitDiscard.andThen(Async.never[Unit])
@@ -212,7 +212,7 @@ class ConfiguredHostTest extends Test[Async]:
                 )
               )
               val plan = ServicePlan.empty[Unit].add(service).getOrElse(fail("register"))
-              if mode == Mode.Factory then Result.fail(Fault.Command)
+              if mode == Mode.Factory then Result.fail(Fault.Command())
               else
                 Result.succeed(
                   Child(
@@ -225,7 +225,7 @@ class ConfiguredHostTest extends Test[Async]:
                             ctx.control.stopFromEmbedder(
                               Some(must(ExitCode.from(7)))
                             )
-                          case Mode.Usage => Abort.fail(HostedCommandError.Usage)
+                          case Mode.Usage => Abort.fail(HostedCommandError.Usage())
                           case Mode.Binding =>
                             Abort.fail(HostedCommandError.Configuration(ConfigError.LoadFailed))
                           case Mode.Early => session.close.unit
@@ -263,7 +263,9 @@ class ConfiguredHostTest extends Test[Async]:
           // A fault that lost no record is in the report and does not change the exit code.
           assert(seen.head._3.exists(_.warnings.nonEmpty) == (mode == Mode.Maintenance))
           assert(seen.head._3.forall(_.successful) == (mode != Mode.Delivery))
-          assert(result.outcome.faults.contains(Fault.Timeout) == (mode == Mode.Timeout))
+          assert(
+            result.outcome.faults.contains(Fault.Timeout(shutdownLimit)) == (mode == Mode.Timeout)
+          )
       }
     }
   }

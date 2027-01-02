@@ -8,7 +8,7 @@ Let a parent application run and stop a child host, retain ownership of process 
 
 ### Requirement: R43 Give the enclosing owner a run control
 
-When a public hook or command exposes its run control, the owner SHALL be able to request shutdown synchronously with an optional checked exit code. The host SHALL preserve the first terminal reason, distinguish Embedder from Requested and Signal, and use the first stop request's optional code without allowing another request to supply or replace it. Fault precedence from R42 SHALL still apply.
+When a public hook or command exposes its run control, the owner SHALL be able to request shutdown synchronously with an optional checked exit code. The host SHALL preserve the first terminal reason, distinguish Embedder from Requested and Signal, and use the optional code of the first stop request, also when the work has ended before it. No other request SHALL supply or replace a code. Fault precedence from R42 SHALL still apply.
 
 #### Scenario: @j1.attach @R43 Close a suspended child
 

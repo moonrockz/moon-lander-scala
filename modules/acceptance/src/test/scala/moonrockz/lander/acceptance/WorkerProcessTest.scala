@@ -3,7 +3,7 @@ package moonrockz.lander.acceptance
 import java.io.BufferedReader
 import java.nio.file.{Files, Path}
 import java.util.concurrent.{CompletableFuture, TimeUnit}
-import kyo.{Abort, Fiber, Sync}
+import kyo.{<, Abort, Fiber, Sync}
 import kyo.test.*
 import moonrockz.lander.Worker
 import moonrockz.lander.config.ConfigError
@@ -22,6 +22,8 @@ object ProbeWorker:
       case _ => Nil
   private def raise(name: String) = Sync.defer(sun.misc.Signal.raise(new sun.misc.Signal(name)))
 
+  private val received = new java.util.concurrent.atomic.AtomicBoolean
+
   def main(args: Array[String]): Unit =
     val mode = args.head
     val signalled = raised(mode)
@@ -33,7 +35,7 @@ object ProbeWorker:
           ctx.reason.map { reason =>
             mode match
               case "usage" | "report" | "configuration" | "status" =>
-                Abort.fail(HostedCommandError.Failed)
+                Abort.fail(HostedCommandError.Failed())
               case "late" | "escalate" | "timeout" =>
                 mark(reason.toString).map(_ => Fiber.never.map(_.get))
               case _ if signalled.sizeIs > 1 =>
@@ -51,17 +53,28 @@ object ProbeWorker:
     val plan = ServicePlan.empty[Worker.State].add(service).getOrElse(sys.error("fixture"))
     val command: Worker.Command = ctx =>
       mode match
-        case "usage" | "report" => Abort.fail(HostedCommandError.Usage)
+        case "usage" | "report" => Abort.fail(HostedCommandError.Usage())
         case "configuration" => Abort.fail(HostedCommandError.Configuration(ConfigError.LoadFailed))
-        case "late" => Abort.fail(HostedCommandError.Failed)
+        case "late" => Abort.fail(HostedCommandError.Failed())
         case "status" => ctx.exit(must(ExitCode.from(3)))
         case "success" => ()
         // The command only polls, so no other work of its fiber can see the signal.
         case "poll" => mark("Ready").map(_ => while !ctx.stopRequestedNow() do ())
+        // It never looks for a stop request. It only waits until the host has the first signal.
+        case s"busy=$name" =>
+          mark("Ready")
+            .map(_ => raise(name))
+            .map(_ => while !received.get do ())
+            .map(_ => raise(name))
+            .map(_ => while true do ())
         case _ if signalled.nonEmpty =>
           mark("Ready").map(_ => raise(signalled.head)).map(_ => Fiber.never.map(_.get))
         case _ => mark("Ready").map(_ => Fiber.never.map(_.get))
-    val signals = if mode == "report" then gateReports() else ProcessSignals.platform
+    val signals: Signals =
+      if mode == "report" then gateReports()
+      else
+        (receive: SignalKind => Unit < Sync) =>
+          ProcessSignals.platform.install(kind => receive(kind).map(_ => received.set(true)))
     sys.exit(Worker.launch(Vector.empty, signals, plan, command))
   end main
   // Hold the first machine diagnostic until a real TERM has reached the stop token.
@@ -169,6 +182,16 @@ format="jsonl"
               "Stopped"
             )
           )
+        }
+    }
+
+    "R652 Second signal during synchronous native code" in {
+      for (name, status) <- Vector(("INT", 130), ("TERM", 143)) do
+        HelloProcess.inDirectory { dir =>
+          Files.writeString(dir.resolve("worker.toml"), toml)
+          val out = HelloProcess(dir, Vector(s"busy=$name"), machine, probe)
+          assert(out.status == status && out.err.isEmpty, out.toString)
+          assert(out.out.linesIterator.toVector == Vector("Ready"), out.toString)
         }
     }
 
@@ -292,7 +315,7 @@ format="jsonl"
             machine,
             probe,
             Some { (p, r) =>
-              expect(r, "Some(Failed(Command))")
+              expect(r, "Some(Failed(Command(None)))")
               signal(p, "TERM")
             }
           )

@@ -9,6 +9,7 @@ Shared domain terms for `moonrockz/moon-lander-scala` (aligned with `moonrockz/m
 | **Host** | Runtime lifecycle container that loads configuration, starts hosted services, handles shutdown signals, and drains resources cleanly within a `TimeLimit`. |
 | **Service plan** | Immutable registrations for a run. Each eligible service receives cleanup even after partial startup. |
 | **Stop reason** | First terminal cause accepted in a run. Later faults can change the exit status. A signal is a stop reason and never an exit status. |
+| **Public text (`PublicText`)** | Text that a program chose to show to people about a failure. An exception has none. |
 | **Run control** | Per-run authority to request an application or embedder stop. Its read-only token permits synchronous polling. |
 | **Signal probe** | Parent-owned reader of the current signal: interrupt, terminate or quit. Each child retains its first observed signal. |
 | **Process signals (`ProcessSignals`)** | The signals of the operating system for a program that owns its process. One run has them at a time: the first signal asks for a stop, which ends with the status of the outcome, and the second ends the process with the status of that signal. |

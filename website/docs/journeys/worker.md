@@ -92,12 +92,10 @@ import kyo.*
 import moonrockz.lander.hosting.*
 import moonrockz.lander.logging.Logger
 
-val registered = ServiceName.parse("inbox").flatMap { name =>
-  ServicePlan.empty[Logger].add(Service[Logger](name, Map(
-    Phase.Start -> (ctx => ctx.state.info("Opened")),
-    Phase.Stop  -> (ctx => ctx.state.info("Closed"))
-  )))
-}
+val registered = ServicePlan.empty[Logger].add("inbox", Map(
+  Phase.Start -> (ctx => ctx.state.info("Opened")),
+  Phase.Stop  -> (ctx => ctx.state.info("Closed"))
+))
 
 def run(plan: ServicePlan[Logger]): Outcome < Async =
   plan.run(app, logger)(event => logger.info(event.productPrefix)) { ctx =>
@@ -110,7 +108,9 @@ The limit is 128 UTF-8 bytes. Invisible identifier characters, a trailing
 dot and Windows device basenames such as `CON.log`, `LPT0` and `COM9` are
 rejected. Registration compares each scalar after full uppercase then
 lowercase mapping, preserving spelling without normalization. Thus
-`Straße` conflicts with `STRASSE`. Duplicate errors include both names.
+`Straße` conflicts with `STRASSE`. A refused name leaves the plan as it was.
+The error has the input and the broken rule, or both names of a duplicate, and
+its `message` is a text for people.
 
 | Stage | Observable behavior |
 | --- | --- |
@@ -127,10 +127,21 @@ and cannot preempt blocking foreign code.
 
 Set an application status with `ctx.exit` and `ExitCode.from(n)` for 0 through 255.
 Usage or configuration faults take precedence (2), followed by a host or
-cleanup failure (1), the first application code, and success (0). Delivery
+cleanup failure (1), the last application code, and success (0). Delivery
 failure changes only success to 1. A signal never changes the status: it is
 the stop reason when it came first, and a late one leaves both the reason
 and the status as they are.
+
+Say why the work failed with a text that you choose for people.
+
+```scala
+def missing: Work =
+  Abort.fail(HostedCommandError.Failed(Some(PublicText("the inbox folder is missing"))))
+```
+
+The default report then writes `Command failed: the inbox folder is missing`.
+Without a text, and for each exception, it writes only `Command failed`,
+because the message of an exception can hold a secret.
 
 For a parent-owned process, see [Embed and control a host](parent.md).
 The worker delegates configured execution to `ConfiguredHost.run` and

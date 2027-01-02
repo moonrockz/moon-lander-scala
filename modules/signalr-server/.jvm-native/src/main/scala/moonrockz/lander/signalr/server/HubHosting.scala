@@ -49,7 +49,7 @@ object HubHosting:
         case Result.Success(server) =>
           ctx.on(Lifetime.Stopping)(server.stop(drainLimit).map(drained)).andThen(started(server))
         case Result.Failure(error) =>
-          bindFailed(error).andThen(Abort.fail(HostedCommandError.Failed))
+          bindFailed(error).andThen(Abort.fail(HostedCommandError.Failed()))
         case Result.Panic(cause) => Abort.panic(cause)
       }
 

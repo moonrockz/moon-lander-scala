@@ -114,7 +114,7 @@ class CompletionTest extends Test[Async]:
                 _ <- log.info("diagnostic.last")
                 first <- open.close
                 again <- open.close
-                _ <- if first == again then Kyo.unit else Abort.fail(HostedCommandError.Failed)
+                _ <- if first == again then Kyo.unit else Abort.fail(HostedCommandError.Failed())
               yield ()
             )
           )
@@ -153,8 +153,8 @@ class CompletionTest extends Test[Async]:
                     .ensure(log.info("command.cleanup"))
                     .andThen(flag.set(Some(SignalKind.Interrupt)))
                     .andThen(never)
-                case Row.CommandFailure => Abort.fail(HostedCommandError.Failed)
-                case Row.BindingFailure => Abort.fail(HostedCommandError.Usage)
+                case Row.CommandFailure => Abort.fail(HostedCommandError.Failed())
+                case Row.BindingFailure => Abort.fail(HostedCommandError.Usage())
                 case Row.AlreadyClosed => open.close.unit
                 case _ => Kyo.unit
             }
@@ -207,7 +207,7 @@ class CompletionTest extends Test[Async]:
 
     "Shutdown deadline" in
       check(Row.ShutdownTimeout).map { ran =>
-        assert(ran.result.outcome.faults == Vector(Fault.Timeout))
+        assert(ran.result.outcome.faults == Vector(Fault.Timeout(must(TimeLimit.ofMillis(20)))))
         assert(!ran.lines.contains("diagnostic.last"))
       }
   }

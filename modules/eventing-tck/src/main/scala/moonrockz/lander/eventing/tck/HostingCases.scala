@@ -139,7 +139,7 @@ private[tck] trait HostingCases:
           .start(app, ()) {
             case HostEvent.Stopping(_) => stopping.completeUnitDiscard
             case _ => ()
-          }(_ => Abort.fail(HostedCommandError.Failed))
+          }(_ => Abort.fail(HostedCommandError.Failed()))
         _ <- started.get
         token <- control.get
         _ <- token.stopFromEmbedder()
@@ -148,7 +148,7 @@ private[tck] trait HostingCases:
         _ <- time.advance(10.millis, Duration.Zero)
         outcome <- execution.await
         _ <- released.get
-      yield assert(outcome.outcome.faults == Vector(Fault.Timeout))
+      yield assert(outcome.outcome.faults == Vector(Fault.Timeout(ms(10))))
     }
   }
 
