@@ -13,6 +13,7 @@ private[tui] enum ReadWait(val millis: Long):
 private[tui] enum Read:
   case CodeUnit(value: Char)
   case Expired
+  case Incomplete
   case Eof
 
 /** Minimal character-stream abstraction shared by JLine `NonBlockingReader` and headless tests. */
@@ -39,7 +40,13 @@ private[tui] object TerminalInput:
     case Complete(params: String, finalChar: Char)
     case Interrupt
     case Eof
+    case Incomplete
     case Invalid
+
+  private[tui] enum DecodeStep:
+    case Emitted(event: Event[Nothing])
+    case Ignored
+    case Incomplete
 
   private enum SgrTerminator:
     case Action, Release
@@ -113,41 +120,53 @@ private[tui] object TerminalInput:
 
     /** Decode at most one logical event (or discard one bounded slice of an oversized paste). */
     def decodeOne(firstWait: ReadWait = ReadWait.Poll): Option[Event[Nothing]] =
+      decodeOneStep(firstWait) match
+        case DecodeStep.Emitted(ev) => Some(ev)
+        case DecodeStep.Ignored | DecodeStep.Incomplete => None
+
+    /** Decode one step while preserving `DecodeStep.Incomplete` for chunked raw-stream drivers. */
+    private[tui] def decodeOneStep(firstWait: ReadWait = ReadWait.Poll): DecodeStep =
       mode match
         case DecodeMode.DrainingPaste(matched) =>
           drainPasteRemainder(matched)
         case DecodeMode.Normal =>
           source.read(firstWait) match
-            case Read.Expired => None
-            case Read.Eof => Some(Event.Press(Key.Eof))
-            case Read.CodeUnit('\u0004') => Some(Event.Press(Key.Eof))
-            case Read.CodeUnit('\u0003') => Some(Event.Press(Key.Interrupt))
-            case Read.CodeUnit('\n' | '\r') => Some(Event.Press(Key.Enter))
-            case Read.CodeUnit('\t') => Some(Event.Press(Key.Tab))
-            case Read.CodeUnit('\u0008' | '\u007f') => Some(Event.Press(Key.Backspace))
+            case Read.Expired => DecodeStep.Ignored
+            case Read.Incomplete => DecodeStep.Incomplete
+            case Read.Eof => DecodeStep.Emitted(Event.Press(Key.Eof))
+            case Read.CodeUnit('\u0004') => DecodeStep.Emitted(Event.Press(Key.Eof))
+            case Read.CodeUnit('\u0003') => DecodeStep.Emitted(Event.Press(Key.Interrupt))
+            case Read.CodeUnit('\n' | '\r') => DecodeStep.Emitted(Event.Press(Key.Enter))
+            case Read.CodeUnit('\t') => DecodeStep.Emitted(Event.Press(Key.Tab))
+            case Read.CodeUnit('\u0008' | '\u007f') =>
+              DecodeStep.Emitted(Event.Press(Key.Backspace))
             case Read.CodeUnit(c) if c >= 1 && c <= 26 =>
               Control.values
                 .find(_.toString.head == 'A' + c.toInt - 1)
-                .map(k => Event.Press(Key.Ctrl(k)))
+                .fold(DecodeStep.Ignored)(k => DecodeStep.Emitted(Event.Press(Key.Ctrl(k))))
             case Read.CodeUnit('\u001b') => decodeEscape()
             case Read.CodeUnit(high) if Character.isHighSurrogate(high) =>
               // Peek before consuming so an unpaired high surrogate never swallows a following Ctrl+C.
               source.peek(ReadWait.Escape) match
+                case Read.Incomplete => DecodeStep.Incomplete
                 case Read.CodeUnit(low) if Character.isLowSurrogate(low) =>
                   val _ = source.read(ReadWait.Poll)
                   val cp = Character.toCodePoint(high, low)
                   if Unicode.isKeyCodePoint(cp) then
-                    Key.text(new String(Character.toChars(cp))).map(Event.Press.apply)
-                  else None
-                case _ => None
-            case Read.CodeUnit(low) if Character.isLowSurrogate(low) => None
+                    Key
+                      .text(new String(Character.toChars(cp)))
+                      .fold(DecodeStep.Ignored)(k => DecodeStep.Emitted(Event.Press(k)))
+                  else DecodeStep.Ignored
+                case _ => DecodeStep.Ignored
+            case Read.CodeUnit(low) if Character.isLowSurrogate(low) => DecodeStep.Ignored
             case Read.CodeUnit(c) if Unicode.isKeyChar(c) =>
-              Some(Event.Press(Key.Text(c)))
-            case _ => None
+              DecodeStep.Emitted(Event.Press(Key.Text(c)))
+            case _ => DecodeStep.Ignored
 
-    private def decodeEscape(): Option[Event[Nothing]] =
+    private def decodeEscape(): DecodeStep =
       source.peek(ReadWait.Escape) match
-        case Read.Expired | Read.Eof => Some(Event.Press(Key.Escape))
+        case Read.Incomplete => DecodeStep.Incomplete
+        case Read.Expired | Read.Eof => DecodeStep.Emitted(Event.Press(Key.Escape))
         case Read.CodeUnit('[') =>
           val _ = source.read(ReadWait.Poll)
           decodeCsi()
@@ -156,7 +175,7 @@ private[tui] object TerminalInput:
           decodeSs3(source)
         case Read.CodeUnit(c) =>
           val _ = source.read(ReadWait.Poll)
-          c match
+          val emitted = c match
             case '\u0003' => Some(Event.Press(Key.Interrupt))
             case '\u0004' => Some(Event.Press(Key.Eof))
             case '\u001b' => Some(Event.Press(Key.alt(ChordKey.Escape)))
@@ -175,29 +194,35 @@ private[tui] object TerminalInput:
                 .map(l => Event.Press(Key.chord(ChordKey.Alpha(l), ChordModifiers.ShiftAlt)))
             case ch =>
               KeySymbol.parse(ch).map(s => Event.Press(Key.alt(ChordKey.Symbol(s))))
-          end match
+          emitted.fold(DecodeStep.Ignored)(DecodeStep.Emitted.apply)
     end decodeEscape
 
-    private def decodeCsi(): Option[Event[Nothing]] =
+    private def decodeCsi(): DecodeStep =
       readSequenceBody(source) match
-        case SequenceBody.Eof => Some(Event.Press(Key.Eof))
-        case SequenceBody.Interrupt => Some(Event.Press(Key.Interrupt))
-        case SequenceBody.Invalid => None
+        case SequenceBody.Incomplete => DecodeStep.Incomplete
+        case SequenceBody.Eof => DecodeStep.Emitted(Event.Press(Key.Eof))
+        case SequenceBody.Interrupt => DecodeStep.Emitted(Event.Press(Key.Interrupt))
+        case SequenceBody.Invalid => DecodeStep.Ignored
         case SequenceBody.Complete(params, finalChar) =>
           if params.startsWith("<") && (finalChar == 'M' || finalChar == 'm') then
             val terminator =
               if finalChar == 'm' then SgrTerminator.Release else SgrTerminator.Action
-            decodeSgrMouse(params.substring(1), terminator)
-          else if params == "200" && finalChar == '~' then Some(decodePaste())
-          else if finalChar == '~' then decodeTilde(params)
-          else if finalChar == 'u' then decodeCsiU(params)
-          else decodeCsiLetter(params, finalChar)
+            decodeSgrMouse(params.substring(1), terminator).fold(DecodeStep.Ignored)(
+              DecodeStep.Emitted.apply
+            )
+          else if params == "200" && finalChar == '~' then decodePaste()
+          else if finalChar == '~' then
+            decodeTilde(params).fold(DecodeStep.Ignored)(DecodeStep.Emitted.apply)
+          else if finalChar == 'u' then
+            decodeCsiU(params).fold(DecodeStep.Ignored)(DecodeStep.Emitted.apply)
+          else decodeCsiLetter(params, finalChar).fold(DecodeStep.Ignored)(DecodeStep.Emitted.apply)
 
-    private def decodePaste(): Event[Nothing] =
+    private def decodePaste(): DecodeStep =
       val captured = new StringBuilder()
       var matched = PasteMatch.M0
       var drained = 0
       var done = false
+      var incomplete = false
 
       def appendChar(c: Char): Unit =
         if captured.length < maxPasteChars then
@@ -210,8 +235,10 @@ private[tui] object TerminalInput:
           appendChar(pasteEndMarker.charAt(k))
           k += 1
 
-      while !done && drained < maxPasteDrainChars do
+      while !done && !incomplete && drained < maxPasteDrainChars do
         source.read(ReadWait.Paste) match
+          case Read.Incomplete =>
+            incomplete = true
           case Read.Expired | Read.Eof =>
             flushPrefix(matched)
             matched = PasteMatch.M0
@@ -236,39 +263,44 @@ private[tui] object TerminalInput:
               matched = PasteMatch.M0
             end if
       end while
-      if !done then mode = DecodeMode.DrainingPaste(matched)
-      Event.Paste(PasteText.fromRaw(captured.toString))
+      if incomplete then DecodeStep.Incomplete
+      else
+        if !done then mode = DecodeMode.DrainingPaste(matched)
+        DecodeStep.Emitted(Event.Paste(PasteText.fromRaw(captured.toString)))
     end decodePaste
 
-    private def drainPasteRemainder(initial: PasteMatch): Option[Event[Nothing]] =
+    private def drainPasteRemainder(initial: PasteMatch): DecodeStep =
       var matched = initial
       var drained = 0
-      var exited: Option[Option[Event[Nothing]]] = None
+      var exited: Option[DecodeStep] = None
       while exited.isEmpty && drained < maxPasteDrainChars do
         source.read(ReadWait.Paste) match
+          case Read.Incomplete =>
+            mode = DecodeMode.DrainingPaste(matched)
+            exited = Some(DecodeStep.Incomplete)
           case Read.Eof =>
             mode = DecodeMode.Normal
-            exited = Some(Some(Event.Press(Key.Eof)))
+            exited = Some(DecodeStep.Emitted(Event.Press(Key.Eof)))
           case Read.Expired =>
             mode = DecodeMode.Normal
-            exited = Some(None)
+            exited = Some(DecodeStep.Ignored)
           case Read.CodeUnit(c) =>
             drained += 1
             if c == matched.expectedChar then
               matched match
                 case PasteMatch.M5 =>
                   mode = DecodeMode.Normal
-                  exited = Some(None)
+                  exited = Some(DecodeStep.Ignored)
                 case other =>
                   matched = PasteMatch.fromOrdinal(other.ordinal + 1)
             else if c == '\u001b' then matched = PasteMatch.M1
             else matched = PasteMatch.M0
       end while
       exited match
-        case Some(ev) => ev
+        case Some(step) => step
         case None =>
           mode = DecodeMode.DrainingPaste(matched)
-          None
+          DecodeStep.Ignored
     end drainPasteRemainder
   end Decoder
 
@@ -298,6 +330,8 @@ private[tui] object TerminalInput:
           result = Some(SequenceBody.Interrupt)
         case Read.CodeUnit('\u0004') | Read.Eof =>
           result = Some(SequenceBody.Eof)
+        case Read.Incomplete =>
+          result = Some(SequenceBody.Incomplete)
         case Read.CodeUnit(fin) if fin >= 0x40 && fin <= 0x7e && !overflow =>
           result = Some(SequenceBody.Complete(params.toString, fin))
         case Read.CodeUnit(_) | Read.Expired =>
@@ -306,22 +340,24 @@ private[tui] object TerminalInput:
     result.getOrElse(SequenceBody.Invalid)
   end readSequenceBody
 
-  private def decodeSs3(source: CharSource): Option[Event[Nothing]] =
+  private def decodeSs3(source: CharSource): DecodeStep =
     readSequenceBody(source) match
-      case SequenceBody.Eof => Some(Event.Press(Key.Eof))
-      case SequenceBody.Interrupt => Some(Event.Press(Key.Interrupt))
-      case SequenceBody.Invalid => None
+      case SequenceBody.Incomplete => DecodeStep.Incomplete
+      case SequenceBody.Eof => DecodeStep.Emitted(Event.Press(Key.Eof))
+      case SequenceBody.Interrupt => DecodeStep.Emitted(Event.Press(Key.Interrupt))
+      case SequenceBody.Invalid => DecodeStep.Ignored
       case SequenceBody.Complete(params, fin) =>
         val modResult =
           if params.isEmpty || params == "1" then ModResult.Bare
           else if params.startsWith("1;") then parseModSpec(params.substring(2))
           else ModResult.Invalid
-        letterKey(fin).flatMap { (bare, chord) =>
+        val emitted = letterKey(fin).flatMap { (bare, chord) =>
           modResult match
             case ModResult.Bare => Some(Event.Press(bare))
             case ModResult.Modified(mods) => Some(Event.Press(Key.chord(chord, mods)))
             case ModResult.Release | ModResult.Invalid => None
         }
+        emitted.fold(DecodeStep.Ignored)(DecodeStep.Emitted.apply)
   end decodeSs3
 
   private def parseNonNegInt(raw: String): Option[Int] =
