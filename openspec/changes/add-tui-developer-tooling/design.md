@@ -188,13 +188,11 @@ object DuplicateCount:
   def parse(value: Int): Option[DuplicateCount] = Option.when(value >= 2)(value)
   extension (c: DuplicateCount) def value: Int = c
 
-enum OccluderMix:
-  case ControlsOnly, WithAnonymous
-
 enum Occluder:
   case Control(id: Id)
   case Anonymous
-  case Multiple(ids: Vector[Id], mix: OccluderMix)
+  case MultipleControls(first: Id, second: Id, rest: Vector[Id])
+  case MixedWithAnonymous(first: Id, rest: Vector[Id])
 
 enum AuditFinding:
   case DuplicateId(id: Id, occurrences: DuplicateCount)
@@ -234,13 +232,13 @@ final case class AuditReport(viewport: Viewport, findings: Vector[AuditFinding])
 ```
 
 **Visibility and accuracy invariants (zero false positives):**
-1. **`BindingVisibility`:** `private[app] enum BindingVisibility { case Visible, ScrolledOut, InactiveDeckPane, KeyboardOnly }` on `Binding`.
+1. **`BindingVisibility` and `Layout.activeBindingsFor`:** `private[app] enum BindingVisibility { case Visible, ScrolledOut, KeyboardOnly }` on `Binding`.
    - `Kit.scroll` checks intersection against `clamped` (current scroll offset, before `ensured` projection) and preserves any existing non-`Visible` visibility for nested scrolls.
-   - `Workspace.deck` marks non-active panes' bindings as `InactiveDeckPane`.
+   - `Workspace.deck` supplies dynamic `Layout.activeBindingsFor` returning only the active pane's bindings for the current `Drawing` (propagated through containers).
    - `Kit.tabs` marks its static-page synthetic binding as `KeyboardOnly`.
    - `UnclickableTarget` only inspects `BindingVisibility.Visible` targets missing a visible `HitRegion`.
 2. **Duplicate IDs across both bindings and hit regions:** `DuplicateId` counts duplicates in both `layout.bindings` and raw `regionsFor(drawing)` (catching colliding `Kit.scroll` `vtrack`/`vthumb` IDs) with `DuplicateCount >= 2`.
-3. **Same-layer focusable overlap & typed `Occluder`:** `OverlappingControls` checks pairs of distinct `PressFocus.Focus` regions sharing the same `LayerDepth`. `OccludedControl` computes exact viewport-clamped cell coverage against later-painted regions on the same layer and constructs `Occluder.Control`, `Occluder.Anonymous`, or `Occluder.Multiple` with zero forged sentinel IDs.
+3. **Same-layer focusable overlap & typed `Occluder`:** `OverlappingControls` checks pairs of distinct `PressFocus.Focus` regions sharing the same `LayerDepth`. `OccludedControl` computes exact viewport-clamped cell coverage against later-painted regions on the same layer and constructs `Occluder.Control`, `Occluder.Anonymous`, `Occluder.MultipleControls`, or `Occluder.MixedWithAnonymous` with zero forged sentinel IDs and empty/singleton multi-occluders unrepresentable at compile time.
 4. **Scroll-aware overflow:** `LayoutOverflow` (`Warning`) skips `NodeKind.Scroll`, `NodeKind.VirtualList`, and descendants inside a `NodeKind.Scroll` subtree.
 5. **Directly testable focus/hover invariants (`AuditSubject`):** `FrameAudit.auditModel(subject: AuditSubject, config: AuditConfig)` accepts explicit `(viewport, frame, tree, targets, rawRegions, focus, hovered, pointerPosition)` so `FocusMissing`, `FocusTargetAbsent`, and `HoverMismatch` are directly verified in `FrameAuditTest`. `TestApp.audit` delegates to `auditModel` (and on `Phase.Stopped` checks only frame bounds; on `layout.targets.isEmpty` such as `0x0` resize, never flags `FocusPath`'s retained resize memory).
 6. **Non-mutating `Tab`-cycle termination:** Steps `Tab` on an immutable copy up to `targets.size + 1` times, stopping immediately on `cur.stopped`, `cur.focus == prevFocus`, or returning to `startFocus` after `>= 1` step. Stalling on a target with `local(Key.Tab).isDefined` emits `TabTrapped(id)` (`Info`) without emitting spurious `UnreachableByTab` for targets blocked behind the trap; stalling without a local `Tab` handler or completing a partial cycle emits `UnreachableByTab(id)` (`Warning`) for each unvisited target.
@@ -274,23 +272,23 @@ object ThemeTag:
 
 enum GoldenError:
   case EmptyInput
-  case InputTooLarge(actualChars: Int, maxChars: Int)
-  case InvalidHeader(line: Rows)
+  case InputTooLarge(actual: CharCount, max: GoldenCharLimit)
+  case InvalidHeader(line: LineNumber)
   case UnsupportedVersion(found: String)
   case InvalidViewport(detail: String)
   case ViewportLimitExceeded(size: Viewport)
   case InvalidMode(found: String)
   case InvalidThemeTag(found: String)
-  case UnknownHeaderKey(key: String, line: Rows)
+  case UnknownHeaderKey(key: String, line: LineNumber)
   case RowCountMismatch(expected: Rows, actual: Rows)
   case InvalidTextRow(row: Rows, detail: String)
   case RowWidthMismatch(row: Rows, expected: Columns, actual: Columns)
-  case PaletteLimitExceeded(maxEntries: Int)
-  case InvalidStyleLegend(line: Rows, detail: String)
+  case PaletteLimitExceeded(max: PaletteLimit)
+  case InvalidStyleLegend(line: LineNumber, detail: String)
   case InvalidStyleRow(row: Rows, detail: String)
-  case StyleWidthMismatch(row: Rows, expected: Columns, actual: Long)
+  case StyleWidthMismatch(row: Rows, expected: Columns, actual: ColumnSum)
   case WideStyleSplit(row: Rows, column: Columns)
-  case UnexpectedTrailingContent(line: Rows)
+  case UnexpectedTrailingContent(line: LineNumber)
 
 final class GoldenFrame private (
     val viewport: Viewport,
@@ -305,8 +303,8 @@ object GoldenFrame:
 final case class StyleCellDiff(column: Columns, expected: CellStyle, actual: CellStyle)
 final case class GoldenRowDiff(
     row: Rows,
-    expectedText: String,
-    actualText: String,
+    expected: ExpectedRow,
+    actual: ActualRow,
     firstDiffColumn: Columns,
     styleDiffs: Vector[StyleCellDiff]
 )
@@ -329,12 +327,13 @@ enum GoldenVerdict:
     case VerifyOnly, Update
 
   enum GoldenFileError:
+    case EncodeFailed(error: GoldenError)
     case DecodeFailed(error: GoldenError)
     case MissingBaseline(name: GoldenName)
     case PathEscape(name: GoldenName)
     case NotRegularFile(name: GoldenName)
     case DirectoryInvalid(detail: String)
-    case FileTooLarge(name: GoldenName, actualBytes: Long, maxBytes: Long)
+    case FileTooLarge(name: GoldenName, actual: ByteCount, max: ByteLimit)
     case IoFailure(detail: String)
 
   object GoldenFiles:
