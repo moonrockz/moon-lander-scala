@@ -66,7 +66,7 @@ class ConfiguredHostTest extends Test[Async]:
       assert(lines(0).contains("config.control") && lines(1).contains("command.usage"))
     }
 
-  "R658 a record of wrong usage has the message" in
+  "R685 a record of wrong usage has the message" in
     run(Vector("--unknown"), format = DirectFormat.JsonLines).map { seen =>
       val lines = seen.shown.flatMap(_._2.linesIterator)
       assert(lines.size == 1 && lines.head.contains("command.usage"), seen.toString)

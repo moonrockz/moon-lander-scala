@@ -108,7 +108,7 @@ class CommandLineTest extends PropertyTest[Any]:
     )
   }
 
-  "R658 no message has a value that the user wrote" in {
+  "R685 no message has a value that the user wrote" in {
     for args <- Vector(
         Vector("s3cret"),
         Vector("--", "s3cret"),
@@ -127,7 +127,7 @@ class CommandLineTest extends PropertyTest[Any]:
     assert(after.contains("argument 2 is neither an option nor a command"))
   }
 
-  "R658 nothing after two hyphens is an option" in {
+  "R685 nothing after two hyphens is an option" in {
     assert(values(select(Vector("--port=1", "--"))) == only("server.port", Value.Whole(1)))
     for args <- Vector(Vector("--", "--port=1"), Vector("--", "--help"), Vector("--", "-v")) do
       problem(select(args)) match
@@ -135,7 +135,7 @@ class CommandLineTest extends PropertyTest[Any]:
         case other => fail(s"$args $other")
   }
 
-  "R658 an empty command uses the application name and rejects extra arguments (pinned test)" in {
+  "R685 an empty command uses the application name and rejects extra arguments (pinned test)" in {
     val bare = must(AppName.parse("bare"))
     def parsed(args: String*) =
       Host.select(bare, Invocation(args.toVector, Map.empty), DiscoveryOptions())
@@ -145,13 +145,13 @@ class CommandLineTest extends PropertyTest[Any]:
       case other => fail(other.toString)
   }
 
-  "R658 help comes at once, so it does not matter what follows it" in {
+  "R685 help comes at once, so it does not matter what follows it" in {
     for args <- Vector(Vector("--help", "--bad"), Vector("-vh"), Vector("--port=x", "-h")) do
       assert(select(args).swap.exists { case Exit.Help(_) => true; case _ => false }, args.toString)
     assert(problem(select(Vector("--bad", "--help"))).nonEmpty)
   }
 
-  "R657 mapped flags counts set and append preserve their types (pinned test)" in {
+  "R684 mapped flags counts set and append preserve their types (pinned test)" in {
     assert(
       values(
         select(
@@ -183,7 +183,7 @@ class CommandLineTest extends PropertyTest[Any]:
     )
   }
 
-  "R657 custom parsers convert each append text and scalar text with typed configuration values (pinned test)" in {
+  "R684 custom parsers convert each append text and scalar text with typed configuration values (pinned test)" in {
     val sizes = CliOption.Repeated(Reader.whole, Target.key(option("sizes"), key("sizes")))
     val spec = CommandSpec(options = Vector(port, sizes))
     assert(
@@ -197,7 +197,7 @@ class CommandLineTest extends PropertyTest[Any]:
     assert(problem(select(Vector("--sizes", "1", "--sizes", "x"), spec)).nonEmpty)
   }
 
-  "R657 Env values count as explicit with the same flag count set and append types (pinned test)" in {
+  "R684 Env values count as explicit with the same flag count set and append types (pinned test)" in {
     val variables = Map("CACHE" -> "false", "VERBOSE" -> "2", "PORT" -> "80", "ITEM" -> "one")
     assert(
       values(select(Vector.empty, variables = variables)) == Right(
@@ -227,7 +227,7 @@ class CommandLineTest extends PropertyTest[Any]:
     )
   }
 
-  "R657 a variable with a wrong value is wrong usage that names the variable" in {
+  "R684 a variable with a wrong value is wrong usage that names the variable" in {
     for (name, text, rule) <- Vector(
         ("CACHE", "TRUE", "expected one of: 1, 0, true, false, yes, no, on, off"),
         ("VERBOSE", "-1", "expected a non-negative integer"),
@@ -239,7 +239,7 @@ class CommandLineTest extends PropertyTest[Any]:
       assert(found.map(_.message).contains(s"Cannot read the variable $name: $rule"))
   }
 
-  "R657 a key refuses a value with the name of the option and the key" in {
+  "R684 a key refuses a value with the name of the option and the key" in {
     val positive = CliOption.Count(
       Target.Key(
         option("verbose"),
@@ -262,7 +262,7 @@ class CommandLineTest extends PropertyTest[Any]:
     )
   }
 
-  "R655 deeper explicit values win while subcommand defaults keep the explicit ancestor (pinned test)" in {
+  "R682 deeper explicit values win while subcommand defaults keep the explicit ancestor (pinned test)" in {
     val root = CliOption.Single(Reader.text, Target.key(option("format"), key("log.format")))
     val inner = CliOption.Single(
       Reader.text,
@@ -283,7 +283,7 @@ class CommandLineTest extends PropertyTest[Any]:
     )
   }
 
-  "R655 an option of one command is unknown in another one" in {
+  "R682 an option of one command is unknown in another one" in {
     val output = CliOption.Single(Reader.text, program("output"))
     val nested = CommandSpec(
       options = Vector(level),
@@ -323,7 +323,7 @@ class CommandLineTest extends PropertyTest[Any]:
       case other => fail(other.toString)
   }
 
-  "R658 help shows each name, the variable and the negation of an option" in
+  "R685 help shows each name, the variable and the negation of an option" in
     select(Vector("-h")).swap.foreach {
       case Exit.Help(page) =>
         for line <- Vector(
@@ -336,7 +336,7 @@ class CommandLineTest extends PropertyTest[Any]:
       case other => fail(other.toString)
     }
 
-  "R655 all standard flags are global through nested subcommands (pinned test)" in {
+  "R682 all standard flags are global through nested subcommands (pinned test)" in {
     val nested = CommandSpec(subcommands =
       Subcommands.Optional(
         Vector(
@@ -372,7 +372,7 @@ class CommandLineTest extends PropertyTest[Any]:
       case other => fail(other.toString)
   }
 
-  "R655 each standard flag fills only its discovery field (pinned test)" in {
+  "R682 each standard flag fills only its discovery field (pinned test)" in {
     val own = DiscoveryOptions(
       profiles = Some(ProfilePolicy()),
       environment = Some(must(EnvironmentName.parse("Production")))
@@ -388,7 +388,7 @@ class CommandLineTest extends PropertyTest[Any]:
     do assert(select(args, options = own).map(_.options) == Right(expected), args.toString)
   }
 
-  "R655 each empty or missing standard value is a usage error (pinned test)" in {
+  "R682 each empty or missing standard value is a usage error (pinned test)" in {
     for
       flag <- Vector("--environment", "--config")
       args <- Vector(Vector(flag + "="), Vector(flag, ""), Vector(flag))
@@ -397,7 +397,7 @@ class CommandLineTest extends PropertyTest[Any]:
     assert(conflict.map(_.message).contains("--no-profiles conflicts with --profiles"))
   }
 
-  "R655 StandardFlags is immutable and omits only the requested flag (pinned test)" in {
+  "R682 StandardFlags is immutable and omits only the requested flag (pinned test)" in {
     val all = StandardFlags.all
     for flag <- StandardFlag.values do
       val fewer = all.without(flag)
@@ -407,7 +407,7 @@ class CommandLineTest extends PropertyTest[Any]:
     assert(StandardFlags.none.options.isEmpty)
   }
 
-  "R659 a description with two options or commands of one name is refused" in {
+  "R686 a description with two options or commands of one name is refused" in {
     val root = Vector.empty[CommandName]
     val build = command("build")
     def own(text: String, details: Details = Details()) = CliOption.Flag(program(text), details)
@@ -446,7 +446,7 @@ class CommandLineTest extends PropertyTest[Any]:
     )
   }
 
-  "R658 a wrong standard option shows the help of the selected command" in {
+  "R685 a wrong standard option shows the help of the selected command" in {
     val nested = CommandSpec(subcommands =
       Subcommands.Optional(
         Vector(
@@ -467,7 +467,7 @@ class CommandLineTest extends PropertyTest[Any]:
         case other => fail(s"$args $other")
   }
 
-  "R657 a count is never below zero" -
+  "R684 a count is never below zero" -
     forAll(Gen.int) { number =>
       val count = Occurrences.from(number)
       if number < 0 then assert(count == Result.fail(Occurrences.Negative(number)))
@@ -476,12 +476,12 @@ class CommandLineTest extends PropertyTest[Any]:
         assert(count.map(_.next.value >= number) == Result.succeed(true))
     }
 
-  "R657 the largest count stays the largest" in {
+  "R684 the largest count stays the largest" in {
     val largest = must(Occurrences.from(Int.MaxValue))
     assert(largest.next == largest)
   }
 
-  "R657 the count of an option is how often it is written" -
+  "R684 the count of an option is how often it is written" -
     forAll(Gen.list(Gen.oneOf("--verbose", "-v", "-vv", "-vvv"))) { words =>
       val args = words.toVector
       val written = args.map(word => if word == "--verbose" then 1 else word.length - 1).sum
@@ -491,7 +491,7 @@ class CommandLineTest extends PropertyTest[Any]:
       assert(select(args).map(_.arguments.find(verbose)) == Right(expected))
     }
 
-  "R659 a name that no user can write is refused" in {
+  "R686 a name that no user can write is refused" in {
     for character <- Vector('-', '=', ' ', 'é', '_', '[', '@', '{', '/', ':') do
       assert(ShortName.parse(character) == Result.fail(ShortName.Invalid(character)))
     for text <- Vector("", "A=B", "A\u0000") do

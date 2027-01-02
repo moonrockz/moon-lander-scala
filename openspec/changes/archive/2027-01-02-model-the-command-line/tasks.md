@@ -2,9 +2,9 @@
 
 ## 1. The command line
 
-- [x] 1.1 Describe options, subcommands and standard flags, and check the description (R655, R659). Verify with `sbt "hostingJVM/testFull; hostingJS/testFull; hostingNative/testFull"`.
-- [x] 1.2 Read arguments and variables into typed values (R626, R656, R657). Verify with the same suites and `sbt "configJVM/testFull"`.
-- [x] 1.3 Show help, the version and typed problems (R642, R658). Verify with `sbt "hostingTckJVM/testFull; hostingLoggingJVM/testFull"` and the same suites on Scala.js and Scala Native.
+- [x] 1.1 Describe options, subcommands and standard flags, and check the description (R682, R686). Verify with `sbt "hostingJVM/testFull; hostingJS/testFull; hostingNative/testFull"`.
+- [x] 1.2 Read arguments and variables into typed values (R626, R683, R684). Verify with the same suites and `sbt "configJVM/testFull"`.
+- [x] 1.3 Show help, the version and typed problems (R642, R685). Verify with `sbt "hostingTckJVM/testFull; hostingLoggingJVM/testFull"` and the same suites on Scala.js and Scala Native.
 
 ## 2. Callers
 
@@ -13,7 +13,7 @@
 ## 3. Records
 
 - [x] 3.1 Put faults into the changed code, and see a test fail for each.
-- [x] 3.2 Write R655 to R659, the J1.31 section of `PORTING.md` and the guides. Verify with `mise run validate` and `mise run check:docs`.
+- [x] 3.2 Write R682 to R686, the J1.31 section of `PORTING.md` and the guides. Verify with `mise run validate` and `mise run check:docs`.
 
 ## Workflow follow-up
 

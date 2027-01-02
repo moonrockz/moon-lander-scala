@@ -2581,18 +2581,18 @@ point. The source uses the argument parser of the MoonBit core library. Scala ha
 
 | Pinned requirements | Scenarios | Scala |
 | --- | --- | --- |
-| A command reads its subcommand, the version in an embedded run, the standard flags | 4 | R655 |
-| Parsed arguments become the top configuration layer | 2 | R656 |
-| Argument value types | 6 | R657 |
+| A command reads its subcommand, the version in an embedded run, the standard flags | 4 | R682 |
+| Parsed arguments become the top configuration layer | 2 | R683 |
+| Argument value types | 6 | R684 |
 
 `CommandLineParityTest` runs a whole host for each of them. `CommandLineTest` has the grammar and the rows of the pinned
 tests:
 
 | Pinned source | Tests | Scala evidence |
 | --- | --- | --- |
-| `overrides_wbtest.mbt` | 11 | R655, R656 and R657 have nine. R626 in `OverrideTest` has the names. "a command snapshots mappings and a later command replaces them" has no equivalent, because the description is a value that does not change |
-| `arguments_wbtest.mbt` | 7 | R655 and R658 have six. "the command step preserves the earlier builder and the last command wins" has no equivalent, for the same reason |
-| `host_test.mbt`, the standard flags | 1 | R655, same name |
+| `overrides_wbtest.mbt` | 11 | R682, R683 and R684 have nine. R626 in `OverrideTest` has the names. "a command snapshots mappings and a later command replaces them" has no equivalent, because the description is a value that does not change |
+| `arguments_wbtest.mbt` | 7 | R682 and R685 have six. "the command step preserves the earlier builder and the last command wins" has no equivalent, for the same reason |
+| `host_test.mbt`, the standard flags | 1 | R682, same name |
 
 Differences:
 

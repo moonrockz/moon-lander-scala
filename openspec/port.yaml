@@ -177,7 +177,7 @@ capabilities:
       no fault ends with 0, as ASP.NET Core does, where the source ends with 130 or 143 (owner
       decision, PORTING.md J3.4). Since J1.27 an option of the command line can set a
       configuration value on each target (R626). Since J1.31 81 of the 121 pinned scenarios have a
-      local one with their name and a test (R641 to R659), and 8 have no Scala equivalent. The
+      local one with their name and a test (R641 to R686), and 8 have no Scala equivalent. The
       inputs of a host and an entry point for each target remain open.
     wave: J1
     modules:

@@ -23,7 +23,7 @@ class CommandLineParityTest extends Test[Async]:
   private def environment(ran: Ran) = ran.snapshot.flatMap(_.environment).map(_.value)
   private def fromLine(value: Value): Found = Some((value, Some("overrides")))
 
-  "R655 Subcommands and standard flags" - {
+  "R682 Subcommands and standard flags" - {
     "Command reads its subcommand" in {
       val build = command("build")
       Acme(args = Vector("build"), line = line(CommandSpec(subcommands = below("build"))))
@@ -70,7 +70,7 @@ class CommandLineParityTest extends Test[Async]:
     }
   }
 
-  "R656 Arguments above the other sources" - {
+  "R683 Arguments above the other sources" - {
     "Argparse default does not hide a file value" in {
       val format =
         CliOption.Single(Reader.text, sets("log-format", "log.format"), default = Some("text"))
@@ -94,7 +94,7 @@ class CommandLineParityTest extends Test[Async]:
     }
   }
 
-  "R657 Types of the values" - {
+  "R684 Types of the values" - {
     val verbose = CliOption.Count(sets("verbose", "log.verbosity"), Details(short = short('v')))
 
     "Count flag" in
