@@ -27,6 +27,7 @@ export const groups = {
     notebooks: 'Convert DIB and Jupyter notebooks',
     tui: 'Build and test interactive views in memory',
     'tui-terminal': 'Run a terminal app or print a report',
+    'tui-treesitter': 'Highlight code with Tree-sitter grammars on the JVM',
   },
   'Testing and contracts': {
     testkit: 'Check typed results and coordinate asynchronous tests',
