@@ -186,10 +186,10 @@ run = 'sbt "tuiNative/testFull; coreNative/testFull; configNative/testFull; conf
 
 [tasks."test:native:protocols"]
 description = "Test actors, SignalR, authorization, OpenRPC and notebooks on Scala Native"
-run = 'sbt "actorsNative/testFull; actorsTckNative/testFull; testkitNative/testFull; signalrNative/testFull; signalrTestkitNative/testFull; hubsNative/testFull; signalrServerNative/testFull; signalrClientNative/testFull; signalrClientNetNative/testFull; signalrTckNative/testFull; signalrCompatNative/testFull; authNative/testFull; authTckNative/testFull; openrpcNative/testFull; openrpcTckNative/testFull; notebooksNative/testFull; notebooksTckNative/testFull"'
-# `kyo-net` has no Scala Native backend for Windows, so the two projects that link it do not run there.
+run = 'sbt "actorsNative/testFull; actorsTckNative/testFull; testkitNative/testFull; signalrNative/testFull; signalrTestkitNative/testFull; hubsNative/testFull; signalrServerNative/testFull; signalrClientNative/testFull; signalrNetNative/testFull; signalrServerNetNative/testFull; signalrClientNetNative/testFull; signalrTckNative/testFull; signalrCompatNative/testFull; authNative/testFull; authTckNative/testFull; openrpcNative/testFull; openrpcTckNative/testFull; notebooksNative/testFull; notebooksTckNative/testFull"'
+# `kyo-net` has no Scala Native backend for Windows, so the projects that link it do not run there.
 run_windows = [
-  "echo signalrClientNet and signalrCompat have no Scala Native tests on Windows: kyo-net has no backend there",
+  "echo signalrNet, signalrServerNet, signalrClientNet and signalrCompat have no Scala Native tests on Windows: kyo-net has no backend there",
   "mise run test:windows-native:protocols",
 ]
 

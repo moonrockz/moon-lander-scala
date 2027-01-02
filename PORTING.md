@@ -4464,6 +4464,104 @@ native client on macOS, the 24 pairs of the source against nineteen here, a seco
 on Scala Native, the terminate runs on Windows, and the scenario name of J3.4. A native
 client on Windows would go further than the source.
 
+## J3.7 — the server on Scala Native
+
+The server of the source runs as a native program, and its suite runs each client against
+it. This slice gives `moon-lander-signalr-server` a listener on Scala Native: the new
+module `moon-lander-signalr-server-net` with `HubServer` and `HubHosting` for Linux. The
+suite gets eleven pairs (`native-hub-…`) and two signal runs (`signal-int-native-hub`,
+`signal-term-native-hub`), so it has thirty pairs, four silent runs and eight signal runs.
+Each of the 24 pairs of the source has a counterpart. The
+[module guide](website/docs/modules/signalr-server-net.md) tells how to link a program,
+and the [network guide](website/docs/journeys/signalr-network.md#the-listener-on-scala-native)
+what a server needs.
+
+| Requirement | Evidence |
+| --- | --- |
+| R129, R144 on both targets | `HubServerContract` and `HubHostingContract` in `modules/signalr-server/.jvm-native`, run by the JVM and by `signalrServerNetNative` on Linux, and `LiveSignalRNetworkTckTest` on both |
+| R670, the backend | `NetBackendTest`, and `mise run check:signalr-backend` with a bind in each case and the new case `server-first` |
+| R671, memory | `ServerHostTest`, `HubServerTest` of Scala Native, and the loads `sessions` and `messages` of `mise run check:signalr-load` |
+| R672, pending connections | A law against a model that looks at each entry, a case with 200,000 entries in `RequestTest`, and the load `negotiations` |
+| R146, R159, R169, R614 | `CompatLaws`, `ReportTest`, `RunnerTest`, and the runs below |
+
+### What the pairs did not show
+
+A trial server passed each test and each pair, and ran out of memory after 3,888
+connections with a heap of 1 GB. There were two causes, and the trial and the review of the
+design each found one:
+
+- **Cancelled timers.** `Clock.live` of Kyo keeps a cancelled timer until its time. The
+  collectors of Scala Native do not move objects, so one small object that lives keeps the
+  memory around it from use. 50,000 cancelled timers held 1,185 MB, and 109 MB with a clock
+  that drops them at once. The listener binds with such a clock (`ServerHost.clockFor`).
+- **A walk over each pending connection.** `Negotiations.expire` looked at every pending
+  connection for each negotiate request and each connect request, on every target. The JVM
+  server of J3.2 had this fault too: its work for one request grew with the number of the
+  others. The registry now keeps the pending connections in the order of their time.
+
+The load run is the check for both. Each load failed without its cure:
+
+| Load | Limits | With the cures | Without its cure |
+| --- | --- | --- | --- |
+| `sessions`, 10,000 | 512 MB, 100 seconds | 196 MB. Passes at 256 MB too | Ended at 1 GB after 2,675 |
+| `messages`, 100,000 | 512 MB, 80 seconds | 255 MB. Passes at 256 MB too | Ended at 1 GB after about 26,000 and 34,000 |
+| `negotiations`, 30,000 | 4 GB, 30 seconds | 10 to 14 seconds, 1.9 GB. Passes at 2 GB too | 61 seconds |
+
+These are numbers of the CI machine (runs 53260623168 and 53262875185). Each limit has a
+factor of two to each side.
+
+A pending connection costs about 50 KB on Scala Native. A limit of 1 GB is not enough for
+30,000 of them in each run: one of seven ended after 20,598. The guide tells an operator to
+limit the rate of these requests. The layout of the registry makes no difference here: four
+of them gave the same spread.
+
+### Differences from the source
+
+- The server runs on Linux only. macOS waits for
+  [getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283), and Windows has no backend
+  ([issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99)). `bind` refuses
+  macOS and takes no port.
+- The second server of the source runs on wasm, and the second one here on the JVM.
+- The choice of the backend moved to `moon-lander-signalr-net`, which has no public type.
+  `kyo-net` chooses one time for a process, so the client and the server must not have a
+  rule each.
+
+### Where it ran (rule 3)
+
+Each row ran on 2027-01-02 with no failure.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL | CI, Linux x64 |
+| --- | --- | --- | --- |
+| `signalrNetNative`, `signalrServerNetNative` | Do not link there | 6 and 50 | In the job `Scala Native (protocols)` |
+| `mise run check:signalr-backend` | Not for this system | 4 of 4 without a ring | 4 of 4 with a ring, 4 of 4 without |
+| `mise run check:signalr` | Not run for this slice | Not run to its end: the machine ran out of memory | 30 of 30 pairs, 4 of 4 silent runs, 8 of 8 signal runs |
+| `mise run test:jvm`, with `acceptance` | 2,373 tests in 36 projects | | The job `Linux JVM and acceptance` |
+| `mise run test:js` | 2,209 tests in 35 projects | | |
+| `mise run test:native` | | | 2,258 tests in 37 projects |
+
+The suite and the Scala Native tests of CI are of run 53259502918. Later commits changed
+the load run, its texts and a merge of `main`.
+
+### What the review found
+
+An independent review of the code found one fault of the first rank and three of the
+second. Each is corrected:
+
+- The registry kept its keys in a queue and left the key of an attached connection in it.
+  One abandoned negotiate request then held the keys of each later connection. The order
+  now holds pending connections only, and an entry is either pending or attached.
+- The load run could pass with steps missing, when a client thread ended with an error.
+  It now counts the steps.
+- The numbers of steps and of clients were two plain integers that could be exchanged.
+- The arguments of the load run had no test.
+
+### Mutations
+
+| Mutation | Caught by |
+| --- | --- |
+| The clock of the listener keeps cancelled timers | `sessions` and `messages` of `check:signalr-load` |
+| A request looks at each pending connection | `negotiations` of `check:signalr-load` |
+
 ## J4.1 — Authorization evidence
 
 The [authorization journey](website/docs/journeys/authorization.md) ports the pinned

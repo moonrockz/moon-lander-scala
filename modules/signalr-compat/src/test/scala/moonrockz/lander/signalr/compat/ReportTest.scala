@@ -8,9 +8,11 @@ class ReportTest extends Test[Any]:
   private def version(text: String): RuntimeVersion =
     RuntimeVersion.parse(text).getOrElse(sys.error(text))
 
-  private val ours: Pair = Pair.Ours(OurClient.Jvm)
-  private val dotnet11Client: Pair = Pair.OurServerWith(Partner.DotNetClient(DotNet.V11))
-  private val dotnet10Client: Pair = Pair.OurServerWith(Partner.DotNetClient(DotNet.V10))
+  private val ours: Pair = Pair.Ours(OurServer.Jvm, OurClient.Jvm)
+  private val dotnet11Client: Pair =
+    Pair.OurServerWith(OurServer.Jvm, Partner.DotNetClient(DotNet.V11))
+  private val dotnet10Client: Pair =
+    Pair.OurServerWith(OurServer.Jvm, Partner.DotNetClient(DotNet.V10))
   private val aspnet10: Pair = Pair.OurClientWith(OurClient.Jvm, DotNet.V10)
   private val invoke: Vector[Scenario] = Vector(Scenario.Invoke)
   private val passed: Vector[ReportLine] = Vector(ReportLine.Passed(Scenario.Invoke))
@@ -112,7 +114,7 @@ class ReportTest extends Test[Any]:
   }
 
   "R147 an official JavaScript client that loaded a package of another major version, or that names none, fails the pair" in {
-    val official10 = Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Node))
+    val official10 = Pair.OurServerWith(OurServer.Jvm, Partner.OfficialJs(DotNet.V10, JsHost.Node))
     def withPackage(text: String): Vector[ReportLine] = ReportLine.Package(version(text)) +: passed
     assert(Judge.verdict(official10, invoke, Vector.empty, withPackage("10.0.11")).failures.isEmpty)
     val wrong = Judge.verdict(official10, invoke, Vector.empty, withPackage("11.0.0"))
@@ -315,7 +317,7 @@ class ReportTest extends Test[Any]:
       val wrong = Judge.verdict(asked, runtimeOf(run), connected :+ ReportLine.Passed(other))
       assert(wrong.failures == Vector(Failure.NoResult(mine), Failure.NotExpected(other)), run.name)
     }
-    val ours = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    val ours = Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Terminate)
     val lost = Judge.verdict(
       ours,
       Vector.empty,
@@ -361,7 +363,7 @@ class ReportTest extends Test[Any]:
     assert(
       Judge.verdict(asked, Vector.empty, client).failures == Vector(Failure.NoRuntime(DotNet.V10))
     )
-    val ours = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    val ours = Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Terminate)
     val passes = ours.checks.map(ReportLine.Passed(_))
     assert(
       Judge.verdict(ours, Vector.empty, passes).failures == Vector(Failure.NoPackage(DotNet.V11))
@@ -404,12 +406,19 @@ class ReportTest extends Test[Any]:
   private val linux: SuiteHost = SuiteHost.Known(SuiteSystem.Linux)
   private val macOs: SuiteHost = SuiteHost.Known(SuiteSystem.MacOs)
   private val windows: SuiteHost = SuiteHost.Known(SuiteSystem.Windows)
+
+  /** The signal runs whose server is not the Scala Native program. */
   private val signalRuns: Vector[Asked.Signal] =
-    Run.signals.map(Asked.of(_)).collect { case signal: Asked.Signal => signal }
+    Run.signals.map(Asked.of(_)).collect {
+      case signal: Asked.Signal if NativeRun.of(signal).isEmpty => signal
+    }
 
   /** The signal runs that start no process on `host` under `rule`. */
   private def notRun(host: SuiteHost, rule: RequiredRuns): Vector[SuiteResult] =
-    signalRuns.flatMap(SignalPlan.of(host, rule, _).left.toOption).map(SuiteResult.SignalNotRun(_))
+    signalRuns.flatMap(SignalPlan.of(host, rule, _).left.toOption).map {
+      case signal: NotRun => SuiteResult.SignalNotRun(signal)
+      case native: NativeNotRun => SuiteResult.NativeDidNotRun(native)
+    }
 
   "R159 Host that is not Linux: on a system with no signals of the suite each signal run is not run, and no report counts it as passed" in {
     assert(SuiteHost.named("Linux") == linux)
@@ -427,9 +436,11 @@ class ReportTest extends Test[Any]:
     assert(missing.length == 6)
     assert(
       missing.flatMap(Judge.reportOf(_)) ==
-        Run.signals.map(run =>
-          s"not run ${run.name}: the suite sends signals on Linux, macOS and Windows only"
-        )
+        signalRuns
+          .map(_.run)
+          .map(run =>
+            s"not run ${run.name}: the suite sends signals on Linux, macOS and Windows only"
+          )
     )
     val passed = Verdict.Passed(Vector.empty)
     val pair = Asked.of(Run.OfPair(ours))
@@ -458,10 +469,12 @@ class ReportTest extends Test[Any]:
     assert(refused.length == 6)
     assert(
       refused.flatMap(Judge.reportOf(_)) ==
-        Run.signals.map(run =>
-          s"FAIL ${run.name}: the signal run did not run: " +
-            "the task read Linux, and the runner read macOS"
-        )
+        signalRuns
+          .map(_.run)
+          .map(run =>
+            s"FAIL ${run.name}: the signal run did not run: " +
+              "the task read Linux, and the runner read macOS"
+          )
     )
     assert(Judge.exitOf(pair +: refused) == 1)
     assert(Judge.exitOf(pair +: refused.take(1)) == 1)
@@ -525,45 +538,42 @@ class ReportTest extends Test[Any]:
     assert(Judge.exitOf(missing) == 1)
   }
 
-  private val nativeRuns: Vector[Asked.Listed] =
-    (Run.pairs ++ Run.silent).map(Asked.of(_)).collect {
-      case pair: Asked.OfPair if NativeRun.of(pair).nonEmpty => pair
-      case silent: Asked.Silent if NativeRun.of(silent).nonEmpty => silent
-    }
+  /** The seventeen runs with a side that is the Scala Native program: a law names them. */
+  private val nativeRuns: Vector[Asked] =
+    Run.all.map(Asked.of(_)).filter(NativeRun.of(_).nonEmpty)
+  private val nativeNames: Vector[String] = nativeRuns.map(_.run.name)
 
-  /** The runs of the Scala Native client that start no process on `host` under `rule`. */
+  /** The runs of the Scala Native program that start no process on `host` under `rule`. */
   private def nativeNotRun(host: SuiteHost, rule: RequiredRuns): Vector[SuiteResult] =
-    nativeRuns
-      .flatMap(ClientPlan.of(host, rule, _).left.toOption)
-      .map(SuiteResult.NativeDidNotRun(_))
+    nativeRuns.flatMap(NativeNotRun.of(host, rule, _)).map(SuiteResult.NativeDidNotRun(_))
 
-  "R614 Windows: the runs of the Scala Native client are not run with the reason, no count holds them as passed, and the task passes" in {
+  "R614 Windows: the runs of the Scala Native program are not run with the reason, no count holds them as passed, and the task passes" in {
     val passed = SuiteResult.Ran(Asked.of(Run.OfPair(ours)), Verdict.Passed(Vector.empty))
     Vector(RequiredRuns.WhereSupported, RequiredRuns.Required(SuiteSystem.Windows)).foreach {
       rule =>
         val missing = nativeNotRun(windows, rule)
         assert(
           missing.flatMap(Judge.reportOf(_)) ==
-            Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native").map(name =>
+            nativeNames.map(name =>
               s"not run $name: Kyo has no network backend for Scala Native on this system"
             )
         )
-        assert(Judge.summaryOf(passed +: missing) == "1 of 1 pairs passed, 4 native runs not run")
+        assert(Judge.summaryOf(passed +: missing) == "1 of 1 pairs passed, 17 native runs not run")
         assert(Judge.exitOf(passed +: missing) == 0)
     }
   }
 
-  "R614 macOS: the runs of the Scala Native client are not run with the Kyo issue as the reason, no count holds them as passed, and the task passes" in {
+  "R614 macOS: the runs of the Scala Native program are not run with the Kyo issue as the reason, no count holds them as passed, and the task passes" in {
     val passed = SuiteResult.Ran(Asked.of(Run.OfPair(ours)), Verdict.Passed(Vector.empty))
     Vector(RequiredRuns.WhereSupported, RequiredRuns.Required(SuiteSystem.MacOs)).foreach { rule =>
       val missing = nativeNotRun(macOs, rule)
       assert(
         missing.flatMap(Judge.reportOf(_)) ==
-          Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native").map(name =>
+          nativeNames.map(name =>
             s"not run $name: Kyo opens no connection from Scala Native on macOS yet (getkyo/kyo#2283)"
           )
       )
-      assert(Judge.summaryOf(passed +: missing) == "1 of 1 pairs passed, 4 native runs not run")
+      assert(Judge.summaryOf(passed +: missing) == "1 of 1 pairs passed, 17 native runs not run")
       assert(Judge.exitOf(passed +: missing) == 0)
       assert(Judge.exitOf(missing) == 1)
     }
@@ -575,23 +585,23 @@ class ReportTest extends Test[Any]:
     assert(Judge.exitOf(missing) == 1)
   }
 
-  "R614 Required system that the runner does not read: each run of the Scala Native client fails and names both systems" in {
+  "R614 Required system that the runner does not read: each run of the Scala Native program fails and names both systems" in {
     val passed = SuiteResult.Ran(Asked.of(Run.OfPair(ours)), Verdict.Passed(Vector.empty))
     val refused = nativeNotRun(windows, RequiredRuns.Required(SuiteSystem.Linux))
     assert(
       refused.flatMap(Judge.reportOf(_)) ==
-        Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native").map(name =>
+        nativeNames.map(name =>
           s"FAIL $name: the native run did not run: the task read Linux, and the runner read Windows"
         )
     )
-    assert(Judge.summaryOf(passed +: refused) == "1 of 1 pairs passed, 4 native runs failed")
+    assert(Judge.summaryOf(passed +: refused) == "1 of 1 pairs passed, 17 native runs failed")
     assert(Judge.exitOf(passed +: refused) == 1)
     assert(Judge.exitOf(passed +: refused.take(1)) == 1)
     // The two kinds of runs that need their system are counted by themselves.
     val both = refused ++ notRun(windows, RequiredRuns.Required(SuiteSystem.Linux))
     assert(
       Judge.summaryOf(passed +: both) ==
-        "1 of 1 pairs passed, 6 signal runs failed, 4 native runs failed"
+        "1 of 1 pairs passed, 6 signal runs failed, 17 native runs failed"
     )
     Vector(RequiredRuns.WhereSupported, RequiredRuns.Required(SuiteSystem.Linux)).foreach { rule =>
       assert(nativeNotRun(linux, rule).isEmpty)

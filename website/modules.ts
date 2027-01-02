@@ -25,6 +25,7 @@ export const groups = {
     hubs: 'Bind handlers and route calls to clients',
     'signalr-server': 'Expose a hub over HTTP and WebSockets',
     'signalr-client': 'Connect to a hub and invoke a method',
+    'signalr-server-net': 'Listen for hub clients on Scala Native',
     'signalr-client-net': 'Carry the client over the network on Scala Native',
   },
   'Documents and terminals': {

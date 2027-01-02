@@ -8,13 +8,14 @@ import kyo.test.prop.*
   */
 class CompatLaws extends PropertyTest[Any]:
   private val genPair: Gen[Pair] = Gen.oneOf(Pair.all*)
+  private val pages: Vector[Pair] = OurServer.values.toVector.map(Pair.OursInChromium(_))
   private val genScenario: Gen[Scenario] = Gen.oneOf(Scenario.values.toSeq*)
   private val genReason: Gen[String] =
     Gen.list(Gen.oneOf("the sum was 6", "a b", ": ", "x")).map(_.take(4).mkString(" "))
 
-  "R146 the matrix has these nineteen pairs, and each has a name of its own" in {
-    assert(Pair.all.length == 19)
-    assert(Pair.all.map(_.name).distinct.length == 19)
+  "R146 the matrix has these thirty pairs, and each has a name of its own" in {
+    assert(Pair.all.length == 30)
+    assert(Pair.all.map(_.name).distinct.length == 30)
     assert(
       Pair.all.map(_.name) == Vector(
         "ours-jvm",
@@ -28,6 +29,17 @@ class CompatLaws extends PropertyTest[Any]:
         "official10-bun",
         "official11-node",
         "official11-bun",
+        "native-hub-ours-jvm",
+        "native-hub-ours-native",
+        "native-hub-ours-node",
+        "native-hub-ours-bun",
+        "native-hub-ours-chromium",
+        "native-hub-dotnet10-client",
+        "native-hub-dotnet11-client",
+        "native-hub-official10-node",
+        "native-hub-official10-bun",
+        "native-hub-official11-node",
+        "native-hub-official11-bun",
         "aspnet10-jvm",
         "aspnet10-native",
         "aspnet10-node",
@@ -94,24 +106,26 @@ class CompatLaws extends PropertyTest[Any]:
         case Needs.RegularCancel =>
           val tenth = pair.partnerVersion.contains(DotNet.V10)
           assert((support == Support.Runs) == (!tenth && !pair.officialJsClient))
-        case Needs.OurServer => assert((support == Support.Runs) == pair.ourServer)
-        case Needs.ShortHub => assert((support == Support.Runs) == (pair != Pair.OursInChromium))
+        case Needs.OurServer => assert((support == Support.Runs) == pair.ourServer.nonEmpty)
+        case Needs.ShortHub => assert((support == Support.Runs) == !pages.contains(pair))
         case Needs.Baseline => assert(support == Support.Runs)
     }
 
   "R145 the page of Chromium runs seventeen scenarios, and does not run the two of the hub with the short timeout, with the reason" in {
-    assert(Support.expected(Pair.OursInChromium).length == 17)
-    assert(
-      Support.skipped(Pair.OursInChromium) == Vector(
-        Scenario.KeepAliveTimeout -> SkipReason.OtherOrigin,
-        Scenario.CloseReconnect -> SkipReason.OtherOrigin
+    pages.foreach { page =>
+      assert(Support.expected(page).length == 17)
+      assert(
+        Support.skipped(page) == Vector(
+          Scenario.KeepAliveTimeout -> SkipReason.OtherOrigin,
+          Scenario.CloseReconnect -> SkipReason.OtherOrigin
+        )
       )
-    )
+    }
     assert(
       SkipReason.OtherOrigin.text ==
         "the hub with the short client timeout has another origin than the page"
     )
-    assert(Pair.all.filterNot(_ == Pair.OursInChromium).forall(_.reachesShortHub))
+    assert(Pair.all.filterNot(pages.contains).forall(_.reachesShortHub))
   }
 
   "R149 a result line that a program writes reads back as the same line" -
@@ -155,13 +169,13 @@ class CompatLaws extends PropertyTest[Any]:
     assert(
       Run.silent.map(_.name) == Vector("silent-jvm", "silent-native", "silent-node", "silent-bun")
     )
-    assert(Run.all.length == 29 && Run.all.map(_.name).distinct.length == 29)
+    assert(Run.all.length == 42 && Run.all.map(_.name).distinct.length == 42)
     assert(Run.pairs.map(_.name) == Pair.all.map(_.name))
     assert(Run.all.forall(run => Run.named(run.name) == Some(run)))
     assert(Run.named("silent-chromium").isEmpty)
   }
 
-  "R159 Runs of the signal leg: two signals for each of three servers, and no check or run shares a name with another" in {
+  "R159 Runs of the signal leg: two signals for each of four servers, and no check or run shares a name with another" in {
     assert(
       SignalCheck.values.toVector.map(_.id.text) ==
         Vector("signal-connected", "signal-reconnect-after-close", "signal-reconnect-after-loss")
@@ -174,6 +188,8 @@ class CompatLaws extends PropertyTest[Any]:
       Run.signals.map(_.name) == Vector(
         "signal-int-ours",
         "signal-term-ours",
+        "signal-int-native-hub",
+        "signal-term-native-hub",
         "signal-int-aspnet10",
         "signal-term-aspnet10",
         "signal-int-aspnet11",
@@ -184,14 +200,15 @@ class CompatLaws extends PropertyTest[Any]:
   }
 
   "R159 a signal run asks for the connection and for the reconnect of its server, and no other run asks for a signal check" in {
-    val servers = SignalServer.Ours +: DotNet.values.toVector.map(SignalServer.AspNet(_))
+    val servers = OurServer.values.toVector.map(SignalServer.Ours(_)) ++
+      DotNet.values.toVector.map(SignalServer.AspNet(_))
     for
       server <- servers
       signal <- StopSignal.values.toVector
     do
       val run = Run.Signal(server, signal)
       val reconnect = server match
-        case SignalServer.Ours => SignalCheck.ReconnectAfterClose
+        case SignalServer.Ours(_) => SignalCheck.ReconnectAfterClose
         case SignalServer.AspNet(_) => SignalCheck.ReconnectAfterLoss
       assert(run.expected == Vector(SignalCheck.Connected, reconnect))
       assert(run.skipped.isEmpty && Run.signals.contains(run))
@@ -207,7 +224,7 @@ class CompatLaws extends PropertyTest[Any]:
     val rules =
       RequiredRuns.WhereSupported +: SuiteSystem.values.toVector.map(RequiredRuns.Required(_))
     val runs = Run.signals.map(Asked.of(_)).collect { case signal: Asked.Signal => signal }
-    assert(runs.length == 6)
+    assert(runs.length == 8)
     for
       host <- hosts
       rule <- rules
@@ -231,7 +248,10 @@ class CompatLaws extends PropertyTest[Any]:
               assert(event == ConsoleEvent.CtrlC && asked.signal == StopSignal.Interrupt, clue)
             case other => fail(s"$clue has the way $other")
         case Left(notRun) =>
-          assert(notRun.asked == asked, clue)
+          val named = notRun match
+            case signal: NotRun => signal.asked
+            case native: NativeNotRun => native.asked
+          assert(named == asked, clue)
           notRun match
             case NotRun.OtherSystem(_, expected, found) =>
               assert(mismatch && rule == RequiredRuns.Required(expected) && found == host, clue)
@@ -240,6 +260,8 @@ class CompatLaws extends PropertyTest[Any]:
             case NotRun.NoTerminateOnWindows(_) =>
               assert(!mismatch && host == SuiteHost.Known(SuiteSystem.Windows), clue)
               assert(asked.signal == StopSignal.Terminate, clue)
+            // The next case is about these.
+            case _: NativeNotRun => assert(NativeRun.of(asked).nonEmpty, clue)
       end match
     end for
     // The words of the argument read back, and no other word names a system.
@@ -247,24 +269,37 @@ class CompatLaws extends PropertyTest[Any]:
     assert(Vector("Linux", "darwin", "win", "").forall(SuiteSystem.named(_).isEmpty))
   }
 
-  "R614 only the runs of the Scala Native client depend on the system, and each has one plan or one reason" in {
+  "R614 only the runs of the Scala Native program depend on its network, and each has one plan or one reason" in {
     val hosts = SuiteHost.Other +: SuiteSystem.values.toVector.map(SuiteHost.Known(_))
     val rules =
       RequiredRuns.WhereSupported +: SuiteSystem.values.toVector.map(RequiredRuns.Required(_))
-    val listed: Vector[Asked.Listed] = (Run.pairs ++ Run.silent).map(Asked.of(_)).collect {
-      case pair: Asked.OfPair => pair
-      case silent: Asked.Silent => silent
-    }
-    val native = listed.filter(NativeRun.of(_).nonEmpty)
-    assert(listed.length == 23)
+    val all = Run.all.map(Asked.of(_))
+    val native = all.filter(NativeRun.of(_).nonEmpty)
     assert(
-      native.map(_.run.name) ==
-        Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native")
+      native.map(_.run.name) == Vector(
+        "ours-native",
+        "native-hub-ours-jvm",
+        "native-hub-ours-native",
+        "native-hub-ours-node",
+        "native-hub-ours-bun",
+        "native-hub-ours-chromium",
+        "native-hub-dotnet10-client",
+        "native-hub-dotnet11-client",
+        "native-hub-official10-node",
+        "native-hub-official10-bun",
+        "native-hub-official11-node",
+        "native-hub-official11-bun",
+        "aspnet10-native",
+        "aspnet11-native",
+        "silent-native",
+        "signal-int-native-hub",
+        "signal-term-native-hub"
+      )
     )
     for
       host <- hosts
       rule <- rules
-      asked <- listed
+      asked <- all
     do
       val clue = s"$host $rule ${asked.run.name}"
       val mismatch = rule match
@@ -272,11 +307,16 @@ class CompatLaws extends PropertyTest[Any]:
         case RequiredRuns.Required(system) => host != SuiteHost.Known(system)
       val runs = host == SuiteHost.Known(SuiteSystem.Linux)
       val onMacOs = host == SuiteHost.Known(SuiteSystem.MacOs)
-      ClientPlan.of(host, rule, asked) match
-        case Right(plan) =>
-          assert(plan.asked == asked, clue)
-          assert(!native.contains(asked) || (runs && !mismatch), clue)
-        case Left(notRun) =>
+      // The plan of a run and its refusal come from one rule.
+      val planned = asked match
+        case pair: Asked.OfPair => ClientPlan.of(host, rule, pair).left.toOption
+        case silent: Asked.Silent => ClientPlan.of(host, rule, silent).left.toOption
+        case signal: Asked.Signal =>
+          SignalPlan.of(host, rule, signal).left.toOption.collect { case no: NativeNotRun => no }
+      assert(planned == NativeNotRun.of(host, rule, asked), clue)
+      planned match
+        case None => assert(!native.contains(asked) || (runs && !mismatch), clue)
+        case Some(notRun) =>
           assert(native.contains(asked) && notRun.asked == asked, clue)
           notRun match
             case NativeNotRun.OtherSystem(_, expected, found) =>

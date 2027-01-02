@@ -18,7 +18,7 @@ Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
 | --- | --- | --- | --- |
 | `HubEndpoint`: one request in, one response or one upgrade out | yes | yes | yes |
 | `HubConnection`: the typed client over a `ClientTransport` | yes | yes | yes |
-| `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | no |
+| `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | Linux |
 | `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | Linux |
 | `FetchTransport`: the client transport on `fetch` and `WebSocket` | no | yes | no |
 
@@ -439,8 +439,8 @@ ends.
 
 ## Run the server as a hosted service
 
-On the JVM, `HubHosting.service` makes a `moon-lander-hosting` service from a
-hub server. Its start hook binds the address, and the service drains the hub
+`HubHosting.service` makes a `moon-lander-hosting` service from a hub server, on
+the JVM and on Scala Native for Linux. Its start hook binds the address, and the service drains the hub
 when the host starts to stop.
 
 ```scala
@@ -505,20 +505,22 @@ client holds no fiber and no place of the connection limit for longer.
 ### Small machines
 
 On a machine with fewer than four processors, start the JVM with
-`-Dkyo.scheduler.minWorkers=2`. The scheduler of Kyo can otherwise go down to
-one worker thread, and the network poll of `kyo-net` can hold that thread. The
-server then answers late. In 24 runs on two processors with one worker as the
-minimum, five had a request that waited more than 900 ms, and the longest wait
-was 4.5 seconds. In 23 runs with two workers as the minimum, the longest wait
-was 306 ms.
+`-Dkyo.scheduler.minWorkers=2`, or a Scala Native program with
+`KYO_SCHEDULER_MINWORKERS=2` in its environment. The scheduler of Kyo can
+otherwise go down to one worker thread, and the network poll of `kyo-net` can
+hold that thread. The server then answers late. In 24 runs of the JVM on two
+processors with one worker as the minimum, five had a request that waited more
+than 900 ms, and the longest wait was 4.5 seconds. In 23 runs with two workers as
+the minimum, the longest wait was 306 ms.
 
 For the same reason, do not block the thread of a fiber, for example with a
 read from a `java.net.Socket`. Give blocking work a thread of its own.
 
 ### Backends of `kyo-net`
 
-The listener supports the NIO backend, which the plain `kyo-net` artifact
-selects on every JVM operating system. `bind` fails with
+On the JVM the listener supports the NIO backend, which the plain `kyo-net`
+artifact selects on every operating system. For Scala Native see
+[below](#the-listener-on-scala-native). `bind` fails with
 `ServerError.UnsupportedBackend` on any other backend, unless the program
 forced one by name with `-Dkyo.net.backend=nio` or `-Dkyo.net.backend=epoll`.
 
@@ -529,6 +531,48 @@ tests of this port it kept the descriptor of a stalled client after a close.
 
 `kyo-net` logs its backend choice at `WARN` when it uses NIO. That line is not
 a failure.
+
+### The listener on Scala Native
+
+The module [signalr-server-net](../modules/signalr-server-net.md) has `HubServer`
+and `HubHosting` for Scala Native on Linux. They behave as on the JVM, apart from
+these points:
+
+- **Linux only.** On macOS `bind` fails with `ServerError.UnsupportedBackend` and
+  takes no port, because the published `kyo-net` 1.0.0-RC7 opens no connection
+  there ([getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283)).
+- **Backend.** The listener runs on `epoll`, by the rules of [the client on Scala
+  Native](#the-client-transport-on-scala-native). A server and a client in one
+  program share the one choice of the process.
+- **Limit the memory.** The heap of a Scala Native program grows to the memory of
+  the machine. Set `GC_MAXIMUM_HEAP_SIZE`, for example to `1G`. The program ends
+  when it needs more, so give it room: see the numbers below.
+- **The clock.** The listener and your hub methods run on a clock that drops a
+  cancelled timer at once. `Clock.live` keeps it until its time, which costs about
+  20 KB for each timer on Scala Native. When you bind the server under a clock of
+  your own, also one of `Clock.withTimeShift` or `Clock.withTimeOffset`, the server
+  takes that clock, and its timers stay as that clock keeps them.
+- **Long-lived objects of your own.** The collectors of Scala Native do not move an
+  object. A small object that lives long keeps the memory around it from use. A
+  program that keeps one small object for each request needs much more memory than
+  the objects have.
+
+These loads ran on a hub with no other work, on a machine with four cores:
+
+| Load | The hub used at most | Steps each second |
+| --- | --- | --- |
+| 10,000 sessions, 16 at once | 196 MB | 270 to 320 |
+| 100,000 invocations on 50 connections | 255 MB | 2,200 to 2,500 |
+| 30,000 negotiate requests in 10 to 14 seconds, and no WebSocket | 1.9 GB | 2,200 to 3,200 |
+
+The first two also passed with a limit of 256 MB, and not with 128 MB. The third shows the cost of a
+pending connection: about 50 KB, because the small objects of one request keep the
+memory of its buffers from use.
+
+A client that only negotiates can therefore end a server: at 1 GB, 20,000 such
+requests within `negotiateTimeout` (15 seconds) can be enough. Limit the rate of
+negotiate requests in front of a server that is open to the internet, or choose a
+shorter `negotiateTimeout`. The JVM holds the same connections in much less memory.
 
 ### What the listener does not do
 
@@ -645,7 +689,7 @@ transport does, apart from these points:
 
 - A client transport for Scala Native on macOS and on Windows. The connection core
   runs there over a `ClientTransport` that you supply.
-- A listener for Scala.js and Scala Native.
+- A listener for Scala.js, and one for Scala Native on macOS and on Windows.
 - Compatibility runs against ASP.NET Core, the .NET client, and
   `@microsoft/signalr`. They are [J3.3](signalr-compatibility.md).
 - Automatic reconnect, MessagePack, Server-Sent Events, and long polling.
