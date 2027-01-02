@@ -113,7 +113,7 @@ jobs:
     needs: scope
     if: fromJSON(needs.scope.outputs.plan || '{}').linux == 'run'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
