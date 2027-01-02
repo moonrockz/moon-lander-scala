@@ -1126,33 +1126,30 @@ enum SpanScope:
   case SingleLine, Multiline
 
 /** Bounded non-negative character scan limit for grammar lines. */
-private[tui] object CharLimits:
-  opaque type CharLimit = Int
-  val default: CharLimit = GrammarHighlighter.maxLineChars
+private[tui] opaque type CharLimit = Int
+
+private[tui] object CharLimit:
+  val default: CharLimit = 4096
   def parse(value: Int): Option[CharLimit] = Option.when(value >= 0)(value)
   def clampToText(text: String, limit: CharLimit): CharLimit = text.length.min(limit)
   extension (l: CharLimit) def value: Int = l
-private[tui] type CharLimit = CharLimits.CharLimit
-private[tui] val CharLimit = CharLimits
 
 /** Non-negative character offset within a scanned grammar line. */
-private[tui] object CharOffsets:
-  opaque type CharOffset = Int
+private[tui] opaque type CharOffset = Int
+
+private[tui] object CharOffset:
   val zero: CharOffset = 0
   def parse(value: Int): Option[CharOffset] = Option.when(value >= 0)(value)
   extension (o: CharOffset)
     def value: Int = o
     def advance: CharOffset = if o < Int.MaxValue then o + 1 else o
-private[tui] type CharOffset = CharOffsets.CharOffset
-private[tui] val CharOffset = CharOffsets
 
 /** Strictly positive character match length returned by `CheckedRegex`. */
-private[app] object MatchLengths:
-  opaque type MatchLength = Int
+private[app] opaque type MatchLength = Int
+
+private[app] object MatchLength:
   def positive(value: Int): Option[MatchLength] = Option.when(value > 0)(value)
   extension (m: MatchLength) def value: Int = m
-private[app] type MatchLength = MatchLengths.MatchLength
-private[app] val MatchLength = MatchLengths
 
 /** Line text paired with its checked scan limit (`0 <= limit.value <= text.length`). */
 final private[app] class ScannedLine private (val text: String, val limit: CharLimit)
@@ -1849,7 +1846,7 @@ final case class SyntaxGrammar(language: LanguageId, rules: Vector[GrammarRule])
   * prefix matching and bounded per-line scanning.
   */
 object GrammarHighlighter:
-  val maxLineChars: Int = 4096
+  val maxLineChars: Int = CharLimit.default.value
 
   private object Rules:
     opaque type RuleIndex = Int
