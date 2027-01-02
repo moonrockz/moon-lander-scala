@@ -948,6 +948,8 @@ class TuiTest extends Test[Async]:
       terminal.setSize(new Size(50, 8))
       var restores = 0
       val viewCalls = new java.util.concurrent.atomic.AtomicInteger(0)
+      val initialDrawn = new java.util.concurrent.CountDownLatch(1)
+      val secondDrawn = new java.util.concurrent.CountDownLatch(1)
 
       enum Msg:
         case Inc(n: Int)
@@ -961,7 +963,9 @@ class TuiTest extends Test[Async]:
             case Msg.Quit => Action.Exit(s)
         ,
         s =>
-          viewCalls.incrementAndGet()
+          val n = viewCalls.incrementAndGet()
+          if n == 1 then initialDrawn.countDown()
+          else if n == 2 then secondDrawn.countDown()
           Ui.text(s"Count=$s")
         ,
         _ => true,
@@ -983,15 +987,18 @@ class TuiTest extends Test[Async]:
             RedrawSchedule.OnDemand
           )
         )
-        // Wait 120ms idle -> strictly 1 initial view call, ZERO idle redraws!
+        // Wait for initial paint, then 120ms idle -> strictly 1 initial view call, ZERO idle redraws!
+        _ <- Sync.defer {
+          val _ = initialDrawn.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
         _ <- Async.sleep(120.millis)
         afterIdle = viewCalls.get()
         // Trigger SIGWINCH -> immediate resize redraw without polling delay
         _ <- Sync.defer {
           terminal.setSize(new Size(70, 12))
           terminal.raise(Terminal.Signal.WINCH)
+          val _ = secondDrawn.await(5, java.util.concurrent.TimeUnit.SECONDS)
         }
-        _ <- Async.sleep(60.millis)
         afterWinch = viewCalls.get()
         // Close messages channel -> Interactive MUST stay open without spinning
         _ <- ch.close
@@ -1021,6 +1028,7 @@ class TuiTest extends Test[Async]:
       val viewCalls = new java.util.concurrent.atomic.AtomicInteger(0)
       val gate = new java.util.concurrent.CountDownLatch(1)
       val entered = new java.util.concurrent.CountDownLatch(1)
+      val burstDrawn = new java.util.concurrent.CountDownLatch(1)
       val batchSize = 256
 
       val program = App[Int, Int](
@@ -1031,6 +1039,7 @@ class TuiTest extends Test[Async]:
           if call == 1 then
             entered.countDown()
             val _ = gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+          else if s == batchSize then burstDrawn.countDown()
           Ui.text(s"Sum=$s")
         ,
         _ => true,
@@ -1058,15 +1067,16 @@ class TuiTest extends Test[Async]:
             if attempts <= 0 then Kyo.unit
             else
               Abort.run[Closed](ch.empty).flatMap {
-                case Result.Success(true) => Async.sleep(10.millis)
+                case Result.Success(true) => Async.sleep(50.millis)
                 case Result.Success(false) =>
                   Async.sleep(5.millis).andThen(waitDrained(attempts - 1))
                 case _ => Kyo.unit
               }
           waitDrained(100)
-        _ <- Sync.defer(gate.countDown())
-        // Wait briefly for the 1 batched frame to paint, then exit
-        _ <- Async.sleep(40.millis)
+        _ <- Sync.defer {
+          gate.countDown()
+          val _ = burstDrawn.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
         viewsAfterBurst = viewCalls.get()
         _ <- ch.put(-1)
         end <- running.get
@@ -1098,6 +1108,8 @@ class TuiTest extends Test[Async]:
       enum Msg:
         case Tick, Copy, Quit
 
+      val reachedThree = new java.util.concurrent.CountDownLatch(1)
+
       val program = App[Int, Msg](
         0,
         (s, m) =>
@@ -1106,7 +1118,10 @@ class TuiTest extends Test[Async]:
             case Msg.Copy => Action.Copy(s, clip, ClipboardTarget.System)
             case Msg.Quit => Action.Exit(s)
         ,
-        s => Ui.text(s"Ticks=$s"),
+        s =>
+          if s >= 3 then reachedThree.countDown()
+          Ui.text(s"Ticks=$s")
+        ,
         s => s >= 3,
         _ => View.empty,
         (_, k) =>
@@ -1131,8 +1146,11 @@ class TuiTest extends Test[Async]:
             RedrawSchedule.Periodic(interval, Msg.Tick)
           )
         )
-        // Wait for 3 ticks + extra idle window proving Periodic disarmed after finished == true
-        _ <- Async.sleep(150.millis)
+        // Wait deterministically for 3 ticks, then observe an idle window proving Periodic disarmed
+        _ <- Sync.defer {
+          val _ = reachedThree.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        _ <- Async.sleep(80.millis)
         _ <- Sync.defer {
           writer.write("cq".getBytes(UTF_8))
           writer.flush()
