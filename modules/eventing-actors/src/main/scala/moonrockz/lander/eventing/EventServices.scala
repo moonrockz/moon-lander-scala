@@ -3,7 +3,7 @@ package moonrockz.lander.eventing
 import kyo.*
 import moonrockz.eventing.*
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.Logger
+import moonrockz.lander.logging.{Arg, Logger}
 
 enum StartupMode:
   case Background, CatchUpBeforeReady
@@ -12,6 +12,44 @@ enum TerminalFailureMode:
 enum StartupFailure:
   case BuildFailed(name: ServiceName, error: EventStoreError)
   case CatchUpFailed(name: ServiceName, error: EventStoreError)
+
+/** The records of a hosted worker, with the texts and the levels of the source. */
+final private class HostedLog(logger: Logger, service: ServiceName, name: ProjectionName):
+  private val scoped =
+    EventLog.projection(logger.withProperty("eventing.service", service.value), name)
+  private val names = Seq(Arg(service.value), Arg(name.value))
+  private def kind(error: EventStoreError) = Arg(StoreErrorKind.classify(error).label)
+
+  def started: Unit < Sync = scoped.info("{Service} started projection {Projection}", names*)
+
+  def step(step: ProjectionStep): Unit < Sync = step match
+    case ProjectionStep.Failed(error, attempt, Recovery.Retry(_)) =>
+      EventLog
+        .failure(scoped, error)
+        .warn(
+          "{Service} projection {Projection} batch failed with {ErrorKind} on consecutive failure {ConsecutiveFailures}",
+          names :+ kind(error) :+ Arg(attempt.value)*
+        )
+    case ProjectionStep.Ended(Conclusion.Failed(error), Stage.Startup) =>
+      EventLog
+        .failure(scoped, error)
+        .error(
+          "{Service} failed startup catch-up for projection {Projection} ({ErrorKind})",
+          names :+ kind(error)*
+        )
+    case ProjectionStep.Ended(Conclusion.Failed(error), Stage.Working) =>
+      EventLog
+        .failure(scoped, error)
+        .error(
+          "{Service} projection {Projection} stopped after terminal failure {ErrorKind}",
+          names :+ kind(error)*
+        )
+    case ProjectionStep.Ended(Conclusion.Graceful, _) =>
+      scoped.info("{Service} stopped projection {Projection}", names*)
+    case ProjectionStep.Ended(Conclusion.Cancelled, _) =>
+      scoped.info("{Service} cancelled projection {Projection}", names*)
+    case ProjectionStep.Processed(_, _) | ProjectionStep.Failed(_, _, Recovery.Stop) => ()
+end HostedLog
 
 object EventServices:
   def projection[S, E](
@@ -33,15 +71,16 @@ object EventServices:
         case Result.Failure(error) => fail(StartupFailure.BuildFailed(name, error))
         case Result.Panic(cause) => Abort.panic(cause)
         case Result.Success(runner) =>
-          val log = EventingObserver.logging(logger.withProperty("eventing.service", name.value))
+          val log = HostedLog(logger, name, runner.projectionName)
           for
             ready <- Fiber.Promise.init[Result[EventStoreError, Unit], Any]
             wait = Option.when(startup == StartupMode.CatchUpBeforeReady)(ready)
             worker <- ProjectionActor.launch(
               runner,
               options,
-              observer.combine(log),
+              observer,
               _ => if terminal == TerminalFailureMode.StopHost then ctx.failWorker(name) else (),
+              log.step,
               () => ctx.stopRequested,
               wait
             )
@@ -63,6 +102,7 @@ object EventServices:
                         case Result.Panic(cause) => Abort.panic(cause)
                         case Result.Success(_) => ()
                   }
+            _ <- log.started
             _ <- ctx.check
             _ <- started(worker)
           yield ()
@@ -84,7 +124,10 @@ object EventServices:
       terminal: TerminalFailureMode = TerminalFailureMode.StopHost,
       observer: EventingObserver = EventingObserver.silent,
       logger: Logger = Logger.silent,
-      started: RunningProjection => Unit < Sync = _ => ()
+      started: RunningProjection => Unit < Sync = _ => (),
+      onStartupFailure: StartupFailure => Unit < Sync = _ => (),
+      upcaster: Maybe[Upcaster] = Absent,
+      streamType: Maybe[StreamType] = Absent
   )(dispatch: (RunContext[S], C, EventMetadata) => Unit < (Async & Abort[EventStoreError]))(using
       EventCodec[E]
   ): Service[S] =
@@ -96,13 +139,16 @@ object EventServices:
           checkpoints,
           projectionName,
           batchSize,
-          Reactions.projection(reactor)((c, m) => dispatch(ctx, c, m))
+          Reactions.projection(reactor)((c, m) => dispatch(ctx, c, m)),
+          upcaster,
+          streamType
         ),
       options,
       startup,
       terminal,
       observer,
       logger,
-      started
+      started,
+      onStartupFailure
     )
 end EventServices

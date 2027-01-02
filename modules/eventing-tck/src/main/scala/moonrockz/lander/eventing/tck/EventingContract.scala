@@ -14,7 +14,9 @@ abstract class EventingContract
     with ProjectionCases
     with HostingCases
     with MediatorCases
-    with NotifyCases:
+    with NotifyCases
+    with DecideCases
+    with ProjectCases:
   def newStore: EventStore < Async
   def newCheckpoints: CheckpointStore < Async
 
@@ -22,7 +24,8 @@ abstract class EventingContract
       AssertScope
   ): Unit < Async =
     Scope.run(Abort.run[Any](body)).map(_.foldError(identity, e => fail(e.toString)))
-  private[tck] def gate = Fiber.Promise.init[Unit, Any]
+  private[tck] type Gate = Fiber.Promise[Unit, Any]
+  private[tck] def gate: Gate < Sync = Fiber.Promise.init[Unit, Any]
   private[tck] val stream = must(StreamId.parse("order-99"))
   private[tck] val projection = must(ProjectionName.parse("shipping"))
   private[tck] val kind = must(EventType.parse("placed"))

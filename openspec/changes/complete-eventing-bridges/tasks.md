@@ -18,10 +18,10 @@ Tracking: GitHub issue `#37` (Wave J2.17).
 
 ## 4. The actor part
 
-- [ ] 4.1 Write the states and the steps of the decider program and of the projection, and the one reason of an end, with their laws, before the effects (EVT-3, EVT-7).
-- [ ] 4.2 Run `spawn` on the receive program and add `receive` and the wider `fanOut` (R664 to R667). The cases of R107 stay unchanged and pass. Verify with the suites of `eventingActors` and `eventingTck` on each target.
-- [ ] 4.3 Add snapshots, the upcaster and the read batch size (EVT-4, R664, R670). Verify with the same suites.
-- [ ] 4.4 Add the reporter and `ActorReactions.projection`, and write the tests of R668 and R669 on the virtual clock. Interrupt the caller of `stop`, and close the scope at each gate around a terminal failure. Verify with the same suites.
+- [x] 4.1 Write the states and the steps of the decider program and of the projection, and the one reason of an end, with their laws, before the effects (EVT-3, EVT-7).
+- [x] 4.2 Run `spawn` on the receive program and add `receive` and the wider `fanOut` (R664 to R667). The cases of R107 stay unchanged and pass. Verify with the suites of `eventingActors` and `eventingTck` on each target.
+- [x] 4.3 Add snapshots, the upcaster and the read batch size (EVT-4, R664, R670). Verify with the same suites.
+- [x] 4.4 Add the reporter and `ActorReactions.projection`, and write the tests of R668 and R669 on the virtual clock. Interrupt the caller of `stop`, and close the scope at each gate around a terminal failure. Verify with the same suites.
 
 ## 5. The host
 

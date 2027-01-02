@@ -182,7 +182,7 @@ private[tck] trait HostingCases:
       assert(outcome.status == 0 && seen == Vector("event-1", "event-2", "ready", "command"))
       assert(end.phase == ProjectionPhase.Stopped(ProjectionEnd.Graceful) && end.processed == 2)
       assert(cp.exists(_.toLong == 2))
-      assert(events.count(_.message == "Eventing projection stopped (graceful_stop)") == 1)
+      assert(events.count(_.message == "orders stopped projection shipping") == 1)
       assert(events.forall(_.context.map(_.name).toSet.contains("eventing.service")))
   }
 

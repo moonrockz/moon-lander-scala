@@ -189,7 +189,7 @@ The actor does not report its end. Its private state says what it decided:
 | Failing | the above and the store error | none |
 
 `launch` also starts one reporter fiber that no scope interrupts. It waits for the end of the actor and makes the one
-reason: `Failed` if the state is Failing, `Cancelled` if the actor was cancelled, else `Graceful`. Then it sets the public
+reason: `Failed` if the state is Failing or a defect ended the actor, `Cancelled` if the actor was cancelled, else `Graceful`. Then it sets the public
 status to Stopped, tells the observer and the hosted log, runs the failure callback, answers the startup if it waits, and
 completes the promise of the end, in this order. `join`, `stop` and the finalizer of the scope wait for that promise.
 
