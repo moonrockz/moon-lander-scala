@@ -53,3 +53,5 @@ signalr-peers/dotnet/*/obj/
 
 # The linked Scala.js client of the SignalR compatibility suite
 signalr-peers/scala-js/linked/
+# The linked Scala Native client of the same suite
+signalr-peers/scala-native/linked/

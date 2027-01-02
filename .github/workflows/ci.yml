@@ -182,7 +182,7 @@ jobs:
     needs: scope
     if: fromJSON(needs.scope.outputs.plan || '{}').native == 'run'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -202,6 +202,11 @@ jobs:
           key: native-programs-v1-${{ matrix.half }}-${{ github.sha }}
           restore-keys: native-programs-v1-${{ matrix.half }}-
       - run: mise run test:native:${{ matrix.half }}
+      # This runner has no liburing headers. The Linux job of the SignalR peers has them.
+      - if: matrix.half == 'protocols'
+        run: mise run check:signalr-backend
+        env:
+          SIGNALR_RING: missing
       # Keep the programs and the records that Scala Native compares. The rest is about 90% of the
       # size and does not make a changed project link faster.
       - name: Drop intermediate native code

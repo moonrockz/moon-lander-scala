@@ -12,12 +12,13 @@ class CompatLaws extends PropertyTest[Any]:
   private val genReason: Gen[String] =
     Gen.list(Gen.oneOf("the sum was 6", "a b", ": ", "x")).map(_.take(4).mkString(" "))
 
-  "R146 the matrix has these sixteen pairs, and each has a name of its own" in {
-    assert(Pair.all.length == 16)
-    assert(Pair.all.map(_.name).distinct.length == 16)
+  "R146 the matrix has these nineteen pairs, and each has a name of its own" in {
+    assert(Pair.all.length == 19)
+    assert(Pair.all.map(_.name).distinct.length == 19)
     assert(
       Pair.all.map(_.name) == Vector(
         "ours-jvm",
+        "ours-native",
         "ours-node",
         "ours-bun",
         "ours-chromium",
@@ -28,9 +29,11 @@ class CompatLaws extends PropertyTest[Any]:
         "official11-node",
         "official11-bun",
         "aspnet10-jvm",
+        "aspnet10-native",
         "aspnet10-node",
         "aspnet10-bun",
         "aspnet11-jvm",
+        "aspnet11-native",
         "aspnet11-node",
         "aspnet11-bun"
       )
@@ -142,15 +145,17 @@ class CompatLaws extends PropertyTest[Any]:
       assert(Judge.scenarios(asked, lines) == Vector(Failure.NoResult(missing)))
     }
 
-  "R158 the silent leg has three checks and three runs, and no check or run shares a name with another" in {
+  "R158 the silent leg has three checks and four runs, and no check or run shares a name with another" in {
     assert(
       SilentCheck.values.toVector.map(_.id.text) ==
         Vector("silent-mute-start", "silent-quiet-timeout", "silent-quiet-cancel")
     )
     val ids = (Scenario.values.toVector ++ SilentCheck.values.toVector).map(_.id.text)
     assert(ids.distinct.length == ids.length)
-    assert(Run.silent.map(_.name) == Vector("silent-jvm", "silent-node", "silent-bun"))
-    assert(Run.all.length == 25 && Run.all.map(_.name).distinct.length == 25)
+    assert(
+      Run.silent.map(_.name) == Vector("silent-jvm", "silent-native", "silent-node", "silent-bun")
+    )
+    assert(Run.all.length == 29 && Run.all.map(_.name).distinct.length == 29)
     assert(Run.pairs.map(_.name) == Pair.all.map(_.name))
     assert(Run.all.forall(run => Run.named(run.name) == Some(run)))
     assert(Run.named("silent-chromium").isEmpty)
@@ -198,9 +203,9 @@ class CompatLaws extends PropertyTest[Any]:
   }
 
   "R169 each system, rule and signal run has one plan or one reason, and both name the run that was asked for" in {
-    val hosts = SignalHost.Other +: SignalSystem.values.toVector.map(SignalHost.Known(_))
+    val hosts = SuiteHost.Other +: SuiteSystem.values.toVector.map(SuiteHost.Known(_))
     val rules =
-      SignalRuns.WhereSupported +: SignalSystem.values.toVector.map(SignalRuns.Required(_))
+      RequiredRuns.WhereSupported +: SuiteSystem.values.toVector.map(RequiredRuns.Required(_))
     val runs = Run.signals.map(Asked.of(_)).collect { case signal: Asked.Signal => signal }
     assert(runs.length == 6)
     for
@@ -210,36 +215,75 @@ class CompatLaws extends PropertyTest[Any]:
     do
       val clue = s"$host $rule ${asked.run.name}"
       val mismatch = rule match
-        case SignalRuns.WhereSupported => false
-        case SignalRuns.Required(system) => host != SignalHost.Known(system)
+        case RequiredRuns.WhereSupported => false
+        case RequiredRuns.Required(system) => host != SuiteHost.Known(system)
       SignalPlan.of(host, rule, asked) match
         case Right(plan) =>
           assert(!mismatch && plan.asked == asked, clue)
           // The way belongs to the system, and to the signal of this run.
           (host, plan.way) match
             case (
-                  SignalHost.Known(SignalSystem.Linux | SignalSystem.MacOs),
+                  SuiteHost.Known(SuiteSystem.Linux | SuiteSystem.MacOs),
                   SignalWay.Kill(signal)
                 ) =>
               assert(signal == asked.signal, clue)
-            case (SignalHost.Known(SignalSystem.Windows), SignalWay.Console(event)) =>
+            case (SuiteHost.Known(SuiteSystem.Windows), SignalWay.Console(event)) =>
               assert(event == ConsoleEvent.CtrlC && asked.signal == StopSignal.Interrupt, clue)
             case other => fail(s"$clue has the way $other")
         case Left(notRun) =>
           assert(notRun.asked == asked, clue)
           notRun match
             case NotRun.OtherSystem(_, expected, found) =>
-              assert(mismatch && rule == SignalRuns.Required(expected) && found == host, clue)
+              assert(mismatch && rule == RequiredRuns.Required(expected) && found == host, clue)
             case NotRun.UnknownSystem(_) =>
-              assert(!mismatch && host == SignalHost.Other, clue)
+              assert(!mismatch && host == SuiteHost.Other, clue)
             case NotRun.NoTerminateOnWindows(_) =>
-              assert(!mismatch && host == SignalHost.Known(SignalSystem.Windows), clue)
+              assert(!mismatch && host == SuiteHost.Known(SuiteSystem.Windows), clue)
               assert(asked.signal == StopSignal.Terminate, clue)
       end match
     end for
     // The words of the argument read back, and no other word names a system.
-    SignalSystem.values.foreach(system => assert(SignalSystem.named(system.word) == Some(system)))
-    assert(Vector("Linux", "darwin", "win", "").forall(SignalSystem.named(_).isEmpty))
+    SuiteSystem.values.foreach(system => assert(SuiteSystem.named(system.word) == Some(system)))
+    assert(Vector("Linux", "darwin", "win", "").forall(SuiteSystem.named(_).isEmpty))
+  }
+
+  "R614 only the runs of the Scala Native client depend on the system, and each has one plan or one reason" in {
+    val hosts = SuiteHost.Other +: SuiteSystem.values.toVector.map(SuiteHost.Known(_))
+    val rules =
+      RequiredRuns.WhereSupported +: SuiteSystem.values.toVector.map(RequiredRuns.Required(_))
+    val listed: Vector[Asked.Listed] = (Run.pairs ++ Run.silent).map(Asked.of(_)).collect {
+      case pair: Asked.OfPair => pair
+      case silent: Asked.Silent => silent
+    }
+    val native = listed.filter(NativeRun.of(_).nonEmpty)
+    assert(listed.length == 23)
+    assert(
+      native.map(_.run.name) ==
+        Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native")
+    )
+    for
+      host <- hosts
+      rule <- rules
+      asked <- listed
+    do
+      val clue = s"$host $rule ${asked.run.name}"
+      val mismatch = rule match
+        case RequiredRuns.WhereSupported => false
+        case RequiredRuns.Required(system) => host != SuiteHost.Known(system)
+      val runs = host == SuiteHost.Known(SuiteSystem.Linux)
+      val onMacOs = host == SuiteHost.Known(SuiteSystem.MacOs)
+      ClientPlan.of(host, rule, asked) match
+        case Right(plan) =>
+          assert(plan.asked == asked, clue)
+          assert(!native.contains(asked) || (runs && !mismatch), clue)
+        case Left(notRun) =>
+          assert(native.contains(asked) && notRun.asked == asked, clue)
+          notRun match
+            case NativeNotRun.OtherSystem(_, expected, found) =>
+              assert(mismatch && rule == RequiredRuns.Required(expected) && found == host, clue)
+            case NativeNotRun.NoBackend(_) => assert(!mismatch && !runs && !onMacOs, clue)
+            case NativeNotRun.BlockedByKyo(_) => assert(!mismatch && onMacOs, clue)
+    end for
   }
 
   "R158 a silent run asks for the three checks and skips nothing, and a pair asks for no silent check" in {

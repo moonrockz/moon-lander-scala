@@ -43,7 +43,7 @@ The Moon-Lander server and client SHALL work with SignalR of .NET 10 and of .NET
 
 ### Requirement: R146 One scenario list
 
-The compatibility suite SHALL describe each scenario one time, as data, with the lowest .NET version that it needs. The suite SHALL run each scenario on every pair of a Moon-Lander side and a supported partner where both sides support it. If a pair runs no scenario, or an expected scenario gives no result, then the suite SHALL fail and SHALL name the pair.
+The compatibility suite SHALL describe each scenario one time, as data, with the lowest .NET version that it needs. The suite SHALL run each scenario on every pair of a Moon-Lander side and a supported partner where both sides support it. If a pair that the system of the suite can run runs no scenario, or an expected scenario gives no result, then the suite SHALL fail and SHALL name the pair.
 
 #### Scenario: @j33.scenarios @R146 Scenario set
 - **WHEN** the suite lists its scenarios
@@ -51,10 +51,10 @@ The compatibility suite SHALL describe each scenario one time, as data, with the
 
 #### Scenario: @j33.scenarios @R146 Pairs of the matrix
 - **WHEN** the suite lists its pairs
-- **THEN** the list holds our server with our JVM client, with our Scala.js client in Node.js, in Bun and in Chromium, with the two .NET clients and with the four official JavaScript clients, and each of the two ASP.NET Core hubs with our JVM client and with our Scala.js client in Node.js and in Bun, sixteen pairs in all
+- **THEN** the list holds our server with our JVM client, with our Scala Native client, with our Scala.js client in Node.js, in Bun and in Chromium, with the two .NET clients and with the four official JavaScript clients, and each of the two ASP.NET Core hubs with our JVM client, with our Scala Native client and with our Scala.js client in Node.js and in Bun, nineteen pairs in all
 
 #### Scenario: @j33.scenarios @R146 Missing pair
-- **WHEN** a pair of the matrix runs no scenario
+- **WHEN** a pair of the matrix that the system can run runs no scenario
 - **THEN** the suite fails and names the pair
 
 #### Scenario: @j33.scenarios @R146 Scenario with no result
@@ -115,7 +115,7 @@ The .NET SDKs, Bun, and Node.js SHALL be pinned in `.config/mise/config.toml`, a
 
 ### Requirement: R158 Silent server
 
-The suite SHALL run the JVM client, and the Scala.js client in Node.js and in Bun, against a server that stays silent. Against a server that sends nothing after the WebSocket opened, the start SHALL fail at the handshake timeout. Against a server that sends nothing after its handshake response, the connection SHALL end at the server timeout, and a cancelled invocation SHALL end at once. If a silent check fails or gives no result, then the suite SHALL fail and SHALL name the client and the check.
+The suite SHALL run our clients on the JVM, Scala Native, Node.js and Bun against a server that stays silent. If the server sends nothing after the WebSocket opened, then the start SHALL fail at the handshake timeout. If it sends nothing after its handshake response, then the connection SHALL end at the server timeout, and a cancelled invocation SHALL end at once. If a silent check fails or gives no result, then the suite SHALL fail and SHALL name the client and the check.
 
 #### Scenario: @j33.silent @R158 Server that sends nothing after the upgrade
 - **WHEN** a client with a handshake timeout of two seconds starts a connection to a server that accepts the WebSocket and sends nothing
@@ -166,7 +166,7 @@ The suite SHALL send a signal that asks for a stop to a hosted hub program of th
 - **THEN** the run fails, and the failure names that check and the reason of the client
 
 #### Scenario: @j34.signal @R159 Host that is not Linux
-- **WHEN** the suite runs on a system that is not Linux, macOS or Windows with every pair and every silent run passed
+- **WHEN** the suite runs on a system that is not Linux, macOS or Windows and every pair and silent run that it can run passed
 - **THEN** it lists each of the six signal runs as not run, with the reason, the summary counts no signal run as passed, and the task ends with the exit code 0
 
 #### Scenario: @j34.signal @R159 Only signal runs on a host that is not Linux
@@ -174,7 +174,7 @@ The suite SHALL send a signal that asks for a stop to a hosted hub program of th
 - **THEN** the task ends with a nonzero exit code, because no run ran
 
 #### Scenario: @j34.signal @R159 Signal runs that are required
-- **WHEN** the suite runs with `--require-signal-runs linux` and the runner reads another system than Linux
+- **WHEN** the suite runs with `--require-runs linux` and the runner reads another system than Linux
 - **THEN** the task ends with a nonzero exit code, and its report names each signal run with both systems
 
 ### Requirement: R169 Signals of each system
@@ -190,7 +190,7 @@ On Linux and macOS the suite SHALL send SIGINT and SIGTERM. On Windows it SHALL 
 - **THEN** it sends Ctrl+C to the console of the program, the client reports a reconnect after a Close message, and the program ends with the exit code 0
 
 #### Scenario: @j35.signal @R169 Terminate runs on Windows
-- **WHEN** the suite runs on Windows with `--require-signal-runs windows` and each run that ran passed
+- **WHEN** the suite runs on Windows with `--require-runs windows` and each run that ran passed
 - **THEN** it lists the three terminate runs as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0
 
 #### Scenario: @j35.signal @R169 Only a terminate run on Windows
@@ -206,5 +206,29 @@ On Linux and macOS the suite SHALL send SIGINT and SIGTERM. On Windows it SHALL 
 - **THEN** it ends with a nonzero exit code, and a run with such a sender fails and says that the signal was not sent
 
 #### Scenario: @j35.signal @R169 Required system that the runner does not read
-- **WHEN** the suite runs with `--require-signal-runs windows` on a runner that reads Linux
+- **WHEN** the suite runs with `--require-runs windows` on a runner that reads Linux
 - **THEN** no signal run starts a process, and the task ends with a nonzero exit code
+
+### Requirement: R614 Systems of the Scala Native client
+
+On Linux the suite SHALL run each pair and the silent run of the Scala Native client. On each other system it SHALL report them as not run, with the reason of that system, and SHALL NOT count them as passed. Where the caller names the system that the suite runs on, the suite SHALL fail each run of the Scala Native client when it reads another system.
+
+#### Scenario: @j36.report @R614 Windows
+- **WHEN** the suite runs on Windows and each run that ran passed
+- **THEN** it lists the three pairs and the silent run of the Scala Native client as not run with the reason, counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0
+
+#### Scenario: @j36.report @R614 macOS
+- **WHEN** the suite runs on macOS and each run that ran passed
+- **THEN** it lists the three pairs and the silent run of the Scala Native client as not run with the Kyo issue that blocks them, counts sixteen pairs, three silent runs and six signal runs as passed, and the task ends with the exit code 0
+
+#### Scenario: @j36.report @R614 Only a native pair on Windows
+- **WHEN** the suite is asked on Windows for `aspnet10-native` and nothing else
+- **THEN** the task ends with a nonzero exit code, because no run ran
+
+#### Scenario: @j36.report @R614 Required system that the runner does not read
+- **WHEN** the caller names Linux and the runner reads Windows
+- **THEN** no run of the Scala Native client starts a process, the report names each of them as a failure with both systems, and the task ends with a nonzero exit code
+
+#### Scenario: @j36.pairs @R614 Client program that is not there
+- **WHEN** the suite runs on Linux and the linked program of the Scala Native client is missing
+- **THEN** each of its runs fails, and the failure names the missing program
