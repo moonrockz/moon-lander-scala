@@ -9,6 +9,7 @@ import moonrockz.lander.testkit.must
 
 private[tck] trait MediatorCases:
   self: EventingContract =>
+  private val two = must(CommittedCount.of(2))
 
   "J2.4.place R105 preview runs middleware and preserves pure decision and rejection" in check {
     val sender = EventBridge
@@ -51,8 +52,8 @@ private[tck] trait MediatorCases:
       assert(cmd.metadata == EventMetadata.empty && seen.size == 2)
       assert(seen.forall(_.metadata.correlationId == Present(trace)))
       assert(
-        log.collect { case Telemetry.CommandExecuted(_, outcome) => outcome } ==
-          Vector(CommandResult.Accepted, CommandResult.NoOp, CommandResult.Rejected)
+        log.collect { case Telemetry.CommandExecuted(_, _, outcome) => outcome } ==
+          Vector(CommandResult.Accepted(two), CommandResult.NoOp, CommandResult.Rejected)
       )
       assert(log.count(_.isInstanceOf[Telemetry.PublishFailed]) == 1)
     end for
@@ -82,7 +83,7 @@ private[tck] trait MediatorCases:
       assert(values == Vector(1L, 2L))
       result match
         case Result.Failure(e: PostCommitFailure) =>
-          assert(e.position.index == 0 && e.position.count == 2)
+          assert(e.position.index == 0 && e.position.count == two)
           assert(e.cause.failure.exists(_.isInstanceOf[MediatorError.PublishFailed]))
         case _ => fail("publish failure")
   }
@@ -116,7 +117,7 @@ private[tck] trait MediatorCases:
       log <- trace.get
     yield
       assert(answer == Result.fail(error) && sent == 0)
-      assert(log == Vector(Telemetry.CommandFailed(stream, StoreErrorKind.InvalidStream)))
+      assert(log == Vector(Telemetry.CommandFailed(stream, Absent, StoreErrorKind.InvalidStream)))
     end for
   }
 
@@ -173,9 +174,10 @@ private[tck] trait MediatorCases:
       before <- pair._2.load(projection)
       _ <- run.catchUpOnce
       after <- pair._2.load(projection)
+      last <- position(pair._1, 2)
       commands <- seen.get
     yield
-      assert(failure.isFailure && before.isEmpty && after.exists(_.toLong == 2))
+      assert(failure.isFailure && before.isEmpty && after.isDefined && after == last)
       assert(
         commands == Vector("event-1a", "event-1b", "event-1a", "event-1b", "event-2a", "event-2b")
       )

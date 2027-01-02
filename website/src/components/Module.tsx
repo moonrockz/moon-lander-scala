@@ -30,6 +30,8 @@ const shared: Partial<Record<ModuleName, string>> = {
   'signalr-client-net': 'signalr/client',
   'logging-sinks': 'logging',
   'logging-config': 'logging',
+  'eventing-mediator': 'eventing',
+  'eventing-actors': 'eventing',
 };
 
 function Reference({ name }: { name: ModuleName }) {

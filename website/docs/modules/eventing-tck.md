@@ -31,4 +31,4 @@ and hosting against these fixtures.
 
 In this checkout, run `mise exec -- sbt "eventingTckJVM/testFull"`.
 Replace `JVM` with `JS` or `Native` to exercise that target.
-See the [eventing module guide](eventing.md) for production use.
+See [eventing-mediator](eventing-mediator.md) and [eventing-actors](eventing-actors.md) for production use.

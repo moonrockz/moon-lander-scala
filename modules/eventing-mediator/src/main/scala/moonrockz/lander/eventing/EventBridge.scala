@@ -8,15 +8,17 @@ final case class StreamCommand[C](
     streamId: StreamId,
     command: C,
     metadata: EventMetadata = EventMetadata.empty
-)
-final case class Decision[S, E](before: S, after: S, events: Chunk[E], terminal: Boolean)
+):
+  /** The same command for the same stream, with other metadata. */
+  def withMetadata(other: EventMetadata): StreamCommand[C] = copy(metadata = other)
 enum DispatchMode:
   case Sequential, Concurrent
 enum PublishFailurePolicy:
   case PropagateError, RecordAndContinue
 
-/** Positions can only come from traversing a nonempty committed batch. */
-final class PublishPosition private[eventing] (val count: Int, val index: Int)
+/** The store has the events, and a subscriber did not get them. The text does not show the cause,
+  * because the cause can hold a secret.
+  */
 final class PostCommitFailure private[eventing] (
     val streamId: StreamId,
     val position: PublishPosition,
@@ -24,7 +26,9 @@ final class PostCommitFailure private[eventing] (
     val cause: Result.Error[?]
 ):
   override def toString: String =
-    s"Post-commit failure at index ${position.index} of ${position.count}"
+    s"Post-commit event publish failed on stream '${streamId.value}' at event index " +
+      s"${position.index} after committing ${position.count.value} events " +
+      s"(last version ${lastVersion.toLong})"
 
 type SendError = EventStoreError | PostCommitFailure
 
@@ -43,8 +47,8 @@ object EventPublisher:
       failure: PublishFailurePolicy = PublishFailurePolicy.PropagateError
   )(using ConcreteTag[F | MediatorError]): EventPublisher[X, E] =
     new EventPublisher((ctx, rows, observer) =>
-      Kyo.foreachDiscard(rows.indices)(i =>
-        notify(topic, ctx, rows(i), mode, failure, rows, i, observer)
+      Kyo.foreachDiscard(PublishPosition.each(rows))(position =>
+        notify(topic, ctx, rows(position.index), mode, failure, rows, position, observer)
       )
     )
   def batch[X, E, F](
@@ -53,7 +57,9 @@ object EventPublisher:
       failure: PublishFailurePolicy = PublishFailurePolicy.PropagateError
   )(using ConcreteTag[F | MediatorError]): EventPublisher[X, E] =
     new EventPublisher((ctx, rows, observer) =>
-      if rows.isEmpty then () else notify(topic, ctx, rows, mode, failure, rows, 0, observer)
+      PublishPosition.each(rows).headMaybe.fold[Unit < (Async & Abort[PostCommitFailure])](()) {
+        first => notify(topic, ctx, rows, mode, failure, rows, first, observer)
+      }
     )
 
   private def notify[X, A, F, E](
@@ -63,7 +69,7 @@ object EventPublisher:
       mode: DispatchMode,
       failure: PublishFailurePolicy,
       rows: Chunk[StoredEvent[E]],
-      index: Int,
+      position: PublishPosition,
       observer: EventingObserver
   )(using ConcreteTag[F | MediatorError]): Unit < (Async & Abort[PostCommitFailure]) =
     Abort
@@ -76,31 +82,28 @@ object EventPublisher:
         case Result.Success(_) => ()
         case error: Result.Error[?] =>
           val last = rows.last
-          val pos = new PublishPosition(rows.size, index)
-          observer.record(Telemetry.PublishFailed(last.streamId, pos)).andThen {
+          observer.record(Telemetry.PublishFailed(last.streamId, position)).andThen {
             failure match
               case PublishFailurePolicy.RecordAndContinue => ()
               case PublishFailurePolicy.PropagateError =>
-                Abort.fail(new PostCommitFailure(last.streamId, pos, last.streamVersion, error))
+                Abort.fail(
+                  new PostCommitFailure(last.streamId, position, last.streamVersion, error)
+                )
           }
       }
 end EventPublisher
 
+/** The mediator part. The pure decision and the reactor fold are in the base and keep their names
+  * here.
+  */
 object EventBridge:
-  def step[C, S, E, R](
-      decider: Decider[C, S, E, R],
-      state: S,
-      command: C
-  ): Result[R, Decision[S, E]] =
-    decider.decide(command, state).map { events =>
-      val after = decider.foldFrom(state, events)
-      Decision(state, after, events, decider.isTerminal(after))
-    }
+  export Decision.step
+  export Reactions.{projection, react}
 
   def preview[X, C, S, E, R](
       decider: Decider[C, S, E, R]
   ): Sender[X, (S, C), Result[R, Decision[S, E]], Nothing] =
-    Mediator.sender((_, input) => step(decider, input._1, input._2))
+    Mediator.sender((_, input) => Decision.step(decider, input._1, input._2))
 
   def sender[X, C, S, E, R](
       runner: DeciderRunner[C, S, E, R],
@@ -111,7 +114,7 @@ object EventBridge:
     Mediator.sender { (ctx, q) =>
       Abort.run[EventStoreError](runner.execute(q.streamId, q.command, metadata(ctx, q))).map {
         result =>
-          observe(q.streamId, result, observer).andThen(Abort.get(result)).map {
+          observer.outcome(q.streamId, runner.streamType, result).andThen(Abort.get(result)).map {
             case accepted @ CommandOutcome.Accepted(_, events) =>
               publisher.publish(ctx, events, observer).andThen(accepted)
             case other => other
@@ -119,21 +122,13 @@ object EventBridge:
       }
     }
 
-  private[eventing] def observe[S, E, R](
-      id: StreamId,
-      result: Result[EventStoreError, CommandOutcome[S, E, R]],
-      observer: EventingObserver
-  ): Unit < Sync =
-    result match
-      case Result.Success(outcome) =>
-        val kind = outcome match
-          case CommandOutcome.Accepted(_, _) => CommandResult.Accepted
-          case CommandOutcome.NoOp(_) => CommandResult.NoOp
-          case CommandOutcome.Rejected(_) => CommandResult.Rejected
-        observer.record(Telemetry.CommandExecuted(id, kind))
-      case Result.Failure(error) =>
-        observer.record(Telemetry.CommandFailed(id, StoreErrorKind.classify(error)))
-      case Result.Panic(_) => ()
+  /** Publish stored events one after the other. The first failure ends the publication. */
+  def publishAll[X, E, F](
+      topic: Topic[X, StoredEvent[E], F],
+      ctx: X,
+      rows: Chunk[StoredEvent[E]]
+  ): Dispatch[F, Unit] =
+    Kyo.foreachDiscard(rows)(topic.publish(ctx, _))
 
   def reject[X, C, S, E, R](
       format: R => String
@@ -144,23 +139,14 @@ object EventBridge:
         case other => other
       }
 
-  def react[E, C, S](reactor: Reactor[E, C], event: StoredEvent[E])(
-      dispatch: (C, EventMetadata) => Unit < S
-  ): Unit < S =
-    val metadata =
-      EventMetadata(event.metadata.correlationId, CausationId.parse(event.eventId.value).toMaybe)
-    Kyo.foreachDiscard(reactor.react(event.data))(c => dispatch(c, metadata))
-
   def handler[X, E, C, A, F](
       reactor: Reactor[E, C],
       route: (StoredEvent[E], C) => StreamId,
       target: Sender[X, StreamCommand[C], A, F]
   ): (X, StoredEvent[E]) => Dispatch[F, Unit] =
     (ctx, event) =>
-      react(reactor, event)((c, m) => target.send(ctx, StreamCommand(route(event, c), c, m)).unit)
+      Reactions.react(reactor, event)((c, m) =>
+        target.send(ctx, StreamCommand(route(event, c), c, m)).unit
+      )
 
-  def projection[E, C](reactor: Reactor[E, C])(
-      dispatch: (C, EventMetadata) => Unit < (Async & Abort[EventStoreError])
-  ): ProjectionHandler[E] =
-    ProjectionHandler(batch => Kyo.foreachDiscard(batch)(event => react(reactor, event)(dispatch)))
 end EventBridge

@@ -284,6 +284,12 @@ lazy val root = (project in file("."))
     eventing.jvm,
     eventing.js,
     eventing.native,
+    eventingMediator.jvm,
+    eventingMediator.js,
+    eventingMediator.native,
+    eventingActors.jvm,
+    eventingActors.js,
+    eventingActors.native,
     eventingTck.jvm,
     eventingTck.js,
     eventingTck.native,
@@ -417,6 +423,12 @@ lazy val root = (project in file("."))
         "eventingJVM" -> (eventing.jvm / Test / testFull / testResultLogger).value,
         "eventingJS" -> (eventing.js / Test / testFull / testResultLogger).value,
         "eventingNative" -> (eventing.native / Test / testFull / testResultLogger).value,
+        "eventingMediatorJVM" -> (eventingMediator.jvm / Test / testFull / testResultLogger).value,
+        "eventingMediatorJS" -> (eventingMediator.js / Test / testFull / testResultLogger).value,
+        "eventingMediatorNative" -> (eventingMediator.native / Test / testFull / testResultLogger).value,
+        "eventingActorsJVM" -> (eventingActors.jvm / Test / testFull / testResultLogger).value,
+        "eventingActorsJS" -> (eventingActors.js / Test / testFull / testResultLogger).value,
+        "eventingActorsNative" -> (eventingActors.native / Test / testFull / testResultLogger).value,
         "eventingTckJVM" -> (eventingTck.jvm / Test / testFull / testResultLogger).value,
         "eventingTckJS" -> (eventingTck.js / Test / testFull / testResultLogger).value,
         "eventingTckNative" -> (eventingTck.native / Test / testFull / testResultLogger).value,
@@ -735,7 +747,7 @@ lazy val eventing = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/eventing"))
-  .dependsOn(actors, hosting, logging, mediator, testkit % Test)
+  .dependsOn(core, logging, testkit % Test)
   .settings(sharedSettings, name := "moon-lander-eventing")
   .settings(
     libraryDependencies ++= Seq(
@@ -747,11 +759,31 @@ lazy val eventing = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val eventingMediator = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/eventing-mediator"))
+  .dependsOn(eventing, mediator, testkit % Test)
+  .settings(sharedSettings, name := "moon-lander-eventing-mediator")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val eventingActors = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/eventing-actors"))
+  .dependsOn(eventing, actors, hosting, testkit % Test)
+  .settings(sharedSettings, name := "moon-lander-eventing-actors")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val eventingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/eventing-tck"))
-  .dependsOn(eventing, testkit)
+  .dependsOn(eventingMediator, eventingActors, testkit)
   .settings(sharedSettings, name := "moon-lander-eventing-tck")
   .settings(
     libraryDependencies ++= Seq(
@@ -1129,7 +1161,8 @@ lazy val acceptance = (project in file("modules/acceptance"))
     tuiDemo % Test,
     mediator.jvm,
     actors.jvm,
-    eventing.jvm,
+    eventingMediator.jvm,
+    eventingActors.jvm,
     signalr.jvm,
     hubs.jvm % "compile->compile;test->test",
     signalrServer.jvm,

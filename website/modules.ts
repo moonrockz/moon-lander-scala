@@ -15,7 +15,9 @@ export const groups = {
   'Messaging and access': {
     mediator: 'Dispatch requests and publish notifications',
     actors: 'Give mutable work a single mailbox owner',
-    eventing: 'Connect decisions, stored events and projections',
+    eventing: 'Classify store errors, plan retries and report events',
+    'eventing-mediator': 'Send commands and notify after a commit',
+    'eventing-actors': 'Own a stream and run hosted projections',
     auth: 'Make access decisions from verified claims',
   },
   'Real-time applications': {

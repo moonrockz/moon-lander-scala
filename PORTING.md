@@ -2737,6 +2737,7 @@ The [shipment journey](website/docs/journeys/eventing.md) follows the pinned
 and Scala Native. JVM Cucumber exercises a failed notification and a hosted
 reactor with separate order and shipment stores. These are local tests.
 J2.5 pairs retry delays and fulfillment. Wasm, GraalVM Native Image and external stores remain open.
+The table gives the state at J2.4. [J2.17](#j217--complete-eventing-bridges) closes its differences.
 
 | Pinned package | Local evidence and remaining differences |
 | --- | --- |
@@ -3506,6 +3507,107 @@ design decisions in J2.16:
    and propagates Kyo `Panic(Interrupted)` to the interrupted fiber while
    leaving zero leaked alarms on `ActorTestClock`; internal/explicit
    cancellation settles waiting recipients with `ManagedPoolError.Cancelled`.
+
+## J2.17 — Complete eventing bridges
+
+[The shipment journey](website/docs/journeys/eventing.md) now covers the four pinned eventing specifications of
+[`moonrockz/moon-lander` at the framework pin](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs).
+`eventing-bridges`, `eventing-mediator`, `eventing-actors` and `eventing-hosting` are **ported**: 53 of their 54
+scenarios have a test with the pinned name on JVM, Scala.js and Scala Native, and one is excluded.
+
+| Pinned scenario | Capability | Requirement and test |
+| --- | --- | --- |
+| 1. `Concurrency conflict classification` | `eventing-bridges` | `R656`: `StoreErrorTest` |
+| 2. `Non-retryable store error classification` | `eventing-bridges` | `R656`: `StoreErrorTest` |
+| 3. `Concurrency conflict log properties` | `eventing-bridges` | `R657`: `StoreErrorTest` |
+| 4. `Codec error log properties` | `eventing-bridges` | `R657`: `StoreErrorTest` |
+| 5. `Valid epoch-millisecond reading` | `eventing-bridges` | `R658`: `PolicyTest` |
+| 6. `Negative clock reading` | `eventing-bridges` | `R658`: `PolicyTest` |
+| 7. `Attempt count boundaries` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 8. `Invalid backoff bounds` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 9. `Non-positive backoff multiplier` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 10. `Exponential saturation and overflow safety` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 11. `Fixed backoff policy` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 12. `Failure limit boundaries` | `eventing-bridges` | `R660`: `PolicyTest` |
+| 13. `Stop after reaching failure limit` | `eventing-bridges` | `R660`: `PolicyTest` |
+| 14. `Retry forever with backoff` | `eventing-bridges` | `R660`: `PolicyTest` |
+| 15. `Enrich logger with stream and projection context` | `eventing-bridges` | `R661`: `TelemetryTest` |
+| 16. `Enrich logger with metadata identifiers only` | `eventing-bridges` | `R661`: `TelemetryTest` |
+| 17. `Logger-backed observer records lifecycle events` | `eventing-bridges` | `R662`: `TelemetryTest` |
+| 18. `Combining observers fans out in order` | `eventing-bridges` | `R662`: `TelemetryTest` |
+| 19. `Construct and enrich a stream command` | `eventing-mediator` | `R663`: `BridgeTest` |
+| 20. `Accepted command returns stored events and records telemetry` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 21. `No-op and rejected commands do not publish events` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 22. `Store failure propagates and records telemetry` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 23. `Context metadata enrichment` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 24. `Per-event sequential publication preserves stream order` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 25. `Per-event concurrent dispatch and batch publication` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 26. `Post-commit publish failure under PropagateError` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 27. `Post-commit publish failure under RecordAndContinue` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 28. `Pure decider step through sync mediator middleware` | `eventing-mediator` | `R666`: `BridgeTest` |
+| 29. `Rejection mapped to MediatorError` | `eventing-mediator` | `R667`: `BridgeTest` |
+| 30. `Reactor dispatches commands with causal lineage` | `eventing-mediator` | `R668`: `BridgeTest` |
+| 31. `Reactor emits zero commands` | `eventing-mediator` | `R668`: `BridgeTest` |
+| 32. `Sequential command execution and warm state query` | `eventing-actors` | `R669`: `DecideCases` |
+| 33. `Startup hydration from existing stream and snapshot` | `eventing-actors` | `R669`: `SnapshotCases` |
+| 34. `External write resolved by re-hydration retry` | `eventing-actors` | `R670`: `DecideCases` |
+| 35. `Retry ceiling exhausted` | `eventing-actors` | `R670`: `DecideCases` |
+| 36. `Stop after reaching terminal state` | `eventing-actors` | `R671`: `DecideCases` |
+| 37. `Post-commit fan-out skips no-ops and rejections` | `eventing-actors` | `R671`: `DecideCases` |
+| 38. `Deterministic Receive test with in-memory store` | `eventing-actors` | `R672`: `SnapshotCases` |
+| 39. `Poll schedule and immediate Wake` | `eventing-actors` | `R673`: `ProjectCases` |
+| 40. `Exponential backoff and recovery on transient store errors` | `eventing-actors` | `R673`: `ProjectCases` |
+| 41. `Failure limit or non-retryable codec error stops projection actor` | `eventing-actors` | `R673`: `ProjectCases` |
+| 42. `Graceful stop cancels timers and drains current batch` | `eventing-actors` | `R673`: `ProjectCases` |
+| 43. `Reactor handler dispatches commands per stored event` | `eventing-actors` | `R674`: `ProjectCases` |
+| 44. `Scope outlives start hook and releases workers on exit` | `eventing-hosting` | `R676`: `HostCases` |
+| 45. `Four-target execution including wasm-gc` | `eventing-hosting` | **Excluded**: Kyo has no wasm-gc target. The other targets run each suite. |
+| 46. `Virtual clock on wasm-gc and wall clock on event-loop targets` | `eventing-hosting` | `R677`: `SnapshotCases` |
+| 47. `Background startup and coalesced wake signals` | `eventing-hosting` | `R678`: `HostCases` |
+| 48. `Startup catch-up before host ready` | `eventing-hosting` | `R678`: `HostCases` |
+| 49. `Runner factory failure aborts service start` | `eventing-hosting` | `R678`: `HostCases` |
+| 50. `Idle worker exits immediately on stop` | `eventing-hosting` | `R679`: `HostCases` |
+| 51. `In-flight batch drains and saves checkpoint` | `eventing-hosting` | `R679`: `HostCases` |
+| 52. `Terminal failure stops host under StopHost` | `eventing-hosting` | `R680`: `HostCases` |
+| 53. `Terminal failure isolates worker under StopServiceOnly` | `eventing-hosting` | `R680`: `HostCases` |
+| 54. `Hosted reactor processes events and stops cleanly` | `eventing-hosting` | `R681`: `HostCases` |
+
+`StoreErrorTest`, `PolicyTest` and `TelemetryTest` are in `moon-lander-eventing`, and `BridgeTest` is in
+`moon-lander-eventing-mediator`. The `…Cases` are in the public test kit, except `SnapshotCases`. Those cases need a
+snapshot store or the clock of the runtime, so they are in the memory binding of this repository and an external store
+does not run them. `SparseBridgeTest` runs the contract over a store that leaves gaps between global positions. `BaseIsolationTest`, `MediatorIsolationTest` and `ActorsIsolationTest` prove that a module does not
+bring the other ones (`R655`). Laws check the pure parts of the two actors: `DeciderMemoryLaws` and `ProjectionStateLaws`.
+The JVM journeys are `@j217.decide` and `@j217.host` in `eventing.feature`.
+
+### Owner decisions under rule 4 (J2.17)
+
+1. **A failed snapshot save keeps the commit (`R675`).** The source replies with the store error, so the caller cannot
+   tell a lost command from a stored one. Here the caller gets `Accepted`, and the observer gets
+   `Telemetry.SnapshotFailed` at Warning. The next commit tries again.
+2. **The log records have the texts, the levels and the names of the source (`R662`, `R680`).** This changes the records
+   of version 0.1.0.
+3. **The synchronous mediator scenario runs through one Kyo pipeline (`R666`).** `EventBridge.preview` with only immediate
+   work does not suspend. J2.7 ported the synchronous mediator in the same way.
+
+### Differences from the source
+
+| Source | Scala |
+| --- | --- |
+| One published module with four packages | Three modules with one package. The hosted services are in the actor module |
+| One error type for each policy value | One `PolicyError` |
+| A snapshot is used as it is | The actor compares it with the version of its stream, and reads the full stream if the snapshot is ahead. This is one more read |
+| The command is reported after the snapshot save | It is reported before the fan-out and the save |
+| A factory of a runner can fail with each error | `BuildFailed` holds an `EventStoreError`. An exception is a defect and stops the host |
+| Messages to the projection actor | A `RunningProjection` handle with `wake`, `stop`, `join` and `status` |
+| The status has the last error and the last batch size | The status has the phase, the position and the number of events. The observer gets the errors and the sizes |
+| `Stop` replies just before the end | `stop` returns after the end |
+| `BatchProcessed` adds the batches of one pass | It comes for each batch, and an empty poll is a batch of zero events that saves no checkpoint |
+| A reactor makes an actor handler | `ActorReactions.projection(reactor, destination)(message)` changes a failed delivery into a storage error, so the checkpoint stays |
+
+### What is not proven
+
+External event stores, GraalVM Native Image and Wasm have no run here. The shared examples of J2.5 did not change, so the
+pair with MoonBit still covers only retry delays and one shipment.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 
