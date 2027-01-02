@@ -338,7 +338,7 @@ Where the program did not replace the `Clock`, a Scala Native listener SHALL hol
 - **THEN** each client gets its answer, the server still runs, and it serves no connection at the end
 
 #### Scenario: @j37.steady @R671 Many messages on few connections
-- **WHEN** 50 clients make 50,000 invocations, and the server has the heap limit of the load run
+- **WHEN** 50 clients make 100,000 invocations, and the server has the heap limit of the load run
 - **THEN** each invocation gets its result, and the server still runs
 
 #### Scenario: @j37.steady @R671 Timer of a limit that did not pass

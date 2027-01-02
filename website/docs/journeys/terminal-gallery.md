@@ -1,8 +1,8 @@
 # Explore the component gallery
 
-Try fourteen interactive examples in a single terminal. Each preview uses the
+Try sixteen interactive examples in a single terminal. Each preview uses the
 same controls you can compose in your own application. The station readings,
-transfer, forms, commit draft and edits are all simulated.
+transfer, forms, commit draft, 100,000-row stream and edits are all simulated.
 
 Run these commands from the repository root. Start Java separately so the
 gallery can read your keyboard directly.
@@ -22,7 +22,7 @@ the station. **Esc** closes the dialog. A second **Esc** returns to the list.
 
 Use **Up** and **Down** in the list to change examples. **Tab** moves between
 panes. A narrow window shows only the focused pane. Press a hotkey (`1`–`9`,
-`0`, `f`, `p`, `e`, `z`) to jump straight to a preview, or press **/**, type part of
+`0`, `f`, `p`, `e`, `z`, `v`, `h`) to jump straight to a preview, or press **/**, type part of
 its name and press **Enter**.
 
 | Key | Example | Try this in the preview |
@@ -41,6 +41,8 @@ its name and press **Enter**.
 | **p** | [Feedback](terminal-component-kit.md) | Inspect severity badges, step the spinner, push clickable toasts, dismiss the alert banner and open an anchored popover. |
 | **e** | [Editor](terminal-editing.md) | Edit multiline Unicode text with line numbers, word motion (**Ctrl+Left**/**Right**, **Ctrl+W**), undo/redo (**Ctrl+Z**/**Ctrl+Y**) and clipboard copy (**Alt+C**). |
 | **z** | [Fuzzy](terminal-editing.md) | Press **Enter** to open the ranked Unicode `Kit.fuzzyPalette`, try queries like `csc`, `fms`, `café` or `東京` and inspect highlighted matches. |
+| **v** | [Virtual](terminal-scale-highlighting.md) | Browse 100,000 uniform or 2,000 variable-height rows in `O(visible)` with **Up**/**Down**/**PgDn**, toggle `FollowTail` with **f** and heights with **h**. |
+| **h** | [Syntax](terminal-scale-highlighting.md) | Edit live syntax-highlighted code inside `Kit.textArea`, **Tab** to switch between Tree-sitter AST, Lexical, Grammar, Semantic Overlay and Plain engines. |
 
 Changing examples resets the previous fixture. Switching focus or themes
 keeps its state. Press **q** to quit. While a dialog, menu, search or editor

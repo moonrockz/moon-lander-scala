@@ -1,8 +1,20 @@
 package moonrockz.lander.tui
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 import kyo.*
-import moonrockz.lander.tui.app.{Action, App, Damage, Event, Osc52, Osc52Frame, Snapshot, TestApp}
+import moonrockz.lander.tui.app.{
+  Action,
+  App,
+  CellDamage,
+  Damage,
+  Event,
+  Key,
+  Osc52,
+  Osc52Frame,
+  Snapshot,
+  TestApp
+}
 import org.jline.nativ.CLibrary
 import org.jline.terminal.{Attributes, Terminal, TerminalBuilder}
 import org.jline.terminal.spi.{SystemStream, TerminalProvider}
@@ -20,6 +32,22 @@ enum Color:
 /** SGR 1006 pointer tracking policy for interactive JVM terminal sessions. */
 enum MouseTracking:
   case Off, Buttons, All
+
+/** Positive finite tick cadence (`>= 1.millis`) for `RedrawSchedule.Periodic`. */
+opaque type TickInterval = Duration
+
+object TickInterval:
+  val default: TickInterval = 100.millis
+
+  def parse(duration: Duration): Option[TickInterval] =
+    Option.when(duration >= 1.millis && duration < Duration.Infinity)(duration)
+
+  extension (interval: TickInterval) def duration: Duration = interval
+
+/** Redraw wakeup policy for event-driven interactive sessions (`Tui.runEventDriven`). */
+enum RedrawSchedule[+M]:
+  case OnDemand
+  case Periodic(interval: TickInterval, onTick: M)
 
 /** Scoped JVM terminal driver. The caller owns the underlying work. */
 object Tui:
@@ -50,6 +78,31 @@ object Tui:
     drive(app, mode, open(), summary => printLines(summary, Palette.Mono), mouse)(poll)
   }
 
+  /** Event-driven Kyo runtime fueled by a `Channel[M]` and optional `RedrawSchedule`. Wakes
+    * immediately on input, messages, `SIGWINCH`, or periodic ticks without idle polling loops,
+    * batches message bursts via `TestApp.sendBatch`, and renders cell-level patches with DEC Mode
+    * 2026 synchronized output.
+    */
+  def runEventDriven[S, M](
+      app: App[S, M],
+      messages: Channel[M],
+      output: Output = Output.Auto,
+      color: Color = Color.Auto,
+      mouse: MouseTracking = MouseTracking.All,
+      schedule: RedrawSchedule[M] = RedrawSchedule.OnDemand
+  ): S < Async = Sync.defer {
+    val mode = policy(output, color, sys.env)
+    driveEventDriven(
+      app,
+      messages,
+      mode,
+      open(),
+      summary => printLines(summary, Palette.Mono),
+      mouse,
+      schedule
+    )
+  }
+
   /** One report on stderr. Probe dimensions without acquiring a raw terminal. */
   def printReport(
       output: Output = Output.Auto,
@@ -77,6 +130,27 @@ object Tui:
           case None => printLines(render(fallback), Palette.Mono)
   }
 
+  /** True when `output` and the host environment qualify for an interactive terminal session (using
+    * the same policy and TTY checks as `Tui.runApp` / `Tui.runEventDriven` without entering raw
+    * mode). Callers can use this to avoid acquiring optional native resources on non-interactive
+    * runs.
+    */
+  def canRunInteractive(
+      output: Output = Output.Auto,
+      color: Color = Color.Auto,
+      env: Map[String, String] = sys.env
+  ): Boolean =
+    policy(output, color, env) match
+      case Mode.Interactive(_) =>
+        try
+          if !classOf[CLibrary].getModule.isNativeAccessEnabled then false
+          else
+            val provider = TerminalProvider.load("jni")
+            SystemStream.values().forall(provider.isSystemStream) &&
+            CLibrary.getTerminalWidth(2) > 1
+        catch case NonFatal(_) | _: LinkageError => false
+      case _ => false
+
   private def printLines(view: View, palette: Palette): Unit =
     val out = System.err
     val writer = new java.io.PrintWriter(out, false, out.charset())
@@ -98,6 +172,32 @@ object Tui:
     case Acquired
     case Entered(mouse: MouseTracking)
     case Closed
+
+  private[tui] enum ResizeSignal:
+    case Idle, Pending
+
+  /** Single-owner lifecycle for the optional periodic tick fiber so no live fiber handle is ever
+    * removed from `tickRunner` before its interruption completes.
+    */
+  private[tui] enum TickRunner:
+    case Disarmed
+    case Armed(fiber: Fiber[Unit, Any])
+    case Disarming(fiber: Fiber[Unit, Any])
+    case Closed
+
+  /** Single-owner lifecycle for blocking terminal input reads so teardown interrupts an active read
+    * and stops bracketed-paste loops before `Screen.close()` runs.
+    */
+  private[tui] enum InputState:
+    case Idle
+    case Reading(thread: Thread)
+    case Stopping
+
+  private[tui] enum Wake[+M]:
+    case Input(events: Vector[Event[Nothing]])
+    case Msg(value: M)
+    case Resize
+    case Tick(value: M)
 
   private[tui] def policy(output: Output, color: Color, env: Map[String, String]): Mode =
     val supported = env
@@ -241,6 +341,322 @@ object Tui:
     end match
   end drive
 
+  private val maxBurstPerFrame: Int = 256
+  private val wakeCapacity: Int = 1024
+
+  private[tui] def driveEventDriven[S, M](
+      app: App[S, M],
+      messages: Channel[M],
+      mode: Mode,
+      acquire: => Option[Device],
+      printSummary: View => Unit,
+      mouse: MouseTracking = MouseTracking.All,
+      schedule: RedrawSchedule[M] = RedrawSchedule.OnDemand
+  ): S < Async =
+    def finish(state: S): S < Sync = Sync.defer {
+      if mode != Mode.Silent then printSummary(app.summary(state))
+      state
+    }
+
+    def batch(state: S): S < Async = Async.defer {
+      if app.finished(state) then finish(state)
+      else
+        Abort.run[Closed](messages.take).flatMap {
+          case Result.Success(message) =>
+            app.update(state, message) match
+              case Action.Continue(next) => batch(next)
+              case Action.Focus(next, _) => batch(next)
+              case Action.Copy(next, _, _) => batch(next)
+              case Action.Exit(end) => finish(end)
+          case Result.Failure(_) => finish(state)
+          case Result.Panic(ex) => Abort.panic(ex)
+        }
+    }
+
+    def flushCopies(screen: Screen, runtime: TestApp[S, M]): TestApp[S, M] =
+      val (flushed, writes) = runtime.drainCopies
+      writes.foreach(w => screen.writeOsc52(Osc52.encodeCopy(w)))
+      flushed
+
+    def forwardMessages(wake: Channel[Wake[M]]): Unit < Async =
+      Abort.run[Closed](messages.take).flatMap {
+        case Result.Success(m) =>
+          Abort.run[Closed](wake.put(Wake.Msg(m))).flatMap {
+            case Result.Success(_) => forwardMessages(wake)
+            case Result.Failure(_) => Kyo.unit
+            case Result.Panic(ex) => Abort.panic(ex)
+          }
+        case Result.Failure(_) => Kyo.unit
+        case Result.Panic(ex) => Abort.panic(ex)
+      }
+
+    def forwardInput(screen: Screen, wake: Channel[Wake[M]]): Unit < Async =
+      Async.defer {
+        Sync
+          .defer {
+            if screen.isInputStopping then Left(())
+            else
+              try Right(screen.waitBatch(ReadWait.Idle))
+              catch
+                case _: java.io.InterruptedIOException | _: InterruptedException => Left(())
+                case NonFatal(_) => Right(Vector(Event.Press(Key.Eof)))
+          }
+          .flatMap {
+            case Left(()) => Kyo.unit
+            case Right(_) if screen.isInputStopping => Kyo.unit
+            case Right(events) if events.isEmpty => forwardInput(screen, wake)
+            case Right(events) =>
+              val reachedEof = events.contains(Event.Press(Key.Eof))
+              Abort.run[Closed](wake.put(Wake.Input(events))).flatMap {
+                case Result.Success(_) =>
+                  if reachedEof || screen.isInputStopping then Kyo.unit
+                  else forwardInput(screen, wake)
+                case Result.Failure(_) => Kyo.unit
+                case Result.Panic(ex) => Abort.panic(ex)
+              }
+          }
+      }
+
+    def runTick(interval: TickInterval, onTick: M, wake: Channel[Wake[M]]): Unit < Async =
+      Async.sleep(interval.duration).andThen {
+        Abort.run[Closed](wake.offer(Wake.Tick(onTick))).flatMap {
+          case Result.Success(_) => runTick(interval, onTick, wake)
+          case Result.Failure(_) => Kyo.unit
+          case Result.Panic(ex) => Abort.panic(ex)
+        }
+      }
+
+    def syncTick(
+        tickRunner: AtomicReference[TickRunner],
+        wake: Channel[Wake[M]],
+        state: S
+    ): Unit < Async = schedule match
+      case RedrawSchedule.OnDemand => Kyo.unit
+      case RedrawSchedule.Periodic(interval, onTick) =>
+        val shouldRun = !app.finished(state)
+        if shouldRun then
+          Sync.defer(tickRunner.get()).flatMap {
+            case TickRunner.Disarmed =>
+              Async.uninterruptible {
+                Fiber.initUnscoped(runTick(interval, onTick, wake)).flatMap { f =>
+                  Sync
+                    .defer(tickRunner.compareAndSet(TickRunner.Disarmed, TickRunner.Armed(f)))
+                    .flatMap {
+                      case true => Kyo.unit
+                      case false => f.interruptAwait.unit
+                    }
+                }
+              }
+            case _ => Kyo.unit
+          }
+        else
+          Async.uninterruptible {
+            Sync
+              .defer {
+                tickRunner.get() match
+                  case armed @ TickRunner.Armed(f) =>
+                    val disarming = TickRunner.Disarming(f)
+                    if tickRunner.compareAndSet(armed, disarming) then Some((f, disarming))
+                    else None
+                  case _ => None
+              }
+              .flatMap {
+                case Some((f, disarming)) =>
+                  f.interruptAwait.unit.andThen(
+                    Sync.defer {
+                      val _ = tickRunner.compareAndSet(disarming, TickRunner.Disarmed)
+                    }
+                  )
+                case None => Kyo.unit
+              }
+          }
+        end if
+
+    def drainBurst(
+        wake: Channel[Wake[M]],
+        first: Wake[M]
+    ): Vector[Wake[M]] < Sync =
+      def pull(acc: Vector[Wake[M]], remaining: Int): Vector[Wake[M]] < Sync =
+        if remaining <= 0 then acc
+        else
+          Abort.run[Closed](wake.poll).flatMap {
+            case Result.Success(Present(item)) => pull(acc :+ item, remaining - 1)
+            case _ => acc
+          }
+      pull(Vector(first), maxBurstPerFrame - 1)
+
+    def applyBurst(
+        screen: Screen,
+        resizeSignal: AtomicReference[ResizeSignal],
+        initial: TestApp[S, M],
+        burst: Vector[Wake[M]]
+    ): TestApp[S, M] =
+      var acc = initial
+      val pendingMsgs = Vector.newBuilder[M]
+      var pendingCount = 0
+
+      def flushPending(): Unit =
+        if pendingCount > 0 && !acc.stopped then
+          acc = acc.sendBatch(pendingMsgs.result())
+          pendingMsgs.clear()
+          pendingCount = 0
+
+      var i = 0
+      while i < burst.size && !acc.stopped do
+        burst(i) match
+          case Wake.Msg(m) =>
+            pendingMsgs += m
+            pendingCount += 1
+          case Wake.Tick(m) =>
+            flushPending()
+            if !acc.stopped && !app.finished(acc.state) then
+              pendingMsgs += m
+              pendingCount += 1
+          case Wake.Resize =>
+            flushPending()
+            if !acc.stopped then
+              resizeSignal.set(ResizeSignal.Idle)
+              acc = acc.resize(screen.size)
+          case Wake.Input(events) =>
+            flushPending()
+            var j = 0
+            while j < events.size && !acc.stopped do
+              acc = acc.step(events(j))
+              j += 1
+        end match
+        i += 1
+      end while
+      flushPending()
+      if !acc.stopped && resizeSignal.getAndSet(ResizeSignal.Idle) == ResizeSignal.Pending then
+        acc = acc.resize(screen.size)
+      flushCopies(screen, acc)
+    end applyBurst
+
+    def runLoop(
+        screen: Screen,
+        wake: Channel[Wake[M]],
+        resizeSignal: AtomicReference[ResizeSignal],
+        tickRunner: AtomicReference[TickRunner]
+    ): S < Async =
+      def step(
+          runtime: TestApp[S, M],
+          last: Option[Snapshot]
+      ): S < Async =
+        syncTick(tickRunner, wake, runtime.state).andThen {
+          Abort.run[Closed](wake.take).flatMap {
+            case Result.Failure(_) => Sync.defer(runtime.state)
+            case Result.Panic(ex) => Abort.panic(ex)
+            case Result.Success(first) =>
+              drainBurst(wake, first).flatMap { burst =>
+                val next = applyBurst(screen, resizeSignal, runtime, burst)
+                if next.stopped then Sync.defer(next.state)
+                else
+                  Sync
+                    .defer(screen.drawCells(next.snapshot.diffCells(last)))
+                    .andThen(
+                      step(next, Some(next.snapshot))
+                    )
+              }
+          }
+        }
+
+      Sync
+        .defer {
+          val init = flushCopies(screen, TestApp(app, screen.size))
+          screen.drawCells(init.snapshot.diffCells(None))
+          init
+        }
+        .flatMap { init =>
+          if init.stopped then Sync.defer(init.state)
+          else step(init, Some(init.snapshot))
+        }
+    end runLoop
+
+    def stopFiberAsync(fiber: Fiber[Unit, Any]): Unit < Async =
+      fiber.interruptAwait.unit
+
+    def stopFiberSync(fiber: Fiber[Unit, Any]): Unit < Sync =
+      fiber.done.flatMap {
+        case true => Kyo.unit
+        case false => fiber.interrupt.andThen(fiber.block(2.seconds).unit)
+      }
+
+    def stopTickAsync(ref: AtomicReference[TickRunner]): Unit < Async =
+      Async.uninterruptible {
+        Sync.defer(ref.getAndSet(TickRunner.Closed)).flatMap {
+          case TickRunner.Armed(f) => stopFiberAsync(f)
+          case TickRunner.Disarming(f) => stopFiberAsync(f)
+          case _ => Kyo.unit
+        }
+      }
+
+    mode match
+      case Mode.Silent | Mode.Plain => batch(app.initial)
+      case Mode.Interactive(palette) =>
+        // Acquire and release synchronously on the owning fiber in strict LIFO order so
+        // fibers stop, WINCH restores, and screen.close() finishes before interruptAwait returns.
+        Sync.acquireReleaseWith(
+          Sync.defer(
+            acquire.map { dev =>
+              val screen = new Screen(dev, palette, mouse)
+              try
+                screen.enter()
+                screen
+              catch
+                case NonFatal(e) =>
+                  try screen.close()
+                  catch case NonFatal(suppressed) => e.addSuppressed(suppressed)
+                  throw e
+            }
+          )
+        )(screen => Sync.defer(screen.foreach(_.close()))) {
+          case None => batch(app.initial)
+          case Some(screen) =>
+            val resizeSignal = new AtomicReference[ResizeSignal](ResizeSignal.Idle)
+            val tickRunner = new AtomicReference[TickRunner](TickRunner.Disarmed)
+            Sync.acquireReleaseWith(Channel.initUnscoped[Wake[M]](wakeCapacity))(_.closeDiscard) {
+              wake =>
+                Sync.acquireReleaseWith(
+                  Sync.defer {
+                    import kyo.AllowUnsafe.embrace.danger
+                    screen.handleWinch { () =>
+                      if resizeSignal.compareAndSet(ResizeSignal.Idle, ResizeSignal.Pending) then
+                        val _ = wake.unsafe.offer(Wake.Resize)
+                    }
+                  }
+                )(prev => Sync.defer(screen.restoreWinch(prev))) { _ =>
+                  Sync.acquireReleaseWith(Sync.defer(tickRunner)) { ref =>
+                    Sync.defer(ref.getAndSet(TickRunner.Closed)).flatMap {
+                      case TickRunner.Armed(f) => stopFiberSync(f)
+                      case TickRunner.Disarming(f) => stopFiberSync(f)
+                      case _ => Kyo.unit
+                    }
+                  } { _ =>
+                    Sync.acquireReleaseWith(Fiber.initUnscoped(forwardMessages(wake)))(
+                      stopFiberSync
+                    ) { msgFiber =>
+                      Sync.acquireReleaseWith(Fiber.initUnscoped(forwardInput(screen, wake))) {
+                        inputFiber =>
+                          Sync.defer(screen.stopInput()).andThen(stopFiberSync(inputFiber))
+                      } { inputFiber =>
+                        runLoop(screen, wake, resizeSignal, tickRunner).flatMap { end =>
+                          // Non-blocking async stop on normal exit so sync finalizers see done == true
+                          Sync
+                            .defer(screen.stopInput())
+                            .andThen(stopFiberAsync(inputFiber))
+                            .andThen(stopFiberAsync(msgFiber))
+                            .andThen(stopTickAsync(tickRunner))
+                            .map(_ => end)
+                        }
+                      }
+                    }
+                  }
+                }
+            }
+        }
+    end match
+  end driveEventDriven
+
   private[tui] object Screen:
     private[tui] object ModeFrames:
       opaque type EnableModes = String
@@ -272,9 +688,27 @@ object Tui:
       case value if value >= 0 && value <= 0xffff => Read.CodeUnit(value.toChar)
       case _ => Read.Expired
 
-    def charSource(reader: NonBlockingReader): CharSource = new CharSource:
-      def read(wait: ReadWait): Read = decodeRead(reader.read(wait.millis))
-      def peek(wait: ReadWait): Read = decodeRead(reader.peek(wait.millis))
+    def charSource(
+        reader: NonBlockingReader,
+        inputState: AtomicReference[InputState] = new AtomicReference(InputState.Idle)
+    ): CharSource = new CharSource:
+      private def guarded(op: => Int): Read =
+        val reading = InputState.Reading(Thread.currentThread())
+        if !inputState.compareAndSet(InputState.Idle, reading) then Read.Eof
+        else
+          try decodeRead(op)
+          catch
+            case _: java.io.InterruptedIOException | _: InterruptedException =>
+              val _ = Thread.interrupted()
+              Read.Eof
+          finally
+            val _ = inputState.compareAndSet(reading, InputState.Idle)
+            // Clear any late interrupt delivered right as op returned so worker threads stay clean.
+            if inputState.get() == InputState.Stopping then
+              val _ = Thread.interrupted()
+
+      def read(wait: ReadWait): Read = guarded(reader.read(wait.millis))
+      def peek(wait: ReadWait): Read = guarded(reader.peek(wait.millis))
 
     def enableSequences(mouse: MouseTracking): EnableModes = EnableModes.forMouse(mouse)
     def disableSequences(mouse: MouseTracking): DisableModes = DisableModes.forMouse(mouse)
@@ -282,11 +716,19 @@ object Tui:
 
   final private[tui] class Screen(device: Device, palette: Palette, mouse: MouseTracking):
     private val terminal = device.terminal
-    private val source = Screen.charSource(terminal.reader())
+    private val inputState = new AtomicReference[InputState](InputState.Idle)
+    private val source = Screen.charSource(terminal.reader(), inputState)
     private val decoder = new TerminalInput.Decoder(source)
     private var lifecycle: ScreenState = ScreenState.Acquired
 
     def state: ScreenState = lifecycle
+    def isInputStopping: Boolean = inputState.get() == InputState.Stopping
+
+    /** Signal any in-flight or future input read to abort immediately before `close()` runs. */
+    def stopInput(): Unit =
+      inputState.getAndSet(InputState.Stopping) match
+        case InputState.Reading(thread) => thread.interrupt()
+        case _ => ()
 
     def enter(): Unit = lifecycle match
       case ScreenState.Acquired =>
@@ -317,8 +759,17 @@ object Tui:
       Viewport(Columns(current.getColumns.max(1) - 1), Rows(current.getRows))
 
     def readBatch(): Vector[Event[Nothing]] = decoder.decodeBatch()
+    def waitBatch(firstWait: ReadWait): Vector[Event[Nothing]] = decoder.decodeBatch(firstWait)
     def hasBufferedInput: Boolean =
       decoder.isDrainingPaste || source.peek(ReadWait.Poll).isInstanceOf[Read.CodeUnit]
+
+    def handleWinch(onResize: () => Unit): Terminal.SignalHandler =
+      val handler: Terminal.SignalHandler = _ => onResize()
+      Option(terminal.handle(Terminal.Signal.WINCH, handler))
+        .getOrElse(Terminal.SignalHandler.SIG_DFL)
+
+    def restoreWinch(previous: Terminal.SignalHandler): Unit =
+      val _ = terminal.handle(Terminal.Signal.WINCH, previous)
 
     private lazy val charset = terminal.encoding()
 
@@ -346,5 +797,36 @@ object Tui:
           if edits.isEmpty then return
           edits.foreach(edit => paint(edit.offset, edit.line))
       if out.checkError() then throw new IOException("terminal write failed")
+
+    /** Paint cell-granularity damage with normalized SGR coalescing, BCE-safe `\u001b[0m\u001b[K`
+      * tail erasure, and DEC Mode 2026 synchronized output on `Repaint` and multi-patch updates.
+      */
+    def drawCells(damage: CellDamage): Unit =
+      val out = terminal.writer()
+      damage match
+        case CellDamage.Repaint(frame) =>
+          out.print("\u001b[?2026h\u001b[2J")
+          var i = 0
+          while i < frame.lines.size do
+            out.print(s"\u001b[${i + 1};1H\u001b[2K")
+            TerminalStyle.writeSequence(frame.lines(i).spans, palette, charset, out)
+            i += 1
+          out.print("\u001b[?2026l")
+          terminal.flush()
+        case CellDamage.Patches(patches) =>
+          if patches.isEmpty then return
+          val sync = patches.size > 1
+          if sync then out.print("\u001b[?2026h")
+          var i = 0
+          while i < patches.size do
+            val p = patches(i)
+            out.print(s"\u001b[${p.row.count + 1};${p.column.count + 1}H")
+            TerminalStyle.writeSequence(p.spans, palette, charset, out, p.tail)
+            i += 1
+          if sync then out.print("\u001b[?2026l")
+          terminal.flush()
+      end match
+      if out.checkError() then throw new IOException("terminal write failed")
+    end drawCells
   end Screen
 end Tui

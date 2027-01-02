@@ -10,7 +10,8 @@ Only the JVM driver acquires a terminal.
 | --- | --- | --- |
 | Render and test in memory | `tui.jvm`, `tui.js`, `tui.native` | `moon-lander-tui` |
 | Run a JVM terminal session | `tuiTerminal` | `moon-lander-tui-terminal` |
-| Try the simulated toolchain and task plan | `tuiDemo` | Local example only |
+| Add JVM Tree-sitter AST highlighting | `tuiTreesitter` | `moon-lander-tui-treesitter` |
+| Try the simulated toolchain, gallery and explorer | `tuiDemo` | Local example only |
 
 In this build, use `.dependsOn(tuiTerminal)` for a JVM app. The driver
 includes the portable model, Kyo and JLine. Shared sources can use the
@@ -29,7 +30,7 @@ mise exec -- java @target/tui.args
 
 Run `mise exec -- java @target/tui.args --gallery` to try the
 [component gallery](../../website/docs/journeys/terminal-gallery.md).
-Use `1` through `9`, `0`, `f`, `p`, `e` and `z` to jump to an example, `t` to switch themes and `Esc`
+Use `1` through `9`, `0`, `f`, `p`, `e`, `z`, `v` and `h` to jump to an example, `t` to switch themes and `Esc`
 to return to the list.
 
 Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
@@ -72,6 +73,13 @@ grapheme-accurate multiline `Kit.textArea`, bounded undo/redo history,
 ranked Unicode `Kit.fuzzyPalette` and sanitized OSC 52 clipboard copy.
 See [Multiline editing, undo/redo, fuzzy search and clipboard](../../website/docs/journeys/terminal-editing.md).
 
+Try `--explorer` for a simulated 100,000-row virtualized log/task explorer
+(`Kit.virtualList`) paired with a live multi-strategy syntax-highlighted
+`Kit.textArea` (Tree-sitter AST, Lexical, Declarative Grammar, Semantic
+Overlay and Plain), cell-granularity diffing, DEC Mode 2026 synchronized
+output and Kyo `Channel`-driven `Tui.runEventDriven`.
+See [Scale, virtual lists, syntax highlighting and event-driven runtime](../../website/docs/journeys/terminal-scale-highlighting.md).
+
 Press **m** or **F9** in the pane example to open [keyboard menus](../../website/docs/journeys/terminal-menus.md), including checked commands and submenus.
 
 ## Build a workflow
@@ -94,6 +102,10 @@ Press **m** or **F9** in the pane example to open [keyboard menus](../../website
 - [Multiline editing, undo/redo, fuzzy search and clipboard](../../website/docs/journeys/terminal-editing.md)
   with `TextBuffer`, `EditorState`, `Kit.textArea`, `History`, `Fuzzy`,
   `Kit.fuzzyPalette`, `ClipboardText`, `Action.Copy` and `Osc52`.
+- [Scale, virtual lists, syntax highlighting and event-driven runtime](../../website/docs/journeys/terminal-scale-highlighting.md)
+  with `SyntaxHighlighter`, `LexicalHighlighter`, `GrammarHighlighter`,
+  `SemanticHighlighter`, `TreeSitterHighlighter`, `Kit.virtualList`,
+  `Snapshot.diffCells` and `Tui.runEventDriven`.
 - [Create a dashboard and data grid](../../website/docs/journeys/terminal-grids.md)
   with `View.grid` and `Kit.grid`. The app decides whether to persist edits.
 - [Read the fixture](../tui-demo/src/main/scala/moonrockz/lander/tui/demo/Toolchain.scala)
@@ -106,7 +118,7 @@ The [grid tests](src/test/scala/moonrockz/lander/tui/GridTest.scala) show how to
 send keys, resize, check validation errors and inspect immutable state.
 
 ```sh
-mise exec -- sbt "tuiJVM/testFull; tuiJS/testFull; tuiNative/testFull; tuiTerminal/testFull; acceptance/testFull"
+mise exec -- sbt "tuiJVM/testFull; tuiJS/testFull; tuiNative/testFull; tuiTerminal/testFull; tuiTreesitter/testFull; acceptance/testFull"
 ```
 
 For the full repository check, including browser tests and the documentation

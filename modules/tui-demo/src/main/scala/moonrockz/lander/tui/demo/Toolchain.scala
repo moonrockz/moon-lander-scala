@@ -2,7 +2,18 @@ package moonrockz.lander.tui.demo
 
 import kyo.*
 import moonrockz.lander.tui.{View as Block, *}
-import moonrockz.lander.tui.app.{Action, App, Grid, Id, Key, Kit, View}
+import moonrockz.lander.tui.app.{
+  Action,
+  App,
+  Grid,
+  Id,
+  Key,
+  Kit,
+  PositiveRows,
+  SyntaxHighlighter,
+  View
+}
+import moonrockz.lander.tui.treesitter.{TreeSitterError, TreeSitterHighlighter, TreeSitterLanguage}
 
 object Toolchain:
   private enum Provider:
@@ -373,6 +384,77 @@ object Toolchain:
         .getOrElse(sys.error("terminal demo failed"))
     end runTickedFixture
 
+    def optionalTreeSitter(
+        lang: TreeSitterLanguage
+    ): Option[SyntaxHighlighter] < (Scope & Sync) =
+      if !Tui.canRunInteractive(
+          output,
+          color,
+          sys.env
+        ) || !TreeSitterHighlighter.isNativeAccessAvailable
+      then None
+      else
+        Abort.run[TreeSitterError](TreeSitterHighlighter.resource(lang)).map {
+          case Result.Success(hl) => Some(hl)
+          case _ => None
+        }
+
+    def runExplorer(): Unit =
+      val options = args.toVector.filterNot(_ == "--explorer")
+      if options.contains("--table") then
+        if output != Output.Machine then System.err.println("Choose one terminal example.")
+        sys.exit(2)
+      val theme = load(options, Explorer.app.theme)
+      val programEffect: Unit < Async = Scope.run {
+        for
+          scalaTs <- optionalTreeSitter(TreeSitterLanguage.scala)
+          jsonTs <- optionalTreeSitter(TreeSitterLanguage.json)
+          ch <- Channel.init[Explorer.Msg](64)
+          streamInterval = TickInterval.parse(150.millis).getOrElse(TickInterval.default)
+          batchCount = PositiveRows.parse(5).getOrElse(PositiveRows.one)
+          themed = Explorer.application(theme, Explorer.Highlighters(scalaTs, jsonTs))
+          _ <- Tui.runEventDriven(
+            themed,
+            ch,
+            output,
+            color,
+            MouseTracking.All,
+            RedrawSchedule.Periodic(streamInterval, Explorer.Msg.AppendRows(batchCount))
+          )
+        yield ()
+      }
+      val _ = Sync.Unsafe
+        .evalOrThrow(
+          Fiber
+            .initUnscoped(programEffect)
+            .map(_.block(Duration.Infinity))
+        )
+        .getOrElse(sys.error("terminal demo failed"))
+    end runExplorer
+
+    def runGallery(): Unit =
+      val options = args.toVector.filterNot(_ == "--gallery")
+      if options.contains("--table") then
+        if output != Output.Machine then System.err.println("Choose one terminal example.")
+        sys.exit(2)
+      val theme = load(options, Gallery.app.theme)
+      val programEffect: Unit < Async = Scope.run {
+        for
+          scalaTs <- optionalTreeSitter(TreeSitterLanguage.scala)
+          themed = Gallery.application(theme, scalaTs)
+          _ <- Tui.runApp(themed, output, color)(None)
+        yield ()
+      }
+      val _ = Sync.Unsafe
+        .evalOrThrow(
+          Fiber
+            .initUnscoped(programEffect)
+            .map(_.block(Duration.Infinity))
+        )
+        .getOrElse(sys.error("terminal demo failed"))
+    end runGallery
+
+    if args.contains("--explorer") then return runExplorer()
     if args.contains("--commit") then
       return runTickedFixture("--commit", CommitEditor.app.theme, CommitEditor.Msg.Tick)(
         CommitEditor.application
@@ -381,8 +463,7 @@ object Toolchain:
       return runTickedFixture("--settings", Settings.app.theme, Settings.Msg.Tick)(
         Settings.application
       )
-    if args.contains("--gallery") then
-      return runFixture("--gallery", Gallery.app.theme)(Gallery.application)
+    if args.contains("--gallery") then return runGallery()
     if args.contains("--panes") then
       return runFixture("--panes", Panes.app.theme)(t => Panes.app.copy(theme = t))
     if args.contains("--workspace") then

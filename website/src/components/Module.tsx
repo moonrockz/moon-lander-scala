@@ -24,7 +24,7 @@ function targets(name: ModuleName) {
   const project = name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
   if (name === 'browser') return [['Scala.js', project]];
   if (nativeOnly(name)) return [['Native', project + 'Native']];
-  if (name === 'lander' || name === 'tui-terminal') return [['JVM', project]];
+  if (name === 'lander' || name === 'tui-terminal' || name === 'tui-treesitter') return [['JVM', project]];
   return [['JVM', project + 'JVM'], ['Scala.js', project + 'JS'], ['Native', project + 'Native']];
 }
 

@@ -9,6 +9,8 @@ enum Role:
   case MenuPopup, MenuDisabled, MenuSeparator
   case ScrollbarTrack, ScrollbarThumb
   case Card, CardFrame, CardTitle, Badge, Divider, Popover, PopoverFrame, Toast, Match
+  case SyntaxKeyword, SyntaxType, SyntaxFunction, SyntaxString, SyntaxNumber
+  case SyntaxComment, SyntaxOperator, SyntaxAttribute, SyntaxConstant, SyntaxProperty, SyntaxError
 
 enum Mark:
   case Clear, Marked

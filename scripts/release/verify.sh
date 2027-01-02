@@ -14,6 +14,7 @@ artifacts=(
   moon-lander-signalr-client-net_native0.5_3
   moon-lander-signalr-net_native0.5_3
   moon-lander-signalr-server-net_native0.5_3
+  moon-lander-tui-treesitter_3
 )
 for module in "${modules[@]}"; do
   artifacts+=("moon-lander-$module"_{3,sjs1_3,native0.5_3})
