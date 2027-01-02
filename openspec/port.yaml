@@ -402,13 +402,18 @@ capabilities:
       R120-R130 and R603 cover routing, negotiate versions, attach once by token, expiry, session
       limits, drain, request admission, the fallback, response values, the listener and
       slow clients. HubEndpoint and the HTTP/1.1 and RFC 6455 codec run on JVM, JS and
-      Native in memory. The HubServer listener is JVM-only on the kyo-net NIO backend
-      with loopback evidence. The timers of R124 have memory evidence only.
-      No TLS, CORS, JS or Native listener.
+      Native in memory. The HubServer listener runs on the JVM on the kyo-net NIO
+      backend, and on Scala Native for Linux on epoll (the module signalr-server-net,
+      R670), with loopback evidence. R671 and R672 keep its memory bounded under load,
+      with a load run on Linux (mise run check:signalr-load). The timers of R124 have
+      memory evidence only. No TLS, CORS or JS listener, and no Native listener on macOS
+      (getkyo/kyo#2283) or Windows (issue 99).
     wave: J3
     modules:
       - moon-lander-signalr
       - moon-lander-signalr-server
+      - moon-lander-signalr-server-net
+      - moon-lander-signalr-net
       - moon-lander-signalr-tck
   - source: signalr-client
     target: signalr-client
@@ -432,6 +437,7 @@ capabilities:
       - moon-lander-signalr
       - moon-lander-signalr-client
       - moon-lander-signalr-client-net
+      - moon-lander-signalr-net
       - moon-lander-signalr-tck
   - source: signalr-authentication
     target: signalr-authentication
@@ -450,21 +456,20 @@ capabilities:
     target: signalr-compatibility
     status: partial
     note: >-
-      R145-R150 run one scenario list on nineteen pairs with `mise run check:signalr`: the JVM
-      server with the JVM client, the Scala Native client, the Scala.js client in Node.js, Bun
+      R145-R150 run one scenario list on thirty pairs with `mise run check:signalr`: the JVM
+      server and the Scala Native server, each with the JVM client, the Scala Native client, the Scala.js client in Node.js, Bun
       and a page of Chromium,
       the .NET clients 10 and 11, and `@microsoft/signalr` 10.x and 11.x in Node.js and Bun;
       and the JVM client, the Scala Native client and the Scala.js client in Node.js and Bun
       with the ASP.NET Core hubs 10 and 11. R158 runs the same clients, without the page,
-      against a silent server. R614 reports the runs of the Scala Native client as not run on
-      macOS and Windows. R159 sends SIGINT and SIGTERM to a hub that a host of this port runs and
+      against a silent server. R614 reports the runs of the Scala Native client and server as not
+      run on macOS and Windows. R159 sends SIGINT and SIGTERM to a hub that a host of this port runs and
       to the ASP.NET Core hubs 10 and 11: each server ends with 0, where the source ends with
       130 or 143 (PORTING.md J3.4). R169 runs that leg on Linux and macOS, and with Ctrl+C on
       Windows, where the three SIGTERM runs do not run (PORTING.md J3.5). The source has 24
-      pairs: a second server has no counterpart here, because this port has no listener on
-      Scala Native. The
-      page of Chromium runs against our server only and leaves out the two scenarios of the
-      hub on another port.
+      pairs with two servers, and each has a counterpart here. Still open: the native pairs
+      on macOS, which the source runs. The page of Chromium runs against our servers only
+      and leaves out the two scenarios of the hub on another port.
     wave: J3
     modules:
       - moon-lander-signalr-compat
