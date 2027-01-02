@@ -139,7 +139,8 @@ class WorkflowTest extends Test[Any]:
     assert(runner.contains("$env:GC_MAXIMUM_HEAP_SIZE = '4G'"))
     assert(runner.contains("[test-counts") && runner.contains("[error"))
     // `kyo-net` has no Scala Native backend for Windows, so the projects that link it stay out.
-    val notOnWindows = List("signalrClientNet", "signalrCompat")
+    val notOnWindows =
+      List("signalrNet", "signalrServerNet", "signalrClientNet", "signalrCompat")
     assert(notOnWindows.diff(tested) == Nil, "an exception that names no project")
     halves.foreach { name =>
       val linuxTask = runs("test:native:" + name)
@@ -224,13 +225,20 @@ class WorkflowTest extends Test[Any]:
     assert(action.contains("SIGNALR_RING: ${{ runner.os == 'Linux' && 'ready' || '' }}"))
     assert(task.contains("    mise run check:signalr-backend\n"))
     val backend = read("mise-tasks/check/signalr-backend")
-    List("check no-name", "check after-http", "KYO_NET_BACKEND=io_uring check io-uring").foreach(
-      line => assert(backend.contains("\n" + line + "\n"), line)
-    )
+    List(
+      "check no-name",
+      "check server-first",
+      "check after-http",
+      "KYO_NET_BACKEND=io_uring check io-uring"
+    ).foreach(line => assert(backend.contains("\n" + line + "\n"), line))
     // The job with no liburing runs the same cases and has to find no ring.
     val native = workflow.substring(workflow.indexOf("\n  native:"), workflow.indexOf("\n  tck:"))
     assert(native.contains("run: mise run check:signalr-backend\n"))
     assert(native.contains("SIGNALR_RING: missing\n") && !native.contains("liburing-dev"))
+    // The load run is in the job that each change of a SignalR module selects.
+    assert(
+      action.contains("    - if: runner.os == 'Linux'\n      run: mise run check:signalr-load\n")
+    )
     assert(task.trim.endsWith("exec sbt \"signalrCompatJVM/run $*$required\""))
   }
 end WorkflowTest

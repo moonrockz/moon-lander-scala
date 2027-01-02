@@ -15,7 +15,9 @@ export const groups = {
   'Messaging and access': {
     mediator: 'Dispatch requests and publish notifications',
     actors: 'Give mutable work a single mailbox owner',
-    eventing: 'Connect decisions, stored events and projections',
+    eventing: 'Classify store errors, plan retries and report events',
+    'eventing-mediator': 'Send commands and notify after a commit',
+    'eventing-actors': 'Own a stream and run hosted projections',
     auth: 'Make access decisions from verified claims',
   },
   'Real-time applications': {
@@ -23,6 +25,7 @@ export const groups = {
     hubs: 'Bind handlers and route calls to clients',
     'signalr-server': 'Expose a hub over HTTP and WebSockets',
     'signalr-client': 'Connect to a hub and invoke a method',
+    'signalr-server-net': 'Listen for hub clients on Scala Native',
     'signalr-client-net': 'Carry the client over the network on Scala Native',
   },
   'Documents and terminals': {

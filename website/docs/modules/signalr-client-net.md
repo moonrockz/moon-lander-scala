@@ -51,5 +51,9 @@ On a machine with the liburing headers, add `-luring`. `kyo-net` compiles its
 A program that uses the connection core with a `ClientTransport` of its
 own depends on `signalr-client` only, and needs none of this.
 
+The module brings in `moon-lander-signalr-net`, which chooses the network
+backend for it and for [signalr-server-net](signalr-server-net.md). It has no
+public API, so you do not add it yourself.
+
 See [the network guide](../journeys/signalr-network.md#the-client-transport-on-scala-native)
 for the network backend and the trusted certificates.

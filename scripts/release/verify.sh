@@ -4,14 +4,18 @@ set -euo pipefail
 version=${1:?provide the release version}
 cd target/sona-staging
 modules=(
-  actors actors-tck auth auth-tck config config-tck core diagnostics eventing eventing-tck
+  actors actors-tck auth auth-tck config config-tck core diagnostics eventing
+  eventing-actors eventing-mediator eventing-tck
   hosting hosting-logging hosting-tck hubs logging logging-config logging-sinks logging-tck
   mediator mediator-tck notebooks notebooks-tck openrpc openrpc-tck signalr signalr-client
   signalr-server signalr-tck signalr-testkit testkit tui
 )
 artifacts=(
   moon-lander_3 moon-lander-browser_sjs1_3 moon-lander-tui-terminal_3
-  moon-lander-tui-treesitter_3 moon-lander-signalr-client-net_native0.5_3
+  moon-lander-signalr-client-net_native0.5_3
+  moon-lander-signalr-net_native0.5_3
+  moon-lander-signalr-server-net_native0.5_3
+  moon-lander-tui-treesitter_3
 )
 for module in "${modules[@]}"; do
   artifacts+=("moon-lander-$module"_{3,sjs1_3,native0.5_3})

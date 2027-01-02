@@ -273,7 +273,7 @@ object Verdict:
 
   def of(pair: Pair, failures: Vector[Failure]): Verdict = of(Run.OfPair(pair), failures)
 
-/** A system with runs of its own: signal runs, and on Linux the runs of the Scala Native client.
+/** A system with runs of its own: signal runs, and on Linux the runs of the Scala Native program.
   * `word` names it for `--require-runs`, and `title` in a sentence of a report.
   */
 enum SuiteSystem(val word: String, val title: String) derives CanEqual:
@@ -354,40 +354,55 @@ end NotRun
 final case class SignalPlan private (asked: Asked.Signal, way: SignalWay) derives CanEqual
 
 object SignalPlan:
-  /** The plan of the run `asked` on `host`, or why the run starts no process. Pure. */
-  def of(host: SuiteHost, rule: RequiredRuns, asked: Asked.Signal): Either[NotRun, SignalPlan] =
-    rule.otherThan(host) match
-      case Some(system) => Left(NotRun.OtherSystem(asked, system, host))
+  /** The plan of the run `asked` on `host`, or why the run starts no process. A server of Scala
+    * Native comes first: where it has no network, no way of a signal matters. Pure.
+    */
+  def of(
+      host: SuiteHost,
+      rule: RequiredRuns,
+      asked: Asked.Signal
+  ): Either[NotRun | NativeNotRun, SignalPlan] =
+    NativeNotRun.of(host, rule, asked) match
+      case Some(notRun) => Left(notRun)
       case None =>
-        host match
-          case SuiteHost.Other => Left(NotRun.UnknownSystem(asked))
-          case SuiteHost.Known(SuiteSystem.Linux | SuiteSystem.MacOs) =>
-            Right(SignalPlan(asked, SignalWay.Kill(asked.signal)))
-          case SuiteHost.Known(SuiteSystem.Windows) =>
-            asked.signal match
-              case StopSignal.Interrupt =>
-                Right(SignalPlan(asked, SignalWay.Console(ConsoleEvent.CtrlC)))
-              case StopSignal.Terminate => Left(NotRun.NoTerminateOnWindows(asked.server))
+        rule.otherThan(host) match
+          case Some(system) => Left(NotRun.OtherSystem(asked, system, host))
+          case None =>
+            host match
+              case SuiteHost.Other => Left(NotRun.UnknownSystem(asked))
+              case SuiteHost.Known(SuiteSystem.Linux | SuiteSystem.MacOs) =>
+                Right(SignalPlan(asked, SignalWay.Kill(asked.signal)))
+              case SuiteHost.Known(SuiteSystem.Windows) =>
+                asked.signal match
+                  case StopSignal.Interrupt =>
+                    Right(SignalPlan(asked, SignalWay.Console(ConsoleEvent.CtrlC)))
+                  case StopSignal.Terminate => Left(NotRun.NoTerminateOnWindows(asked.server))
 end SignalPlan
 
-/** A pair or a silent run whose client is the program of Scala Native. Only `NativeRun.of` makes
-  * one, so no other run can be refused for a reason of that client.
+/** A run with a side that is the program of Scala Native: its client, its server, or both. Only
+  * `NativeRun.of` makes one, so no other run can be refused for a reason of that program.
   */
-final case class NativeRun private (asked: Asked.Listed) derives CanEqual
+final case class NativeRun private (asked: Asked) derives CanEqual
 
 object NativeRun:
-  /** `asked` when its client is the program of Scala Native. */
-  def of(asked: Asked.Listed): Option[NativeRun] =
-    val client = asked match
+  /** `asked` when a side of it is the program of Scala Native. */
+  def of(asked: Asked): Option[NativeRun] =
+    def sides(server: Option[OurServer], client: Option[OurClient]): Boolean =
+      server.contains(OurServer.Native) || client.contains(OurClient.Native)
+    val native = asked match
       case Asked.OfPair(pair, _) =>
         pair match
-          case Pair.Ours(client) => Some(client)
-          case Pair.OurClientWith(client, _) => Some(client)
-          case Pair.OurServerWith(_) | Pair.OursInChromium => None
-      case Asked.Silent(client, _) => Some(client)
-    client.filter(_ == OurClient.Native).map(_ => NativeRun(asked))
+          case Pair.Ours(server, client) => sides(Some(server), Some(client))
+          case Pair.OurClientWith(client, _) => sides(None, Some(client))
+          case Pair.OurServerWith(server, _) => sides(Some(server), None)
+          case Pair.OursInChromium(server) => sides(Some(server), None)
+      case Asked.Silent(client, _) => sides(None, Some(client))
+      case Asked.Signal(SignalServer.Ours(server), _) => sides(Some(server), None)
+      case Asked.Signal(SignalServer.AspNet(_), _) => false
+    Option.when(native)(NativeRun(asked))
+end NativeRun
 
-/** A run of the Scala Native client that started no process, and why. Only `ClientPlan.of` makes
+/** A run of the Scala Native program that started no process, and why. Only `NativeNotRun.of` makes
   * one outside this package.
   */
 enum NativeNotRun derives CanEqual:
@@ -403,7 +418,7 @@ enum NativeNotRun derives CanEqual:
   case OtherSystem private[compat] (run: NativeRun, expected: SuiteSystem, found: SuiteHost)
 
   /** The run that did not run. */
-  def asked: Asked.Listed = this match
+  def asked: Asked = this match
     case NoBackend(run) => run.asked
     case BlockedByKyo(run) => run.asked
     case OtherSystem(run, _, _) => run.asked
@@ -417,6 +432,21 @@ enum NativeNotRun derives CanEqual:
       s"the task read ${expected.title}, and the runner read ${found.title}"
 end NativeNotRun
 
+object NativeNotRun:
+  /** Why the run `asked` starts no process on `host`, when it has a side of Scala Native and that
+    * side does not run there. Pure.
+    */
+  def of(host: SuiteHost, rule: RequiredRuns, asked: Asked): Option[NativeNotRun] =
+    NativeRun.of(asked).flatMap { run =>
+      rule.otherThan(host) match
+        case Some(system) => Some(OtherSystem(run, system, host))
+        case None =>
+          host match
+            case SuiteHost.Known(SuiteSystem.Linux) => None
+            case SuiteHost.Known(SuiteSystem.MacOs) => Some(BlockedByKyo(run))
+            case SuiteHost.Known(SuiteSystem.Windows) | SuiteHost.Other => Some(NoBackend(run))
+    }
+
 /** A pair or a silent run that its system runs. Only `ClientPlan.of` makes one, and the suite takes
   * a plan for each run of this kind that it starts.
   */
@@ -429,18 +459,7 @@ object ClientPlan:
       rule: RequiredRuns,
       asked: Asked.Listed
   ): Either[NativeNotRun, ClientPlan] =
-    NativeRun.of(asked) match
-      case None => Right(ClientPlan(asked))
-      case Some(run) =>
-        rule.otherThan(host) match
-          case Some(system) => Left(NativeNotRun.OtherSystem(run, system, host))
-          case None =>
-            host match
-              case SuiteHost.Known(SuiteSystem.Linux) => Right(ClientPlan(asked))
-              case SuiteHost.Known(SuiteSystem.MacOs) => Left(NativeNotRun.BlockedByKyo(run))
-              case SuiteHost.Known(SuiteSystem.Windows) | SuiteHost.Other =>
-                Left(NativeNotRun.NoBackend(run))
-end ClientPlan
+    NativeNotRun.of(host, rule, asked).toLeft(ClientPlan(asked))
 
 /** The result of one run of the suite. A run that started no process has no verdict, so no report
   * can count it as a pass.
@@ -512,10 +531,10 @@ object Judge:
     val none = if asked.isEmpty then Vector(Failure.NoScenario) else Vector.empty
     // The partner says what it is, so a build that took another version cannot pass in its name.
     val partner = pair match
-      case Pair.Ours(_) | Pair.OursInChromium => Vector.empty
-      case Pair.OurServerWith(Partner.DotNetClient(version)) =>
+      case Pair.Ours(_, _) | Pair.OursInChromium(_) => Vector.empty
+      case Pair.OurServerWith(_, Partner.DotNetClient(version)) =>
         runtime(version, clientLines).toVector
-      case Pair.OurServerWith(Partner.OfficialJs(version, _)) =>
+      case Pair.OurServerWith(_, Partner.OfficialJs(version, _)) =>
         clientPackage(version, clientLines).toVector
       case Pair.OurClientWith(_, hub) => runtime(hub, serverLines).toVector
     Verdict.of(pair, none ++ partner ++ scenarios(asked, clientLines))
@@ -537,7 +556,7 @@ object Judge:
       case Asked.Signal(server, _) =>
         // Each partner says what it is, as in a pair.
         val hub = server match
-          case SignalServer.Ours => Vector.empty
+          case SignalServer.Ours(_) => Vector.empty
           case SignalServer.AspNet(version) => runtime(version, serverLines).toVector
         val client = clientPackage(HoldingClient, clientLines).toVector
         Verdict.of(asked.run, hub ++ client ++ scenarios(asked.checks, clientLines))
@@ -635,8 +654,8 @@ object Judge:
   /** The last line of a report with the pairs, the silent runs and the signal runs of `results`,
     * each kind counted by itself. A run that did not run is counted as that, and never as one that
     * passed. One that the runner refused, because it read another system than the task, is counted
-    * as failed, so the line agrees with the exit code. The pairs and the silent run of the Scala
-    * Native client that did not run are counted together, as native runs.
+    * as failed, so the line agrees with the exit code. The runs of the Scala Native program that
+    * did not run are counted together, as native runs.
     */
   def summaryOf(results: Vector[SuiteResult]): String =
     val ran = results.collect { case SuiteResult.Ran(asked, verdict) => asked -> verdict }

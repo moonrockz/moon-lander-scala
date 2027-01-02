@@ -8,6 +8,7 @@ import moonrockz.lander.actors.ActorError
 import moonrockz.lander.core.AppName
 import moonrockz.lander.eventing.*
 import moonrockz.lander.hosting.*
+import moonrockz.lander.logging.Logger
 import moonrockz.lander.mediator.*
 import moonrockz.lander.testkit.must
 
@@ -78,7 +79,7 @@ final class EventingSteps extends ScalaDsl with EN:
           startup = StartupMode.CatchUpBeforeReady,
           started = handle => ready.completeDiscard(Result.succeed(handle)),
           observer = EventingObserver {
-            case Telemetry.BatchProcessed(_, 1) => done.completeUnitDiscard
+            case Telemetry.BatchProcessed(_, n, _) if n.value == 1 => done.completeUnitDiscard
             case _ => ()
           }
         ) { (_, n, m) =>
@@ -123,4 +124,145 @@ final class EventingSteps extends ScalaDsl with EN:
     assert(fulfilled)
   )
   Then("the host drains the projection with its checkpoint saved")(() => assert(drained))
+
+  /** Each order adds its quantity to the total of the stream. */
+  private val add = Decider[Int, Int, Int, String](0, (n, _) => Result.succeed(Chunk(n)), _ + _)
+  private given SnapshotCodec[Int] = SnapshotCodec.instance()(
+    n => Result.succeed(Payload.Binary(Chunk(n.toByte), content)),
+    {
+      case Payload.Binary(bytes, _) if bytes.size == 1 => Result.succeed(bytes(0).toInt)
+      case _ => Result.fail(CodecError.EncodeFailed("invalid total"))
+    }
+  )
+
+  /** A store that keeps the first version of each read. */
+  final private class ReadLog(base: EventStore, reads: AtomicRef[Vector[Long]]) extends EventStore:
+    export base.{append, readAll, streamVersion}
+    def readStream(id: StreamId, options: ReadStreamOptions) =
+      reads
+        .updateAndGet(_ :+ options.fromVersion.fold(0L)(_.toLong))
+        .andThen(base.readStream(id, options))
+
+  private case class Restart(first: Int, reads: Vector[Long], total: Int, stored: Int)
+  private var orders = Option.empty[(InMemoryEventStore, InMemorySnapshotStore, Int)]
+  private var restart = Option.empty[Restart]
+  private def snapshots(store: SnapshotStore) =
+    Present(SnapshotConfig(store, EventClocks.runtime, must(SnapshotPolicy.every(1))))
+
+  Given("an order actor that saved a snapshot after orders for three and four items") { () =>
+    orders = Some(run {
+      for
+        store <- InMemoryEventStore.init(EventClocks.runtime)
+        shelf <- InMemorySnapshotStore.init
+        total <- Scope.run {
+          for
+            one <- DeciderActor.spawn(order, store, add, ids("one"), snapshots = snapshots(shelf))
+            _ <- one.execute(3)
+            _ <- one.stop
+            two <- DeciderActor.spawn(order, store, add, ids("two"), snapshots = snapshots(shelf))
+            _ <- two.execute(4)
+            total <- two.state
+          yield total
+        }
+      yield (store, shelf, total)
+    })
+  }
+  When("another actor starts for the same stream and takes an order for five items") { () =>
+    val (store, shelf, first) = orders.get
+    restart = Some(run {
+      for
+        reads <- AtomicRef.init(Vector.empty[Long])
+        log = ReadLog(store, reads)
+        actor <- DeciderActor.spawn(order, log, add, ids("three"), snapshots = snapshots(shelf))
+        _ <- actor.execute(5)
+        total <- actor.state
+        seen <- reads.get
+        rows <- store.readStream(order)
+      yield Restart(first, seen, total, rows.size)
+    })
+  }
+  Then("it reads only the events after the snapshot") { () =>
+    assert(restart.exists(r => r.first == 7 && r.reads == Vector(3)), restart.toString)
+  }
+  Then("its total is twelve items in three stored events") { () =>
+    assert(restart.exists(r => r.total == 12 && r.stored == 3), restart.toString)
+  }
+
+  private case class Count(
+      outcome: Outcome,
+      counted: Vector[Int],
+      checkpoint: Maybe[GlobalPosition],
+      log: Vector[String]
+  )
+  private var counting = Option.empty[(InMemoryEventStore, InMemoryCheckpointStore)]
+  private var stopped = Option.empty[Count]
+  private val counter = must(ServiceName.parse("counter"))
+  private def book(store: EventStore, id: String, quantity: Int) =
+    DeciderRunner(store, add, ids(id)).execute(order, quantity).unit
+
+  /** A host that is told to stop while the handler has the first order. */
+  private def count(store: EventStore, checkpoints: CheckpointStore) =
+    for
+      entered <- Fiber.Promise.init[Unit, Any]
+      release <- Fiber.Promise.init[Unit, Any]
+      seen <- AtomicRef.init(Vector.empty[Int])
+      log <- Logger.memory
+      service = EventServices.projection[Unit, Int](
+        counter,
+        _ =>
+          CatchUpRunner(
+            store,
+            checkpoints,
+            projection,
+            BatchSize.first,
+            ProjectionHandler((rows: Chunk[StoredEvent[Int]]) =>
+              entered.completeUnitDiscard
+                .andThen(release.get)
+                .andThen(seen.updateAndGet(_ ++ rows.map(_.data)).unit)
+            )
+          ),
+        logger = log
+      )
+      plan = ServicePlan.empty[Unit].add(service).getOrElse(sys.error("plan"))
+      outcome <- plan.run(must(AppName.parse("shop")), ()) {
+        // The order ends only after the host began to stop.
+        case HostEvent.Stopping(_) => release.completeUnitDiscard
+        case _ => ()
+      }(ctx => entered.get.andThen(ctx.requestStop))
+      counted <- seen.get
+      checkpoint <- checkpoints.load(projection)
+      events <- log.events
+    yield Count(outcome, counted, checkpoint, events.map(_.template).toVector)
+
+  Given("a stored order and a host that counts orders") { () =>
+    counting = Some(run {
+      for
+        store <- InMemoryEventStore.init(EventClocks.runtime)
+        checkpoints <- InMemoryCheckpointStore.init
+        _ <- book(store, "first", 3)
+      yield (store, checkpoints)
+    })
+  }
+  When("the host is told to stop while it counts that order") { () =>
+    val (store, checkpoints) = counting.get
+    stopped = Some(run(count(store, checkpoints)))
+  }
+  Then("the host finishes the order and saves its checkpoint before it stops") { () =>
+    val records = Vector(
+      "{Service} started projection {Projection}",
+      "{Service} stopped projection {Projection}"
+    )
+    assert(
+      stopped.exists(c =>
+        c.outcome.status == 0 && c.counted == Vector(3) &&
+          c.checkpoint == Present(GlobalPosition.first) && c.log == records
+      ),
+      stopped.toString
+    )
+  }
+  Then("the next host counts only the order that came after it") { () =>
+    val (store, checkpoints) = counting.get
+    val next = run(book(store, "second", 4).andThen(count(store, checkpoints)))
+    assert(next.counted == Vector(4) && next.checkpoint.exists(_.toLong == 2), next.toString)
+  }
 end EventingSteps

@@ -5,19 +5,24 @@
 Prove that the Moon-Lander SignalR server and client work with the official SignalR clients and servers of .NET 10 and .NET 11. One list of scenarios runs on each supported pair, so a compatibility claim always has a test behind it.
 
 ```text
-                         | our server | ASP.NET Core | ASP.NET Core
-                         | JVM        | .NET 10      | .NET 11
--------------------------+------------+--------------+-------------
-our client, JVM          |     x      |      x       |      x
-.NET 10 client           |     x      |      -       |      -
-.NET 11 client           |     x      |      -       |      -
-@microsoft/signalr 10.x  |     x      |      -       |      -
-  in Node.js and in Bun  |            |              |
-@microsoft/signalr 11.x  |     x      |      -       |      -
-  in Node.js and in Bun  |            |              |
+                         | our server | our server    | ASP.NET Core | ASP.NET Core
+                         | JVM        | Scala Native  | .NET 10      | .NET 11
+-------------------------+------------+---------------+--------------+-------------
+our client, JVM          |     x      |       x       |      x       |      x
+our client, Scala Native |     x      |       x       |      x       |      x
+our client, Scala.js     |     x      |       x       |      x       |      x
+  in Node.js and in Bun  |            |               |              |
+our client, Scala.js     |     x      |       x       |      -       |      -
+  in Chromium            |            |               |              |
+.NET 10 client           |     x      |       x       |      -       |      -
+.NET 11 client           |     x      |       x       |      -       |      -
+@microsoft/signalr 10.x  |     x      |       x       |      -       |      -
+  in Node.js and in Bun  |            |               |              |
+@microsoft/signalr 11.x  |     x      |       x       |      -       |      -
+  in Node.js and in Bun  |            |               |              |
 ```
 
-The Scala.js client joins the matrix with its transport.
+The Scala Native client and server run on Linux (R614).
 
 ## Requirements
 
@@ -51,7 +56,7 @@ The compatibility suite SHALL describe each scenario one time, as data, with the
 
 #### Scenario: @j33.scenarios @R146 Pairs of the matrix
 - **WHEN** the suite lists its pairs
-- **THEN** the list holds our server with our JVM client, with our Scala Native client, with our Scala.js client in Node.js, in Bun and in Chromium, with the two .NET clients and with the four official JavaScript clients, and each of the two ASP.NET Core hubs with our JVM client, with our Scala Native client and with our Scala.js client in Node.js and in Bun, nineteen pairs in all
+- **THEN** the list holds each of our two servers, on the JVM and on Scala Native, with our JVM client, with our Scala Native client, with our Scala.js client in Node.js, in Bun and in Chromium, with the two .NET clients and with the four official JavaScript clients, and each of the two ASP.NET Core hubs with our JVM client, with our Scala Native client and with our Scala.js client in Node.js and in Bun, thirty pairs in all
 
 #### Scenario: @j33.scenarios @R146 Missing pair
 - **WHEN** a pair of the matrix that the system can run runs no scenario
@@ -135,7 +140,7 @@ The suite SHALL run our clients on the JVM, Scala Native, Node.js and Bun agains
 
 ### Requirement: R159 Signal stop
 
-The suite SHALL send a signal that asks for a stop to a hosted hub program of this port and to each ASP.NET Core hub while an official JavaScript client is connected. The server SHALL end with the exit code 0. The client SHALL reconnect after a Close message from our program, and after a lost connection from ASP.NET Core. If a check fails or the server does not end, then the suite SHALL fail and name the run. R169 names the signals of each system.
+The suite SHALL send a signal that asks for a stop to the hosted hub program of this port, on the JVM and on Scala Native, and to each ASP.NET Core hub while an official JavaScript client is connected. The server SHALL end with the exit code 0. The client SHALL reconnect after a Close message from our program, and after a lost connection from ASP.NET Core. If a check fails or the server does not end, then the suite SHALL fail and name the run. R169 and R614 name the runs of each system.
 
 #### Scenario: @j34.signal @R159 SIGTERM to our hub program
 - **WHEN** the suite sends SIGTERM to the hosted hub program of this port after the official JavaScript client completed an invocation
@@ -147,7 +152,7 @@ The suite SHALL send a signal that asks for a stop to a hosted hub program of th
 
 #### Scenario: @j34.signal @R159 Runs of the signal leg
 - **WHEN** the suite lists its signal runs
-- **THEN** the list holds an interrupt and a terminate run for the hub program of this port and for each of the two ASP.NET Core hubs, six runs in all
+- **THEN** the list holds an interrupt and a terminate run for the hub program of this port on the JVM and on Scala Native and for each of the two ASP.NET Core hubs, eight runs in all
 
 #### Scenario: @j34.signal @R159 Server that ends with another code
 - **WHEN** the server of a signal run ends with the exit code 143 after the signal
@@ -167,7 +172,7 @@ The suite SHALL send a signal that asks for a stop to a hosted hub program of th
 
 #### Scenario: @j34.signal @R159 Host that is not Linux
 - **WHEN** the suite runs on a system that is not Linux, macOS or Windows and every pair and silent run that it can run passed
-- **THEN** it lists each of the six signal runs as not run, with the reason, the summary counts no signal run as passed, and the task ends with the exit code 0
+- **THEN** it lists each of the eight signal runs as not run, with the reason, the summary counts no signal run as passed, and the task ends with the exit code 0
 
 #### Scenario: @j34.signal @R159 Only signal runs on a host that is not Linux
 - **WHEN** the suite is asked for one signal run and nothing else, on a system that does not run it
@@ -179,11 +184,11 @@ The suite SHALL send a signal that asks for a stop to a hosted hub program of th
 
 ### Requirement: R169 Signals of each system
 
-On Linux and macOS the suite SHALL send SIGINT and SIGTERM. On Windows it SHALL send Ctrl+C for the interrupt to a server in a console of its own, and SHALL report each terminate run as not run, because it has no way to send the event of SIGTERM there. On each other system it SHALL report each signal run as not run. A server of a signal run SHALL start with these signals at their default action.
+On Linux and macOS the suite SHALL send SIGINT and SIGTERM to each server that runs there (R614). On Windows it SHALL send Ctrl+C for the interrupt to a server in a console of its own, and SHALL report each terminate run as not run, because it has no way to send the event of SIGTERM there. On each other system it SHALL report each signal run as not run. A server of a signal run SHALL start with these signals at their default action.
 
 #### Scenario: @j35.signal @R169 Signals on macOS
 - **WHEN** the suite runs its signal runs on macOS
-- **THEN** it sends SIGINT and SIGTERM with `kill` as on Linux, and each of the six runs runs
+- **THEN** it sends SIGINT and SIGTERM with `kill` as on Linux, and each of the six runs with a server that is not the Scala Native program runs
 
 #### Scenario: @j35.signal @R169 Ctrl+C on Windows
 - **WHEN** the suite runs the interrupt run of the hub program of this port on Windows
@@ -191,7 +196,7 @@ On Linux and macOS the suite SHALL send SIGINT and SIGTERM. On Windows it SHALL 
 
 #### Scenario: @j35.signal @R169 Terminate runs on Windows
 - **WHEN** the suite runs on Windows with `--require-runs windows` and each run that ran passed
-- **THEN** it lists the three terminate runs as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0
+- **THEN** it lists the three terminate runs of the servers that are not the Scala Native program as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0
 
 #### Scenario: @j35.signal @R169 Only a terminate run on Windows
 - **WHEN** the suite is asked on Windows for one terminate run and nothing else
@@ -209,17 +214,17 @@ On Linux and macOS the suite SHALL send SIGINT and SIGTERM. On Windows it SHALL 
 - **WHEN** the suite runs with `--require-runs windows` on a runner that reads Linux
 - **THEN** no signal run starts a process, and the task ends with a nonzero exit code
 
-### Requirement: R614 Systems of the Scala Native client
+### Requirement: R614 Systems of the Scala Native programs
 
-On Linux the suite SHALL run each pair and the silent run of the Scala Native client. On each other system it SHALL report them as not run, with the reason of that system, and SHALL NOT count them as passed. Where the caller names the system that the suite runs on, the suite SHALL fail each run of the Scala Native client when it reads another system.
+A native run is a pair, a silent run or a signal run whose client or whose server is the Scala Native program of this port. On Linux the suite SHALL run each native run. On each other system it SHALL report them as not run, with the reason of that system, and SHALL NOT count them as passed. Where the caller names the system that the suite runs on, the suite SHALL fail each native run when it reads another system.
 
 #### Scenario: @j36.report @R614 Windows
 - **WHEN** the suite runs on Windows and each run that ran passed
-- **THEN** it lists the three pairs and the silent run of the Scala Native client as not run with the reason, counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0
+- **THEN** it lists the fourteen native pairs, the native silent run and the two native signal runs as not run with the reason, counts sixteen pairs, three silent runs and three signal runs as passed, and the task ends with the exit code 0
 
 #### Scenario: @j36.report @R614 macOS
 - **WHEN** the suite runs on macOS and each run that ran passed
-- **THEN** it lists the three pairs and the silent run of the Scala Native client as not run with the Kyo issue that blocks them, counts sixteen pairs, three silent runs and six signal runs as passed, and the task ends with the exit code 0
+- **THEN** it lists the fourteen native pairs, the native silent run and the two native signal runs as not run with the Kyo issue that blocks them, counts sixteen pairs, three silent runs and six signal runs as passed, and the task ends with the exit code 0
 
 #### Scenario: @j36.report @R614 Only a native pair on Windows
 - **WHEN** the suite is asked on Windows for `aspnet10-native` and nothing else
@@ -227,8 +232,12 @@ On Linux the suite SHALL run each pair and the silent run of the Scala Native cl
 
 #### Scenario: @j36.report @R614 Required system that the runner does not read
 - **WHEN** the caller names Linux and the runner reads Windows
-- **THEN** no run of the Scala Native client starts a process, the report names each of them as a failure with both systems, and the task ends with a nonzero exit code
+- **THEN** no native run starts a process, the report names each of them as a failure with both systems, and the task ends with a nonzero exit code
 
 #### Scenario: @j36.pairs @R614 Client program that is not there
-- **WHEN** the suite runs on Linux and the linked program of the Scala Native client is missing
-- **THEN** each of its runs fails, and the failure names the missing program
+- **WHEN** the suite runs on Linux and the linked Scala Native program is missing
+- **THEN** each native run fails, and the failure names the missing program
+
+#### Scenario: @j37.pairs @R614 Every client and the Scala Native server
+- **WHEN** the suite runs on Linux
+- **THEN** each of the eleven clients runs the scenario list against the Scala Native server, and every expected scenario passes

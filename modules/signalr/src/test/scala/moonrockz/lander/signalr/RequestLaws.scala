@@ -222,6 +222,43 @@ class RequestLaws extends PropertyTest[Any]:
       assert(reg.attach("t1", added + timeout)._2 == Lookup.NotFound)
     }
 
+  "R672 the registry agrees with one that looks at each connection on each step" -
+    forAll(Gen.list(pair(Gen.oneOf(0, 1, 2, 3), Gen.int))) { steps =>
+      final case class Known(added: Long, attached: Boolean)
+      val timeout = 50L
+      val limit = must(TimeLimit.ofMillis(timeout))
+      var registry = Negotiations.empty(limit)
+      var model = Map.empty[Int, Known]
+      var now = 0L
+      steps.zipWithIndex.foreach { case ((kind, raw), next) =>
+        val n = (raw % (next + 1)).abs
+        now += (raw % 20).abs
+        registry = registry.expire(now)
+        model = model.filter((_, known) => known.attached || now - known.added < timeout)
+        kind match
+          case 0 | 1 =>
+            // A request reads the clock before it adds its entry, so a later one can come first.
+            val added = now - (raw % 7).abs
+            registry = registry.add(connection(next), Identity.Anonymous, added)
+            model = model.updated(next, Known(added, attached = false))
+          case 2 =>
+            val (after, lookup) = registry.attach(s"t$n", now)
+            registry = after
+            val expected = model.get(n) match
+              case None => Lookup.NotFound
+              case Some(Known(_, true)) => Lookup.InUse
+              case Some(Known(_, false)) => Lookup.Found(connection(n), Identity.Anonymous)
+            assert(lookup == expected)
+            model = model.updatedWith(n)(_.map(_.copy(attached = true)))
+          case _ =>
+            registry = registry.release(connection(n).connectionId)
+            model = model.filterNot((id, known) => id == n && known.attached)
+        end match
+        assert(registry.attached == model.count((_, known) => known.attached))
+        assert(registry.pending == model.count((_, known) => !known.attached))
+      }
+    }
+
   "R136 a hub URL round-trips through its rendered text and keeps its tokens out of toString" -
     forAll(
       pair(

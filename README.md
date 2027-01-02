@@ -158,8 +158,8 @@ starts, and the default of that heap is the memory of the machine. sbt starts
 one test program for each processor, so the tasks set `GC_MAXIMUM_HEAP_SIZE` to
 `4G` unless you set it. Set it too when you call sbt yourself on a busy machine.
 The Windows tasks run the same projects as the Linux tasks, without
-`signalrClientNetNative` and `signalrCompatNative`, because `kyo-net` has no
-Scala Native backend for Windows. A developer
+`signalrNetNative`, `signalrServerNetNative`, `signalrClientNetNative` and
+`signalrCompatNative`, because `kyo-net` has no Scala Native backend for Windows. A developer
 without the right to create a symbolic link needs the Developer Mode of
 Windows for the tests of `loggingTckNative` and `loggingSinksNative`.
 

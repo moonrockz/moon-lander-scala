@@ -28,6 +28,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `CodePoint` in `moon-lander-core` is one code point of Unicode.
 
+- Decider actors can start from a snapshot (`snapshots`), read old records (`upcaster`) and read a long stream in
+  parts (`readBatchSize`). `DeciderActor.receive` gives the same program as a value for a test without an actor.
+- `EventBridge.publishAll`, `ActorReactions.projection`, `Decision.step`, `EventLog.describe`,
+  `FailureDisposition` and `BackoffPolicy.default`. `EventServices.reactor` accepts `upcaster`, `streamType` and
+  `onStartupFailure`.
+
 ### Changed
 
 - `ConfiguredHost.run` takes an `Invocation` with the arguments and the variables, and a `CommandLine` in place of
@@ -49,6 +55,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Fault.Timeout` has the time limit that ended.
 - `ServiceName.parse` fails with a `ServiceNameError`, which has the input and its `ServiceNameRule`.
   `RegistrationError.InvalidName` has that error, and `ExitCode.OutOfRange` has the number.
+- `moon-lander-eventing` is now three modules with one package. The imports stay the same. Programs that use the eventing
+  modules must be compiled again.
+
+  | In your code | Add to your build |
+  | --- | --- |
+  | `EventBridge`, `EventPublisher`, `StreamCommand`, `PostCommitFailure` | `moon-lander-eventing-mediator` |
+  | `DeciderActor`, `ProjectionActor`, `EventServices` | `moon-lander-eventing-actors` |
+  | `Telemetry`, `EventLog`, `EventingObserver`, `StoreErrorKind`, `BackoffPolicy`, `FailurePolicy` | `moon-lander-eventing` |
+
+- The observer of the eventing modules gets more data. A `match` on these cases changes:
+
+  | Before | Now |
+  | --- | --- |
+  | `CommandResult.Accepted` | `CommandResult.Accepted(events)` |
+  | `CommandExecuted(stream, result)` | `CommandExecuted(stream, streamType, result)` |
+  | `CommandFailed(stream, kind)` | `CommandFailed(stream, streamType, kind)` |
+  | `BatchProcessed(name, count: Int)` | `BatchProcessed(name, count: EventCount, last)` |
+  | no case | `SnapshotFailed(stream, kind)` |
+  | `PublishPosition.count: Int` | `PublishPosition.count: CommittedCount`, read it with `.value` |
+
+- The eventing log records have the texts, the levels and the names of MoonBit Moon-Lander. For example `Command executed`
+  is now `Eventing command executed with outcome {outcome} ({emitted_count} events)`, and the error kind `StorageError`
+  is `storage`. The [eventing guide](website/docs/journeys/eventing.md#read-the-log) lists them. Change the filters and
+  the alerts that read these texts.
+- The `logger` of an eventing service writes only the records of the service. Use
+  `observer = EventingObserver.logging(logger)` for the records of each batch.
+- A projection waits 100 ms after its first failure, and the wait doubles up to 30 s. Before, it was always one second.
+- `EventingContract` has new cases. A store that passed before can fail one of them.
 - `moon-lander-logging` is now three modules. It keeps the events, the logger, the formats and the rolling
   plan. Add `moon-lander-logging-sinks` for a session, a console or log files, and
   `moon-lander-logging-config` to read the log settings from a configuration. The package and the imports
@@ -63,6 +97,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A projection that its scope cancels reports `ProjectionEnd.Cancelled`, and each projection reports its end one time.
+- A wake that comes while a projection tries a failed batch again is not lost.
+- A hosted projection that fails its first catch-up after the host began to stop ends the host with its fault. Before, the
+  host stopped with success.
 - `ActorScope.startWith` cancels the startup when its caller is interrupted right after the actor
   launches. Before, the startup continued and kept its name until the scope closed.
 
