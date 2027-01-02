@@ -2446,8 +2446,13 @@ The published POM of `moon-lander-logging` has no configuration, no outputs and 
 Seeded faults: 15 faults were put one at a time into `LoggingConfig.scala`, `JvmConsole.scala`, `JvmFiles.scala`,
 `JvmText.scala` and `JvmLogging.scala`. Each fails at least one test.
 
-The first Native run on Windows did not link. The build output of `moon-lander-logging` still held the classes from before
-the split, which name types that the module no longer depends on. `sbt "loggingNative/clean"` repairs such a checkout.
+The first Native run on Windows and the one in CI did not link. CI starts from the build output of `main`, and that
+output still held `.nir` files of the classes that had moved. The incremental compiler deletes a `.class` file whose
+source is gone, and nothing told it about the `.nir` files beside it. `project/NirFiles.scala` does now. A build of this
+slice on top of the output of `main` leaves none of the 208 old files of the settings and their tests, and `loggingNative` passes.
+
+The release check has its own list of the published modules. It now has the two new ones and
+`moon-lander-hosting-logging`, which J1.26 had left out.
 
 ## Hosting, core and logging parity campaign
 
