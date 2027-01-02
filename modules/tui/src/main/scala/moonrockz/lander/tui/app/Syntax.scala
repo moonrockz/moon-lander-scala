@@ -4,8 +4,6 @@ import java.nio.charset.StandardCharsets
 import java.util.Locale
 import moonrockz.lander.tui.*
 import scala.collection.mutable.Builder
-import scala.util.control.NonFatal
-import scala.util.matching.Regex
 
 /** Checked non-blank lowercase language identifier (e.g. `"scala"`, `"json"`, `"logfmt"`). */
 opaque type LanguageId = String
@@ -1127,28 +1125,704 @@ enum CaseSensitivity:
 enum SpanScope:
   case SingleLine, Multiline
 
+/** Bounded non-negative character scan limit for grammar lines. */
+private[tui] object CharLimits:
+  opaque type CharLimit = Int
+  val default: CharLimit = GrammarHighlighter.maxLineChars
+  def parse(value: Int): Option[CharLimit] = Option.when(value >= 0)(value)
+  def clampToText(text: String, limit: CharLimit): CharLimit = text.length.min(limit)
+  extension (l: CharLimit) def value: Int = l
+private[tui] type CharLimit = CharLimits.CharLimit
+private[tui] val CharLimit = CharLimits
+
+/** Non-negative character offset within a scanned grammar line. */
+private[tui] object CharOffsets:
+  opaque type CharOffset = Int
+  val zero: CharOffset = 0
+  def parse(value: Int): Option[CharOffset] = Option.when(value >= 0)(value)
+  extension (o: CharOffset)
+    def value: Int = o
+    def advance: CharOffset = if o < Int.MaxValue then o + 1 else o
+private[tui] type CharOffset = CharOffsets.CharOffset
+private[tui] val CharOffset = CharOffsets
+
+/** Strictly positive character match length returned by `CheckedRegex`. */
+private[app] object MatchLengths:
+  opaque type MatchLength = Int
+  def positive(value: Int): Option[MatchLength] = Option.when(value > 0)(value)
+  extension (m: MatchLength) def value: Int = m
+private[app] type MatchLength = MatchLengths.MatchLength
+private[app] val MatchLength = MatchLengths
+
+/** Line text paired with its checked scan limit (`0 <= limit.value <= text.length`). */
+final private[app] class ScannedLine private (val text: String, val limit: CharLimit)
+private[app] object ScannedLine:
+  def from(line: PrintableCells, maxChars: CharLimit): ScannedLine =
+    val text = line.value
+    new ScannedLine(text, CharLimit.clampToText(text, maxChars))
+
+/** Monotonic per-rule, per-line step budget bounding total regex work on adversarial lines. */
+final private[app] class StepBudget private (private var remaining: Int):
+  def consumeStep(): Boolean =
+    if remaining > 0 then
+      remaining -= 1
+      true
+    else false
+private[app] object StepBudget:
+  private val defaultPerRulePerLine: Int = 65536
+  def perRulePerLine: StepBudget = new StepBudget(defaultPerRulePerLine)
+
 /** Typed error for invalid declarative grammar rules or regex syntax. */
 enum GrammarError:
   case EmptyPattern
   case InvalidRegex(pattern: String, detail: String)
 
-/** Pre-validated portable regular expression for `GrammarRule.Pattern`. */
-final class CheckedRegex private (val pattern: String, private[app] val compiled: Regex):
+/** Pre-validated linear-time regular expression for `GrammarRule.Pattern`, compiled to a bounded
+  * Thompson NFA executed iteratively with identical semantics across JVM, Scala.js, and Scala
+  * Native (no backtracking blowup or recursion stack overflow).
+  */
+final class CheckedRegex private (
+    val pattern: String,
+    private val nfa: CheckedRegex.CompiledNfa
+):
+  private[app] def findPrefix(
+      line: ScannedLine,
+      start: CharOffset,
+      budget: StepBudget
+  ): Option[MatchLength] =
+    nfa.findPrefix(line, start, budget)
+
   override def equals(other: Any): Boolean = other match
     case that: CheckedRegex => pattern == that.pattern
     case _ => false
 
   override def hashCode(): Int = pattern.hashCode()
   override def toString: String = s"CheckedRegex($pattern)"
+end CheckedRegex
 
 object CheckedRegex:
+  private val maxPatternLength: Int = 1024
+  private val maxGroupDepth: Int = 32
+  private val maxBraceRepeat: Int = 64
+  private val maxNfaStates: Int = 512
+
+  private object StateIds:
+    opaque type StateId = Int
+    val accept: StateId = 0
+    def parse(idx: Int): Option[StateId] = Option.when(idx >= 0 && idx < maxNfaStates)(idx)
+    extension (id: StateId) def index: Int = id
+  private type StateId = StateIds.StateId
+
+  private object RepeatCounts:
+    opaque type RepeatCount = Int
+    val zero: RepeatCount = 0
+    def parse(value: Int): Option[RepeatCount] =
+      Option.when(value >= 0 && value <= maxBraceRepeat)(value)
+    def delta(min: RepeatCount, max: RepeatCount): Option[RepeatCount] =
+      Option.when(max >= min)(max - min)
+    extension (r: RepeatCount) def value: Int = r
+  private type RepeatCount = RepeatCounts.RepeatCount
+
+  private object GroupDepths:
+    opaque type GroupDepth = Int
+    val zero: GroupDepth = 0
+    extension (d: GroupDepth) def enter: Option[GroupDepth] = Option.when(d < maxGroupDepth)(d + 1)
+  private type GroupDepth = GroupDepths.GroupDepth
+
+  final private class CharRange private (val lo: Char, val hi: Char):
+    def matches(c: Char): Boolean = c >= lo && c <= hi
+  private object CharRange:
+    def parse(lo: Char, hi: Char): Option[CharRange] =
+      Option.when(lo <= hi)(new CharRange(lo, hi))
+
+  private enum ClassAtom:
+    case Single(ch: Char)
+    case Range(range: CharRange)
+    case Digit, NonDigit, Word, NonWord, Space, NonSpace
+
+    def matches(c: Char): Boolean = this match
+      case Single(ch) => c == ch
+      case Range(r) => r.matches(c)
+      case Digit => ClassAtom.isDigit(c)
+      case NonDigit => !ClassAtom.isDigit(c)
+      case Word => ClassAtom.isWord(c)
+      case NonWord => !ClassAtom.isWord(c)
+      case Space => ClassAtom.isSpace(c)
+      case NonSpace => !ClassAtom.isSpace(c)
+
+  private object ClassAtom:
+    def isDigit(c: Char): Boolean = c >= '0' && c <= '9'
+    def isWord(c: Char): Boolean =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+    def isSpace(c: Char): Boolean =
+      c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000b'
+
+  private enum ClassPolarity:
+    case Include, Exclude
+
+  private enum CharMatcher:
+    case AnyNonNewline
+    case Literal(ch: Char)
+    case Shorthand(atom: ClassAtom)
+    case Class(polarity: ClassPolarity, atoms: Vector[ClassAtom])
+
+    def matches(c: Char): Boolean = this match
+      case AnyNonNewline => c != '\n' && c != '\r'
+      case Literal(ch) => c == ch
+      case Shorthand(atom) => atom.matches(c)
+      case Class(polarity, atoms) =>
+        var hit = false
+        var i = 0
+        while i < atoms.size && !hit do
+          hit = atoms(i).matches(c)
+          i += 1
+        polarity match
+          case ClassPolarity.Include => hit
+          case ClassPolarity.Exclude => !hit
+  end CharMatcher
+
+  private enum AnchorKind:
+    case LineStart, LineEnd, WordBoundary, NonWordBoundary
+
+  private enum RepeatBound:
+    case Unbounded
+    case Exact(extra: RepeatCount)
+
+  private enum Repetition:
+    case ZeroOrMore
+    case OneOrMore
+    case Optional
+    case Bounded(min: RepeatCount, bound: RepeatBound)
+
+  private enum Expr:
+    case Empty
+    case Atom(matcher: CharMatcher)
+    case Anchor(kind: AnchorKind)
+    case Seq(items: Vector[Expr])
+    case Alt(branches: Vector[Expr])
+    case Repeat(inner: Expr, rep: Repetition)
+
+  private enum NfaState:
+    case Match
+    case CharStep(matcher: CharMatcher, next: StateId)
+    case Split(first: StateId, second: StateId)
+    case AnchorStep(kind: AnchorKind, next: StateId)
+
+  final private[CheckedRegex] class CompiledNfa(
+      private val states: Array[NfaState],
+      private val entry: StateId
+  ):
+    def findPrefix(
+        line: ScannedLine,
+        start: CharOffset,
+        budget: StepBudget
+    ): Option[MatchLength] =
+      val text = line.text
+      val limit = line.limit.value
+      val startPos = start.value
+      if startPos >= limit then None
+      else
+        val n = states.length
+        val visited = new Array[Int](n)
+        val epsStack = new Array[Int](n)
+        var curr = new Array[Int](n)
+        var next = new Array[Int](n)
+        var currSize = 0
+        var nextSize = 0
+        var gen = 0
+
+        def isWordAt(idx: Int): Boolean =
+          idx >= 0 && idx < limit && ClassAtom.isWord(text.charAt(idx))
+
+        def anchorHolds(kind: AnchorKind, charPos: CharOffset): Boolean =
+          val p = charPos.value
+          kind match
+            case AnchorKind.LineStart => p == 0
+            case AnchorKind.LineEnd => p == limit
+            case AnchorKind.WordBoundary => isWordAt(p - 1) != isWordAt(p)
+            case AnchorKind.NonWordBoundary => isWordAt(p - 1) == isWordAt(p)
+
+        // Initial epsilon closure at start
+        gen += 1
+        var sp = 0
+        val entryIdx = entry.index
+        visited(entryIdx) = gen
+        epsStack(sp) = entryIdx
+        sp += 1
+        while sp > 0 do
+          sp -= 1
+          val sid = epsStack(sp)
+          states(sid) match
+            case NfaState.Match => () // zero-length match ignored; tokens must be non-empty
+            case NfaState.CharStep(_, _) =>
+              curr(currSize) = sid
+              currSize += 1
+            case NfaState.Split(first, second) =>
+              val b = second.index
+              if visited(b) != gen then
+                visited(b) = gen
+                epsStack(sp) = b
+                sp += 1
+              val a = first.index
+              if visited(a) != gen then
+                visited(a) = gen
+                epsStack(sp) = a
+                sp += 1
+            case NfaState.AnchorStep(kind, targetId) =>
+              if anchorHolds(kind, start) then
+                val tid = targetId.index
+                if visited(tid) != gen then
+                  visited(tid) = gen
+                  epsStack(sp) = tid
+                  sp += 1
+          end match
+        end while
+
+        var lastMatchEnd = -1
+        var cursor = start
+        var exhausted = false
+        while cursor.value < limit && currSize > 0 && !exhausted do
+          if !budget.consumeStep() then exhausted = true
+          else
+            val ch = text.charAt(cursor.value)
+            val nextCursor = cursor.advance
+            gen += 1
+            nextSize = 0
+            var matchedHere = false
+            var sp2 = 0
+            var ci = 0
+            while ci < currSize do
+              states(curr(ci)) match
+                case NfaState.CharStep(matcher, targetId) if matcher.matches(ch) =>
+                  val tid = targetId.index
+                  if visited(tid) != gen then
+                    visited(tid) = gen
+                    epsStack(sp2) = tid
+                    sp2 += 1
+                case _ => ()
+              ci += 1
+            while sp2 > 0 do
+              sp2 -= 1
+              val sid = epsStack(sp2)
+              states(sid) match
+                case NfaState.Match =>
+                  matchedHere = true
+                case NfaState.CharStep(_, _) =>
+                  next(nextSize) = sid
+                  nextSize += 1
+                case NfaState.Split(first, second) =>
+                  val b = second.index
+                  if visited(b) != gen then
+                    visited(b) = gen
+                    epsStack(sp2) = b
+                    sp2 += 1
+                  val a = first.index
+                  if visited(a) != gen then
+                    visited(a) = gen
+                    epsStack(sp2) = a
+                    sp2 += 1
+                case NfaState.AnchorStep(kind, targetId) =>
+                  if anchorHolds(kind, nextCursor) then
+                    val tid = targetId.index
+                    if visited(tid) != gen then
+                      visited(tid) = gen
+                      epsStack(sp2) = tid
+                      sp2 += 1
+              end match
+            end while
+            if matchedHere then lastMatchEnd = nextCursor.value
+            val tmp = curr
+            curr = next
+            next = tmp
+            currSize = nextSize
+            cursor = nextCursor
+        end while
+
+        if !exhausted && lastMatchEnd > startPos then MatchLength.positive(lastMatchEnd - startPos)
+        else None
+      end if
+    end findPrefix
+  end CompiledNfa
+
+  final private class NfaBuilder:
+    private val buf = Array.fill[NfaState](maxNfaStates)(NfaState.Match)
+    private var size: Int = 1 // slot 0 is StateIds.accept (NfaState.Match)
+
+    private def reserve(): Either[String, StateId] =
+      StateIds.parse(size).toRight(s"pattern exceeds maximum $maxNfaStates NFA states").map { id =>
+        size += 1
+        id
+      }
+
+    private def alloc(state: NfaState): Either[String, StateId] =
+      reserve().map { id =>
+        buf(id.index) = state
+        id
+      }
+
+    private def set(id: StateId, state: NfaState): Unit =
+      buf(id.index) = state
+
+    def compile(expr: Expr, cont: StateId): Either[String, StateId] = expr match
+      case Expr.Empty => Right(cont)
+      case Expr.Atom(m) => alloc(NfaState.CharStep(m, cont))
+      case Expr.Anchor(k) => alloc(NfaState.AnchorStep(k, cont))
+      case Expr.Seq(items) =>
+        var acc = cont
+        var i = items.size - 1
+        while i >= 0 do
+          compile(items(i), acc) match
+            case Right(next) => acc = next
+            case err => return err
+          i -= 1
+        Right(acc)
+      case Expr.Alt(branches) =>
+        if branches.isEmpty then Right(cont)
+        else
+          var i = branches.size - 1
+          compile(branches(i), cont) match
+            case Left(err) => Left(err)
+            case Right(lastEntry) =>
+              var acc = lastEntry
+              i -= 1
+              while i >= 0 do
+                compile(branches(i), cont) match
+                  case Left(err) => return Left(err)
+                  case Right(branchEntry) =>
+                    alloc(NfaState.Split(branchEntry, acc)) match
+                      case Left(err) => return Left(err)
+                      case Right(sp) => acc = sp
+                i -= 1
+              Right(acc)
+      case Expr.Repeat(inner, rep) => compileRepeat(inner, rep, cont)
+
+    private def compileRepeat(
+        inner: Expr,
+        rep: Repetition,
+        cont: StateId
+    ): Either[String, StateId] =
+      rep match
+        case Repetition.Optional =>
+          compile(inner, cont).flatMap(body => alloc(NfaState.Split(body, cont)))
+        case Repetition.ZeroOrMore =>
+          reserve().flatMap { sp =>
+            compile(inner, sp).map { body =>
+              set(sp, NfaState.Split(body, cont))
+              sp
+            }
+          }
+        case Repetition.OneOrMore =>
+          reserve().flatMap { sp =>
+            compile(inner, sp).map { body =>
+              set(sp, NfaState.Split(body, cont))
+              body
+            }
+          }
+        case Repetition.Bounded(min, RepeatBound.Unbounded) =>
+          if min.value == 0 then compileRepeat(inner, Repetition.ZeroOrMore, cont)
+          else if min.value == 1 then compileRepeat(inner, Repetition.OneOrMore, cont)
+          else
+            compileRepeat(inner, Repetition.OneOrMore, cont) match
+              case Left(err) => Left(err)
+              case Right(tail) =>
+                var cur = tail
+                var k = 1
+                while k < min.value do
+                  compile(inner, cur) match
+                    case Right(next) => cur = next
+                    case err => return err
+                  k += 1
+                Right(cur)
+        case Repetition.Bounded(min, RepeatBound.Exact(extra)) =>
+          var cur = cont
+          var k = 0
+          while k < extra.value do
+            compile(inner, cur) match
+              case Left(err) => return Left(err)
+              case Right(optBody) =>
+                alloc(NfaState.Split(optBody, cont)) match
+                  case Left(err) => return Left(err)
+                  case Right(sp) => cur = sp
+            k += 1
+          var m = 0
+          while m < min.value do
+            compile(inner, cur) match
+              case Left(err) => return Left(err)
+              case Right(next) => cur = next
+            m += 1
+          Right(cur)
+
+    def build(entry: StateId): CompiledNfa =
+      val shrunk = new Array[NfaState](size)
+      System.arraycopy(buf, 0, shrunk, 0, size)
+      new CompiledNfa(shrunk, entry)
+  end NfaBuilder
+
+  final private class Parser(pattern: String):
+    private val len = pattern.length
+    private var pos = 0
+
+    def parseRoot(): Either[String, Expr] =
+      parseAlt(GroupDepths.zero).flatMap { expr =>
+        if pos < len then Left(s"unmatched '${pattern.charAt(pos)}'")
+        else Right(expr)
+      }
+
+    private def parseAlt(depth: GroupDepth): Either[String, Expr] =
+      parseSeq(depth) match
+        case Left(err) => Left(err)
+        case Right(first) =>
+          if pos >= len || pattern.charAt(pos) != '|' then Right(first)
+          else
+            val branches = Vector.newBuilder[Expr]
+            branches += first
+            while pos < len && pattern.charAt(pos) == '|' do
+              pos += 1
+              parseSeq(depth) match
+                case Right(b) => branches += b
+                case err => return err
+            Right(Expr.Alt(branches.result()))
+
+    private def parseSeq(depth: GroupDepth): Either[String, Expr] =
+      val items = Vector.newBuilder[Expr]
+      while pos < len && pattern.charAt(pos) != '|' && pattern.charAt(pos) != ')' do
+        parseQuantified(depth) match
+          case Right(item) => items += item
+          case err => return err
+      val built = items.result()
+      if built.isEmpty then Right(Expr.Empty)
+      else if built.size == 1 then Right(built.head)
+      else Right(Expr.Seq(built))
+
+    private def startsBraceQuantifier(): Boolean =
+      pos + 1 < len && pattern.charAt(pos) == '{' && pattern.charAt(pos + 1).isDigit
+
+    private def readRepeatCount(): Either[String, RepeatCount] =
+      if pos >= len || !pattern.charAt(pos).isDigit then Left("expected repetition count")
+      else
+        var acc = 0L
+        while pos < len && pattern.charAt(pos).isDigit do
+          acc = (acc * 10L + (pattern.charAt(pos) - '0')).min((maxBraceRepeat + 1).toLong)
+          pos += 1
+        RepeatCounts
+          .parse(acc.toInt)
+          .toRight(s"repetition bound exceeds $maxBraceRepeat")
+
+    private def parseBraceQuantifier(): Either[String, Repetition] =
+      pos += 1 // consume '{'
+      readRepeatCount().flatMap { min =>
+        if pos < len && pattern.charAt(pos) == '}' then
+          pos += 1
+          Right(Repetition.Bounded(min, RepeatBound.Exact(RepeatCounts.zero)))
+        else if pos < len && pattern.charAt(pos) == ',' then
+          pos += 1
+          if pos < len && pattern.charAt(pos) == '}' then
+            pos += 1
+            Right(Repetition.Bounded(min, RepeatBound.Unbounded))
+          else
+            readRepeatCount().flatMap { max =>
+              if pos >= len || pattern.charAt(pos) != '}' then
+                Left("unclosed repetition quantifier")
+              else
+                pos += 1
+                RepeatCounts
+                  .delta(min, max)
+                  .toRight("invalid repetition range")
+                  .map(extra => Repetition.Bounded(min, RepeatBound.Exact(extra)))
+            }
+        else Left("unclosed repetition quantifier")
+      }
+    end parseBraceQuantifier
+
+    private def rejectTrailingQuantifier(): Either[String, Unit] =
+      if pos < len && (pattern.charAt(pos) == '*' || pattern.charAt(pos) == '+' || pattern.charAt(
+          pos
+        ) == '?')
+      then Left("lazy, possessive, and chained quantifiers are not supported")
+      else if startsBraceQuantifier() then Left("chained quantifiers are not supported")
+      else Right(())
+
+    private def parseQuantified(depth: GroupDepth): Either[String, Expr] =
+      parseAtom(depth).flatMap { atom =>
+        if pos >= len then Right(atom)
+        else
+          pattern.charAt(pos) match
+            case '*' =>
+              atom match
+                case Expr.Anchor(_) => Left("quantifier cannot follow an anchor")
+                case _ =>
+                  pos += 1
+                  rejectTrailingQuantifier().map(_ => Expr.Repeat(atom, Repetition.ZeroOrMore))
+            case '+' =>
+              atom match
+                case Expr.Anchor(_) => Left("quantifier cannot follow an anchor")
+                case _ =>
+                  pos += 1
+                  rejectTrailingQuantifier().map(_ => Expr.Repeat(atom, Repetition.OneOrMore))
+            case '?' =>
+              atom match
+                case Expr.Anchor(_) => Left("quantifier cannot follow an anchor")
+                case _ =>
+                  pos += 1
+                  rejectTrailingQuantifier().map(_ => Expr.Repeat(atom, Repetition.Optional))
+            case '{' if startsBraceQuantifier() =>
+              atom match
+                case Expr.Anchor(_) => Left("quantifier cannot follow an anchor")
+                case _ =>
+                  parseBraceQuantifier().flatMap { rep =>
+                    rejectTrailingQuantifier().map(_ => Expr.Repeat(atom, rep))
+                  }
+            case _ => Right(atom)
+      }
+
+    private def parseAtom(depth: GroupDepth): Either[String, Expr] =
+      pattern.charAt(pos) match
+        case '.' =>
+          pos += 1
+          Right(Expr.Atom(CharMatcher.AnyNonNewline))
+        case '^' =>
+          pos += 1
+          Right(Expr.Anchor(AnchorKind.LineStart))
+        case '$' =>
+          pos += 1
+          Right(Expr.Anchor(AnchorKind.LineEnd))
+        case '*' | '+' | '?' => Left("quantifier has nothing to repeat")
+        case '{' if startsBraceQuantifier() => Left("quantifier has nothing to repeat")
+        case '\\' => parseEscape()
+        case '[' => parseCharClass()
+        case '(' =>
+          pos += 1
+          depth.enter.toRight(s"group nesting depth exceeds $maxGroupDepth").flatMap { nextDepth =>
+            val groupHeaderOk =
+              if pos < len && pattern.charAt(pos) == '?' then
+                if pos + 1 < len && pattern.charAt(pos + 1) == ':' then
+                  pos += 2
+                  Right(())
+                else Left("lookarounds and inline regex flags are not supported")
+              else Right(())
+            groupHeaderOk.flatMap { _ =>
+              parseAlt(nextDepth).flatMap { inner =>
+                if pos < len && pattern.charAt(pos) == ')' then
+                  pos += 1
+                  Right(inner)
+                else Left("unclosed group '('")
+              }
+            }
+          }
+        case c =>
+          pos += 1
+          Right(Expr.Atom(CharMatcher.Literal(c)))
+
+    private def parseEscape(): Either[String, Expr] =
+      pos += 1 // consume '\\'
+      if pos >= len then Left("trailing escape '\\'")
+      else
+        val c = pattern.charAt(pos)
+        pos += 1
+        c match
+          case 'd' => Right(Expr.Atom(CharMatcher.Shorthand(ClassAtom.Digit)))
+          case 'D' => Right(Expr.Atom(CharMatcher.Shorthand(ClassAtom.NonDigit)))
+          case 'w' => Right(Expr.Atom(CharMatcher.Shorthand(ClassAtom.Word)))
+          case 'W' => Right(Expr.Atom(CharMatcher.Shorthand(ClassAtom.NonWord)))
+          case 's' => Right(Expr.Atom(CharMatcher.Shorthand(ClassAtom.Space)))
+          case 'S' => Right(Expr.Atom(CharMatcher.Shorthand(ClassAtom.NonSpace)))
+          case 'b' => Right(Expr.Anchor(AnchorKind.WordBoundary))
+          case 'B' => Right(Expr.Anchor(AnchorKind.NonWordBoundary))
+          case 't' => Right(Expr.Atom(CharMatcher.Literal('\t')))
+          case 'n' => Right(Expr.Atom(CharMatcher.Literal('\n')))
+          case 'r' => Right(Expr.Atom(CharMatcher.Literal('\r')))
+          case 'f' => Right(Expr.Atom(CharMatcher.Literal('\f')))
+          case d if d >= '1' && d <= '9' => Left("backreferences are not supported")
+          case 'k' => Left("backreferences are not supported")
+          case a if a.isLetterOrDigit => Left(s"unsupported escape sequence \\$a")
+          case literal => Right(Expr.Atom(CharMatcher.Literal(literal)))
+        end match
+      end if
+    end parseEscape
+
+    private def readClassItem(): Either[String, Either[Char, ClassAtom]] =
+      if pos >= len then Left("unclosed character class '['")
+      else
+        val c = pattern.charAt(pos)
+        pos += 1
+        if c != '\\' then Right(Left(c))
+        else if pos >= len then Left("trailing escape in character class")
+        else
+          val esc = pattern.charAt(pos)
+          pos += 1
+          esc match
+            case 'd' => Right(Right(ClassAtom.Digit))
+            case 'D' => Right(Right(ClassAtom.NonDigit))
+            case 'w' => Right(Right(ClassAtom.Word))
+            case 'W' => Right(Right(ClassAtom.NonWord))
+            case 's' => Right(Right(ClassAtom.Space))
+            case 'S' => Right(Right(ClassAtom.NonSpace))
+            case 't' => Right(Left('\t'))
+            case 'n' => Right(Left('\n'))
+            case 'r' => Right(Left('\r'))
+            case 'f' => Right(Left('\f'))
+            case a if a.isLetterOrDigit =>
+              Left(s"unsupported escape \\$a in character class")
+            case literal => Right(Left(literal))
+        end if
+
+    private def parseCharClass(): Either[String, Expr] =
+      pos += 1 // consume '['
+      val polarity =
+        if pos < len && pattern.charAt(pos) == '^' then
+          pos += 1
+          ClassPolarity.Exclude
+        else ClassPolarity.Include
+      val atoms = Vector.newBuilder[ClassAtom]
+      var first = true
+      var closed = false
+      while pos < len && !closed do
+        if !first && pattern.charAt(pos) == ']' then
+          pos += 1
+          closed = true
+        else
+          first = false
+          readClassItem() match
+            case Left(err) => return Left(err)
+            case Right(Right(shorthand)) => atoms += shorthand
+            case Right(Left(ch)) =>
+              if pos + 1 < len && pattern.charAt(pos) == '-' && pattern.charAt(pos + 1) != ']' then
+                pos += 1 // consume '-'
+                readClassItem() match
+                  case Left(err) => return Left(err)
+                  case Right(Right(_)) =>
+                    return Left("shorthand class cannot end a character range")
+                  case Right(Left(hi)) =>
+                    CharRange.parse(ch, hi) match
+                      case Some(r) => atoms += ClassAtom.Range(r)
+                      case None => return Left("invalid character class range")
+              else atoms += ClassAtom.Single(ch)
+          end match
+      end while
+      if !closed then Left("unclosed character class '['")
+      else
+        val built = atoms.result()
+        if built.isEmpty then Left("empty character class")
+        else Right(Expr.Atom(CharMatcher.Class(polarity, built)))
+    end parseCharClass
+  end Parser
+
   def parse(pattern: String): Either[GrammarError, CheckedRegex] =
     if pattern == null || pattern.isEmpty then Left(GrammarError.EmptyPattern)
+    else if pattern.length > maxPatternLength then
+      Left(GrammarError.InvalidRegex(pattern, s"pattern length exceeds $maxPatternLength"))
     else
-      try Right(new CheckedRegex(pattern, new Regex(pattern)))
-      catch
-        case NonFatal(e) =>
-          Left(GrammarError.InvalidRegex(pattern, Option(e.getMessage).getOrElse("invalid regex")))
+      val parsed = new Parser(pattern).parseRoot()
+      parsed
+        .flatMap { expr =>
+          val builder = new NfaBuilder
+          builder
+            .compile(expr, StateIds.accept)
+            .map(entry => new CheckedRegex(pattern, builder.build(entry)))
+        }
+        .left
+        .map(reason => GrammarError.InvalidRegex(pattern, reason))
+end CheckedRegex
 
 /** Declarative syntax rule for `GrammarHighlighter`. */
 enum GrammarRule:
@@ -1179,7 +1853,7 @@ object GrammarHighlighter:
 
   private object Rules:
     opaque type RuleIndex = Int
-    def apply(idx: Int): RuleIndex = idx
+    def zipWithIndex[A](rules: Vector[A]): Vector[(A, RuleIndex)] = rules.zipWithIndex
     extension (r: RuleIndex) def index: Int = r
   private type RuleIndex = Rules.RuleIndex
   private val RuleIndex = Rules
@@ -1282,12 +1956,15 @@ object GrammarHighlighter:
         .getOrElse(HighlighterId.parse("grammar").get)
     val language: LanguageId = grammar.language
 
-    private val indexedRules = grammar.rules.zipWithIndex
+    private val indexedRules = RuleIndex.zipWithIndex(grammar.rules)
+    private val hasMultilineDelimited: Boolean = grammar.rules.exists {
+      case GrammarRule.Delimited(_, _, _, SpanScope.Multiline, _) => true
+      case _ => false
+    }
 
-    private def buildCharToCluster(line: PrintableCells, maxChars: Int): Array[Int] =
+    private def buildCharToCluster(line: PrintableCells, maxChars: CharLimit): Array[Int] =
       val clusters = line.clusters
-      val text = line.value
-      val lim = text.length.min(maxChars)
+      val lim = CharLimit.clampToText(line.value, maxChars).value
       val map = new Array[Int](lim + 1)
       var charPos = 0
       var clIdx = 0
@@ -1335,11 +2012,13 @@ object GrammarHighlighter:
         initialState: GrammarState,
         mode: ScanMode
     ): (HighlightedLine, GrammarState) =
-      val text = line.value
-      val limit = text.length.min(maxLineChars)
+      val scanned = ScannedLine.from(line, CharLimit.default)
+      val text = scanned.text
+      val limit = scanned.limit.value
       val c2c = mode match
-        case ScanMode.EmitSpans => buildCharToCluster(line, limit)
+        case ScanMode.EmitSpans => buildCharToCluster(line, scanned.limit)
         case ScanMode.StateOnly => Array.emptyIntArray
+      val ruleBudgets = Array.fill(indexedRules.size)(StepBudget.perRulePerLine)
       val out = Vector.newBuilder[TokenSpan]
       var state = initialState
       var pos = 0
@@ -1350,7 +2029,7 @@ object GrammarHighlighter:
           escape: Option[Char],
           scope: SpanScope,
           token: SyntaxToken,
-          startPos: Int
+          startPos: CharOffset
       ): Unit =
         val closeText = close.value
         var closed = false
@@ -1361,7 +2040,7 @@ object GrammarHighlighter:
               pos += closeText.length
               closed = true
             case _ => pos += 1
-        addCharSpan(out, mode, c2c, CharBounds.parse(startPos, pos), token)
+        addCharSpan(out, mode, c2c, CharBounds.parse(startPos.value, pos), token)
         state =
           if closed || scope == SpanScope.SingleLine then GrammarState.Normal
           else GrammarState.InDelimited(ruleIdx)
@@ -1372,7 +2051,8 @@ object GrammarHighlighter:
           case GrammarState.InDelimited(ruleIdx) =>
             grammar.rules.lift(ruleIdx.index) match
               case Some(GrammarRule.Delimited(_, close, esc, scope, token)) =>
-                scanDelimitedClose(ruleIdx, close, esc, scope, token, pos)
+                val startOff = CharOffset.parse(pos).getOrElse(CharOffset.zero)
+                scanDelimitedClose(ruleIdx, close, esc, scope, token, startOff)
               case _ =>
                 state = GrammarState.Normal
                 pos += 1
@@ -1380,7 +2060,7 @@ object GrammarHighlighter:
             var matched = false
             var rIdx = 0
             while rIdx < indexedRules.size && !matched do
-              val (rule, idx) = indexedRules(rIdx)
+              val (rule, ruleId) = indexedRules(rIdx)
               rule match
                 case GrammarRule.LinePrefix(prefix, token) =>
                   if text.startsWith(prefix.value, pos) then
@@ -1389,9 +2069,9 @@ object GrammarHighlighter:
                     matched = true
                 case GrammarRule.Delimited(open, close, esc, scope, token) =>
                   if text.startsWith(open.value, pos) then
-                    val startPos = pos
+                    val startOff = CharOffset.parse(pos).getOrElse(CharOffset.zero)
                     pos += open.value.length
-                    scanDelimitedClose(RuleIndex(idx), close, esc, scope, token, startPos)
+                    scanDelimitedClose(ruleId, close, esc, scope, token, startOff)
                     matched = true
                 case GrammarRule.KeywordSet(words, token, sensitivity) =>
                   val atBoundary = pos == 0 || !isWordChar(text.charAt(pos - 1))
@@ -1408,14 +2088,14 @@ object GrammarHighlighter:
                       pos = end
                       matched = true
                 case GrammarRule.Pattern(checked, token) =>
-                  val slice = text.subSequence(pos, limit)
-                  checked.compiled.findPrefixMatchOf(slice) match
-                    case Some(m) if m.end > 0 =>
-                      val endPos = pos + m.end
+                  val startOff = CharOffset.parse(pos).getOrElse(CharOffset.zero)
+                  checked.findPrefix(scanned, startOff, ruleBudgets(ruleId.index)) match
+                    case Some(matchedLen) =>
+                      val endPos = pos + matchedLen.value
                       addCharSpan(out, mode, c2c, CharBounds.parse(pos, endPos), token)
                       pos = endPos
                       matched = true
-                    case _ => ()
+                    case None => ()
               end match
               rIdx += 1
             end while
@@ -1440,7 +2120,7 @@ object GrammarHighlighter:
       if clamped.isEmpty then Some(Vector.empty)
       else
         var state: GrammarState = GrammarState.Normal
-        var i = 0
+        var i = if hasMultilineDelimited then 0 else clamped.start.index
         while i < clamped.start.index do
           state = scanLine(lines(i), state, ScanMode.StateOnly)._2
           i += 1

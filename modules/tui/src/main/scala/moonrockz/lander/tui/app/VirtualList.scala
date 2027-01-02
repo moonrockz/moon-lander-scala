@@ -425,15 +425,20 @@ private[app] object VirtualListView:
                     if state.selected.contains(itemIdx) then ItemSelection.Selected(focus)
                     else ItemSelection.Unselected
                   val rawLines = renderItem(itemIdx, innerCols, selState).lines
-                  // Strictly pad/clip each item to exact heightOf(idx) rows before viewport slicing
-                  var r = 0
-                  while r < itemH do
-                    val screenRow = itemTop + r.toLong - curScroll
-                    if screenRow >= 0L && screenRow < rowsCount.toLong then
+                  // Intersect [itemTop, itemTop + itemH) with [curScroll, curScroll + rowsCount)
+                  // so tall or overscan items never iterate outside the visible viewport rows.
+                  val visStartRow = (curScroll - itemTop).max(0L)
+                  val visEndRow = (curScroll + rowsCount.toLong - itemTop).min(itemH.toLong)
+                  if visStartRow < visEndRow then
+                    var r = visStartRow
+                    while r < visEndRow do
+                      val screenRow = (itemTop + r - curScroll).toInt
                       val line =
-                        rawLines.lift(r).getOrElse(Line.plain("")).clip(innerCols).pad(innerCols)
-                      renderedRows(screenRow.toInt) = line
-                    r += 1
+                        if r < rawLines.size.toLong then
+                          rawLines(r.toInt).clip(innerCols).pad(innerCols)
+                        else Line.plain("").pad(innerCols)
+                      renderedRows(screenRow) = line
+                      r += 1L
                   idx += 1
                 end while
             }

@@ -282,6 +282,101 @@ class SyntaxHighlightTest extends Test[Any]:
     assert(logfmtLower.tokenAt(offset(6)).contains(SyntaxToken.Error))
     assert(LineCount.parse(-1).isEmpty && LineCount.parse(0).contains(LineCount.zero))
     assert(!typeChecks("""val lc: moonrockz.lander.tui.app.LineCount = 5"""))
+
+    // Thompson NFA executes backtracking-prone and recursive-group patterns in linear time
+    // without JVM stack overflow or catastrophic backtracking across all targets
+    val repeatAlt = CheckedRegex.parse("(a|aa)+$").toOption.get
+    val repeatAltGrammar =
+      SyntaxGrammar(LanguageId.plain, Vector(GrammarRule.Pattern(repeatAlt, SyntaxToken.Keyword)))
+    val repeatAltHl = GrammarHighlighter.fromGrammar(repeatAltGrammar)
+    val failingInput = PrintableCells.sanitize("a" * 4095 + "!")
+    val failingLine = repeatAltHl.highlight(Vector(failingInput)).head
+    assert(failingLine.spans.isEmpty)
+    val matchingInput = PrintableCells.sanitize("a" * 4095)
+    val matchingLine = repeatAltHl.highlight(Vector(matchingInput)).head
+    assert(
+      matchingLine.spans.size == 1 && matchingLine.spans.head.end.index == 4095 &&
+        matchingLine.tokenAt(offset(0)).contains(SyntaxToken.Keyword)
+    )
+
+    // Classic exponential ReDoS pattern (a?)^30 a^30 ! and epsilon loops terminate linearly
+    val redosPattern = CheckedRegex.parse("a?" * 30 + "a" * 30 + "!").toOption.get
+    val redosGrammar =
+      SyntaxGrammar(LanguageId.plain, Vector(GrammarRule.Pattern(redosPattern, SyntaxToken.Error)))
+    val redosRes = GrammarHighlighter
+      .fromGrammar(redosGrammar)
+      .highlight(Vector(PrintableCells.sanitize("a" * 30 + "?")))
+      .head
+    assert(redosRes.spans.isEmpty)
+
+    val epsLoop = CheckedRegex.parse("(a*)*").toOption.get
+    val epsRes = GrammarHighlighter
+      .fromGrammar(
+        SyntaxGrammar(LanguageId.plain, Vector(GrammarRule.Pattern(epsLoop, SyntaxToken.Comment)))
+      )
+      .highlight(Vector(PrintableCells.sanitize("bbb")))
+      .head
+    assert(epsRes.spans.isEmpty)
+
+    // Line-start ^ and word-boundary \b anchors respect line position rather than slice start
+    val anchoredGrammar = SyntaxGrammar(
+      LanguageId.plain,
+      Vector(
+        GrammarRule.Pattern(CheckedRegex.parse("^HEAD").toOption.get, SyntaxToken.Heading),
+        GrammarRule.Pattern(CheckedRegex.parse("\\bkey\\b").toOption.get, SyntaxToken.Keyword)
+      )
+    )
+    val anchoredLine = GrammarHighlighter
+      .fromGrammar(anchoredGrammar)
+      .highlight(Vector(PrintableCells.sanitize("  HEAD monkey key")))
+      .head
+    assert(anchoredLine.tokenAt(offset(2)).isEmpty)
+    assert(anchoredLine.tokenAt(offset(10)).isEmpty)
+    assert(anchoredLine.tokenAt(offset(14)).contains(SyntaxToken.Keyword))
+
+    // Brace bounds {m,n}, {m,}, negated classes [^...], and shorthands (\d, \w, \s)
+    val nfaGrammar = SyntaxGrammar(
+      LanguageId.plain,
+      Vector(
+        GrammarRule.Pattern(CheckedRegex.parse("\\d{2,4}").toOption.get, SyntaxToken.NumberLit),
+        GrammarRule.Pattern(CheckedRegex.parse("[^\\s]+").toOption.get, SyntaxToken.StringLit)
+      )
+    )
+    val nfaLine = GrammarHighlighter
+      .fromGrammar(nfaGrammar)
+      .highlight(Vector(PrintableCells.sanitize("12345 ok")))
+      .head
+    assert(nfaLine.tokenAt(offset(0)).contains(SyntaxToken.NumberLit))
+    assert(nfaLine.tokenAt(offset(3)).contains(SyntaxToken.NumberLit))
+    assert(nfaLine.tokenAt(offset(4)).contains(SyntaxToken.StringLit))
+    assert(nfaLine.tokenAt(offset(6)).contains(SyntaxToken.StringLit))
+
+    // CheckedRegex rejects unsupported non-regular constructs, inverted ranges, and state/depth limits
+    assert(CheckedRegex.parse("([a-z])\\1").isLeft)
+    assert(CheckedRegex.parse("(?=foo)bar").isLeft)
+    assert(CheckedRegex.parse("a+?").isLeft)
+    assert(CheckedRegex.parse("[z-a]").isLeft)
+    assert(CheckedRegex.parse("a{3,2}").isLeft)
+    assert(CheckedRegex.parse("a{65}").isLeft)
+    assert(CheckedRegex.parse("(a{24}){24}").isLeft)
+    assert(CheckedRegex.parse("(" * 40 + "a" + ")" * 40).isLeft)
+    assert(CheckedRegex.parse("a\\").isLeft)
+
+    // Checked CharLimit / CharOffset reject negatives at compile and runtime boundaries
+    assert(CharLimit.parse(-1).isEmpty && CharLimit.parse(0).isDefined)
+    assert(CharOffset.parse(-1).isEmpty && CharOffset.parse(0).contains(CharOffset.zero))
+    assert(
+      typeChecks(
+        """val cl: moonrockz.lander.tui.app.CharLimit = moonrockz.lander.tui.app.CharLimit.default"""
+      )
+    )
+    assert(!typeChecks("""val cl: moonrockz.lander.tui.app.CharLimit = -2"""))
+    assert(
+      typeChecks(
+        """val co: moonrockz.lander.tui.app.CharOffset = moonrockz.lander.tui.app.CharOffset.zero"""
+      )
+    )
+    assert(!typeChecks("""val co: moonrockz.lander.tui.app.CharOffset = -1"""))
   }
 end SyntaxHighlightTest
 

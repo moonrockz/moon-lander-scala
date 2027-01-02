@@ -169,6 +169,53 @@ class VirtualListTest extends Test[Any]:
     )
     val clickedBlank = shortApp.click(Columns(2), Rows(7))
     assert(clickedBlank.state.selected.isEmpty)
+
+    // Tall variable-height items (PositiveRows = Int.MaxValue), including invisible overscan
+    // neighbors, iterate strictly visible viewport rows rather than the full declared height.
+    val giantHeight = PositiveRows.parse(Int.MaxValue).get
+    val giantHeights = HeightIndex.variable(Vector(giantHeight, giantHeight))
+    val giantApp = TestApp(
+      App[VirtualListState, VirtualListState](
+        VirtualListState(
+          anchor = ScrollAnchor.Top(Rows(1)),
+          overscan = Overscan.parse(1).get
+        ),
+        (_, next) => Action.Continue(next),
+        st =>
+          Kit.virtualList(Id("giant"), st, giantHeights)((itemIdx, cols, _) =>
+            if itemIdx == idx(0) then
+              View(
+                Vector(
+                  Line.plain("giant-row-0").clip(cols),
+                  Line.plain("giant-row-1").clip(cols),
+                  Line.plain("giant-row-2").clip(cols)
+                )
+              )
+            else View.empty
+          )(identity),
+        _ => true,
+        _ => View.empty
+      ),
+      Viewport(Columns(20), Rows(3))
+    )
+    assert(giantApp.snapshot.frame.lines.size == 3)
+    assert(giantApp.snapshot.frame.lines(0).text.startsWith("giant-row-1"))
+    assert(giantApp.snapshot.frame.lines(1).text.startsWith("giant-row-2"))
+    assert(giantApp.snapshot.frame.lines(2).text.dropRight(1).trim.isEmpty)
+
+    // Scrolled deep into a giant item returning empty lines also completes in O(visible) steps
+    val deepGiantApp = TestApp(
+      App[VirtualListState, VirtualListState](
+        VirtualListState(anchor = ScrollAnchor.Top(Rows(1_000_000))),
+        (_, next) => Action.Continue(next),
+        st =>
+          Kit.virtualList(Id("giant-deep"), st, giantHeights)((_, _, _) => View.empty)(identity),
+        _ => true,
+        _ => View.empty
+      ),
+      Viewport(Columns(20), Rows(3))
+    )
+    assert(deepGiantApp.snapshot.frame.lines.size == 3)
   }
 
   "JScale.events R56 TestApp.sendBatch triggers Action.Focus onFocus scroll identically to TestApp.send" in {
