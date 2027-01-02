@@ -3575,7 +3575,7 @@ scenarios have a test with the pinned name on JVM, Scala.js and Scala Native, an
 `StoreErrorTest`, `PolicyTest` and `TelemetryTest` are in `moon-lander-eventing`, and `BridgeTest` is in
 `moon-lander-eventing-mediator`. The `…Cases` are in the public test kit, except `SnapshotCases`. Those cases need a
 snapshot store or the clock of the runtime, so they are in the memory binding of this repository and an external store
-does not run them. `BaseIsolationTest`, `MediatorIsolationTest` and `ActorsIsolationTest` prove that a module does not
+does not run them. `SparseBridgeTest` runs the contract over a store that leaves gaps between global positions. `BaseIsolationTest`, `MediatorIsolationTest` and `ActorsIsolationTest` prove that a module does not
 bring the other ones (`R650`). Laws check the pure parts of the two actors: `DeciderMemoryLaws` and `ProjectionStateLaws`.
 The JVM journeys are `@j217.decide` and `@j217.host` in `eventing.feature`.
 
@@ -3601,7 +3601,7 @@ The JVM journeys are `@j217.decide` and `@j217.host` in `eventing.feature`.
 | Messages to the projection actor | A `RunningProjection` handle with `wake`, `stop`, `join` and `status` |
 | The status has the last error and the last batch size | The status has the phase, the position and the number of events. The observer gets the errors and the sizes |
 | `Stop` replies just before the end | `stop` returns after the end |
-| `BatchProcessed` adds the batches of one pass | It comes for each batch that saved its checkpoint |
+| `BatchProcessed` adds the batches of one pass | It comes for each batch, and an empty poll is a batch of zero events that saves no checkpoint |
 | A reactor makes an actor handler | `ActorReactions.projection(reactor, destination)(message)` changes a failed delivery into a storage error, so the checkpoint stays |
 
 ### What is not proven

@@ -181,16 +181,20 @@ payloads or error text:
 | `Eventing command failed with {error_kind}` | Warning for a conflict, else Error |
 | `Eventing post-commit publish failed at index {failed_event_index} after committing {committed_count} events` | Error |
 | `Eventing projection batch processed {events_processed} events at position {last_position}` | Information with events, else Debug |
+| `Eventing projection batch processed {events_processed} events`, before the first position | Debug |
 | `Eventing projection batch failed with {error_kind} on consecutive failure {consecutive_failures}` | Warning |
 | `Eventing projection stopped ({stop_reason})` | Information |
 | `Eventing projection stopped after terminal failure {error_kind} ({stop_reason})` | Error |
 | `Eventing snapshot save failed with {error_kind}` | Warning |
 
 The stream, its type and the projection are context properties, such as `eventing.stream_id`.
-The `logger` of a service writes a second set of records, which name the service:
-`{Service} started projection {Projection}`, one for each retry, and one for the end.
-They hold the safe properties of the error, as `EventLog.failure` adds them. Give the
-service a logger or an observer that logs. With both, each event has two records.
+An empty poll is a batch of zero events, so it gives a Debug record.
+
+The `logger` of a service writes other records, which name the service:
+`{Service} started projection {Projection}`, one for each failure that is tried again, and
+one for the end. They hold the safe properties of the error, as `EventLog.failure` adds
+them. They do not show batches that succeed. With a logging observer and a `logger`, a retry
+and the end have a record in each set.
 
 On shutdown the worker finishes the active batch and saves its checkpoint.
 The host timeout can interrupt that work. For direct use call `stop` before

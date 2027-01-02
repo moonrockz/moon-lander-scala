@@ -84,6 +84,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A projection that its scope cancels reports `ProjectionEnd.Cancelled`, and each projection reports its end one time.
+- A wake that comes while a projection tries a failed batch again is not lost.
+- A hosted projection that fails its first catch-up after the host began to stop ends the host with its fault. Before, the
+  host stopped with success.
 - `ActorScope.startWith` cancels the startup when its caller is interrupted right after the actor
   launches. Before, the startup continued and kept its name until the scope closed.
 

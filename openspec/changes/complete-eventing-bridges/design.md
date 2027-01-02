@@ -196,6 +196,9 @@ completes the promise of the end, in this order. `join`, `stop` and the finalize
 - **Two reports cannot occur**, because one fiber reports and it runs one time.
 - **No report cannot occur**, because no caller can interrupt that fiber, and it ends when the actor ends. The start of
   the actor and of its reporter is one acquire with no interrupt point between them.
+- **A failure of the first catch-up always has a receiver.** The start hook and the reporter complete one promise, and the
+  first one counts: `CaughtUp`, `Failed(error)` or `LeftToHost`. When the host stops, the hook leaves. A later failure
+  then goes to the host and not to a hook that nobody reads (found by the code review, J217-C2).
 - **A failed hosted worker reaches the host before the stop hook returns**, because the hook waits for the promise.
 - An observer or a callback that throws does not stop the steps after it, as now.
 
