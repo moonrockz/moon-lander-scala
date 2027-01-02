@@ -180,3 +180,15 @@ Feature: Watch work without interfering with scripts
     Then stderr summarizes the simulated scale explorer with zero escapes and zero native warnings
     When I capture the scale explorer with machine output
     Then the fixture emits no UI output
+
+  @JDev.inspect @JDev.audit @JDev.golden @JDev.harness @R58 @R59 @R60 @R61
+  Scenario: Layout inspector, frame audits, golden codec, virtual clock and raw ANSI driver verify TUI invariants deterministically
+    When I run a scripted developer tooling session with layout inspection, frame audit, golden codec and raw input
+    Then the layout tree, frame audit, golden round-trip, cell-diff equivalence and split ANSI feed all pass
+
+  @JDev.playground @R62
+  Scenario: Developer playground prints a clean plain inspection report and stays silent in machine mode
+    When I capture the developer playground with plain output
+    Then stderr summarizes the simulated developer playground with zero escapes
+    When I capture the developer playground with machine output
+    Then the fixture emits no UI output
