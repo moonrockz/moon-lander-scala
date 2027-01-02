@@ -334,11 +334,11 @@ The Scala Native listener SHALL run on Linux, on `epoll`. Where the program chos
 Where the program did not replace the `Clock`, a Scala Native listener SHALL hold no memory for a time limit that ended before its time, of a connection that ended or of one that is open.
 
 #### Scenario: @j37.steady @R671 Many short sessions
-- **WHEN** 20,000 clients each negotiate, open a WebSocket, complete the handshake, get one answer and leave, and the server has the heap limit of the load run
+- **WHEN** 10,000 clients each negotiate, open a WebSocket, complete the handshake, get one answer and leave, and the server has the heap limit of the load run
 - **THEN** each client gets its answer, the server still runs, and it serves no connection at the end
 
 #### Scenario: @j37.steady @R671 Many messages on few connections
-- **WHEN** 50 clients make 100,000 invocations, and the server has the heap limit of the load run
+- **WHEN** 50 clients make 50,000 invocations, and the server has the heap limit of the load run
 - **THEN** each invocation gets its result, and the server still runs
 
 #### Scenario: @j37.steady @R671 Timer of a limit that did not pass

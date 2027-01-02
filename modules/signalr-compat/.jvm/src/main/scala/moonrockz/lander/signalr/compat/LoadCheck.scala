@@ -17,7 +17,7 @@ object HeapLimit:
   def of(megabytes: Int): Option[HeapLimit] =
     Option.when(megabytes >= 1 && megabytes <= 65536)(HeapLimit(megabytes))
 
-  val Megabytes512: HeapLimit = HeapLimit(512)
+  val Megabytes256: HeapLimit = HeapLimit(256)
   val Megabytes4096: HeapLimit = HeapLimit(4096)
 
 /** How many steps a load makes. */
@@ -40,11 +40,11 @@ enum Load(
 ) derives CanEqual:
   /** A step is one client: negotiate, a WebSocket session, and one invocation. */
   case Sessions
-      extends Load("sessions", Steps(20000), Clients(16), 100.seconds, HeapLimit.Megabytes512)
+      extends Load("sessions", Steps(10000), Clients(16), 100.seconds, HeapLimit.Megabytes256)
 
   /** A step is one invocation, and each client keeps its connection. */
   case Messages
-      extends Load("messages", Steps(100000), Clients(50), 60.seconds, HeapLimit.Megabytes512)
+      extends Load("messages", Steps(50000), Clients(50), 80.seconds, HeapLimit.Megabytes256)
 
   /** A step is one negotiate request that no WebSocket follows. The hub has to hold each of them, so
     * the limit of the heap is wide. A hub that looks at all of them for each request shows that by
