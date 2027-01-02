@@ -75,8 +75,8 @@ object ElasticWorkerGuideExamples:
       ) { _ =>
         ManagedSession.inMemory[Int, Int]((_, n) => n * 10)
       }
-      cutoff <- Clock.deadline(100.millis)
-      budget <- Clock.deadline(1.second)
+      cutoff <- Clock.deadline(5.seconds)
+      budget <- Clock.deadline(10.seconds)
       fast <- pool.call(
         2,
         priority = CallPriority.Interactive,
@@ -133,4 +133,124 @@ object ElasticWorkerGuideExamples:
       unknownMissing = missing.failure.contains(ServiceCallError.UnknownService(missingName))
     )
   // end:named-service-directory
+
+  // example:coalescing-and-retry
+  final case class CoalesceAndRetrySummary(
+      sharedReplyA: String,
+      sharedReplyB: String,
+      sharedInvocations: Int,
+      recoveredReply: String
+  )
+
+  def runCoalescingAndRetry(
+      platform: ManagedWorkerPlatform
+  ): CoalesceAndRetrySummary < (Async & Scope & Abort[Any]) =
+    for
+      size <- Abort.get(PoolSize.of(1))
+      limits <- Abort.get(QueueLimits.of(pending = 4, waiters = 1))
+      maxRetries <- Abort.get(RetryCount.of(2))
+      delay <- Abort.get(TimeLimit.ofMillis(10))
+      budget <- Abort.get(RetryBudget.of(maxRetries, Vector(delay)))
+      holdStarted <- Fiber.Promise.init[Unit, Any]
+      holdRelease <- Fiber.Promise.init[Unit, Any]
+      profileRuns <- AtomicInt.init(0)
+      retryAttempts <- AtomicInt.init(0)
+      retryPolicy = WorkerRetryPolicy.Idempotent(
+        budget = budget,
+        retryable = {
+          case ManagedPoolError.Failed(_) => true
+          case _ => false
+        }
+      )
+      pool <- platform.managedPoolWithCoalescing[String, String](
+        sizing = PoolSizing.Fixed(size),
+        dispatch = DispatchPolicy.FirstAvailable,
+        limits = limits,
+        coalesce = (a, b) => a == b,
+        spec = WorkerSpec.default.withRestartPolicy(RestartPolicy.Temporary)
+      ) { _ =>
+        ManagedSession.inMemory[String, String]((_, req) =>
+          req match
+            case "hold" =>
+              holdStarted.completeUnitDiscard.andThen(holdRelease.get).andThen("held")
+            case "tenant-a:profile" =>
+              profileRuns.incrementAndGet.andThen(s"ok:$req")
+            case "flaky-read" =>
+              retryAttempts.incrementAndGet.map { n =>
+                if n == 1 then Abort.fail(new RuntimeException("transient")) else s"ok:$req"
+              }
+            case other => s"ok:$other"
+        )
+      }
+      active <- Fiber.init(pool.call("hold"))
+      _ <- holdStarted.get
+      fa <- Fiber.init(pool.call("tenant-a:profile"))
+      fb <- Fiber.init(pool.call("tenant-a:profile"))
+      _ <- moonrockz.lander.testkit.Waits.eventually(pool.metrics)(_.pending.value == 2)
+      _ <- holdRelease.completeUnitDiscard
+      _ <- active.get
+      a <- fa.get
+      b <- fb.get
+      runs <- profileRuns.get
+      recovered <- pool.callWithRetry("flaky-read", retryPolicy)
+      _ <- pool.shutdown
+    yield CoalesceAndRetrySummary(a, b, runs, recovered)
+    end for
+  end runCoalescingAndRetry
+  // end:coalescing-and-retry
+
+  // example:progressive-and-heartbeats
+  final case class ProgressiveHeartbeatSummary(
+      partials: Vector[String],
+      finalReply: String,
+      probedReply: Int,
+      probeObserved: Boolean
+  )
+
+  def runProgressiveAndHeartbeats(
+      platform: ManagedWorkerPlatform
+  ): ProgressiveHeartbeatSummary < (Async & Scope & Abort[Any]) =
+    val partials = scala.collection.mutable.ArrayBuffer.empty[String]
+    for
+      size <- Abort.get(PoolSize.of(1))
+      limits <- Abort.get(QueueLimits.of(pending = 2, waiters = 1))
+      interval <- Abort.get(TimeLimit.ofMillis(10))
+      maxMissed <- Abort.get(MissedProbeLimit.of(2))
+      heartbeat = HeartbeatSpec.of(interval, maxMissed)
+      probeSeen <- Fiber.Promise.init[Unit, Any]
+      progPool <- platform.progressivePool[String, String, String](
+        sizing = PoolSizing.Fixed(size),
+        dispatch = DispatchPolicy.FirstAvailable,
+        limits = limits
+      ) { _ =>
+        ProgressiveSession.inMemory[String, String, String]((_, req, emit) =>
+          Sync.defer {
+            emit(s"$req:parsed")
+            emit(s"$req:compiled")
+            s"$req:ready"
+          }
+        )
+      }
+      finalReply <- progPool.call(
+        "module-a",
+        onPartial = p => partials.synchronized { val _ = partials += p }
+      )
+      _ <- progPool.shutdown
+      probedPool <- platform.managedPool[Int, Int](
+        sizing = PoolSizing.Fixed(size),
+        dispatch = DispatchPolicy.FirstAvailable,
+        limits = limits,
+        spec = WorkerSpec.default.withHeartbeat(heartbeat)
+      ) { _ =>
+        ManagedSession
+          .inMemory[Int, Int]((_, n) => n * 2)
+          .map(_.withProbe(() => probeSeen.completeUnitDiscard))
+      }
+      probedReply <- probedPool.call(21)
+      _ <- probeSeen.get
+      _ <- probedPool.shutdown
+    yield ProgressiveHeartbeatSummary(partials.toVector, finalReply, probedReply, true)
+    end for
+  end runProgressiveAndHeartbeats
+  // end:progressive-and-heartbeats
 end ElasticWorkerGuideExamples

@@ -7,6 +7,7 @@ import moonrockz.lander.hubs.Pipes.*
 import moonrockz.lander.signalr.*
 import moonrockz.lander.signalr.testkit.{Contracts, Limits, Messages, Names, Protocols}
 import moonrockz.lander.signalr.testkit.Names.{connection, group, invocation, method}
+import moonrockz.lander.testkit.Waits.eventually
 import moonrockz.lander.testkit.must
 
 final class SignalRSteps extends ScalaDsl with EN:
@@ -185,6 +186,8 @@ final class SignalRSteps extends ScalaDsl with EN:
         rt <- HubRuntime.start(hub, opts)
         healthy <- rt.connected(connection("healthy"))
         slow <- rt.connected(connection("slow"))
+        // The hub adds a connection after the answer to its handshake, so wait for that.
+        _ <- eventually(rt.connectionCount)(_ == 2)
         // Sequential invocations
         _ <- healthy.send(
           Messages.invoke(invocation("1"), method("gateCall")),

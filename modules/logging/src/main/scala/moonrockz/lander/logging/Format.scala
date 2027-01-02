@@ -8,22 +8,6 @@ enum JsonProperties:
 enum Theme:
   case Plain, Literate
 
-/** When the console writes ANSI styles. */
-enum Color:
-  /** Only when the stream is a terminal that shows colors and the environment is not against it. */
-  case Auto
-
-  /** Always, by explicit request. */
-  case Always
-
-  case Never
-
-  /** True when a console with this mode writes styles. */
-  def styles(terminal: TerminalCapability, hint: ColorHint): Boolean = this match
-    case Always => true
-    case Never => false
-    case Auto => terminal == TerminalCapability.ColorTerminal && hint == ColorHint.Permitted
-
 final case class LogRecord(sequence: Long, timestamp: Instant, event: LogEvent):
   def utc: String = UtcFormat.format(timestamp)
 

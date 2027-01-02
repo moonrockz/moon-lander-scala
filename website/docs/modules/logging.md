@@ -5,7 +5,8 @@ sidebar_label: logging
 
 import Module from '@site/src/components/Module';
 
-Use the logging module for events you want to filter, inspect or send to multiple destinations.
+Use the logging module in a library that writes events. It has the logger, the levels and filters, the text and JSON
+formats, and the plan of a rolling file. It opens no console and no file, and brings no configuration and no host.
 
 <Module />
 
@@ -26,12 +27,17 @@ def capture =
 
 Inspect the captured event before formatting. Keeping the template and argument
 separate lets a console and a file render the same event differently.
-Use `Logger.fanOut` to send events to multiple loggers. For file output, choose
-a rolling policy and close the session so queued records have a chance to drain.
+Use `Logger.fanOut` to send events to multiple loggers.
 
-`ConsoleOutput.destination` writes readable lines to a console on each target.
-[Read the console](../journeys/observe.md#read-the-console) shows the text, the
-colors and how a program on Node.js or Scala Native opens it.
+## Add the outputs in the application
 
-Continue with [named properties](../journeys/named-properties.md),
-[file delivery](../journeys/file-writer.md) or the [logging contracts](logging-tck.md).
+| The program | The module |
+| --- | --- |
+| writes to a console or to files | [logging-sinks](logging-sinks.md) |
+| reads the log settings from a configuration | [logging-config](logging-config.md) |
+| runs a host with a log | [hosting-logging](hosting-logging.md) |
+
+The three log modules have one package, `moonrockz.lander.logging`. Each one brings the modules that it needs.
+
+Continue with [log events](../journeys/log-events.md) or
+[named properties](../journeys/named-properties.md).

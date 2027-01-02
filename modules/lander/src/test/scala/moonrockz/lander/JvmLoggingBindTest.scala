@@ -11,7 +11,7 @@ import moonrockz.lander.testkit.must
 import scala.util.Using
 
 /** The JVM adapter of the logging binder: the two scenarios of R332 that need `java.nio.file`. The
-  * portable rules are in `SettingsParityTest` of `moon-lander-logging`.
+  * portable rules are in `SettingsParityTest` of `moon-lander-logging-config`.
   */
 class JvmLoggingBindTest extends Test[Any]:
   private val windows = File.separatorChar == '\\'

@@ -246,6 +246,8 @@ class HubRuntimeTest extends Test[Async]:
         // Drop a second peer mid-SingleClient.invoke -> handler receives ClientCallError.Disconnected.
         dropObserved <- Fiber.Promise.init[String, Any]
         pipe2 <- rt.connected(connection("rpc2"))
+        // The hub adds a connection after the answer to its handshake, so wait for that.
+        _ <- eventually(rt.connectionCount)(_ == 2)
         dropResFiber <- Fiber.init(
           Abort
             .run[ClientCallError](rt.clients.client(connection("rpc2")).invoke(confirm, "drop?"))
@@ -1109,6 +1111,8 @@ class HubRuntimeTest extends Test[Async]:
         // Connect slow peer first so Target.All visits it before healthy peer.
         slow <- rt.connected(connection("a-slow"))
         healthy <- rt.connected(connection("z-healthy"))
+        // The hub adds a connection after the answer to its handshake, so wait for that.
+        _ <- eventually(rt.connectionCount)(_ == 2)
         // Healthy peer sends m1 and m2 and drains its own replies; slow never reads (fills limit=2).
         _ <- healthy.send(Messages.invoke(invocation("1"), method("broadcast"), HubValue.Str("m1")))
         m1Msgs <- Kyo.fill(2)(healthy.message)

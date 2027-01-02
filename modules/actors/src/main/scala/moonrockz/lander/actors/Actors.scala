@@ -40,6 +40,27 @@ object Actors
   ): ManagedPool[Q, A] < (Scope & Sync) =
     ManagedWorkers.scoped(sizing, dispatch, limits, spec, measure, observe)(driver)
 
+  override def managedPoolWithCoalescing[Q, A](
+      sizing: PoolSizing,
+      dispatch: DispatchPolicy[Q],
+      limits: QueueLimits,
+      coalesce: (Q, Q) => Boolean,
+      spec: WorkerSpec = WorkerSpec.default,
+      measure: Option[PoolMetrics => Unit] = None,
+      observe: Option[WorkerEvent => Unit < Sync] = None
+  )(
+      driver: SlotId => ManagedSession[Q, A] < (Async & Abort[Throwable])
+  ): ManagedPool[Q, A] < (Scope & Sync) =
+    ManagedWorkers.scoped(
+      sizing,
+      dispatch,
+      limits,
+      spec,
+      measure,
+      observe,
+      coalesce = Some(coalesce)
+    )(driver)
+
   private[actors] def spawn[S, M, E](
       initial: S,
       mailbox: MailboxPolicy,

@@ -41,6 +41,28 @@ final class ServiceDirectory[Q, A] private (
             case Result.Panic(cause) => Abort.panic(cause)
           }
 
+  /** Dispatch one call with an explicit `WorkerRetryPolicy` (`R622`) to the pool registered under
+    * `name`.
+    */
+  def callWithRetry(
+      name: ServiceName,
+      request: Q,
+      retry: WorkerRetryPolicy,
+      priority: CallPriority = CallPriority.Batch,
+      admission: AdmissionPolicy = AdmissionPolicy.Reject,
+      deadline: Option[Clock.Deadline] = None
+  ): A < (Async & Abort[ServiceCallError]) =
+    pools.get(name) match
+      case None => Abort.fail(ServiceCallError.UnknownService(name))
+      case Some(pool) =>
+        Abort
+          .run[ManagedPoolError](pool.callWithRetry(request, retry, priority, admission, deadline))
+          .map {
+            case Result.Success(value) => value
+            case Result.Failure(err) => Abort.fail(ServiceCallError.Pool(err))
+            case Result.Panic(cause) => Abort.panic(cause)
+          }
+
   /** Shut down every registered service pool cleanly in registration order. Safe to repeat. */
   def shutdown: Unit < Async =
     Kyo.foreachDiscard(order) { name =>

@@ -101,11 +101,11 @@ capabilities:
       Linux and Windows.
     wave: J1
     modules:
-      - moon-lander-logging
+      - moon-lander-logging-config
       - moon-lander
   - source: logging-sinks
     target: logging-sinks
-    status: partial
+    status: ported
     note: >-
       Managed delivery, multi-sink overload isolation, reentrancy guard, failure observer,
       and immediate post-timeout drain verified on JVM, JS and Native; JVM console/rolling
@@ -129,11 +129,15 @@ capabilities:
       and keeps a retention failure apart (R609). Since J1.26 a host keeps its log session open until
       its faults are reported, on the JVM, Node.js and Scala Native (R620 to R624), with 14 of the 20
       pinned acceptance tests of a host. Since J1.27 the other six pass, with real signals and with
-      configuration files on each target (R625 to R628). Open are the shared-kit overload cases
-      and a local scenario for some pinned scenario names.
+      configuration files on each target (R625 to R628). Since J1.28 each pinned scenario has a local
+      one with its name and a test (R629 to R640), but for a program under Moonrun, which has no
+      Scala equivalent. Since J1.29 the log API, the sinks and the settings reader are three modules,
+      as upstream, and the JVM adapters are in the one of the sinks. PORTING.md lists the
+      differences. The shared-kit overload cases stay apart.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander-logging-sinks
       - moon-lander-logging-tck
       - moon-lander-hosting-logging
       - moon-lander
@@ -145,6 +149,7 @@ capabilities:
     modules:
       - moon-lander-browser
       - moon-lander-logging
+      - moon-lander-logging-sinks
   - source: object-json-properties
     target: object-json-properties
     status: ported
@@ -154,11 +159,13 @@ capabilities:
       tests of the pinned acceptance program run through a session on a real directory on the
       JVM, on Node.js and on Scala Native (Linux AArch64, Linux x64 and macOS ARM64), each with its
       adapter. The configured-file leaf loads the pinned TOML through MixedConfig.load and
-      LoggingSettings.bind on every target, including the environment override.
+      LoggingConfig.bind on every target, including the environment override.
       PORTING.md lists the differences.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander-logging-sinks
+      - moon-lander-logging-config
       - moon-lander-logging-tck
       - moon-lander
   - source: host-lifecycle
@@ -188,7 +195,7 @@ capabilities:
     modules:
       - moon-lander-hosting
       - moon-lander-hosting-tck
-      - moon-lander-logging
+      - moon-lander-logging-sinks
       - moon-lander
 
   # Journey 2: In-process messaging, actors, and eventing bridges
@@ -278,15 +285,18 @@ capabilities:
       - moon-lander-actors-tck
   - source: actor-workers
     target: actor-workers
-    status: partial
+    status: ported
     note: >-
-      Fixed routing, local first-available dispatch, and since J2.15 supervised ManagedPool
-      (R613–R619): per-slot restart budgets/backoff/idle retirement, elastic scaling with
-      portable unsigned 64-bit SplitMix64 rendezvous placement, safe membership handoffs with
-      key fencing, single-use first-available credits and independent growth, full managed
-      bounded admission/deadlines, and isolated ServiceDirectory routing on JVM, JS, and Native.
-      Coalescing, ProgressivePool, opt-in idempotent retry, and session heartbeats remain open
-      for J2.16. See PORTING.md J2.15 for Rule 4 strengthenings.
+      R100–R103, R550–R553, and R613–R623 cover all 15 requirements and all 43 pinned
+      actor-workers scenarios across JVM, Scala.js, and Scala Native: fixed and elastic
+      supervised ManagedPools, portable unsigned 64-bit SplitMix64 rendezvous placement,
+      key-fenced membership handoffs, single-use FirstAvailable credits, bounded admission
+      and single-authority Clock.Deadline timing, isolated ServiceDirectory routing, opt-in
+      coalescing of waiting reads (managedPoolWithCoalescing), ordered progressive partial
+      replies (ProgressivePool / ProgressiveSession) with post-terminal suppression, opt-in
+      idempotent retries (WorkerRetryPolicy.Idempotent / callWithRetry) keeping NoRetry default
+      and non-retryable worker panics, and optional idle session heartbeats (HeartbeatSpec
+      / ManagedSession.withProbe). See PORTING.md J2.15–J2.16 for Rule 4 owner decisions.
       MoonBit JS and Scala JVM share @case.j2.workers.
     wave: J2
     modules:

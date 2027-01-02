@@ -8,12 +8,12 @@ import moonrockz.lander.logging.Level.*
   * `moonrockz/moon-lander`, and one leaf for each scenario with the pinned values. A leaf marked
   * "(pinned test)" asserts rows of the pinned source tests that no scenario names. A leaf marked
   * "(Scala only)" asserts a rule that the port adds. Each record is decoded with `ujson`, which
-  * shares no code with the formatter. The leaves of R336 that need a file are in
-  * `ObjectJsonFilesTest` of `moon-lander`.
+  * shares no code with the formatter. The leaves of R336 are in `ObjectJsonSettingsParityTest` of
+  * `moon-lander-logging-config`, and those that need a file are in `ObjectJsonFilesTest` of
+  * `moon-lander`.
   */
 class ObjectJsonParityTest extends Test[Async]:
   import ObjectJsonParityTest.*
-  import SettingsParityTest.{bind, blame, settings, toml, Blame}
 
   "R333 Opt-in object format" - {
     "Direct lookup without metadata collision" in {
@@ -42,12 +42,6 @@ class ObjectJsonParityTest extends Test[Async]:
         )
       )
       assert(!record.obj.contains("duplicateProperties"))
-      val file =
-        settings(
-          toml("[logging.files.audit]\ndirectory = \"logs\"\nformat = \"jsonl\"\n")
-        ).files.head
-      assert(file.properties == JsonProperties.OrderedArray)
-      assert(file.render(at(event)) == line)
     }
     "Named JSON with complete duplicate history (pinned test)" in {
       val record = named(
@@ -298,61 +292,6 @@ class ObjectJsonParityTest extends Test[Async]:
         ordered(event)("properties").arr.map(_("value")).toVector ==
           Vector(ujson.Null, ujson.Null, ujson.read("[null,1.5]"))
       )
-    }
-  }
-
-  "R336 Public rolling sink selection" - {
-    "Select named properties for a rolling JSON file (pinned test)" in {
-      val file = settings(toml("""[logging.files.diagnostics]
-                                 |directory = "/var/log/acme"
-                                 |format = "jsonl"
-                                 |json_properties = "named_object"
-                                 |""".stripMargin)).files.head
-      assert(file.directory.value == "/var/log/acme" && file.stem.value == "diagnostics")
-      assert(file.properties == JsonProperties.NamedObject)
-      assert(file.format == FileFormat.JsonLines)
-    }
-    "JSON policies share file ownership and default to the ordered array (pinned test)" in {
-      val legacy =
-        "[logging.files.legacy]\ndirectory = \"/logs\"\nstem = \"diagnostics\"\nformat = \"jsonl\"\n"
-      val object2 = "[logging.files.named]\ndirectory = \"/logs\"\nstem = \"diagnostics\"\n" +
-        "format = \"jsonl\"\njson_properties = \"named_object\"\n"
-      val first = settings(toml(legacy)).files.head
-      val second = settings(toml(object2)).files.head
-      assert(first.properties == JsonProperties.OrderedArray)
-      assert(second.properties == JsonProperties.NamedObject)
-      // One file set: the policy is no part of the directory, the stem or the format.
-      assert(first.directory.value == second.directory.value && first.stem == second.stem)
-      assert(first.format == second.format)
-      // Files are read shorter names first, so `legacy` is the second file of the set.
-      assert(
-        blame(bind(toml(legacy + object2))).map(b => Blame(b.path, b.rule)) ==
-          Vector(Blame("logging.files.legacy", "duplicate log file set"))
-      )
-    }
-    "The policy does not change text rendering (Scala only)" in {
-      def file(format: String, policy: String, context: Boolean) =
-        settings(toml(s"""[logging.files.audit]
-                         |directory = "logs"
-                         |format = "$format"
-                         |json_properties = "$policy"
-                         |include_context = $context
-                         |""".stripMargin)).files.head
-      logged(_.withProperty("Target", "native").info("Built {Target}", Arg("wasm"))).map { event =>
-        val record = at(event)
-        Vector(false, true).foreach { context =>
-          val text = file("text", "named_object", context).render(record)
-          assert(text == file("text", "ordered_array", context).render(record))
-          assert(text == Format.text(record, context))
-          assert(text.contains("Target=native") == context)
-        }
-        val v2 = file("jsonl", "named_object", false).render(record)
-        val v1 = file("jsonl", "ordered_array", false).render(record)
-        assert(v2 == Format.json(record, JsonProperties.NamedObject))
-        assert(v1 == Format.json(record, JsonProperties.OrderedArray))
-        assert(ujson.read(v2)("schemaVersion") == ujson.Num(2))
-        assert(ujson.read(v1)("schemaVersion") == ujson.Num(1))
-      }
     }
   }
 

@@ -95,7 +95,7 @@ final class NamedPropertiesSteps extends ScalaDsl with EN:
       .load(Vector(RawLayer("acme.toml", files.getOrElse(sys.error("no log files")))))
       .getOrElse(sys.error("the log files did not load"))
     val settings = JvmLogging
-      .bind(config.root.section(LoggingSettings.defaultPath), dir)
+      .bind(config.root.section(LoggingConfig.defaultPath), dir)
       .getOrElse(sys.error("the log files did not bind"))
     val events = table.asMaps().asScala.toVector.map { row =>
       val values = Option(row.get("values")).map(_.trim).filter(_.nonEmpty)

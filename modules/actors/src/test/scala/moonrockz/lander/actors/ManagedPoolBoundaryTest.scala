@@ -1,6 +1,7 @@
 package moonrockz.lander.actors
 
 import kyo.*
+import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.testkit.{Waits, must}

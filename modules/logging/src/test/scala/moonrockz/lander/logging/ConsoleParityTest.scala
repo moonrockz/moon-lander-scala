@@ -4,9 +4,9 @@ import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
 
-/** A test for each pinned test of `formatting/format_test.mbt`, for the two of
-  * `formatting/context_format_test.mbt` about text, and for the two of `settings_test.mbt` about
-  * colors.
+/** A test for each pinned test of `formatting/format_test.mbt`, and for the two of
+  * `formatting/context_format_test.mbt` about text. The two of `settings_test.mbt` about colors are
+  * in `ConsoleSettingsParityTest` of `moon-lander-logging-sinks`.
   */
 class ConsoleParityTest extends Test[Any]:
   import ConsoleSamples.*
@@ -233,6 +233,26 @@ class ConsoleParityTest extends Test[Any]:
     }
   }
 
+  "R604 A property contains an ANSI sequence" in {
+    val attack = "\u001b[2J\u001b]0;title\u0007"
+    val record = sample(Level.Information, Some("app"), "Name {Name}", Seq(Arg(attack)))
+    val shown = "app: Name \\x1b[2J\\x1b]0;title\\x07\n"
+    assert(Format.console(record) == s"[14:23:07.000Z INF] $shown")
+    assert(Format.text(record) == s"2026-10-27T14:23:07.000Z [INF] $shown")
+    // With styles, the only escape characters are the ones of the formatter.
+    val literate = Format.console(record, Theme.Literate)
+    assert(unstyled(literate) == Format.console(record) && closed(literate))
+    JsonProperties.values.foreach { layout =>
+      val line = Format.json(record, layout)
+      assert(!line.exists(c => c.isControl && c != '\n'), line)
+      val properties = ujson.read(line)("properties")
+      val value = layout match
+        case JsonProperties.OrderedArray => properties(0)("value")
+        case JsonProperties.NamedObject => properties("Name")
+      assert(value.str == attack)
+    }
+  }
+
   "R604 the context comes before the error text" in {
     val record = sample(
       Level.Error,
@@ -248,35 +268,25 @@ class ConsoleParityTest extends Test[Any]:
     )
   }
 
-  "R605 settings_test.mbt" - {
-    import TerminalCapability.*
-
-    "Auto colors need a color terminal, no NO_COLOR and a terminal that is not dumb" in {
-      val none = hint()
-      assert(Color.Auto.styles(ColorTerminal, none))
-      Vector(PlainTerminal, Redirected, Unknown).foreach { terminal =>
-        assert(!Color.Auto.styles(terminal, none) && Color.Always.styles(terminal, none))
-      }
-      assert(!Color.Auto.styles(ColorTerminal, hint("NO_COLOR" -> "1")))
-      assert(Color.Auto.styles(ColorTerminal, hint("NO_COLOR" -> "")))
-      assert(!Color.Auto.styles(ColorTerminal, hint("TERM" -> "dumb")))
-      assert(Color.Auto.styles(ColorTerminal, hint("TERM" -> "xterm-256color")))
-      assert(Color.Always.styles(ColorTerminal, hint("NO_COLOR" -> "1")))
-      assert(!Color.Never.styles(ColorTerminal, none))
-    }
-
-    "a console renders Literate only when its color mode permits styles" in {
-      val none = hint()
-      val auto = ConsoleSettings()
-      assert(auto.renderTheme(ColorTerminal, none) == Theme.Literate)
-      assert(auto.renderTheme(Redirected, none) == Theme.Plain)
-      assert(auto.renderTheme(Unknown, none) == Theme.Plain)
-      val forced = ConsoleSettings(moonrockz.lander.logging.Stream.Stdout, Color.Always)
-      assert(forced.renderTheme(Unknown, none) == Theme.Literate)
-      assert(forced.copy(theme = Theme.Plain).renderTheme(ColorTerminal, none) == Theme.Plain)
-      val plain = ConsoleSettings(color = Color.Never)
-      assert(plain.renderTheme(ColorTerminal, none) == Theme.Plain)
-    }
+  "R605 Styled values are distinct from text" in {
+    val record = sample(
+      Level.Information,
+      None,
+      "Saved {Name} {Count} {Done} {Next}",
+      Seq(Arg("main.mbt"), Arg(3), Arg(true), Arg(LogValue.empty))
+    )
+    val styled = Format.console(record, Theme.Literate)
+    val plain = Format.console(record, Theme.Plain)
+    def part(code: Int, text: String) = s"\u001b[${code}m$text\u001b[0m"
+    assert(
+      styled.endsWith(
+        part(37, "Saved ") + part(96, "main.mbt") + part(37, " ") + part(95, "3") +
+          part(37, " ") + part(94, "true") + part(37, " ") + part(34, "null") + "\n"
+      ),
+      styled
+    )
+    assert(plain == "[14:23:07.000Z INF] Saved main.mbt 3 true null\n")
+    assert(unstyled(styled) == plain)
   }
 end ConsoleParityTest
 
@@ -376,8 +386,6 @@ private object ConsoleSamples:
     ),
     sample(Level.Critical, Some("app"), "Startup failed; shutting down", Seq.empty, 49)
   )
-
-  def hint(variables: (String, String)*): ColorHint = ColorHint.of(variables.toMap.get)
 
   /** `text` without its ANSI styles. */
   def unstyled(text: String): String = text.replaceAll("\u001b\\[[0-9;]*m", "")

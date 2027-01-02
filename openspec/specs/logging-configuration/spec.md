@@ -207,6 +207,11 @@ The binder SHALL read `queue` with `max_events`, `max_bytes`, `max_record_bytes`
 - **WHEN** `files.a` has `directory = "logs"` and `stem = "shared"`, `files.b` has `directory = "/srv/acme/logs"` and `stem = "shared"`, and the base is `/srv/acme`
 - **THEN** binding fails at `logging.files.b`
 
+#### Scenario: @j1.settings-blame @R330 Two directories with one handle are one file set (Scala only)
+
+- **WHEN** the caller gives one handle for `/srv/acme/logs` and `/srv/acme/Logs`, as a Windows `Path` does, or gives a new handle that equals no other one for each of two files in `/srv/acme/logs`
+- **THEN** binding fails at the second file
+
 #### Scenario: @j1.settings-bind @R330 Queue settings bind limits and a drain limit (pinned test)
 
 - **WHEN** the section sets `queue.max_events = 256`, `queue.max_bytes = 65536`, `queue.max_record_bytes = 4096` and `queue.drain_limit = "12s"`

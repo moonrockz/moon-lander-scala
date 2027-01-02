@@ -82,4 +82,24 @@ class TestkitTest extends Test[Async] with Assertions:
       seen <- Waits.poll(reads.incrementAndGet)(_ == 3)
     yield assert(seen == 3)
   }
+
+  "LongFor runs the steps of a for block in order and stops at the first failure" in {
+    import LongFor.*
+    for
+      seen <- AtomicRef.init(Vector.empty[Int])
+      step = (n: Int) => seen.updateAndGet(_ :+ n)
+      done <- Abort.run[String] {
+        for
+          _ <- step(1)
+          _ <- step(2)
+          _ <- Abort.fail("stop")
+          _ <- step(3)
+        yield ()
+      }
+      rows <- seen.get
+    yield
+      assert(done == Result.fail("stop"))
+      assert(rows == Vector(1, 2))
+    end for
+  }
 end TestkitTest
