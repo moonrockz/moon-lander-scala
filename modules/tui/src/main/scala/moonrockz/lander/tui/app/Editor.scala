@@ -828,7 +828,8 @@ private[app] object TextAreaView:
       state: EditorState,
       placeholder: String,
       lineNumbers: LineNumbers,
-      tabPolicy: TabPolicy
+      tabPolicy: TabPolicy,
+      highlighter: Option[SyntaxHighlighter] = None
   )(onEvent: EditorEvent => M): View[M] =
     val cleanPlaceholder = PrintableCells.sanitize(placeholder).value
     val baseMeasure: (Viewport, Theme) => Viewport = (available, _) =>
@@ -921,6 +922,16 @@ private[app] object TextAreaView:
             val offY = effScroll.offset.y.count
             val offX = effScroll.offset.x.count
             val digits = (gw.count - 2).max(1)
+            val visStart = LineIndex.parse(offY.min(buf.lineCount)).getOrElse(LineIndex.zero)
+            val visEnd = LineIndex
+              .parse((offY + rowsCount).min(buf.lineCount))
+              .getOrElse(LineIndex.zero)
+            val visibleRange = LineRange.between(visStart, visEnd)
+            val highlightedVisible: Vector[HighlightedLine] =
+              highlighter
+                .filter(_ => visibleRange.nonEmpty && !buf.isEmpty)
+                .map(_.highlightRange(buf.lines, visibleRange))
+                .getOrElse(Vector.empty)
 
             def renderTextLine(lineIdx: LineIndex): Line =
               if buf.isEmpty && lineIdx.index == 0 && cleanPlaceholder.nonEmpty then
@@ -950,6 +961,9 @@ private[app] object TextAreaView:
                 val clusters = buf.lineClusters(lineIdx)
                 val isCaretLine = focus == Focus.Active && caret.line == lineIdx
                 val caretCol = caret.column.index
+                val hlLine = highlightedVisible
+                  .lift(lineIdx.index - visStart.index)
+                  .getOrElse(HighlightedLine.empty)
                 def inSelection(col: ClusterOffset): Boolean = selRange.exists { r =>
                   val sl = r.start.line.index
                   val el = r.end.line.index
@@ -962,41 +976,70 @@ private[app] object TextAreaView:
                   else true
                 }
 
-                // Render visible horizontal slice [offX, offX + colsCount) with exact cell overlay.
+                // Render visible horizontal slice [offX, offX + colsCount) with exact cell overlay,
+                // coalescing adjacent clusters with identical Style into one span.
                 val spans = Vector.newBuilder[Line]
+                val runText = new StringBuilder()
+                var runStyle: Option[Style] = None
+                def emitText(text: String, style: Style): Unit =
+                  if text.nonEmpty then
+                    runStyle match
+                      case Some(cur) if cur == style =>
+                        val _ = runText.append(text)
+                      case Some(cur) =>
+                        spans += Line.styled(runText.toString, cur)
+                        runText.clear()
+                        val _ = runText.append(text)
+                        runStyle = Some(style)
+                      case None =>
+                        val _ = runText.append(text)
+                        runStyle = Some(style)
+                def flushRun(): Unit =
+                  runStyle.foreach { cur =>
+                    if runText.nonEmpty then spans += Line.styled(runText.toString, cur)
+                    runText.clear()
+                    runStyle = None
+                  }
+
                 var x = 0
                 var emitted = 0
                 var i = 0
+                var spanIdx = 0
+                val hlSpans = hlLine.spans
                 while i < clusters.size && emitted < colsCount do
                   val g = clusters(i)
                   val w = g.width.count
                   val nextX = x + w
+                  while spanIdx < hlSpans.size && hlSpans(spanIdx).end.index <= i do spanIdx += 1
                   if nextX > offX then
                     val colOff = ClusterOffset.parse(i).getOrElse(ClusterOffset.zero)
                     val style =
                       if isCaretLine && i == caretCol then caretStyle
                       else if inSelection(colOff) then selStyle
+                      else if spanIdx < hlSpans.size && hlSpans(spanIdx).start.index <= i then
+                        baseStyle ++ theme.syntaxStyle(hlSpans(spanIdx).token)
                       else baseStyle
                     if x < offX then
                       // Wide cluster straddles left viewport edge -> emit single space placeholder
                       val visW = (nextX - offX).min(colsCount - emitted)
                       if visW > 0 then
-                        spans += Line.styled(" " * visW, style)
+                        emitText(" " * visW, style)
                         emitted += visW
                     else if emitted + w <= colsCount then
-                      spans += Line.styled(g.value, style)
+                      emitText(g.value, style)
                       emitted += w
                     else
                       // Wide cluster straddles right edge -> pad remaining 1 col
                       val rem = colsCount - emitted
                       if rem > 0 then
-                        spans += Line.styled(" " * rem, style)
+                        emitText(" " * rem, style)
                         emitted += rem
                     end if
                   end if
                   x = nextX
                   i += 1
                 end while
+                flushRun()
 
                 // End-of-line caret overlay cell if caret sits at clusters.size
                 if isCaretLine && caretCol == clusters.size && x >= offX && emitted < colsCount

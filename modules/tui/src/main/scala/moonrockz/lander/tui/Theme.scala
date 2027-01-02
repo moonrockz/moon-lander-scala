@@ -91,6 +91,33 @@ final case class Theme(
     case Tone.Success => normal ++ success
     case Tone.Failure => normal ++ failure
     case Tone.Hint => normal ++ hint
+
+  /** Foreground/attribute overlay for a syntax token, preserving the editor's surface background.
+    */
+  def syntaxStyle(token: app.SyntaxToken): Style =
+    import Ink.*
+    import Role.*
+    import app.SyntaxToken as ST
+    def overlay(role: Role, fallback: Style): Style =
+      roles.getOrElse(role, fallback)
+    token match
+      case ST.Keyword | ST.Heading => overlay(SyntaxKeyword, Style.fg(Magenta).bold)
+      case ST.TypeName | ST.Tag => overlay(SyntaxType, Style.fg(Cyan))
+      case ST.Function | ST.Link => overlay(SyntaxFunction, Style.fg(Blue).bold)
+      case ST.StringLit | ST.Emphasis => overlay(SyntaxString, Style.fg(Green))
+      case ST.NumberLit => overlay(SyntaxNumber, Style.fg(Yellow))
+      case ST.Comment => overlay(SyntaxComment, Style.dim)
+      case ST.Operator => overlay(SyntaxOperator, Style.fg(Cyan))
+      case ST.Attribute => overlay(SyntaxAttribute, Style.fg(Yellow))
+      case ST.Constant => overlay(SyntaxConstant, Style.fg(Yellow).bold)
+      case ST.Property => overlay(SyntaxProperty, Style.fg(Cyan))
+      case ST.Error => overlay(SyntaxError, Style.fg(Red).bold.underline)
+      case ST.DiffAdd => success.copy(background = None)
+      case ST.DiffRemove => failure.copy(background = None)
+      case ST.Punctuation => hint.copy(background = None)
+      case ST.Variable => Style.default
+    end match
+  end syntaxStyle
 end Theme
 
 object Theme:
@@ -144,7 +171,18 @@ object Theme:
         Popover -> paper,
         PopoverFrame -> paper.fg(Blue),
         Toast -> Style.fg(White).bg(Black),
-        Match -> Style.bold.underline
+        Match -> Style.bold.underline,
+        SyntaxKeyword -> Style.fg(Blue).bold,
+        SyntaxType -> Style.fg(Magenta).bold,
+        SyntaxFunction -> Style.fg(Blue).underline,
+        SyntaxString -> Style.fg(Black).underline,
+        SyntaxNumber -> Style.fg(Red).bold,
+        SyntaxComment -> Style.fg(White),
+        SyntaxOperator -> Style.fg(Blue),
+        SyntaxAttribute -> Style.fg(Magenta),
+        SyntaxConstant -> Style.fg(Red),
+        SyntaxProperty -> Style.fg(Black).bold,
+        SyntaxError -> Style.fg(Red).bold.underline
       )
     )
   end midnight

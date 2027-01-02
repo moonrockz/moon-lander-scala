@@ -292,6 +292,26 @@ class SkinTest extends Test[Any]:
         row0Spans.tail.forall(_.style.background.contains(Ink.Cyan)),
       s"expected Role.Input Cyan bg across trailing placeholder cells: $row0Spans"
     )
+
+    // Role.Syntax* TOML overrides work via [tui.skin] snake_case keys and Theme.midnight avoids Cyan-on-Cyan
+    val customSyntax = Theme
+      .fromSettings(
+        Map("syntax_keyword.foreground" -> "green", "syntax_keyword.bold" -> "false"),
+        Theme.dark
+      )
+      .fold(err => fail(err), identity)
+    val kwStyle = customSyntax.syntaxStyle(SyntaxToken.Keyword)
+    assert(kwStyle.foreground.contains(Ink.Green) && !kwStyle.attributes(Attribute.Bold))
+    for tok <- SyntaxToken.values do
+      val midSt = Theme.midnight.syntaxStyle(tok)
+      assert(
+        !midSt.foreground.contains(Ink.Cyan),
+        s"Theme.midnight $tok uses Cyan fg on Cyan Role.Input"
+      )
+      assert(
+        midSt.background.isEmpty,
+        s"Theme.midnight $tok must stay a background-preserving overlay"
+      )
   }
 end SkinTest
 

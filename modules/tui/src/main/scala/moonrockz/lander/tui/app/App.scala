@@ -118,6 +118,10 @@ final case class Snapshot(size: Viewport, frame: Block):
       Damage.Changed(edits)
     case _ => Damage.Repaint(frame)
 
+  /** Compute minimal cell-granularity patches preserving 2-column wide Unicode glyph boundaries. */
+  def diffCells(previous: Option[Snapshot]): CellDamage =
+    CellDiff.diff(previous, this)
+
 /** Replace the entire row at a zero-based offset. None clears a removed row. */
 final case class Edit(offset: Rows, line: Option[Line])
 enum Damage:
@@ -252,6 +256,28 @@ final class TestApp[S, M] private (
     dragged.step(Event.Mouse(MouseEvent(MouseAction.Release(button), end)))
 
   def send(message: M): TestApp[S, M] = step(Event.Message(message))
+
+  /** Apply a batch of messages in FIFO order and evaluate `app.view` / layout at most once at the
+    * end of the batch (stopping early on `Action.Exit` while preserving `ClipboardLedger`).
+    */
+  def sendBatch(messages: Vector[M]): TestApp[S, M] =
+    if messages.isEmpty then this
+    else
+      phase match
+        case Phase.Stopped(_) => this
+        case Phase.Running(value, _, path, pointer) =>
+          TestApp.dispatchAll(
+            app,
+            value,
+            messages,
+            snapshot.size,
+            path,
+            pointer,
+            snapshot,
+            ledger,
+            OnFocusMode.FireOnce
+          )
+
   def resize(size: Viewport): TestApp[S, M] = step(Event.Resize(size))
 
   def step(event: Event[M]): TestApp[S, M] = phase match
@@ -449,7 +475,8 @@ object TestApp:
       path: FocusPath,
       pointer: PointerState,
       fallbackSnapshot: => Snapshot,
-      initialLedger: ClipboardLedger = ClipboardLedger.empty
+      initialLedger: ClipboardLedger = ClipboardLedger.empty,
+      onFocusMode: OnFocusMode = OnFocusMode.Skip
   ): TestApp[S, M] =
     @annotation.tailrec
     def loop(
@@ -458,8 +485,7 @@ object TestApp:
         req: Option[Id],
         ledger: ClipboardLedger
     ): TestApp[S, M] =
-      if remaining.isEmpty then
-        mount(app, current, size, path, pointer, req, OnFocusMode.Skip, ledger)
+      if remaining.isEmpty then mount(app, current, size, path, pointer, req, onFocusMode, ledger)
       else
         app.update(current, remaining.head) match
           case Action.Continue(next) => loop(next, remaining.tail, req, ledger)

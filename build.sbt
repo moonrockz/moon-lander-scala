@@ -231,6 +231,7 @@ lazy val root = (project in file("."))
     tui.js,
     tui.native,
     tuiTerminal,
+    tuiTreesitter,
     tuiDemo,
     core.jvm,
     core.js,
@@ -364,6 +365,7 @@ lazy val root = (project in file("."))
         "tuiJS" -> (tui.js / Test / testFull / testResultLogger).value,
         "tuiNative" -> (tui.native / Test / testFull / testResultLogger).value,
         "tuiTerminal" -> (tuiTerminal / Test / testFull / testResultLogger).value,
+        "tuiTreesitter" -> (tuiTreesitter / Test / testFull / testResultLogger).value,
         "coreJVM" -> (core.jvm / Test / testFull / testResultLogger).value,
         "coreJS" -> (core.js / Test / testFull / testResultLogger).value,
         "coreNative" -> (core.native / Test / testFull / testResultLogger).value,
@@ -505,9 +507,29 @@ lazy val tuiTerminal = (project in file("modules/tui-terminal"))
     libraryDependencies ++= Seq(kyo("kyo-core"), "org.jline" % "jline-terminal-jni" % "3.30.17")
   )
 
+// JVM-only optional Tree-sitter AST highlighter: bundles native Tree-sitter grammars via
+// io.github.bonede:tree-sitter (Linux/macOS/Windows JNI). Pure capture mapping and UTF-8 span
+// translation stay cross-compiled in moon-lander-tui.
+lazy val tuiTreesitter = (project in file("modules/tui-treesitter"))
+  .enablePlugins(TestCountPlugin)
+  .dependsOn(tui.jvm)
+  .settings(
+    sharedSettings,
+    kyoTestJvmSettings,
+    name := "moon-lander-tui-treesitter",
+    Test / fork := true,
+    Test / javaOptions += "--enable-native-access=ALL-UNNAMED",
+    libraryDependencies ++= Seq(
+      kyo("kyo-core"),
+      "io.github.bonede" % "tree-sitter" % "0.26.6",
+      "io.github.bonede" % "tree-sitter-scala" % "0.24.0",
+      "io.github.bonede" % "tree-sitter-json" % "0.24.8"
+    )
+  )
+
 lazy val prepareTui = taskKey[Unit]("Write an argument file to run the terminal demo outside sbt")
 lazy val tuiDemo = (project in file("modules/tui-demo"))
-  .dependsOn(tuiTerminal, config.jvm)
+  .dependsOn(tuiTerminal, tuiTreesitter, config.jvm)
   .settings(
     sharedSettings,
     publish / skip := true,
@@ -1126,6 +1148,7 @@ lazy val acceptance = (project in file("modules/acceptance"))
     // Acceptance suites spawn child JVMs (WorkerProcessTest, HelloProcessTest, Cucumber);
     // run suites sequentially so process-timing checks are not starved on 2-vCPU CI runners.
     Test / parallelExecution := false,
+    Test / javaOptions += "--enable-native-access=ALL-UNNAMED",
     Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,
     Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
     // The compatibility steps read the SDK pins of the repository itself.

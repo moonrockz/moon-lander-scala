@@ -5,7 +5,7 @@ import moonrockz.lander.tui.*
 import moonrockz.lander.tui.app.*
 import moonrockz.lander.tui.demo.Gallery
 
-class GalleryTest extends Test[Any]:
+class GalleryTest extends Test[kyo.Async]:
   private val wide = Viewport(Columns(86), Rows(20))
   private val narrow = Viewport(Columns(31), Rows(12))
   private val start = TestApp(Gallery.app, wide)
@@ -215,5 +215,61 @@ class GalleryTest extends Test[Any]:
     assert(pal.focus.contains(Id("fuzzy-pal")))
     val picked = pal.paste("café").press(Key.Enter)
     assert(picked.text.contains("Inspect Cafe\u0301 checksum"), picked.text)
+  }
+
+  "R53 R54 R57 JScale.explorer gallery Virtual (v) and Syntax (h) examples exercise virtualList and pluggable syntax highlighting" in {
+    import kyo.*
+    import moonrockz.lander.tui.treesitter.{
+      TreeSitterError,
+      TreeSitterHighlighter,
+      TreeSitterLanguage
+    }
+
+    // Virtual ('v'): 100,000-row FollowTail virtual list, 'f' pins at #100000 (never jumps to #000001), 'h' toggles Variable 2k
+    val virt = open('v')
+    assert(virt.focus.contains(Id("preview") / Id("vlist")), s"focus=${virt.focus}")
+    assert(virt.text.contains("100000 rows") && virt.text.contains("#100000"), virt.text)
+    val unpinned = virt.press(Key.Text('f'))
+    assert(
+      unpinned.text.contains("Pinned") && unpinned.text.contains("#100000") && !unpinned.text
+        .contains("#000001"),
+      unpinned.text
+    )
+    val variable = unpinned.press(Key.Text('h')).press(Key.Home)
+    assert(variable.text.contains("2000 rows") && variable.text.contains("#000001"), variable.text)
+    assert(variable.text.contains("height=2 rows"), variable.text)
+
+    // Syntax ('h') headless: uses Lexical Scala without loading native Tree-sitter, cycles strategies
+    val syn = open('h')
+    assert(syn.focus.contains(Id("preview") / Id("syntax-area")), s"focus=${syn.focus}")
+    assert(syn.text.contains("Lexical Scala"), syn.text)
+    val typedQ = syn.press(Key.Text('q'))
+    assert(!typedQ.stopped && typedQ.text.contains("\"q"), typedQ.text)
+    val modeBtn = typedQ.press(Key.Tab)
+    assert(modeBtn.focus.contains(Id("preview") / Id("syntax-mode")), s"focus=${modeBtn.focus}")
+    val logfmt = modeBtn.press(Key.Enter)
+    assert(logfmt.text.contains("Grammar Logfmt"), logfmt.text)
+
+    // Syntax ('h') with injected Scope-managed TreeSitterHighlighter
+    var captured: Option[TreeSitterHighlighter] = None
+    Scope
+      .run {
+        Abort.run[TreeSitterError] {
+          TreeSitterHighlighter.resource(TreeSitterLanguage.scala).map { ts =>
+            captured = Some(ts)
+            val tsGallery = TestApp(Gallery.application(Theme.dark, Some(ts)), wide)
+            val tsSyn = tsGallery.press(Key.Text('h'))
+            assert(tsSyn.text.contains("Tree-sitter AST"), tsSyn.text)
+            succeed
+          }
+        }
+      }
+      .map { res =>
+        assert(res.isSuccess, s"Tree-sitter gallery check failed: $res")
+        assert(
+          captured.exists(!_.isOpen),
+          "Tree-sitter resource injected into Gallery must close on Scope exit"
+        )
+      }
   }
 end GalleryTest
