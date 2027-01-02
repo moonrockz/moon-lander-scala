@@ -5,19 +5,24 @@
 Prove that the Moon-Lander SignalR server and client work with the official SignalR clients and servers of .NET 10 and .NET 11. One list of scenarios runs on each supported pair, so a compatibility claim always has a test behind it.
 
 ```text
-                         | our server | ASP.NET Core | ASP.NET Core
-                         | JVM        | .NET 10      | .NET 11
--------------------------+------------+--------------+-------------
-our client, JVM          |     x      |      x       |      x
-.NET 10 client           |     x      |      -       |      -
-.NET 11 client           |     x      |      -       |      -
-@microsoft/signalr 10.x  |     x      |      -       |      -
-  in Node.js and in Bun  |            |              |
-@microsoft/signalr 11.x  |     x      |      -       |      -
-  in Node.js and in Bun  |            |              |
+                         | our server | our server    | ASP.NET Core | ASP.NET Core
+                         | JVM        | Scala Native  | .NET 10      | .NET 11
+-------------------------+------------+---------------+--------------+-------------
+our client, JVM          |     x      |       x       |      x       |      x
+our client, Scala Native |     x      |       x       |      x       |      x
+our client, Scala.js     |     x      |       x       |      x       |      x
+  in Node.js and in Bun  |            |               |              |
+our client, Scala.js     |     x      |       x       |      -       |      -
+  in Chromium            |            |               |              |
+.NET 10 client           |     x      |       x       |      -       |      -
+.NET 11 client           |     x      |       x       |      -       |      -
+@microsoft/signalr 10.x  |     x      |       x       |      -       |      -
+  in Node.js and in Bun  |            |               |              |
+@microsoft/signalr 11.x  |     x      |       x       |      -       |      -
+  in Node.js and in Bun  |            |               |              |
 ```
 
-The Scala.js client joins the matrix with its transport.
+The Scala Native client and server run on Linux (R614).
 
 ## Requirements
 

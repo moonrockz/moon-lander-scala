@@ -18,7 +18,7 @@ object HeapLimit:
     Option.when(megabytes >= 1 && megabytes <= 65536)(HeapLimit(megabytes))
 
   val Megabytes512: HeapLimit = HeapLimit(512)
-  val Megabytes768: HeapLimit = HeapLimit(768)
+  val Megabytes4096: HeapLimit = HeapLimit(4096)
 
 /** How many steps a load makes. */
 final case class Steps(count: Int) derives CanEqual
@@ -29,7 +29,7 @@ final case class Clients(count: Int) derives CanEqual
 /** One load that the hub program of Scala Native has to live through (`R671`, `R672`). Each makes
   * `steps` steps with `clients` clients at once, and the hub has the heap limit `heap`. A hub that keeps something of each step for 15
   * seconds runs out of memory on the way, when the steps come fast enough: `limit` is the most time
-  * that the load may take to show that.
+  * that the load may take. A slower load would not show that fault, and a slow hub is one.
   */
 enum Load(
     val word: String,
@@ -46,9 +46,12 @@ enum Load(
   case Messages
       extends Load("messages", Steps(100000), Clients(50), 60.seconds, HeapLimit.Megabytes512)
 
-  /** A step is one negotiate request that no WebSocket follows. */
+  /** A step is one negotiate request that no WebSocket follows. The hub has to hold each of them, so
+    * the limit of the heap is wide. A hub that looks at all of them for each request shows that by
+    * its time.
+    */
   case Negotiations
-      extends Load("negotiations", Steps(30000), Clients(16), 60.seconds, HeapLimit.Megabytes768)
+      extends Load("negotiations", Steps(30000), Clients(16), 30.seconds, HeapLimit.Megabytes4096)
 
 object Load:
   def named(word: String): Option[Load] = Load.values.find(_.word == word)
@@ -281,7 +284,7 @@ object LoadCheck extends KyoApp:
             val seen = s"${made.steps} steps, $rate each second, memory ${peak(hub.pid)}"
             if after > before then Left(s"${after - before} connections stay open: $seen")
             else if made.seconds > load.limit.toMillis / 1000.0 then
-              Left(s"too slow to show a fault, more than ${load.limit.show}: $seen")
+              Left(s"it took more than ${load.limit.show}: $seen")
             else Right(seen)
           }
       ) : Either[String, String] < Async

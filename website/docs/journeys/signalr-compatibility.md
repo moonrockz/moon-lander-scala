@@ -180,11 +180,11 @@ mise run check:signalr-load
 mise run check:signalr-load --heap 1024 sessions
 ```
 
-| Load | Steps | Heap limit |
-| --- | --- | --- |
-| `sessions` | 20,000 clients that negotiate, open a WebSocket, make one invocation and leave, 16 at once | 512 MB |
-| `messages` | 100,000 invocations on 50 connections | 512 MB |
-| `negotiations` | 30,000 negotiate requests that no WebSocket follows, 16 clients at once | 768 MB |
+| Load | Steps | Heap limit | Time limit |
+| --- | --- | --- | --- |
+| `sessions` | 20,000 clients that negotiate, open a WebSocket, make one invocation and leave, 16 at once | 512 MB | 100 seconds |
+| `messages` | 100,000 invocations on 50 connections | 512 MB | 60 seconds |
+| `negotiations` | 30,000 negotiate requests that no WebSocket follows, 16 clients at once | 4096 MB | 30 seconds |
 
 A load fails when the program ends, when an answer is missing, when a connection
 stays open at the end, or when it took too long to show a loss of memory. CI runs

@@ -4362,6 +4362,65 @@ native client on macOS, the 24 pairs of the source against nineteen here, a seco
 on Scala Native, the terminate runs on Windows, and the scenario name of J3.4. A native
 client on Windows would go further than the source.
 
+## J3.7 — the server on Scala Native
+
+The server of the source runs as a native program, and its suite runs each client against
+it. This slice gives `moon-lander-signalr-server` a listener on Scala Native: the new
+module `moon-lander-signalr-server-net` with `HubServer` and `HubHosting` for Linux. The
+suite gets eleven pairs (`native-hub-…`) and two signal runs (`signal-int-native-hub`,
+`signal-term-native-hub`), so it has thirty pairs, four silent runs and eight signal runs.
+Each of the 24 pairs of the source has a counterpart. The
+[module guide](website/docs/modules/signalr-server-net.md) tells how to link a program,
+and the [network guide](website/docs/journeys/signalr-network.md#the-listener-on-scala-native)
+what a server needs.
+
+| Requirement | Evidence |
+| --- | --- |
+| R129, R144 on both targets | `HubServerContract` and `HubHostingContract` in `modules/signalr-server/.jvm-native`, run by the JVM and by `signalrServerNetNative` on Linux, and `LiveSignalRNetworkTckTest` on both |
+| R670, the backend | `NetBackendTest`, and `mise run check:signalr-backend` with a bind in each case and the new case `server-first` |
+| R671, memory | `ServerHostTest`, `HubServerTest` of Scala Native, and the loads `sessions` and `messages` of `mise run check:signalr-load` |
+| R672, pending connections | A law against a model that looks at each entry, a case with 200,000 entries in `RequestTest`, and the load `negotiations` |
+| R146, R159, R169, R614 | `CompatLaws`, `ReportTest`, `RunnerTest`, and the runs below |
+
+### What the pairs did not show
+
+A trial server passed each test and each pair, and ran out of memory after 3,888
+connections with a heap of 1 GB. There were two causes, and the trial and the review of the
+design each found one:
+
+- **Cancelled timers.** `Clock.live` of Kyo keeps a cancelled timer until its time. The
+  collectors of Scala Native do not move objects, so one small object that lives keeps the
+  memory around it from use. 50,000 cancelled timers held 1,185 MB, and 109 MB with a clock
+  that drops them at once. The listener binds with such a clock (`ServerHost.clockFor`).
+- **A walk over each pending connection.** `Negotiations.expire` looked at every pending
+  connection for each negotiate request and each connect request, on every target. The JVM
+  server of J3.2 had this fault too: its work for one request grew with the number of the
+  others. The registry now keeps the pending connections in the order of their time.
+
+The load run is the check for both. Each load failed without its cure:
+
+| Load | With the cures | Without its cure |
+| --- | --- | --- |
+| `sessions`, 20,000 | 244 MB, also with a limit of 256 MB | Ended after 992 with 512 MB, and after 2,010 with 1 GB |
+| `messages`, 100,000 | 244 MB, also with a limit of 256 MB | Ended after 15,890 with 512 MB, and after 34,808 with 1 GB |
+| `negotiations`, 30,000 | 2,000 to 3,800 each second, 1.7 GB with a limit of 2 GB | 353 each second, over the time limit of the load |
+
+A pending connection costs about 50 KB on Scala Native. A limit of 1 GB is not enough for
+30,000 of them in each run: one of seven ended after 20,598. The guide tells an operator to
+limit the rate of these requests. The layout of the registry makes no difference here: four
+of them gave the same spread.
+
+### Differences from the source
+
+- The server runs on Linux only. macOS waits for
+  [getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283), and Windows has no backend
+  ([issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99)). `bind` refuses
+  macOS and takes no port.
+- The second server of the source runs on wasm, and the second one here on the JVM.
+- The choice of the backend moved to `moon-lander-signalr-net`, which has no public type.
+  `kyo-net` chooses one time for a process, so the client and the server must not have a
+  rule each.
+
 ## J4.1 — Authorization evidence
 
 The [authorization journey](website/docs/journeys/authorization.md) ports the pinned

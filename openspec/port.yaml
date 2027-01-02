@@ -458,8 +458,8 @@ capabilities:
     status: partial
     note: >-
       R145-R150 run one scenario list on thirty pairs with `mise run check:signalr`: the JVM
-      server and the Scala Native server, each with the JVM client, the Scala Native client, the Scala.js client in Node.js, Bun
-      and a page of Chromium,
+      server and the Scala Native server, each with the JVM client, the Scala Native client,
+      the Scala.js client in Node.js, Bun and a page of Chromium,
       the .NET clients 10 and 11, and `@microsoft/signalr` 10.x and 11.x in Node.js and Bun;
       and the JVM client, the Scala Native client and the Scala.js client in Node.js and Bun
       with the ASP.NET Core hubs 10 and 11. R158 runs the same clients, without the page,

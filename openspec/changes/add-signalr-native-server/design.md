@@ -38,6 +38,8 @@ The server arms three to five timers for each connection, and one more for each 
 
 The adversarial review found a second fault, which the clock does not cure: with a limit of 1 GB the server ended after 9,300 to 9,500 negotiate requests in 15 seconds. `Negotiations.expire` walks every pending connection on each request, so the work and the garbage of one request grow with the number of the others. The JVM server has the same fault, without the memory.
 
+The numbers are those of one run each. Later repeats showed a wide spread near the limit (LISTEN-6).
+
 | Registry, 8 clients, no WebSocket | Requests each second | With a limit of 1 GB |
 | --- | --- | --- |
 | As it is | 494 | Out of memory after 9,261 |
@@ -157,6 +159,8 @@ The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SI
 - A load fails when the server ends, when an answer is missing, when the clients made fewer steps than the load has, or when the server still holds a connection at the end. The run counts the sockets of the hub process in `/proc/<pid>/fd`, before and after the load, so the hub program needs no code for it.
 - The count is fixed and the time is not. A slow machine makes fewer timers live at once, so the load also states its rate, and fails when it took so long that the fault could not show.
 - The heap limit comes from a measurement with and without the cure on the CI machine, with a margin of two to each side. If no such limit exists, the design was wrong, and the work stops there.
+
+Each load has limits of its own. A repeat of the third load showed why: the hub has to hold 30,000 pending connections there, and the memory that they pin is different in each run. At 512 and 768 MB some runs ended and some did not, with each of four layouts of the registry, also the queue of the first version. At 1024 MB one run of seven ended, and at 2048 MB each run passed, with 1.7 GB in use. That is about 50 KB for each pending connection. So that load has 4096 MB, and the walk over all entries shows by its time: the limit is 30 seconds, where the hub needs about 10 with the cure and 75 without it. The fault of the first two loads shows by the memory.
 
 ### LISTEN-7. Evidence (Call)
 

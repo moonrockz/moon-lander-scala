@@ -559,11 +559,20 @@ these points:
 
 These loads ran on a hub with no other work, on twelve cores of an ARM64 machine:
 
-@@TABLE@@
+| Load | The hub used at most | Steps each second |
+| --- | --- | --- |
+| 20,000 sessions, 16 at once | 244 MB | 490 to 820 |
+| 100,000 invocations on 50 connections | 244 MB | 2,700 to 3,500 |
+| 30,000 negotiate requests in 10 to 15 seconds, and no WebSocket | 1.7 GB | 2,000 to 3,800 |
 
-Each pending negotiation holds memory for `negotiateTimeout` (15 seconds), also on
-the JVM. Limit the rate of negotiate requests in front of a server that is open to
-the internet.
+With a limit of 256 MB the first two still passed. The third shows the cost of a
+pending connection: about 50 KB, because the small objects of one request keep the
+memory of its buffers from use.
+
+A client that only negotiates can therefore end a server: at 1 GB, 20,000 such
+requests within `negotiateTimeout` (15 seconds) can be enough. Limit the rate of
+negotiate requests in front of a server that is open to the internet, or choose a
+shorter `negotiateTimeout`. The JVM holds the same connections in much less memory.
 
 ### What the listener does not do
 
