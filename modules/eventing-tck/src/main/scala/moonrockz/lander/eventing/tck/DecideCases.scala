@@ -105,12 +105,12 @@ private[tck] trait DecideCases:
     for
       base <- newStore
       gen <- ids
-      broken <- AtomicRef.init(false)
+      appends <- AtomicInt.init(0)
       other = DeciderRunner(base, decide, gen)
       store = new EventStore:
         export base.{readAll, streamVersion}
         def readStream(id: StreamId, options: ReadStreamOptions) =
-          broken.get.map(if _ then Abort.fail(offline) else base.readStream(id, options))
+          appends.get.map(n => if n > 0 then Abort.fail(offline) else base.readStream(id, options))
         def append(
             id: StreamId,
             expected: ExpectedVersion,
@@ -119,7 +119,7 @@ private[tck] trait DecideCases:
         ) =
           other
             .execute(stream, 1)
-            .andThen(broken.set(true))
+            .andThen(appends.incrementAndGet)
             .andThen(base.append(id, expected, events, streamType))
       actor <- DeciderActor.spawn(stream, store, decide, gen)
       answer <- Abort.run[EventStoreError](actor.execute(1))

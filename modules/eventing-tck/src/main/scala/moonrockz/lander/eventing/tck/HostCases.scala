@@ -120,14 +120,14 @@ private[tck] trait HostCases:
   ) =
     for
       told <- AtomicRef.init(Vector.empty[StartupFailure])
-      ran <- AtomicRef.init(false)
+      runs <- AtomicInt.init(0)
       outcome <- host(make(e => told.updateAndGet(_ :+ e).unit)).run(shop, ())(_ => ())(_ =>
-        ran.set(true)
+        runs.incrementAndGet.unit
       )
       failures <- told.get
-      invoked <- ran.get
+      invoked <- runs.get
     yield
-      assert(!invoked && outcome.status == 1)
+      assert(invoked == 0 && outcome.status == 1)
       assert(outcome.reason == StopReason.StartFailed(Fault.Hook(worker, Phase.Start)))
       failures
 
