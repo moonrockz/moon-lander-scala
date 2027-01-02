@@ -557,15 +557,15 @@ these points:
   program that keeps one small object for each request needs much more memory than
   the objects have.
 
-These loads ran on a hub with no other work, on twelve cores of an ARM64 machine:
+These loads ran on a hub with no other work, on a machine with four cores:
 
 | Load | The hub used at most | Steps each second |
 | --- | --- | --- |
-| 20,000 sessions, 16 at once | 244 MB | 490 to 820 |
-| 100,000 invocations on 50 connections | 244 MB | 2,700 to 3,500 |
-| 30,000 negotiate requests in 10 to 15 seconds, and no WebSocket | 1.7 GB | 2,000 to 3,800 |
+| 10,000 sessions, 16 at once | 196 MB | 270 to 320 |
+| 100,000 invocations on 50 connections | 255 MB | 2,200 to 2,500 |
+| 30,000 negotiate requests in 10 to 14 seconds, and no WebSocket | 1.9 GB | 2,200 to 3,200 |
 
-With a limit of 256 MB the first two still passed. The third shows the cost of a
+The first two also passed with a limit of 256 MB, and not with 128 MB. The third shows the cost of a
 pending connection: about 50 KB, because the small objects of one request keep the
 memory of its buffers from use.
 

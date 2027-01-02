@@ -149,8 +149,8 @@ The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SI
 
 | Load | What it does | Shows the fault of |
 | --- | --- | --- |
-| `sessions` | 20,000 connections, each with a complete WebSocket session and one answer | Timers of connections that ended |
-| `messages` | 100,000 invocations on 50 connections | Timers of connections that live |
+| `sessions` | 10,000 connections, each with a complete WebSocket session and one answer | Timers of connections that ended |
+| `messages` | 100,000 invocations on 50 connections, 20 at once on each | Timers of connections that live |
 | `negotiations` | 30,000 negotiate requests that no WebSocket follows | The walk over the pending connections |
 
 - Each client of the first two loads negotiates first, as the clients of Microsoft do.
@@ -160,7 +160,17 @@ The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SI
 - The count is fixed and the time is not. A slow machine makes fewer timers live at once, so the load also states its rate, and fails when it took so long that the fault could not show.
 - The heap limit comes from a measurement with and without the cure on the CI machine, with a margin of two to each side. If no such limit exists, the design was wrong, and the work stops there.
 
-Each load has limits of its own. A repeat of the third load showed why: the hub has to hold 30,000 pending connections there, and the memory that they pin is different in each run. At 512 and 768 MB some runs ended and some did not, with each of four layouts of the registry, also the queue of the first version. At 1024 MB one run of seven ended, and at 2048 MB each run passed, with 1.7 GB in use. That is about 50 KB for each pending connection. So that load has 4096 MB, and the walk over all entries shows by its time: the limit is 30 seconds, where the hub needs about 10 with the cure and 75 without it. The fault of the first two loads shows by the memory.
+Measured on the CI machine, with four cores and 16 GB:
+
+| Load | Limits | With the cure | Without it |
+| --- | --- | --- | --- |
+| `sessions` | 512 MB, 100 seconds | Passes at 256 MB, at 267 to 322 each second | Ends at 1024 MB after 2,675 |
+| `messages` | 512 MB, 80 seconds | Passes at 256 MB, at 2,160 to 2,460 each second | Ends at 1024 MB after 1,295 and 1,709 bursts of 20 |
+| `negotiations` | 4096 MB, 30 seconds | Passes at 2048 MB, in 10 to 14 seconds | Takes 61 seconds |
+
+- The first two show their fault by the memory. The hub did not pass at 128 MB.
+- The third one shows it by the time. The hub has to hold 30,000 pending connections there, and the memory that they pin is different in each run. At 512 and 768 MB some runs ended and some did not, with each of four layouts of the registry, also the queue of the first version. At 1024 MB one run of seven ended. At 2048 MB each run passed, with 1.7 GB in use, which is about 50 KB for each pending connection.
+- The first form of `messages` sent one invocation at a time. The CI machine was too slow for it: it made 1,200 to 1,800 each second, and the fault at 1024 MB needs about 2,300. So each client sends 20 at once.
 
 ### LISTEN-7. Evidence (Call)
 

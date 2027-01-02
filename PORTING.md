@@ -4399,11 +4399,14 @@ design each found one:
 
 The load run is the check for both. Each load failed without its cure:
 
-| Load | With the cures | Without its cure |
-| --- | --- | --- |
-| `sessions`, 20,000 | 244 MB, also with a limit of 256 MB | Ended after 992 with 512 MB, and after 2,010 with 1 GB |
-| `messages`, 100,000 | 244 MB, also with a limit of 256 MB | Ended after 15,890 with 512 MB, and after 34,808 with 1 GB |
-| `negotiations`, 30,000 | 2,000 to 3,800 each second, 1.7 GB with a limit of 2 GB | 353 each second, over the time limit of the load |
+| Load | Limits | With the cures | Without its cure |
+| --- | --- | --- | --- |
+| `sessions`, 10,000 | 512 MB, 100 seconds | 196 MB. Passes at 256 MB too | Ended at 1 GB after 2,675 |
+| `messages`, 100,000 | 512 MB, 80 seconds | 255 MB. Passes at 256 MB too | Ended at 1 GB after about 26,000 and 34,000 |
+| `negotiations`, 30,000 | 4 GB, 30 seconds | 10 to 14 seconds, 1.9 GB. Passes at 2 GB too | 61 seconds |
+
+These are numbers of the CI machine (runs 53260623168 and 53262875185). Each limit has a
+factor of two to each side.
 
 A pending connection costs about 50 KB on Scala Native. A limit of 1 GB is not enough for
 30,000 of them in each run: one of seven ended after 20,598. The guide tells an operator to
@@ -4420,6 +4423,42 @@ of them gave the same spread.
 - The choice of the backend moved to `moon-lander-signalr-net`, which has no public type.
   `kyo-net` chooses one time for a process, so the client and the server must not have a
   rule each.
+
+### Where it ran (rule 3)
+
+Each row ran on 2027-01-02 with no failure.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL | CI, Linux x64 |
+| --- | --- | --- | --- |
+| `signalrNetNative`, `signalrServerNetNative` | Do not link there | 6 and 50 | In the job `Scala Native (protocols)` |
+| `mise run check:signalr-backend` | Not for this system | 4 of 4 without a ring | 4 of 4 with a ring, 4 of 4 without |
+| `mise run check:signalr` | Not run for this slice | Not run to its end: the machine ran out of memory | 30 of 30 pairs, 4 of 4 silent runs, 8 of 8 signal runs |
+| `mise run test:jvm`, with `acceptance` | 2,373 tests in 36 projects | | The job `Linux JVM and acceptance` |
+| `mise run test:js` | 2,209 tests in 35 projects | | |
+| `mise run test:native` | | | 2,258 tests in 37 projects |
+
+The suite and the Scala Native tests of CI are of run 53259502918. Later commits changed
+the load run, its texts and a merge of `main`.
+
+### What the review found
+
+An independent review of the code found one fault of the first rank and three of the
+second. Each is corrected:
+
+- The registry kept its keys in a queue and left the key of an attached connection in it.
+  One abandoned negotiate request then held the keys of each later connection. The order
+  now holds pending connections only, and an entry is either pending or attached.
+- The load run could pass with steps missing, when a client thread ended with an error.
+  It now counts the steps.
+- The numbers of steps and of clients were two plain integers that could be exchanged.
+- The arguments of the load run had no test.
+
+### Mutations
+
+| Mutation | Caught by |
+| --- | --- |
+| The clock of the listener keeps cancelled timers | `sessions` and `messages` of `check:signalr-load` |
+| A request looks at each pending connection | `negotiations` of `check:signalr-load` |
 
 ## J4.1 — Authorization evidence
 

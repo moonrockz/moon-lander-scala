@@ -28,7 +28,7 @@
 
 - [x] 5.1 The load client and the task `check:signalr-load`
 - [x] 5.2 Each load fails without its cure, and passes with it
-- [ ] 5.3 The heap limit measured on the CI machine, with its margin
+- [x] 5.3 The heap limit measured on the CI machine, with its margin
 
 ## 6. Lists and words (LISTEN-8)
 
@@ -39,5 +39,5 @@
 ## 7. Finish
 
 - [x] 7.1 Independent code review, and its findings
-- [ ] 7.2 Full verification: JVM, Scala.js, Scala Native, the suite on Linux, the website
-- [ ] 7.3 Sync the specs, archive the change, open the PR
+- [x] 7.2 Full verification: JVM, Scala.js, Scala Native, the suite on Linux, the website
+- [x] 7.3 Sync the specs, archive the change, open the PR
