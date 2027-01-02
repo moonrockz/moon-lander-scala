@@ -235,8 +235,8 @@ class WorkflowTest extends Test[Any]:
     val native = workflow.substring(workflow.indexOf("\n  native:"), workflow.indexOf("\n  tck:"))
     assert(native.contains("run: mise run check:signalr-backend\n"))
     assert(native.contains("SIGNALR_RING: missing\n") && !native.contains("liburing-dev"))
-    // The load run needs the linked program and no peer, so it runs in the job that links it.
-    assert(native.contains("run: mise run check:signalr-load\n"))
+    // The load run is in the job that each change of a SignalR module selects.
+    assert(action.contains("    - if: runner.os == 'Linux'\n      run: mise run check:signalr-load\n"))
     assert(task.trim.endsWith("exec sbt \"signalrCompatJVM/run $*$required\""))
   }
 end WorkflowTest

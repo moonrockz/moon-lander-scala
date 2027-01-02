@@ -651,10 +651,33 @@ class RunnerTest extends Test[Async]:
             signalQuick
           )
       }
-      .map(_.foreach { verdict =>
-        val named = verdict.failures.collect { case Failure.NotStarted(_, program, _) => program }
-        assert(named == Vector(missing), verdict.toString)
+      .map(_.zip(asked).foreach { (verdict, run) =>
+        val named = verdict.failures.collect { case Failure.NotStarted(side, program, _) =>
+          side -> program
+        }
+        val side = run match
+          case listed: Asked.OfPair if listed.pair.ourServer.contains(OurServer.Native) =>
+            Side.Server
+          case _: Asked.Signal => Side.Server
+          case _ => Side.Client
+        assert(named == Vector(side -> missing), verdict.toString)
       })
+  }
+
+  "R614 a signal run whose Scala Native program is missing names it, where Perl starts it" in {
+    val empty = layout.copy(root = Path.of("no-such-directory").toAbsolutePath)
+    val run = new Asked.Signal(SignalServer.Ours(OurServer.Native), StopSignal.Terminate)
+    val server = Launches
+      .signalServer(run.server, SignalWay.Kill(run.signal), empty)
+      .copy(directory = Path.of("").toAbsolutePath)
+    if !posix then assert(server.program == Program("perl"))
+    else
+      Runner
+        .run(run, SignalLaunch(server, _ => playing("client"), _ => playing("client")), signalQuick)
+        .map { verdict =>
+          val told = verdict.failures.collect { case Failure.ServerNotReady(detail) => detail }
+          assert(told.exists(_.contains(empty.nativeProgram.toString)), verdict.toString)
+        }
   }
 
   private val ourTerm = new Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Terminate)
@@ -807,6 +830,7 @@ class RunnerTest extends Test[Async]:
   "R159 Host that is not Linux: a signal run with no plan starts no process, and each other run still runs" in {
     val pair = new Asked.OfPair(ourPair, Vector(Scenario.Invoke))
     val ourInt = new Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Interrupt)
+    val native = new Asked.Signal(SignalServer.Ours(OurServer.Native), StopSignal.Interrupt)
     val free = RequiredRuns.WhereSupported
     def never[A]: A => Verdict < Async = _ => fail("a process of this run started")
     val ran = Verdict.of(pair.run, Vector.empty)
@@ -818,6 +842,8 @@ class RunnerTest extends Test[Async]:
       // Windows runs the interrupt and has no way for the terminate signal.
       interrupt <- Runner.result(windowsHost, free, ourInt)(never, planned)
       terminate <- Runner.result(windowsHost, free, ourTerm)(never, never)
+      nativeThere <- Runner.result(windowsHost, free, native)(never, never)
+      nativeHere <- Runner.result(linuxHost, free, native)(never, planned)
       // A runner that reads another system than the task starts no signal run.
       refused <- Runner.result(
         linuxHost,
@@ -827,6 +853,8 @@ class RunnerTest extends Test[Async]:
     yield
       assert(skipped == SuiteResult.SignalNotRun(NotRun.UnknownSystem(ourTerm)))
       assert(elsewhere == SuiteResult.Ran(pair, ran))
+      assert(Judge.reportOf(nativeThere).forall(_.startsWith("not run signal-int-native-hub: ")))
+      assert(nativeHere == SuiteResult.Ran(native, Verdict.of(native.run, Vector.empty)))
       assert(onLinux == SuiteResult.Ran(ourTerm, Verdict.of(ourTerm.run, Vector.empty)))
       assert(interrupt == SuiteResult.Ran(ourInt, Verdict.of(ourInt.run, Vector.empty)))
       assert(

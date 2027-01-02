@@ -122,6 +122,7 @@ class RequestTest extends Test[Any] with Assertions:
     // A registry that walks all entries for that looks at 20,000,000,000 of them here.
     val count = 200000
     val limit = must(TimeLimit.ofMillis(count))
+    val from = java.lang.System.nanoTime()
     val full = (0 until count).foldLeft(Negotiations.empty(limit)) { (registry, n) =>
       registry.expire(n.toLong).add(v1(s"c$n", s"t$n"), Identity.Anonymous, n.toLong)
     }
@@ -133,6 +134,20 @@ class RequestTest extends Test[Any] with Assertions:
     assert(later.attach("t999", now)._2 == Lookup.NotFound)
     assert(later.attach("t1000", now)._2.isInstanceOf[Lookup.Found])
     assert(later.attach(s"t${count - 1}", now)._2.isInstanceOf[Lookup.Found])
+    // It takes a second or two. The walk takes minutes.
+    val seconds = (java.lang.System.nanoTime() - from) / 1000000000L
+    assert(seconds < 45)
+  }
+
+  "R672 a connection that was added late and reads an earlier time expires first" in {
+    val reg = Negotiations
+      .empty(must(TimeLimit.ofMillis(50)))
+      .add(v1("c1", "t1"), Identity.Anonymous, 105L)
+      .add(v1("c2", "t2"), Identity.Anonymous, 100L)
+      .expire(150L)
+    assert(reg.pending == 1)
+    assert(reg.attach("t2", 150L)._2 == Lookup.NotFound)
+    assert(reg.attach("t1", 150L)._2.isInstanceOf[Lookup.Found])
   }
 
   "R126 a repeated header is one value joined with a comma, and names are lower case" in {

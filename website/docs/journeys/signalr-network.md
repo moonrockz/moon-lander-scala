@@ -532,6 +532,39 @@ tests of this port it kept the descriptor of a stalled client after a close.
 `kyo-net` logs its backend choice at `WARN` when it uses NIO. That line is not
 a failure.
 
+### The listener on Scala Native
+
+The module [signalr-server-net](../modules/signalr-server-net.md) has `HubServer`
+and `HubHosting` for Scala Native on Linux. They behave as on the JVM, apart from
+these points:
+
+- **Linux only.** On macOS `bind` fails with `ServerError.UnsupportedBackend` and
+  takes no port, because the published `kyo-net` 1.0.0-RC7 opens no connection
+  there ([getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283)).
+- **Backend.** The listener runs on `epoll`, by the rules of [the client on Scala
+  Native](#the-client-transport-on-scala-native). A server and a client in one
+  program share the one choice of the process.
+- **Limit the memory.** The heap of a Scala Native program grows to the memory of
+  the machine. Set `GC_MAXIMUM_HEAP_SIZE`, for example to `1G`. The program ends
+  when it needs more, so give it room: see the numbers below.
+- **The clock.** The listener and your hub methods run on a clock that drops a
+  cancelled timer at once. `Clock.live` keeps it until its time, which costs about
+  20 KB for each timer on Scala Native. When you bind the server under a clock of
+  your own, also one of `Clock.withTimeShift` or `Clock.withTimeOffset`, the server
+  takes that clock, and its timers stay as that clock keeps them.
+- **Long-lived objects of your own.** The collectors of Scala Native do not move an
+  object. A small object that lives long keeps the memory around it from use. A
+  program that keeps one small object for each request needs much more memory than
+  the objects have.
+
+These loads ran on a hub with no other work, on twelve cores of an ARM64 machine:
+
+@@TABLE@@
+
+Each pending negotiation holds memory for `negotiateTimeout` (15 seconds), also on
+the JVM. Limit the rate of negotiate requests in front of a server that is open to
+the internet.
+
 ### What the listener does not do
 
 - **No TLS.** Put a proxy that ends TLS in front of the server. A client then

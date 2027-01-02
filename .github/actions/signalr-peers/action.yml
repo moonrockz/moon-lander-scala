@@ -29,3 +29,8 @@ runs:
       shell: bash
       env:
         SIGNALR_RING: ${{ runner.os == 'Linux' && 'ready' || '' }}
+    # It loads the hub of the Scala Native program that the task above linked. Each pull request that
+    # changes a SignalR module runs this job.
+    - if: runner.os == 'Linux'
+      run: mise run check:signalr-load
+      shell: bash

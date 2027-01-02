@@ -170,6 +170,28 @@ The JVM and Scala Native compile the same file. It is outside the packages of th
 program does: `HubHosting.service` in a `ServicePlan`, run with
 `signals = ProcessSignals.platform`, and `System.exit(outcome.status)`.
 
+## The load run
+
+The scenarios pass on a server that loses memory with each connection. So on Linux
+one more task loads the hub of the Scala Native program, with a limit for its heap:
+
+```bash
+mise run check:signalr-load
+mise run check:signalr-load --heap 1024 sessions
+```
+
+| Load | Steps | Heap limit |
+| --- | --- | --- |
+| `sessions` | 20,000 clients that negotiate, open a WebSocket, make one invocation and leave, 16 at once | 512 MB |
+| `messages` | 100,000 invocations on 50 connections | 512 MB |
+| `negotiations` | 30,000 negotiate requests that no WebSocket follows, 16 clients at once | 768 MB |
+
+A load fails when the program ends, when an answer is missing, when a connection
+stays open at the end, or when it took too long to show a loss of memory. CI runs
+it in the Linux job of this suite. See [the listener on Scala
+Native](signalr-network.md#the-listener-on-scala-native) for what the numbers mean
+for a server of your own.
+
 ## The scenarios
 
 Each scenario is described one time, in the `Scenario` enum of

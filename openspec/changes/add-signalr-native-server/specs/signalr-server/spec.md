@@ -71,7 +71,7 @@ The Scala Native listener SHALL run on Linux, on `epoll`. Where the program chos
 Where the program did not replace the `Clock`, a Scala Native listener SHALL hold no memory for a time limit that ended before its time, of a connection that ended or of one that is open.
 
 #### Scenario: @j37.steady @R671 Many short sessions
-- **WHEN** 20,000 clients each open a WebSocket, complete the handshake, get one answer and leave, and the server has the heap limit of the load run
+- **WHEN** 20,000 clients each negotiate, open a WebSocket, complete the handshake, get one answer and leave, and the server has the heap limit of the load run
 - **THEN** each client gets its answer, the server still runs, and it serves no connection at the end
 
 #### Scenario: @j37.steady @R671 Many messages on few connections
@@ -88,7 +88,7 @@ Where the program did not replace the `Clock`, a Scala Native listener SHALL hol
 
 ### Requirement: R672 Cost of a pending connection
 
-The work of a negotiate request and of a connect request SHALL NOT grow with the number of negotiated connections that have no WebSocket.
+A negotiate request and a connect request SHALL NOT look at each negotiated connection that has no WebSocket. Apart from the connections whose timeout passed, which it removes, a request SHALL look at a number of them that does not depend on how many there are. The server SHALL keep nothing of a negotiated connection after its WebSocket ended.
 
 #### Scenario: @j37.pending @R672 Many requests that no client follows
 - **WHEN** 30,000 negotiate requests come, no WebSocket follows, and a Scala Native server has the heap limit of the load run
@@ -97,3 +97,7 @@ The work of a negotiate request and of a connect request SHALL NOT grow with the
 #### Scenario: @j37.pending @R672 Expiry among many
 - **WHEN** 200,000 negotiated connections are pending and the timeout of the first ones passes
 - **THEN** exactly those are gone, and each other one still attaches
+
+#### Scenario: @j37.pending @R672 Requests that come in another order than their times
+- **WHEN** a connection of the time 105 is registered before one of the time 100, and the timeout of the second one passes
+- **THEN** the second one is gone, and the first one still attaches

@@ -17,26 +17,44 @@ object HeapLimit:
   def of(megabytes: Int): Option[HeapLimit] =
     Option.when(megabytes >= 1 && megabytes <= 65536)(HeapLimit(megabytes))
 
-  /** The limit of the check. The numbers behind it are in the guide of the compatibility suite. */
-  val Default: HeapLimit = HeapLimit(512)
+  val Megabytes512: HeapLimit = HeapLimit(512)
+  val Megabytes768: HeapLimit = HeapLimit(768)
+
+/** How many steps a load makes. */
+final case class Steps(count: Int) derives CanEqual
+
+/** How many clients make the steps of a load at once. */
+final case class Clients(count: Int) derives CanEqual
 
 /** One load that the hub program of Scala Native has to live through (`R671`, `R672`). Each makes
-  * `count` steps with `clients` clients at once. A hub that keeps something of each step for 15
+  * `steps` steps with `clients` clients at once, and the hub has the heap limit `heap`. A hub that keeps something of each step for 15
   * seconds runs out of memory on the way, when the steps come fast enough: `limit` is the most time
   * that the load may take to show that.
   */
-enum Load(val word: String, val count: Int, val clients: Int, val limit: Duration) derives CanEqual:
-  /** A step is one connection with a complete WebSocket session and one invocation. */
-  case Sessions extends Load("sessions", 20000, 16, 100.seconds)
+enum Load(
+    val word: String,
+    val steps: Steps,
+    val clients: Clients,
+    val limit: Duration,
+    val heap: HeapLimit
+) derives CanEqual:
+  /** A step is one client: negotiate, a WebSocket session, and one invocation. */
+  case Sessions
+      extends Load("sessions", Steps(20000), Clients(16), 100.seconds, HeapLimit.Megabytes512)
 
   /** A step is one invocation, and each client keeps its connection. */
-  case Messages extends Load("messages", 100000, 50, 60.seconds)
+  case Messages
+      extends Load("messages", Steps(100000), Clients(50), 60.seconds, HeapLimit.Megabytes512)
 
   /** A step is one negotiate request that no WebSocket follows. */
-  case Negotiations extends Load("negotiations", 30000, 16, 60.seconds)
+  case Negotiations
+      extends Load("negotiations", Steps(30000), Clients(16), 60.seconds, HeapLimit.Megabytes768)
 
 object Load:
   def named(word: String): Option[Load] = Load.values.find(_.word == word)
+
+/** What a negotiate response gives a client for its WebSocket. */
+final private case class ConnectionToken(text: String)
 
 /** A client on a plain socket. It shares no code with the server that it loads. */
 final private class RawPeer(port: Port) extends AutoCloseable:
@@ -66,15 +84,16 @@ final private class RawPeer(port: Port) extends AutoCloseable:
     val body = new String(in.readNBytes(length), StandardCharsets.UTF_8)
     (lines.head.split(' ')(1).toInt, body)
 
-  /** Ask for a connection, and never use it. */
-  def negotiate(): Unit =
+  /** Ask for a connection. */
+  def negotiate(): ConnectionToken =
     send(
       "POST /scenarios/negotiate?negotiateVersion=1 HTTP/1.1\r\nHost: load\r\n" +
         "Content-Length: 0\r\n\r\n"
     )
     val (status, body) = response()
-    if status != 200 || !body.contains("connectionToken") then
-      throw new IOException(s"The negotiate request got $status $body")
+    body match
+      case s"""$_"connectionToken":"$token"$_""" if status == 200 => ConnectionToken(token)
+      case _ => throw new IOException(s"The negotiate request got $status $body")
 
   /** A masked frame with a mask of four zeros. */
   private def frame(opcode: Int, payload: Array[Byte]): Unit =
@@ -98,10 +117,14 @@ final private class RawPeer(port: Port) extends AutoCloseable:
       if opcode == 8 then throw new EOFException(s"The server closed the WebSocket before $part")
       seen = opcode == 1 && payload.contains(part)
 
-  /** Open the WebSocket and complete the handshake of the hub. */
+  /** Negotiate, open the WebSocket and complete the handshake of the hub, as the clients of
+    * Microsoft do.
+    */
   def connect(): Unit =
+    val token = negotiate()
     send(
-      "GET /scenarios HTTP/1.1\r\nHost: load\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+      s"GET /scenarios?id=${token.text} HTTP/1.1\r\nHost: load\r\n" +
+        "Upgrade: websocket\r\nConnection: Upgrade\r\n" +
         "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
     )
     val (status, _) = response()
@@ -130,14 +153,16 @@ private object RawPeer:
 final private case class Made(steps: Int, seconds: Double, failures: Vector[String])
 
 /** Loads the linked hub program of Scala Native on Linux, one process for each load:
-  * `[--heap <megabytes>] [<load>…]`, and each load when the arguments name none. It writes one line
+  * `[--heap <megabytes>] [<load>…]`, and each load when the arguments name none. `--heap` takes the
+  * place of the limit of each load. It writes one line
   * for each load, and ends with 0 when each one passed.
   */
 object LoadCheck extends KyoApp:
   private val usage =
     s"Usage: [--heap <megabytes>] [${Load.values.map(_.word).mkString("|")}]…"
 
-  def parse(arguments: Vector[String]): Either[String, (HeapLimit, Vector[Load])] =
+  /** The loads that the arguments name, each with its heap limit. */
+  def parse(arguments: Vector[String]): Either[String, Vector[(Load, HeapLimit)]] =
     def loads(words: Vector[String]): Either[String, Vector[Load]] =
       if words.isEmpty then Right(Load.values.toVector)
       else
@@ -148,8 +173,8 @@ object LoadCheck extends KyoApp:
         for
           heap <- megabytes.toIntOption.flatMap(HeapLimit.of).toRight(usage)
           asked <- loads(rest)
-        yield (heap, asked)
-      case words => loads(words).map((HeapLimit.Default, _))
+        yield asked.map(_ -> heap)
+      case words => loads(words).map(_.map(load => load -> load.heap))
 
   /** Make the steps of `load`, each client in a thread of its own. It ends at the first failure. */
   private def drive(load: Load, port: Port): Made =
@@ -161,7 +186,7 @@ object LoadCheck extends KyoApp:
     /** The steps of one client: `one` for each step that it takes. */
     def each(one: Int => Unit): Unit =
       var step = taken.incrementAndGet()
-      while step <= load.count && failures.isEmpty do
+      while step <= load.steps.count && failures.isEmpty do
         one(step)
         val _ = made.incrementAndGet()
         step = taken.incrementAndGet()
@@ -184,12 +209,18 @@ object LoadCheck extends KyoApp:
           each(peer.invoke)
           peer.leave()
         }
-      case Load.Negotiations => using(peer => each(_ => peer.negotiate()))
-    val threads = (1 to load.clients).map { n =>
+      case Load.Negotiations =>
+        using { peer =>
+          each { _ =>
+            val _ = peer.negotiate()
+          }
+        }
+    val threads = (1 to load.clients.count).map { n =>
       val work: Runnable = () =>
         try client()
         catch
-          case error: Exception =>
+          // An error ends the thread as well, and its steps must not look made.
+          case error: Throwable =>
             val _ = failures.add(error.toString)
       val thread = new Thread(work, s"load-$n")
       thread.start()
@@ -224,11 +255,13 @@ object LoadCheck extends KyoApp:
     catch case _: IOException => "not known"
 
   /** Wait until the process holds no more sockets than `before`, for about ten seconds. */
-  private def settled(pid: ProcessId, before: Int, tries: Int = 100): Int < Async =
-    Sync.defer(sockets(pid)).map { now =>
-      if now <= before || tries <= 0 then now
-      else Async.sleep(100.millis).andThen(settled(pid, before, tries - 1))
-    }
+  private def settled(pid: ProcessId, before: Int): Int < Async =
+    def look(left: Int): Int < Async =
+      Sync.defer(sockets(pid)).map { now =>
+        if now <= before || left <= 0 then now
+        else Async.sleep(100.millis).andThen(look(left - 1))
+      }
+    look(100)
 
   private def loaded(load: Load, hub: Child, port: Port): Either[String, String] < Async =
     for
@@ -240,6 +273,8 @@ object LoadCheck extends KyoApp:
           hub.tail.map(tail => Left(s"the hub ended after ${made.steps} steps: $tail"))
         else if made.failures.nonEmpty then
           Left(s"a client failed after ${made.steps} steps: ${made.failures.head}")
+        else if made.steps != load.steps.count then
+          Left(s"the clients made ${made.steps} of ${load.steps.count} steps")
         else
           settled(hub.pid, before).map { after =>
             val rate = (made.steps / made.seconds).toLong
@@ -282,9 +317,9 @@ object LoadCheck extends KyoApp:
         Sync
           .defer(java.lang.System.err.println(problem))
           .andThen(Lines.exit(ProgramEnd.BadArguments))
-      case Right(((heap, loads), layout)) =>
+      case Right((loads, layout)) =>
         Kyo
-          .foreach(loads) { load =>
+          .foreach(loads) { (load, heap) =>
             check(load, heap, layout).map { result =>
               val clue = s"load ${load.word} with a heap of ${heap.megabytes} MB"
               Sync.defer {

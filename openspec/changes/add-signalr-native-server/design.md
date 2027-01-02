@@ -107,9 +107,11 @@ Alternatives: a timer wheel of our own in `Deadline` (more code for what one set
 
 ### LISTEN-4. Pending negotiated connections (Call)
 
-All entries of `Negotiations` have one timeout, so they expire in the order in which they came. The registry keeps its keys in a queue in this order, and `expire` takes expired keys from the front and stops at the first one that is not. Each key goes in and out one time, so a request costs the same with one pending connection as with 100,000. It is shared code, so the JVM server and the Scala.js build get it too.
+All entries of `Negotiations` have one timeout, so the one that was added first expires first. The registry keeps its pending entries in a map that is ordered by the time of `add`, with a number that keeps two of one millisecond apart. `expire` takes expired entries from the front and stops at the first one that is not. It is shared code, so the JVM server and the Scala.js build get it too.
 
-If the clock of the system goes back, an entry can wait behind one that expires later. `attach` checks the time of its own entry, so it still refuses an expired one. Only `pendingNegotiations` can count it for longer.
+An entry has one of two states: pending, with its identity and its place in the order, or attached, with its connection ID. `attach` takes the place out of the order, and `release` removes the entry. So the order holds pending connections only, and nothing of a connection stays after it ended. The first version kept the keys in a queue and left the key of an attached connection in it. The code review found that one abandoned negotiate request then held the keys of each later connection until its own timeout.
+
+Two requests can add their entries in another order than they read the clock, and the clock of the system can go back. The map is ordered by the time and not by the call, so each entry still expires at its time.
 
 This change does not limit the number of pending connections. The measured load of 4,088 abandoned requests each second is above what this listener serves of complete sessions. The guide names the numbers and tells an operator to limit the rate in front of the server and to set `GC_MAXIMUM_HEAP_SIZE`.
 
@@ -149,8 +151,10 @@ The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SI
 | `messages` | 100,000 invocations on 50 connections | Timers of connections that live |
 | `negotiations` | 30,000 negotiate requests that no WebSocket follows | The walk over the pending connections |
 
+- Each client of the first two loads negotiates first, as the clients of Microsoft do.
 - The client is a program of the JVM in `signalr-compat`, on plain sockets. It shares no code with the server, and its own timers cannot end it.
-- A load fails when the server ends, when an answer is missing, or when the server still holds a connection at the end. The run counts the sockets of the hub process in `/proc/<pid>/fd`, before and after the load, so the hub program needs no code for it.
+- The task runs in the Linux job of the SignalR peers, which each pull request with a change of a SignalR module selects.
+- A load fails when the server ends, when an answer is missing, when the clients made fewer steps than the load has, or when the server still holds a connection at the end. The run counts the sockets of the hub process in `/proc/<pid>/fd`, before and after the load, so the hub program needs no code for it.
 - The count is fixed and the time is not. A slow machine makes fewer timers live at once, so the load also states its rate, and fails when it took so long that the fault could not show.
 - The heap limit comes from a measurement with and without the cure on the CI machine, with a margin of two to each side. If no such limit exists, the design was wrong, and the work stops there.
 
@@ -159,11 +163,11 @@ The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SI
 | Claim | Evidence |
 | --- | --- |
 | The listener on a real socket | The cases of `HubServerTest` and `HubHostingTest` on both targets, and `LiveSignalRNetworkTckTest` with the native client |
-| Descriptors come back | The same case as on the JVM. It counts `/proc/self/fd` on Linux, and on the JVM elsewhere what the JVM counts |
+| Descriptors come back | The same case as on the JVM. On Scala Native it counts `/proc/self/fd` and fails when it cannot, and on the JVM it takes what the JVM counts |
 | The backend rule | The table test of `judge`, and the cases of `backend-check` for a bind |
 | Real clients | Eleven pairs and two signal runs on Linux in CI |
 | Memory | LISTEN-6, and a test that the clock of the listener keeps no cancelled timer |
-| Cost of a negotiate request | A law: the registry agrees with a model that looks at every entry. A case with 200,000 pending connections, which takes minutes when each request walks them |
+| Cost of a negotiate request | A law: the registry agrees with a model that looks at every entry. A case with 200,000 pending connections and a time limit. It takes less than a second, and minutes when each request walks them |
 
 ### LISTEN-8. Lists of projects (Call)
 

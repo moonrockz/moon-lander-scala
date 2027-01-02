@@ -237,8 +237,10 @@ class RequestLaws extends PropertyTest[Any]:
         model = model.filter((_, known) => known.attached || now - known.added < timeout)
         kind match
           case 0 | 1 =>
-            registry = registry.add(connection(next), Identity.Anonymous, now)
-            model = model.updated(next, Known(now, attached = false))
+            // A request reads the clock before it adds its entry, so a later one can come first.
+            val added = now - (raw % 7).abs
+            registry = registry.add(connection(next), Identity.Anonymous, added)
+            model = model.updated(next, Known(added, attached = false))
           case 2 =>
             val (after, lookup) = registry.attach(s"t$n", now)
             registry = after
