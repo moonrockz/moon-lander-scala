@@ -5,8 +5,9 @@ version=${1:?provide the release version}
 cd target/sona-staging
 modules=(
   actors actors-tck auth auth-tck config config-tck core diagnostics eventing eventing-tck
-  hosting hosting-tck hubs logging logging-tck mediator mediator-tck notebooks notebooks-tck
-  openrpc openrpc-tck signalr signalr-client signalr-server signalr-tck signalr-testkit testkit tui
+  hosting hosting-logging hosting-tck hubs logging logging-config logging-sinks logging-tck
+  mediator mediator-tck notebooks notebooks-tck openrpc openrpc-tck signalr signalr-client
+  signalr-server signalr-tck signalr-testkit testkit tui
 )
 artifacts=(moon-lander_3 moon-lander-browser_sjs1_3 moon-lander-tui-terminal_3)
 for module in "${modules[@]}"; do

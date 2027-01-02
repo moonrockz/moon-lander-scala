@@ -156,7 +156,7 @@ def serve(
 ```
 
 On the JVM the settings have the type `LoggingSettings[java.nio.file.Path]`, and the
-last two arguments are `JvmLogging.consoleIo` and `() => JvmLogging.fileIo()`.
+last two arguments are `JvmConsole.consoleIo` and `() => JvmFiles.fileIo()`.
 The next section reads the settings from a file.
 
 - The factory can log, open a resource that lives as long as the run, and refuse
@@ -179,7 +179,8 @@ error for JSON diagnostics. Then no log text goes to standard error.
 
 `ConfiguredHost` of `moon-lander-hosting-logging` reads the arguments and the
 configuration first, and then opens the log that they describe. It runs on the
-JVM, on Node.js and on Scala Native.
+JVM, on Node.js and on Scala Native. `LoggingConfig` is in
+`moon-lander-logging-config`.
 
 ```scala
 import kyo.*
@@ -203,8 +204,8 @@ def serve(
     options =>
       for
         files <- ConfigFiles.discover(root, app, options, env)
-        section = files.root.section(LoggingSettings.defaultPath)
-        logging <- Abort.get(LoggingSettings.bind(section, root)(Some(_)))
+        section = files.root.section(LoggingConfig.defaultPath)
+        logging <- Abort.get(LoggingConfig.bind(section, root)(Some(_)))
       yield Configured(Bound((), Map.empty), Shutdown.default, logging)
   }(HostLog.of(_, console, () => NativeFiles.fileIo())) { (_, session) =>
     Child((), ServicePlan.empty[Unit], _ => session.logger.debug("working"))

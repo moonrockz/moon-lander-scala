@@ -4,9 +4,9 @@ import kyo.*
 import kyo.test.*
 import kyo.test.prop.*
 
-/** A test for each pinned test of `formatting/format_test.mbt`, for the two of
-  * `formatting/context_format_test.mbt` about text, and for the two of `settings_test.mbt` about
-  * colors.
+/** A test for each pinned test of `formatting/format_test.mbt`, and for the two of
+  * `formatting/context_format_test.mbt` about text. The two of `settings_test.mbt` about colors are
+  * in `ConsoleSettingsParityTest` of `moon-lander-logging-sinks`.
   */
 class ConsoleParityTest extends Test[Any]:
   import ConsoleSamples.*
@@ -288,55 +288,6 @@ class ConsoleParityTest extends Test[Any]:
     assert(plain == "[14:23:07.000Z INF] Saved main.mbt 3 true null\n")
     assert(unstyled(styled) == plain)
   }
-
-  "R605 settings_test.mbt" - {
-    import TerminalCapability.*
-
-    "Redirected and unknown terminals stay plain" in {
-      Vector(Redirected, Unknown).foreach { terminal =>
-        val line = written(ConsoleSettings(), terminal, hint())
-        assert(line == "[14:23:07.024Z INF] workspace.loader: Loaded 3 files from src\n")
-      }
-      assert(written(ConsoleSettings(), ColorTerminal, hint()).contains('\u001b'))
-    }
-
-    "NO_COLOR and explicit force" in {
-      val refused = hint("NO_COLOR" -> "1")
-      def styled(color: Color, terminal: TerminalCapability) =
-        written(ConsoleSettings(color = color), terminal, refused).contains('\u001b')
-      Vector(ColorTerminal, PlainTerminal, Redirected, Unknown).foreach { terminal =>
-        assert(!styled(Color.Auto, terminal) && !styled(Color.Never, terminal))
-        assert(styled(Color.Always, terminal))
-      }
-    }
-
-    "Auto colors need a color terminal, no NO_COLOR and a terminal that is not dumb" in {
-      val none = hint()
-      assert(Color.Auto.styles(ColorTerminal, none))
-      Vector(PlainTerminal, Redirected, Unknown).foreach { terminal =>
-        assert(!Color.Auto.styles(terminal, none) && Color.Always.styles(terminal, none))
-      }
-      assert(!Color.Auto.styles(ColorTerminal, hint("NO_COLOR" -> "1")))
-      assert(Color.Auto.styles(ColorTerminal, hint("NO_COLOR" -> "")))
-      assert(!Color.Auto.styles(ColorTerminal, hint("TERM" -> "dumb")))
-      assert(Color.Auto.styles(ColorTerminal, hint("TERM" -> "xterm-256color")))
-      assert(Color.Always.styles(ColorTerminal, hint("NO_COLOR" -> "1")))
-      assert(!Color.Never.styles(ColorTerminal, none))
-    }
-
-    "a console renders Literate only when its color mode permits styles" in {
-      val none = hint()
-      val auto = ConsoleSettings()
-      assert(auto.renderTheme(ColorTerminal, none) == Theme.Literate)
-      assert(auto.renderTheme(Redirected, none) == Theme.Plain)
-      assert(auto.renderTheme(Unknown, none) == Theme.Plain)
-      val forced = ConsoleSettings(moonrockz.lander.logging.Stream.Stdout, Color.Always)
-      assert(forced.renderTheme(Unknown, none) == Theme.Literate)
-      assert(forced.copy(theme = Theme.Plain).renderTheme(ColorTerminal, none) == Theme.Plain)
-      val plain = ConsoleSettings(color = Color.Never)
-      assert(plain.renderTheme(ColorTerminal, none) == Theme.Plain)
-    }
-  }
 end ConsoleParityTest
 
 class ConsoleFormatLaws extends PropertyTest[Any]:
@@ -435,16 +386,6 @@ private object ConsoleSamples:
     ),
     sample(Level.Critical, Some("app"), "Startup failed; shutting down", Seq.empty, 49)
   )
-
-  /** The pinned event `Loaded 3 files from src` as the console destination writes it. */
-  def written(settings: ConsoleSettings, kind: TerminalCapability, colors: ColorHint): String =
-    val io = new ConsoleIo:
-      def terminal(stream: moonrockz.lander.logging.Stream) = kind
-      def hint = colors
-      def write(stream: moonrockz.lander.logging.Stream, text: String) = Result.unit
-    ConsoleOutput.destination(settings, io).render(examples(2))
-
-  def hint(variables: (String, String)*): ColorHint = ColorHint.of(variables.toMap.get)
 
   /** `text` without its ANSI styles. */
   def unstyled(text: String): String = text.replaceAll("\u001b\\[[0-9;]*m", "")

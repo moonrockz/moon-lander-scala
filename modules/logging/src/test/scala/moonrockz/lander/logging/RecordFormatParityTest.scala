@@ -221,10 +221,10 @@ private object RecordFormatParityTest:
     context = Vector("RequestId" -> "req-42")
   )
 
-  /** How a plain console and a text file write a record. */
+  /** The text of a record for a plain console and for a text file. */
   def destinations(context: Boolean): Vector[LogRecord => String] = Vector(
     Format.console(_, Theme.Plain, context),
-    SinkSettingsParityTest.acme().copy(context = context).render(_)
+    Format.text(_, context)
   )
 end RecordFormatParityTest
 

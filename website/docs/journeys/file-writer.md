@@ -20,18 +20,18 @@ in configuration.
 
 ## Write to a file set on the JVM
 
-`JvmLogging.file` gives the destination of a file set for a session:
+`FileOutput.destination` gives the destination of a file set for a session. The
+module is `moon-lander-logging-sinks`:
 
 ```scala
 import java.nio.file.Path
 import kyo.{Async, Scope, <}
-import moonrockz.lander.JvmLogging
 import moonrockz.lander.logging.*
 
 def audit(directory: Path, name: SinkName, stem: Stem): Delivery < (Async & Scope) =
   val settings = FileSettings(SinkName.file(name), directory, FileSet(stem))
   for
-    session <- Session.open(Vector(JvmLogging.file(settings)))
+    session <- Session.open(Vector(FileOutput.destination(settings, JvmFiles.fileIo())))
     _ <- session.logger.info("started")
     delivery <- session.close
   yield delivery
@@ -48,7 +48,7 @@ On Scala.js and Scala Native, `FileOutput.destination` gives the destination
 of a file set on the adapter of the target. A log directory is a
 `LogDirectory`, an absolute path with `/` separators.
 `LogDirectory.resolve(base, text)` reads one from a configured text, and
-`LoggingSettings.bind` gives one for each configured file.
+`LoggingConfig.bind` gives one for each configured file.
 
 On Scala.js under Node.js:
 
@@ -183,11 +183,10 @@ first open after a restart.
 ```scala
 import java.nio.file.Path
 import kyo.{Async, <}
-import moonrockz.lander.JvmLogging
 import moonrockz.lander.logging.*
 
 def twoRecords(settings: FileSettings[Path]): Vector[String] < Async =
-  val output = FileOutput(settings, JvmLogging.fileIo())
+  val output = FileOutput(settings, JvmFiles.fileIo())
   for
     first <- output.write("one\n")
     second <- output.write("two\n")
@@ -254,13 +253,13 @@ A step gives its error text for a failure and raises nothing.
 `FileOutput.destination(settings, io)` gives the session destination of a
 writer on an adapter.
 
-`FileIo[P]` has three adapters:
+`moon-lander-logging-sinks` has three adapters for `FileIo[P]`:
 
 | Target | Adapter | `P` | Ownership |
 | --- | --- | --- | --- |
-| JVM | `JvmLogging.fileIo()` in `moon-lander` | `Path` | A lock on the marker file |
-| Scala.js on Node.js | `NodeFiles.fileIo()` in `moon-lander-logging` | `LogDirectory` | The marker file |
-| Scala Native | `NativeFiles.fileIo()` in `moon-lander-logging` | `LogDirectory` | A lock on the marker file |
+| JVM | `JvmFiles.fileIo()` | `Path` | A lock on the marker file |
+| Scala.js on Node.js | `NodeFiles.fileIo()` | `LogDirectory` | The marker file |
+| Scala Native | `NativeFiles.fileIo()` | `LogDirectory` | A lock on the marker file |
 
 `moon-lander-logging-tck` has two test suites for an adapter. Extend one,
 give the adapter, its ownership rule and a second way to read and fill a
@@ -268,16 +267,15 @@ directory, and run it:
 
 ```scala
 import java.nio.file.Path
-import moonrockz.lander.JvmLogging
-import moonrockz.lander.logging.FileIo
+import moonrockz.lander.logging.{FileIo, JvmFiles}
 import moonrockz.lander.logging.tck.{FileDeliveryContract, FileIoContract, OwnershipRule}
 
 abstract class MyFileIoTest extends FileIoContract[Path]:
-  def fileIo: FileIo[Path] = JvmLogging.fileIo()
+  def fileIo: FileIo[Path] = JvmFiles.fileIo()
   def ownership: OwnershipRule = OwnershipRule.Lock
 
 abstract class MyFileDeliveryTest extends FileDeliveryContract[Path]:
-  def fileIo: FileIo[Path] = JvmLogging.fileIo()
+  def fileIo: FileIo[Path] = JvmFiles.fileIo()
   def ownership: OwnershipRule = OwnershipRule.Lock
 ```
 
@@ -290,7 +288,7 @@ abstract class MyFileDeliveryTest extends FileDeliveryContract[Path]:
   clock that moves back, a restart, a second session on the same file set,
   retention, a roll that cannot open, and named JSON records across rolls.
 
-`JvmRealFiles` in `moon-lander`, and `NodeRealFiles` and `NativeRealFiles` in
+`JvmRealFiles`, `NodeRealFiles` and `NativeRealFiles` in
 the tests of `moon-lander-logging-tck`, are the complete examples.
 
 Each adapter refuses a log directory that is a symbolic link, opens and
@@ -327,10 +325,10 @@ One rule is a Scala addition: a JSON Lines file with a broken last line is
 not continued. The writer reads the end of a file only for that rule, so it
 reads no text file.
 
-`logging-sinks` stays `partial` in `openspec/port.yaml`. The J1.19 record names
+`logging-sinks` is `ported` in `openspec/port.yaml`. The J1.19 record names
 each tested system. The module `log-programs` has one program for the JVM,
 Node.js and Scala Native with the sessions of the upstream acceptance programs
 (R613). Its tests start the program as a process, let two processes write one
-file set, and kill a writer. Most upstream programs that run a host with a log
-session have a test too (R620 to R623). The ones with a real signal or a
-configuration file are open.
+file set, and kill a writer. The upstream programs that run a host with a log
+session have a test too (R620 to R628), with real signals and configuration
+files.

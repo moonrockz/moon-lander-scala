@@ -101,11 +101,11 @@ capabilities:
       Linux and Windows.
     wave: J1
     modules:
-      - moon-lander-logging
+      - moon-lander-logging-config
       - moon-lander
   - source: logging-sinks
     target: logging-sinks
-    status: partial
+    status: ported
     note: >-
       Managed delivery, multi-sink overload isolation, reentrancy guard, failure observer,
       and immediate post-timeout drain verified on JVM, JS and Native; JVM console/rolling
@@ -131,11 +131,13 @@ capabilities:
       pinned acceptance tests of a host. Since J1.27 the other six pass, with real signals and with
       configuration files on each target (R625 to R628). Since J1.28 each pinned scenario has a local
       one with its name and a test (R629 to R640), but for a program under Moonrun, which has no
-      Scala equivalent. Open is an owner decision: upstream has the log API, the sinks and the
-      settings reader in three modules, and Scala has one. The shared-kit overload cases stay apart.
+      Scala equivalent. Since J1.29 the log API, the sinks and the settings reader are three modules,
+      as upstream, and the JVM adapters are in the one of the sinks. PORTING.md lists the
+      differences. The shared-kit overload cases stay apart.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander-logging-sinks
       - moon-lander-logging-tck
       - moon-lander-hosting-logging
       - moon-lander
@@ -147,6 +149,7 @@ capabilities:
     modules:
       - moon-lander-browser
       - moon-lander-logging
+      - moon-lander-logging-sinks
   - source: object-json-properties
     target: object-json-properties
     status: ported
@@ -156,11 +159,13 @@ capabilities:
       tests of the pinned acceptance program run through a session on a real directory on the
       JVM, on Node.js and on Scala Native (Linux AArch64, Linux x64 and macOS ARM64), each with its
       adapter. The configured-file leaf loads the pinned TOML through MixedConfig.load and
-      LoggingSettings.bind on every target, including the environment override.
+      LoggingConfig.bind on every target, including the environment override.
       PORTING.md lists the differences.
     wave: J1
     modules:
       - moon-lander-logging
+      - moon-lander-logging-sinks
+      - moon-lander-logging-config
       - moon-lander-logging-tck
       - moon-lander
   - source: host-lifecycle
@@ -190,7 +195,7 @@ capabilities:
     modules:
       - moon-lander-hosting
       - moon-lander-hosting-tck
-      - moon-lander-logging
+      - moon-lander-logging-sinks
       - moon-lander
 
   # Journey 2: In-process messaging, actors, and eventing bridges

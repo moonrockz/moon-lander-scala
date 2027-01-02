@@ -264,7 +264,7 @@ a session with a controlled clock, with the rolling scenarios of
 (`NodeFileIoTest`, `NodeFileDeliveryTest`) and for the Scala Native adapter
 (`NativeFileIoTest`, `NativeFileDeliveryTest`). Each test reads and fills the
 directory through a second way that does not use the adapter. The configured-file
-leaf loads the pinned TOML through `MixedConfig.load` and `LoggingSettings.bind`
+leaf loads the pinned TOML through `MixedConfig.load` and `LoggingConfig.bind`
 on all three targets, with the environment override.
 `NodeFilesTest` and `NativeFilesTest` replace one call of an adapter to
 assert partial writes, interrupted writes, marker identity, competing directory
@@ -286,5 +286,12 @@ the linked Node.js program (`nodeLogPrograms`) and the linked Scala Native progr
 (`nativeLogPrograms`) as processes, and read the output and the files. They also
 kill a writer, and on Linux and Windows they let a JVM writer and a Scala Native
 writer compete for one file set. The programs with a host and a log session
-(R620 to R623) run in the same way. `logging-sinks` stays `partial` for the
-programs that get a real signal or read a configuration file.
+(R620 to R628) run in the same way, also with a real signal and with configuration
+files.
+
+The modules of the log have one test suite each. `loggingJVM` has the events, the
+formats and the rolling plan, `loggingSinksJVM` has the session, the console and the
+file writer, and `loggingConfigJVM` has the settings reader. A test in each module
+(R640) asks the compiler for names of the other modules, so a library that logs
+cannot get the outputs, the configuration or the host by accident.
+`logging-sinks` is `ported`.

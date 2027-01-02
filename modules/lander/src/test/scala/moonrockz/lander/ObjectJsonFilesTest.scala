@@ -339,7 +339,7 @@ object ObjectJsonFilesTest:
       ) match
         case Result.Success(loaded) => loaded
         case other => sys.error(s"fixture did not load: $other")
-    JvmLogging.bind(config.root.section(LoggingSettings.defaultPath), dir) match
+    JvmLogging.bind(config.root.section(LoggingConfig.defaultPath), dir) match
       case Result.Success(settings) => settings
       case other => sys.error(s"fixture did not bind: $other")
 

@@ -4,8 +4,7 @@ import io.cucumber.scala.{EN, ScalaDsl}
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.nio.charset.StandardCharsets.UTF_8
 import kyo.*
-import moonrockz.lander.JvmLogging
-import moonrockz.lander.logging.{Arg, ConsoleOutput, ConsoleSettings, Session}
+import moonrockz.lander.logging.{Arg, ConsoleOutput, ConsoleSettings, JvmConsole, Session}
 
 final class ConsoleSteps extends ScalaDsl with EN:
   private val stdout = new ByteArrayOutputStream
@@ -14,7 +13,7 @@ final class ConsoleSteps extends ScalaDsl with EN:
   private def program(printed: String, value: String): Unit =
     import kyo.AllowUnsafe.embrace.danger
     val out = new PrintStream(stdout, true, UTF_8)
-    val io = JvmLogging.consoleIo(out, new PrintStream(stderr, true, UTF_8))
+    val io = JvmConsole.consoleIo(out, new PrintStream(stderr, true, UTF_8))
     val run = Scope.run {
       for
         session <- Session.open(Vector(ConsoleOutput.destination(ConsoleSettings(), io)))
