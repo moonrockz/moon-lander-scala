@@ -4,6 +4,7 @@ import kyo.{Admission as _, *}
 import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.actors.*
+import moonrockz.lander.testkit.Waits
 
 private[tck] trait RuntimeEventCases:
   self: ActorPlatformContract =>
@@ -57,12 +58,13 @@ private[tck] trait RuntimeEventCases:
       empty <- slow.ref.queuedCount
       first <- a.ref.trySend(0)
       _ <- a.join
-      queued <- slow.ref.queuedCount
+      // `join` can return before the end event reaches the subscribers.
+      queued <- Waits.eventually(slow.ref.queuedCount)(_ == 1)
       before <- sub.dropped
       b <- hub.runtime.start[Unit, Int](())((_, _) => Next.Stop)
       second <- b.ref.trySend(0)
       _ <- b.join
-      after <- sub.dropped
+      after <- Waits.eventually(sub.dropped)(_ == 2)
       _ <- slow.cancel
       count <- hub.subscriberCount
       _ <- hub.subscribe(slow.ref.eventTarget(identity))
@@ -225,13 +227,14 @@ private[tck] trait RuntimeEventCases:
         _ <- ready.get
         end <- if outcome == ActorEnd.Completed then parent.join else parent.cancel
         done <- cleaned.done
-        rows <- Kyo.foreach(Vector.fill(4)(()))(_ => probe.poll)
+        // `join` can return before the end event reaches the subscribers.
+        rows <- Kyo.foreach(Vector.fill(4)(()))(_ => probe.take)
       yield
         assert(done && outcome == end)
-        assert(rows.head.contains(ActorEvent.Started(parent.address)))
-        assert(rows.last.contains(ActorEvent.Ended(parent.address, outcome)))
+        assert(rows.head == ActorEvent.Started(parent.address))
+        assert(rows.last == ActorEvent.Ended(parent.address, outcome))
         assert((rows(1), rows(2)) match
-          case (Present(ActorEvent.Started(a)), Present(ActorEvent.Ended(b, ActorEnd.Cancelled))) =>
+          case (ActorEvent.Started(a), ActorEvent.Ended(b, ActorEnd.Cancelled)) =>
             a == b && a != parent.address
           case _ => false)
     }

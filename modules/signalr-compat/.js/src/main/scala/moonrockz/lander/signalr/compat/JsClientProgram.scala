@@ -26,17 +26,6 @@ object PageArguments:
     catch case _: Throwable => None
 end PageArguments
 
-/** How a client program ends, with the exit code of a process. */
-enum ProgramEnd(val code: Int) derives CanEqual:
-  /** Each check passed. */
-  case Passed extends ProgramEnd(0)
-
-  /** A check failed, or the program met a defect. */
-  case Failed extends ProgramEnd(1)
-
-  /** The arguments cannot be read. */
-  case BadArguments extends ProgramEnd(2)
-
 /** Where the linked client program runs. */
 enum ProgramHost:
   /** Node.js or Bun: the arguments come from `process.argv`, and the lines go to the standard
@@ -107,13 +96,7 @@ object JsClientProgram:
           case ClientTask.Scenarios(target, scenarios) => Driver.runAll(scenarios, target)(write)
           case ClientTask.Silent(mute, quiet, checks) =>
             Driver.runSilent(checks, mute, quiet)(write)
-        val program = lines.map { written =>
-          val failed = written.exists {
-            case _: ReportLine.Failed => true
-            case _ => false
-          }
-          Sync.defer(host.end(if failed then ProgramEnd.Failed else ProgramEnd.Passed))
-        }
+        val program = lines.map(written => Sync.defer(host.end(ProgramEnd.of(written))))
         import AllowUnsafe.embrace.danger
         val fiber = Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(program))
         // A defect of the program itself gives no line of a check. The host still learns the end,

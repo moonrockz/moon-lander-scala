@@ -16,7 +16,9 @@ mise run check:signalr
 
 The task needs the two .NET SDKs and Bun that `.config/mise/config.toml` pins.
 `mise install` installs them. The task itself installs the JavaScript packages
-and the Chromium of Playwright, and links the Scala.js client. `mise run check`
+and the Chromium of Playwright, and links the Scala.js client. On Linux
+it also links the Scala Native client, which needs Clang and the OpenSSL
+headers. `mise run check`
 does not run the suite; CI runs it for a change of a SignalR module and for
 each push to `main`.
 
@@ -27,16 +29,26 @@ A pair is one server and one client, and at least one of them is ours.
 | Pair | Server | Client |
 | --- | --- | --- |
 | `ours-jvm` | Moon-Lander `HubServer` | Moon-Lander client, JVM |
+| `ours-native` | Moon-Lander `HubServer` | Moon-Lander client, Scala Native on Linux |
 | `ours-node`, `ours-bun` | Moon-Lander `HubServer` | Moon-Lander client, Scala.js in Node.js and in Bun |
 | `ours-chromium` | Moon-Lander `HubServer` | Moon-Lander client, Scala.js in a page of Chromium |
 | `dotnet10-client` | Moon-Lander `HubServer` | .NET client 10.0.14 on a .NET 10 runtime |
 | `dotnet11-client` | Moon-Lander `HubServer` | .NET client 11.0.0 on a .NET 11 runtime |
 | `official10-node`, `official10-bun` | Moon-Lander `HubServer` | `@microsoft/signalr` 10.0.11 in Node.js and in Bun |
 | `official11-node`, `official11-bun` | Moon-Lander `HubServer` | `@microsoft/signalr` 11.0.0 in Node.js and in Bun |
-| `aspnet10-jvm`, `aspnet10-node`, `aspnet10-bun` | ASP.NET Core hub on .NET 10 | Moon-Lander client on the JVM, and on Scala.js in Node.js and in Bun |
-| `aspnet11-jvm`, `aspnet11-node`, `aspnet11-bun` | ASP.NET Core hub on .NET 11 | Moon-Lander client on the JVM, and on Scala.js in Node.js and in Bun |
+| `aspnet10-jvm`, `aspnet10-native`, `aspnet10-node`, `aspnet10-bun` | ASP.NET Core hub on .NET 10 | Moon-Lander client on the JVM, on Scala Native, and on Scala.js in Node.js and in Bun |
+| `aspnet11-jvm`, `aspnet11-native`, `aspnet11-node`, `aspnet11-bun` | ASP.NET Core hub on .NET 11 | Moon-Lander client on the JVM, on Scala Native, and on Scala.js in Node.js and in Bun |
 
-These are sixteen pairs. Scala Native has no network side.
+These are nineteen pairs. Our server runs on the JVM.
+
+The Scala Native client runs on Linux only. On macOS the published `kyo-net`
+1.0.0-RC7 opens no connection from Scala Native
+([getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283)), and for Windows
+it has no Scala Native backend
+([issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99)). On these
+two systems the report lists its three pairs and its silent run as not run. They
+do not count as passed and do not fail the task. On Linux the task first checks, in a process for each case, which network
+backend the client takes (`mise run check:signalr-backend`).
 
 The Scala.js client is one linked script, `signalr-peers/scala-js/linked/main.js`.
 Node.js, Bun and the page load the same file. For `ours-chromium` the hub
@@ -55,6 +67,7 @@ code of our server in it.
 | Run | Client |
 | --- | --- |
 | `silent-jvm` | Moon-Lander client, JVM |
+| `silent-native` | Moon-Lander client, Scala Native on Linux |
 | `silent-node`, `silent-bun` | Moon-Lander client, Scala.js in Node.js and in Bun |
 
 | Check | The server | The client must |
@@ -131,8 +144,9 @@ counts none as passed, and still ends with 0 when the other runs passed. A
 request that only names runs that do not run ends with 1, because nothing ran.
 
 The task tells the runner which system it read with `uname`:
-`--require-signal-runs linux`, `macos` or `windows`. A runner that reads
-another system fails each signal run, so a wrong reading cannot skip the leg.
+`--require-runs linux`, `macos` or `windows`. A runner that reads another
+system fails each signal run and each run of the Scala Native client, so a wrong
+reading cannot skip them.
 CI runs the suite on Linux for each change of a SignalR module, and on macOS and Windows each
 night and for the labels `ci:signalr-macos` and `ci:signalr-windows`.
 
@@ -203,7 +217,7 @@ no silent run and no signal run.
 
 The task installs the JavaScript packages with `npm ci` and Chromium with
 Playwright, builds the two .NET projects in locked mode, links the Scala.js
-client, and then starts each pair: the hub program first, and
+client and on Linux the Scala Native client, and then starts each pair: the hub program first, and
 the client program when the hub printed its port. Every hub binds port 0, so two
 runs on one machine do not collide.
 
@@ -225,19 +239,30 @@ pass aspnet10-jvm: 17 scenarios
   not run server-stop: an ASP.NET Core hub sends no Close message when it stops
 pass silent-node: 3 silent checks
 pass signal-term-ours: 2 signal checks
-16 of 16 pairs passed, 3 of 3 silent runs passed, 6 of 6 signal runs passed
+19 of 19 pairs passed, 4 of 4 silent runs passed, 6 of 6 signal runs passed
 ```
 
-On Windows the lines of the signal runs and the last line are these:
+On Windows the lines of the native runs, of the signal runs and the last line
+are these:
 
 ```text
+not run ours-native: Kyo has no network backend for Scala Native on this system
+not run aspnet10-native: Kyo has no network backend for Scala Native on this system
+not run aspnet11-native: Kyo has no network backend for Scala Native on this system
+not run silent-native: Kyo has no network backend for Scala Native on this system
 pass signal-int-ours: 2 signal checks
 not run signal-term-ours: the suite has no way to send the event of SIGTERM on Windows
 pass signal-int-aspnet10: 2 signal checks
 not run signal-term-aspnet10: the suite has no way to send the event of SIGTERM on Windows
 pass signal-int-aspnet11: 2 signal checks
 not run signal-term-aspnet11: the suite has no way to send the event of SIGTERM on Windows
-16 of 16 pairs passed, 3 of 3 silent runs passed, 3 of 3 signal runs passed, 3 signal runs not run
+16 of 16 pairs passed, 3 of 3 silent runs passed, 3 of 3 signal runs passed, 3 signal runs not run, 4 native runs not run
+```
+
+On macOS the six signal runs run, and the four native runs have another reason:
+
+```text
+not run ours-native: Kyo opens no connection from Scala Native on macOS yet (getkyo/kyo#2283)
 ```
 
 A failure names the pair, the scenario, and the reason that the client gave. The
@@ -271,7 +296,7 @@ The suite never passes in silence. Each of these fails its pair:
 | The client of a signal run reconnected for the other cause | `signal-reconnect-after-close: the client did not report this` and `signal-reconnect-after-loss: the server of this run gives another result` |
 | The connection of a signal run closed and no reconnect began | `signal-reconnect-after-close:` and the reason of the client |
 | `kill` did not send the signal | `the signal was not sent:` and why |
-| The runner reads another system than the task told it | `the signal run did not run: the task read Linux, and the runner read macOS` |
+| The runner reads another system than the task told it | `the signal run did not run: the task read Linux, and the runner read macOS`, and `the native run did not run:` with both systems |
 | The program that sends the signal failed, such as a sender on Windows that found no host | `the signal was not sent: the program that sends it ended with the exit code 4` |
 
 When a step fails or times out, the runner ends the whole process tree of the
@@ -322,6 +347,8 @@ joins fragments, which `kyo-http` 1.0.0-RC7 does not
 
 ## What is not in this slice
 
+- A server of this port on Scala Native, and its pairs.
+- The Scala Native client on macOS and on Windows.
 - A browser other than Chromium, the browser pair against an ASP.NET Core hub,
   and a page of another origin than its hub.
 - A silent run in a browser.

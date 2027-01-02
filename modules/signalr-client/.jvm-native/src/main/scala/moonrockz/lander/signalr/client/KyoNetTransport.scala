@@ -1,15 +1,14 @@
 package moonrockz.lander.signalr.client
 
-import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
 import kyo.*
-import kyo.net.{Connection, NetConfig, NetException, NetPlatform, NetTlsConfig}
+import kyo.net.{Connection, NetConfig, NetException, NetTlsConfig}
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.{AccessToken, HubUrl, SignalRTimeDefaults, SizeLimit}
-import moonrockz.lander.signalr.client.wire.{ClientLink, WireEntropy, WireSocket}
+import moonrockz.lander.signalr.client.wire.{ClientLink, WireSocket}
 
-/** `ClientTransport` on Kyo (JVM): `HttpClient` of `kyo-http` for negotiate, and a WebSocket of
-  * this module over a `kyo-net` connection.
+/** `ClientTransport` on Kyo (JVM and Scala Native): `HttpClient` of `kyo-http` for negotiate, and a
+  * WebSocket of this module over a `kyo-net` connection.
   *
   * The WebSocket is `wire.WireSocket`. It reads a message that the server sends in fragments, as
   * ASP.NET Core does for a message of a few kilobytes. A `https` or `wss` URL connects with TLS,
@@ -20,8 +19,10 @@ import moonrockz.lander.signalr.client.wire.{ClientLink, WireEntropy, WireSocket
   * `ClientOptions.handshakeTimeout`. A failure holds the class name of an error and never its text,
   * because that text can hold the request URL.
   *
-  * The WebSocket runs on the NIO backend of `kyo-net`, and on `epoll` when the program forced it by
-  * name, as the listener of `moon-lander-signalr-server` does.
+  * On the JVM the WebSocket runs on the NIO backend of `kyo-net`, and on `epoll` when the program
+  * forced it by name, as the listener of `moon-lander-signalr-server` does. On Scala Native the
+  * client runs on Linux, on `epoll`. Another backend, and each other system on Scala Native, fails
+  * the connection with the cause `UnsupportedNetBackend`.
   *
   * @param closeWait
   *   How long `ClientSocket.close` waits for the Close frame of the server.
@@ -51,48 +52,46 @@ final class KyoNetTransport private[client] (
     val request = HttpClient.withConfig(clientConfig)(
       HttpClient.postTextResponse(url.render, "", headers(bearer), failOnError = false)
     )
-    Abort.run[HttpException](request).map {
-      case Result.Success(response) =>
-        NegotiateHttpResponse(response.status.code, response.fields.body)
-      case Result.Failure(error) => Abort.fail(failure(error))
-      case Result.Panic(error) => Abort.fail(TransportFailure.Unreachable(nameOf(error)))
+    NetHost.beforeNegotiate.andThen {
+      Abort.run[HttpException](request).map {
+        case Result.Success(response) =>
+          NegotiateHttpResponse(response.status.code, response.fields.body)
+        case Result.Failure(error) => Abort.fail(failure(error))
+        case Result.Panic(error) => Abort.fail(TransportFailure.Unreachable(nameOf(error)))
+      }
     }
+  end negotiate
 
   def open(
       url: HubUrl,
       bearer: Option[AccessToken]
   ): ClientSocket < (Scope & Async & Abort[TransportFailure]) =
-    Sync.defer(NetPlatform.transport).map { transport =>
-      checkBackend(transport.getClass.getName, sys.props.get(BackendProperty)) match
-        case Present(refused) => Abort.fail(refused)
-        case Absent =>
-          // An IPv6 host has brackets in a URL and none in an address.
-          val host = url.host.stripPrefix("[").stripSuffix("]")
-          NetLink.init.map { link =>
-            val connect = link.connect {
-              if url.secure then
-                transport.connectTls(host, url.effectivePort, tls, config = linkConfig).safe
-              else transport.connect(host, url.effectivePort, config = linkConfig).safe
-            }
-            WireSocket.open(
-              link,
-              url,
-              bearer,
-              SecureWireEntropy,
-              closeWait,
-              maxMessage,
-              prepare = connect
-            )
-          }
+    NetHost.transport.map { transport =>
+      // An IPv6 host has brackets in a URL and none in an address.
+      val host = url.host.stripPrefix("[").stripSuffix("]")
+      NetLink.init.map { link =>
+        val connect = link.connect {
+          if url.secure then
+            transport.connectTls(host, url.effectivePort, tls, config = linkConfig).safe
+          else transport.connect(host, url.effectivePort, config = linkConfig).safe
+        }
+        WireSocket.open(
+          link,
+          url,
+          bearer,
+          NetHost.entropy,
+          closeWait,
+          maxMessage,
+          prepare = connect
+        )
+      }
     }
 end KyoNetTransport
 
 object KyoNetTransport:
-  /** Class of the `kyo-net` transport of the NIO backend. A test pins this name. */
-  private[client] val NioTransportClass = "kyo.net.internal.NioTransport"
-
-  /** System property that forces a `kyo-net` backend. */
-  private[client] val BackendProperty = "kyo.net.backend"
+  /** The failure of a client whose `kyo-net` runs on a backend that it is not proven on. */
+  private[client] val UnsupportedBackend: TransportFailure =
+    TransportFailure.Unreachable("UnsupportedNetBackend")
 
   /** With a channel capacity of 1 the write pump takes the next span only after it wrote the
     * previous one in full, which is what `ClientLink.flushed` relies on.
@@ -112,29 +111,6 @@ object KyoNetTransport:
     case _: HttpConnectionException | _: HttpTimeoutException =>
       TransportFailure.Unreachable(nameOf(error))
     case other => TransportFailure.Malformed(nameOf(other))
-
-  /** Refuse a `kyo-net` backend that the WebSocket is not proven on. The close of a connection
-    * frees its descriptor at once on NIO and on `epoll`; on `io_uring` it does not.
-    */
-  private[client] def checkBackend(
-      transportClass: String,
-      forced: Option[String]
-  ): Maybe[TransportFailure] =
-    val forcedName = forced.map(_.trim.toLowerCase(java.util.Locale.ROOT)).filter(_.nonEmpty)
-    if transportClass == NioTransportClass then Absent
-    else if forcedName.contains("nio") || forcedName.contains("epoll") then Absent
-    else Present(TransportFailure.Unreachable("UnsupportedNetBackend"))
-
-  /** Random source of the operating system. */
-  private object SecureWireEntropy extends WireEntropy:
-    private val random = new SecureRandom()
-
-    def bytes(count: Int): Chunk[Byte] < Sync =
-      Sync.defer {
-        val buffer = new Array[Byte](count)
-        random.nextBytes(buffer)
-        Chunk.from(buffer)
-      }
 
   /** One `kyo-net` connection as a `ClientLink`.
     *

@@ -13,7 +13,20 @@ enum JsHost(val command: String) derives CanEqual:
 /** A client of this port. */
 enum OurClient derives CanEqual:
   case Jvm
+
+  /** The linked program of Scala Native. It runs on Linux only. */
+  case Native
   case Js(host: JsHost)
+
+  /** The name in the name of a run. */
+  def name: String = this match
+    case Jvm => "jvm"
+    case Native => "native"
+    case Js(host) => host.command
+
+object OurClient:
+  /** Every client of this port that is a process: four. */
+  val all: Vector[OurClient] = Vector(Jvm, Native) ++ JsHost.values.toVector.map(Js(_))
 
 /** A client of Microsoft. */
 enum Partner derives CanEqual:
@@ -40,11 +53,11 @@ enum Pair derives CanEqual:
 
   /** The name that the report and `--pair` use. */
   def name: String = this match
-    case Ours(client) => s"ours-${Pair.clientName(client)}"
+    case Ours(client) => s"ours-${client.name}"
     case OurServerWith(Partner.DotNetClient(version)) => s"dotnet${version.major}-client"
     case OurServerWith(Partner.OfficialJs(version, host)) =>
       s"official${version.major}-${host.command}"
-    case OurClientWith(client, hub) => s"aspnet${hub.major}-${Pair.clientName(client)}"
+    case OurClientWith(client, hub) => s"aspnet${hub.major}-${client.name}"
     case OursInChromium => "ours-chromium"
 
   /** True when the server of the pair is ours. */
@@ -74,13 +87,6 @@ enum Pair derives CanEqual:
 end Pair
 
 object Pair:
-  private def clientName(client: OurClient): String = client match
-    case OurClient.Jvm => "jvm"
-    case OurClient.Js(host) => host.command
-
-  private val ourClients: Vector[OurClient] =
-    OurClient.Jvm +: JsHost.values.toVector.map(OurClient.Js(_))
-
   private val partners: Vector[Partner] =
     DotNet.values.toVector.map(Partner.DotNetClient(_)) ++
       (for
@@ -88,12 +94,12 @@ object Pair:
         host <- JsHost.values.toVector
       yield Partner.OfficialJs(version, host))
 
-  /** Every pair of the matrix: sixteen. */
+  /** Every pair of the matrix: nineteen. */
   val all: Vector[Pair] =
-    (ourClients.map(Ours(_)) :+ OursInChromium) ++ partners.map(OurServerWith(_)) ++
+    (OurClient.all.map(Ours(_)) :+ OursInChromium) ++ partners.map(OurServerWith(_)) ++
       (for
         hub <- DotNet.values.toVector
-        client <- ourClients
+        client <- OurClient.all
       yield OurClientWith(client, hub))
 
   /** The pair with this name. */
@@ -315,7 +321,7 @@ enum Run derives CanEqual:
   /** The name that the report and `--pair` use. */
   def name: String = this match
     case OfPair(pair) => pair.name
-    case Silent(client) => s"silent-${Run.clientName(client)}"
+    case Silent(client) => s"silent-${client.name}"
     case Signal(server, signal) =>
       val of = server match
         case SignalServer.Ours => "ours"
@@ -335,16 +341,11 @@ enum Run derives CanEqual:
 end Run
 
 object Run:
-  private def clientName(client: OurClient): String = client match
-    case OurClient.Jvm => "jvm"
-    case OurClient.Js(host) => host.command
-
-  /** The runs of the pairs: sixteen. */
+  /** The runs of the pairs: nineteen. */
   val pairs: Vector[Run] = Pair.all.map(OfPair(_))
 
-  /** The silent runs, one for each client of this port that is a process: three. */
-  val silent: Vector[Run] =
-    (OurClient.Jvm +: JsHost.values.toVector.map(OurClient.Js(_))).map(Silent(_))
+  /** The silent runs, one for each client of this port that is a process: four. */
+  val silent: Vector[Run] = OurClient.all.map(Silent(_))
 
   /** The signal runs, two for each server: six. */
   val signals: Vector[Run] =

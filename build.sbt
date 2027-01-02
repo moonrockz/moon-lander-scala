@@ -149,6 +149,16 @@ ThisBuild / nativeConfig := Def.uncached {
   else config
 }
 
+// Sources of a module that its JVM and its Scala Native project share, in `.jvm-native`.
+def jvmNativeSources(module: String) = Seq(Compile -> "main", Test -> "test").map {
+  (configuration, kind) =>
+    configuration / unmanagedSourceDirectories +=
+      (LocalRootProject / baseDirectory).value / "modules" / module / s".jvm-native/src/$kind/scala"
+}
+
+// For a Scala Native project whose programs link `kyo-net`.
+lazy val openSslSettings = Seq(nativeConfig := Def.uncached(OpenSsl.configure(nativeConfig.value)))
+
 lazy val kyoTestNativeSettings = Seq(
   libraryDependencies ++= Seq(
     kyo("kyo-test-runner") % Test,
@@ -292,11 +302,13 @@ lazy val root = (project in file("."))
     signalrClient.jvm,
     signalrClient.js,
     signalrClient.native,
+    signalrClientNet.native,
     signalrTck.jvm,
     signalrTck.js,
     signalrTck.native,
     signalrCompat.jvm,
     signalrCompat.js,
+    signalrCompat.native,
     auth.jvm,
     auth.js,
     auth.native,
@@ -423,11 +435,13 @@ lazy val root = (project in file("."))
         "signalrClientJVM" -> (signalrClient.jvm / Test / testFull / testResultLogger).value,
         "signalrClientJS" -> (signalrClient.js / Test / testFull / testResultLogger).value,
         "signalrClientNative" -> (signalrClient.native / Test / testFull / testResultLogger).value,
+        "signalrClientNetNative" -> (signalrClientNet.native / Test / testFull / testResultLogger).value,
         "signalrTckJVM" -> (signalrTck.jvm / Test / testFull / testResultLogger).value,
         "signalrTckJS" -> (signalrTck.js / Test / testFull / testResultLogger).value,
         "signalrTckNative" -> (signalrTck.native / Test / testFull / testResultLogger).value,
         "signalrCompatJVM" -> (signalrCompat.jvm / Test / testFull / testResultLogger).value,
         "signalrCompatJS" -> (signalrCompat.js / Test / testFull / testResultLogger).value,
+        "signalrCompatNative" -> (signalrCompat.native / Test / testFull / testResultLogger).value,
         "authJVM" -> (auth.jvm / Test / testFull / testResultLogger).value,
         "authJS" -> (auth.js / Test / testFull / testResultLogger).value,
         "authNative" -> (auth.native / Test / testFull / testResultLogger).value,
@@ -548,9 +562,9 @@ lazy val testkit = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("modules/testkit"))
   .settings(sharedSettings, name := "moon-lander-testkit")
   .settings(libraryDependencies ++= Seq(kyo("kyo-core"), kyo("kyo-test-api")))
-  .jvmSettings(kyoTestJvmSettings)
+  .jvmSettings(kyoTestJvmSettings, jvmNativeSources("testkit"))
   .jsSettings(kyoTestJsSettings)
-  .nativeSettings(kyoTestNativeSettings)
+  .nativeSettings(kyoTestNativeSettings, jvmNativeSources("testkit"))
 
 lazy val config = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
@@ -798,7 +812,10 @@ lazy val signalrServer = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .nativeSettings(kyoTestNativeSettings)
 
 // The connection core and the WebSocket of the client are shared sources over a transport port.
-// On the JVM `kyo-http` sends the negotiate request and `kyo-net` carries the WebSocket.
+// On the JVM `kyo-http` sends the negotiate request and `kyo-net` carries the WebSocket. The
+// directory `.jvm-native` holds that transport for this project and for `signalrClientNet`.
+lazy val kyoNetTransportSources = jvmNativeSources("signalr-client")
+
 lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
@@ -806,9 +823,22 @@ lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .dependsOn(hubs, signalrTestkit % Test)
   .settings(sharedSettings, name := "moon-lander-signalr-client")
   .settings(libraryDependencies += kyo("kyo-core"))
-  .jvmSettings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")))
+  .jvmSettings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")), kyoNetTransportSources)
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// The transport of the client for Scala Native on Linux. `kyo-http` and `kyo-net` bring C
+// sources that need OpenSSL and do not compile on Windows, so a program with the connection core
+// only does not get them.
+lazy val signalrClientNet = crossProject(NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-client-net"))
+  .dependsOn(signalrClient, signalrTestkit % Test)
+  .settings(sharedSettings, name := "moon-lander-signalr-client-net")
+  .settings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")), kyoNetTransportSources)
+  .settings(openSslSettings)
   .nativeSettings(kyoTestNativeSettings)
 
 lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
@@ -824,9 +854,14 @@ lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val linkNativeClient =
+  taskKey[Unit](
+    "Link the Scala Native client of the compatibility suite to where the runner finds it"
+  )
+
 // The compatibility suite: the scenario list, the scenario hub and the driver are shared sources,
 // and the JVM holds the fixture programs and the runner that starts each pair. Not published.
-lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
+lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/signalr-compat"))
@@ -837,10 +872,17 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
   .jvmSettings(
     Compile / run / fork := true,
     Compile / run / mainClass := Some("moonrockz.lander.signalr.compat.Runner"),
-    // The runner starts the linked client of Scala.js, so a run links it first and never starts
-    // an old file.
+    // The runner starts the linked clients of Scala.js and Scala Native, so a run links them first
+    // and never starts an old file. The client of Scala Native has a network on Linux only.
     Compile / run := (Compile / run)
-      .dependsOn(LocalProject("signalrCompatJS") / Compile / fastLinkJS)
+      .dependsOn(
+        (LocalProject("signalrCompatJS") / Compile / fastLinkJS) +:
+          Option
+            .when(scala.util.Properties.isLinux)(
+              LocalProject("signalrCompatNative") / linkNativeClient
+            )
+            .toSeq*
+      )
       .evaluated,
     Compile / run / baseDirectory := (LocalRootProject / baseDirectory).value,
     Compile / run / javaOptions += "-Dsignalr.compat.root=" +
@@ -863,6 +905,20 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
     Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.NoModule)),
     Compile / fastLinkJS / scalaJSLinkerOutputDirectory :=
       (LocalRootProject / baseDirectory).value / "signalr-peers" / "scala-js" / "linked"
+  )
+  .jvmSettings(jvmNativeSources("signalr-compat"))
+  .nativeConfigure(_.dependsOn(signalrClientNet.native))
+  .nativeSettings(kyoTestNativeSettings)
+  .nativeSettings(openSslSettings, jvmNativeSources("signalr-compat"))
+  .nativeSettings(
+    Compile / mainClass := Some("moonrockz.lander.signalr.compat.NativeClientProgram"),
+    linkNativeClient := Def.uncached {
+      val linked = fileConverter.value.toPath((Compile / nativeLink).value).toFile
+      val program =
+        (LocalRootProject / baseDirectory).value / "signalr-peers" / "scala-native" / "linked" / "client"
+      IO.copyFile(linked, program)
+      val _ = program.setExecutable(true)
+    }
   )
 
 lazy val auth = crossProject(JVMPlatform, JSPlatform, NativePlatform)
