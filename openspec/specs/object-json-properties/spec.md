@@ -186,7 +186,7 @@ A file destination SHALL have a typed JSON property policy with the default `Ord
 
 #### Scenario: @j1.files-deliver @R336 Rolling files are decoded on each target
 
-- **WHEN** `FileDeliveryContract` runs the eight file scenarios of this requirement on the JVM adapter, on the Node.js adapter and on the Scala Native adapter, each in a temporary directory, with the configured-file leaf loading the pinned TOML through `MixedConfig.load` and `LoggingSettings.bind`
+- **WHEN** `FileDeliveryContract` runs the eight file scenarios of this requirement on the JVM adapter, on the Node.js adapter and on the Scala Native adapter, each in a temporary directory, with the configured-file leaf loading the pinned TOML through `MixedConfig.load` and `LoggingConfig.bind`
 - **THEN** each target passes the eight leaves with the expected values of `ObjectJsonFilesTest`, and each record is decoded with `ujson`
 
 ### Requirement: R337 Context property precedence in named JSON

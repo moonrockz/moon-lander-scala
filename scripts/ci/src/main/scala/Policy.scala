@@ -57,6 +57,7 @@ object Policy:
       "modules/browser-example/",
       "modules/config/",
       "modules/logging/",
+      "modules/logging-sinks/",
       "modules/core/",
       "modules/diagnostics/",
       "modules/config-tck/",

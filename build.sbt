@@ -253,6 +253,12 @@ lazy val root = (project in file("."))
     logging.jvm,
     logging.js,
     logging.native,
+    loggingSinks.jvm,
+    loggingSinks.js,
+    loggingSinks.native,
+    loggingConfig.jvm,
+    loggingConfig.js,
+    loggingConfig.native,
     loggingTck.jvm,
     loggingTck.js,
     loggingTck.native,
@@ -379,6 +385,12 @@ lazy val root = (project in file("."))
         "loggingJVM" -> (logging.jvm / Test / testFull / testResultLogger).value,
         "loggingJS" -> (logging.js / Test / testFull / testResultLogger).value,
         "loggingNative" -> (logging.native / Test / testFull / testResultLogger).value,
+        "loggingSinksJVM" -> (loggingSinks.jvm / Test / testFull / testResultLogger).value,
+        "loggingSinksJS" -> (loggingSinks.js / Test / testFull / testResultLogger).value,
+        "loggingSinksNative" -> (loggingSinks.native / Test / testFull / testResultLogger).value,
+        "loggingConfigJVM" -> (loggingConfig.jvm / Test / testFull / testResultLogger).value,
+        "loggingConfigJS" -> (loggingConfig.js / Test / testFull / testResultLogger).value,
+        "loggingConfigNative" -> (loggingConfig.native / Test / testFull / testResultLogger).value,
         "loggingTckJVM" -> (loggingTck.jvm / Test / testFull / testResultLogger).value,
         "loggingTckJS" -> (loggingTck.js / Test / testFull / testResultLogger).value,
         "loggingTckNative" -> (loggingTck.native / Test / testFull / testResultLogger).value,
@@ -582,13 +594,36 @@ lazy val diagnostics = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+// The log for a library: events, loggers, formats and the plan of a rolling file. No output.
 lazy val logging = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/logging"))
-  .dependsOn(core, diagnostics, config, testkit % Test)
+  .dependsOn(core, diagnostics, testkit % Test)
   .settings(sharedSettings, name := "moon-lander-logging")
   .settings(libraryDependencies ++= Seq(kyo("kyo-core"), kyo("kyo-schema-json")))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// The outputs of a program: the log session, the console, and the files of each target.
+lazy val loggingSinks = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/logging-sinks"))
+  .dependsOn(logging % "compile->compile;test->test", testkit % Test)
+  .settings(sharedSettings, name := "moon-lander-logging-sinks")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// The settings of a log session from a configuration.
+lazy val loggingConfig = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/logging-config"))
+  .dependsOn(loggingSinks % "compile->compile;test->test", config, testkit % Test)
+  .settings(sharedSettings, name := "moon-lander-logging-config")
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
@@ -597,7 +632,7 @@ lazy val loggingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/logging-tck"))
-  .dependsOn(logging, testkit)
+  .dependsOn(loggingConfig, testkit)
   .settings(sharedSettings, name := "moon-lander-logging-tck")
   // `FileDeliveryContract` decodes each JSON Lines record with ujson, apart from the formatter.
   .settings(
@@ -611,7 +646,7 @@ lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/hosting-tck"))
-  .dependsOn(hosting, testkit, logging % Test)
+  .dependsOn(hosting, testkit, loggingSinks % Test)
   .settings(sharedSettings, name := "moon-lander-hosting-tck")
   .settings(libraryDependencies += kyo("kyo-test-api"))
   .jvmSettings(kyoTestJvmSettings)
@@ -623,7 +658,7 @@ lazy val hostingLogging = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/hosting-logging"))
-  .dependsOn(hosting, logging, testkit % Test)
+  .dependsOn(hosting, loggingSinks, testkit % Test)
   .settings(sharedSettings, name := "moon-lander-hosting-logging")
   .settings(libraryDependencies += kyo("kyo-core"))
   .jvmSettings(kyoTestJvmSettings)
@@ -951,7 +986,7 @@ lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
   .dependsOn(
     hosting.jvm,
-    logging.jvm,
+    loggingConfig.jvm,
     hostingLogging.jvm,
     diagnostics.jvm,
     loggingTck.jvm % Test,
@@ -1001,7 +1036,7 @@ lazy val logPrograms = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/log-programs"))
-  .dependsOn(logging, hostingLogging, testkit)
+  .dependsOn(loggingConfig, hostingLogging, testkit)
   .settings(
     sharedSettings,
     name := "moon-lander-log-programs",
@@ -1126,7 +1161,7 @@ lazy val acceptance = (project in file("modules/acceptance"))
 // Browser APIs and the ESM TOML parser only exist on Scala.js. The example tests a separate consumer.
 lazy val browser = (project in file("modules/browser"))
   .enablePlugins(ScalaJSPlugin, TestCountPlugin)
-  .dependsOn(config.js, logging.js)
+  .dependsOn(config.js, loggingSinks.js)
   .settings(
     sharedSettings,
     kyoTestJsSettings,

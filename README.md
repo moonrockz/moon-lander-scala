@@ -161,7 +161,7 @@ The Windows tasks run the same projects as the Linux tasks, without
 `signalrClientNetNative` and `signalrCompatNative`, because `kyo-net` has no
 Scala Native backend for Windows. A developer
 without the right to create a symbolic link needs the Developer Mode of
-Windows for the tests of `loggingTckNative` and `loggingNative`.
+Windows for the tests of `loggingTckNative` and `loggingSinksNative`.
 
 ## CI slices
 

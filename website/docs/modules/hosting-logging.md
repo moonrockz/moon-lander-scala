@@ -24,7 +24,8 @@ def report(app: AppName, log: HostLog): RunResult < Async =
 ```
 
 `HostLog` holds the outputs of the log and the standard error of the process.
-`HostLog.of` makes one from logging settings. The host closes the log before
+`HostLog.of` makes one from logging settings, which your code makes or
+[logging-config](logging-config.md) reads from a configuration. The host closes the log before
 `run` returns, so a launcher can end the process with the selected code.
 
 ## Read the settings from a file
@@ -35,4 +36,4 @@ options such as `--log-level` that set one key. Follow
 
 Follow [Log until the process ends](../journeys/parent.md#log-until-the-process-ends)
 for signals, faults and failed outputs. See [hosting](hosting.md) for service
-lifetimes and [logging](logging.md) for events and outputs.
+lifetimes, [logging](logging.md) for events and [logging-sinks](logging-sinks.md) for outputs.

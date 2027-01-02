@@ -147,9 +147,9 @@ class FileDeliveryTest extends Test[Async]:
   "R34 retention failure leaves the current writer healthy" in Scope.run {
     for
       dir <- temp
-      output = JvmLogging.fileWithRetention(
+      output = FileOutput.destination(
         file(dir, retain = 1),
-        Some(_ => throw new java.io.IOException("cannot delete"))
+        JvmFiles.deletingWith(_ => throw new java.io.IOException("cannot delete"))
       )
       session <- Session.open(Vector(output))
       _ <- session.logger.info("a")

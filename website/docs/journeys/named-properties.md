@@ -137,7 +137,7 @@ events through a session on a real directory, and decodes each file with an
 independent JSON parser, on the JVM, on Node.js and on Scala Native. It has
 the 8 file tests of `ObjectJsonFilesTest` under the same names. Its configured-file
 leaf loads the pinned TOML with `MixedConfig.load` and binds it with
-`LoggingSettings.bind` on each target, including the environment override.
+`LoggingConfig.bind` on each target, including the environment override.
 The other leaves give the settings as values. `ObjectJsonFilesTest` keeps
 the JVM host binding path. `object-json-properties` is
 `ported` in `openspec/port.yaml`.

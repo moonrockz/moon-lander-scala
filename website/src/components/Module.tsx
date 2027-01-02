@@ -24,13 +24,16 @@ function targets(name: ModuleName) {
   return [['JVM', project + 'JVM'], ['Scala.js', project + 'JS'], ['Native', project + 'Native']];
 }
 
+// These modules add types to the package of another module.
+const shared: Partial<Record<ModuleName, string>> = {
+  'tui-terminal': 'tui',
+  'signalr-client-net': 'signalr/client',
+  'logging-sinks': 'logging',
+  'logging-config': 'logging',
+};
+
 function Reference({ name }: { name: ModuleName }) {
   const base = useBaseUrl('/api/');
-  // These modules add to the package of another module.
-  const shared: Partial<Record<ModuleName, string>> = {
-    'tui-terminal': 'tui',
-    'signalr-client-net': 'signalr/client',
-  };
   const pkg = shared[name] ?? name.replaceAll('-', '/');
   const path = name === 'lander' ? 'moonrockz/lander' : `moonrockz/lander/${pkg}`;
   return (
