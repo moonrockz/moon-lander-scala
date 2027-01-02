@@ -1,7 +1,8 @@
 package example
 
-import kyo.{Instant, Scope, Sync, <}
+import kyo.{Instant, Result, Scope, Sync, <}
 import moonrockz.lander.browser.{BrowserConsole, BrowserRuntime}
+import moonrockz.lander.core.AbsolutePath
 import moonrockz.lander.logging.*
 import scala.scalajs.js
 import scala.scalajs.js.annotation.JSExportTopLevel
@@ -62,6 +63,45 @@ object ConsoleDemo:
         drained <- session.drain
         closed <- session.close
       yield js.Dynamic.literal(written = drained.written.toInt, success = closed.successful)
+    }
+  }
+
+  private def valid[E, A](result: Result[E, A]): A = result.getOrElse(sys.error("invalid value"))
+
+  private val file = FileSettings(
+    SinkName.file(valid(SinkName.parse("app"))),
+    valid(LogDirectory.fromAbsolute(valid(AbsolutePath.parse("/logs")))),
+    FileSet(valid(Stem.parse("app")))
+  )
+
+  /** The texts of one record, a session with no destination, and a session with the destinations of
+    * Node.js, which this page asks for by name.
+    */
+  @JSExportTopLevel("logRendered")
+  def rendered() = BrowserRuntime.run {
+    val record =
+      LogRecord(
+        1,
+        Instant.Epoch,
+        LogEvent.bind(Level.Information, None, "Loaded {Count}", Seq(Arg(3)))
+      )
+    val settings = valid(LoggingSettings.standard[LogDirectory].withFiles(Vector(file)))
+    Scope.run {
+      for
+        silent <- Session.open(Vector.empty)
+        _ <- silent.logger.info("nobody")
+        none <- silent.close
+        node <- Session.open(NodeLogging.outputs(settings))
+        _ <- node.logger.info("nowhere")
+        refused <- node.close
+      yield js.Dynamic.literal(
+        console = Format.console(record),
+        text = Format.text(record),
+        json = Format.json(record),
+        accepted = none.accepted.toInt,
+        written = refused.written.toInt,
+        faults = js.Array(refused.messages*)
+      )
     }
   }
 end ConsoleDemo

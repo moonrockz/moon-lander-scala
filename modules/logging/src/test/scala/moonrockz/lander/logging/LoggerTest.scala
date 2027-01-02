@@ -52,7 +52,6 @@ class LoggerTest extends Test[Async]:
       assert(events.forall(_.category.contains("app.db")))
   }
   "R30 live routing, lazy encoding and isolated scopes" in {
-    assert(SinkName.parse("  ").isFailure && SinkName.parse("a\nb").isFailure)
     val prefix = must(CategoryPrefix.parse("app.db"))
     val rules = FilterRules(LevelFilter.Off, Map(prefix -> LevelFilter.AtLeast(Level.Debug)))
     assert(!rules.allows(Some("app.db2"), Level.Critical))

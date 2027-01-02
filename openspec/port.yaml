@@ -129,8 +129,10 @@ capabilities:
       and keeps a retention failure apart (R609). Since J1.26 a host keeps its log session open until
       its faults are reported, on the JVM, Node.js and Scala Native (R620 to R624), with 14 of the 20
       pinned acceptance tests of a host. Since J1.27 the other six pass, with real signals and with
-      configuration files on each target (R625 to R628). Open are the shared-kit overload cases
-      and a local scenario for some pinned scenario names.
+      configuration files on each target (R625 to R628). Since J1.28 each pinned scenario has a local
+      one with its name and a test (R629 to R640), but for a program under Moonrun, which has no
+      Scala equivalent. Open is an owner decision: upstream has the log API, the sinks and the
+      settings reader in three modules, and Scala has one. The shared-kit overload cases stay apart.
     wave: J1
     modules:
       - moon-lander-logging

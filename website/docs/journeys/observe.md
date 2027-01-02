@@ -169,7 +169,11 @@ nested categories, level switches, fan-out and the category prefix rules.
 ## Delivery and failure
 
 Use `Session.open` under Kyo `Scope`. Give each output a distinct name with
-`SinkName.parse`. Pass an optional `observer: SinkFailure => Unit < Sync` to observe
+`SinkName.parse`. It fails with a `SinkNameError` for a name that is blank or has a control
+character, and `Limits.create` fails with a `LimitError` for a limit that cannot work. The
+`message` of each names the value and the rule. `LoggingSettings.withFiles` puts file
+destinations into the settings and refuses two that use one file set.
+Pass an optional `observer: SinkFailure => Unit < Sync` to observe
 each new failure and warning of a destination outside the
 session lock without polling. A custom `Destination` has the target
 `SinkTarget.Custom(name)`. It renders a

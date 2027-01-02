@@ -233,6 +233,26 @@ class ConsoleParityTest extends Test[Any]:
     }
   }
 
+  "R604 A property contains an ANSI sequence" in {
+    val attack = "\u001b[2J\u001b]0;title\u0007"
+    val record = sample(Level.Information, Some("app"), "Name {Name}", Seq(Arg(attack)))
+    val shown = "app: Name \\x1b[2J\\x1b]0;title\\x07\n"
+    assert(Format.console(record) == s"[14:23:07.000Z INF] $shown")
+    assert(Format.text(record) == s"2026-10-27T14:23:07.000Z [INF] $shown")
+    // With styles, the only escape characters are the ones of the formatter.
+    val literate = Format.console(record, Theme.Literate)
+    assert(unstyled(literate) == Format.console(record) && closed(literate))
+    JsonProperties.values.foreach { layout =>
+      val line = Format.json(record, layout)
+      assert(!line.exists(c => c.isControl && c != '\n'), line)
+      val properties = ujson.read(line)("properties")
+      val value = layout match
+        case JsonProperties.OrderedArray => properties(0)("value")
+        case JsonProperties.NamedObject => properties("Name")
+      assert(value.str == attack)
+    }
+  }
+
   "R604 the context comes before the error text" in {
     val record = sample(
       Level.Error,
@@ -248,8 +268,47 @@ class ConsoleParityTest extends Test[Any]:
     )
   }
 
+  "R605 Styled values are distinct from text" in {
+    val record = sample(
+      Level.Information,
+      None,
+      "Saved {Name} {Count} {Done} {Next}",
+      Seq(Arg("main.mbt"), Arg(3), Arg(true), Arg(LogValue.empty))
+    )
+    val styled = Format.console(record, Theme.Literate)
+    val plain = Format.console(record, Theme.Plain)
+    def part(code: Int, text: String) = s"\u001b[${code}m$text\u001b[0m"
+    assert(
+      styled.endsWith(
+        part(37, "Saved ") + part(96, "main.mbt") + part(37, " ") + part(95, "3") +
+          part(37, " ") + part(94, "true") + part(37, " ") + part(34, "null") + "\n"
+      ),
+      styled
+    )
+    assert(plain == "[14:23:07.000Z INF] Saved main.mbt 3 true null\n")
+    assert(unstyled(styled) == plain)
+  }
+
   "R605 settings_test.mbt" - {
     import TerminalCapability.*
+
+    "Redirected and unknown terminals stay plain" in {
+      Vector(Redirected, Unknown).foreach { terminal =>
+        val line = written(ConsoleSettings(), terminal, hint())
+        assert(line == "[14:23:07.024Z INF] workspace.loader: Loaded 3 files from src\n")
+      }
+      assert(written(ConsoleSettings(), ColorTerminal, hint()).contains('\u001b'))
+    }
+
+    "NO_COLOR and explicit force" in {
+      val refused = hint("NO_COLOR" -> "1")
+      def styled(color: Color, terminal: TerminalCapability) =
+        written(ConsoleSettings(color = color), terminal, refused).contains('\u001b')
+      Vector(ColorTerminal, PlainTerminal, Redirected, Unknown).foreach { terminal =>
+        assert(!styled(Color.Auto, terminal) && !styled(Color.Never, terminal))
+        assert(styled(Color.Always, terminal))
+      }
+    }
 
     "Auto colors need a color terminal, no NO_COLOR and a terminal that is not dumb" in {
       val none = hint()
@@ -376,6 +435,14 @@ private object ConsoleSamples:
     ),
     sample(Level.Critical, Some("app"), "Startup failed; shutting down", Seq.empty, 49)
   )
+
+  /** The pinned event `Loaded 3 files from src` as the console destination writes it. */
+  def written(settings: ConsoleSettings, kind: TerminalCapability, colors: ColorHint): String =
+    val io = new ConsoleIo:
+      def terminal(stream: moonrockz.lander.logging.Stream) = kind
+      def hint = colors
+      def write(stream: moonrockz.lander.logging.Stream, text: String) = Result.unit
+    ConsoleOutput.destination(settings, io).render(examples(2))
 
   def hint(variables: (String, String)*): ColorHint = ColorHint.of(variables.toMap.get)
 

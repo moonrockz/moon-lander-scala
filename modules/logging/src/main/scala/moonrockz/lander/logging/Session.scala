@@ -18,36 +18,79 @@ import kyo.{
   <
 }
 import kyo.Fiber.Promise
+import moonrockz.lander.core.Quoted
 import moonrockz.lander.diagnostics.Diagnostic
 import scala.collection.immutable.Queue
 import scala.util.control.NonFatal
 
-enum LimitError:
-  case Events, Bytes, Record, Deadline
+/** The rule of the session limits that a value breaks, with that value. */
+enum LimitError derives CanEqual:
+  /** The queue takes no event. */
+  case Events(count: Int)
+
+  /** The queue takes no byte. */
+  case Bytes(count: Long)
+
+  /** A record can have no byte. */
+  case Record(count: Long)
+
+  /** A record at the limit `record` could never enter a queue with the limit `queue`. */
+  case RecordAboveQueue(record: Long, queue: Long)
+
+  /** The time limit of a drain is zero or has no end. */
+  case Deadline(limit: Duration)
+
+  /** Text for people that names the value and the rule. */
+  def message: String = this match
+    case Events(count) => s"Invalid queue event limit $count: it must be 1 or more"
+    case Bytes(count) => s"Invalid queue byte limit $count: it must be 1 or more"
+    case Record(count) => s"Invalid record byte limit $count: it must be 1 or more"
+    case RecordAboveQueue(record, queue) =>
+      s"Invalid record byte limit $record: it must not be more than the queue byte limit $queue"
+    case Deadline(limit) =>
+      s"Invalid drain limit ${limit.show}: it must be more than zero and have an end"
+end LimitError
+
 final case class Limits private (events: Int, bytes: Long, record: Long, deadline: Duration)
 object Limits:
   val standard: Limits = new Limits(1024, 8388608, 1048576, Duration.fromNanos(5000000000L))
+
+  /** The limits of a session, or the first rule that a value breaks. */
   def create(
       events: Int,
       bytes: Long,
       record: Long,
       deadline: Duration
   ): Result[LimitError, Limits] =
-    if events <= 0 then Result.fail(LimitError.Events)
-    else if bytes <= 0 then Result.fail(LimitError.Bytes)
-    else if record <= 0 || record > bytes then Result.fail(LimitError.Record)
+    if events <= 0 then Result.fail(LimitError.Events(events))
+    else if bytes <= 0 then Result.fail(LimitError.Bytes(bytes))
+    else if record <= 0 then Result.fail(LimitError.Record(record))
+    else if record > bytes then Result.fail(LimitError.RecordAboveQueue(record, bytes))
     else if deadline == Duration.Zero || deadline == Duration.Infinity then
-      Result.fail(LimitError.Deadline)
+      Result.fail(LimitError.Deadline(deadline))
     else Result.succeed(new Limits(events, bytes, record, deadline))
+end Limits
+
+/** The rule of a sink name that a text breaks, with the rule in words. */
+enum SinkNameRule(val text: String) derives CanEqual:
+  case Blank extends SinkNameRule("the name must not be empty")
+  case Nul extends SinkNameRule("the name has a NUL character")
+  case Control extends SinkNameRule("the name has a control character")
+
+/** A text that is no sink name, and the rule that it breaks. */
+final case class SinkNameError(input: String, rule: SinkNameRule) derives CanEqual:
+  /** Text for people. The input is quoted and escaped. */
+  def message: String = s"Invalid sink name ${Quoted.text(input)}: ${rule.text}"
 
 opaque type SinkName = String
 object SinkName:
-  enum Invalid:
-    case Blank, Control
-  def parse(s: String): Result[Invalid, SinkName] =
-    if s.isBlank then Result.fail(Invalid.Blank)
-    else if s.exists(_.isControl) then Result.fail(Invalid.Control)
-    else Result.succeed(s)
+  /** A name with at least one visible character and no control character. */
+  def parse(text: String): Result[SinkNameError, SinkName] =
+    text.find(_.isControl) match
+      case Some('\u0000') => Result.fail(SinkNameError(text, SinkNameRule.Nul))
+      case Some(_) => Result.fail(SinkNameError(text, SinkNameRule.Control))
+      case None if text.isBlank => Result.fail(SinkNameError(text, SinkNameRule.Blank))
+      case None => Result.succeed(text)
   val console: SinkName = "console"
   def file(id: SinkName): SinkName = "file." + id.value
   extension (name: SinkName) def value: String = name

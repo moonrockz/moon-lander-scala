@@ -53,3 +53,21 @@ test('Console direct and queued calls preserve exact text and metadata', async (
     expect(await message.args()[0].jsonValue()).toBe(call[1])
   }
 })
+
+// The pinned scenario "Unsupported browser runtime" of `logging-sinks`.
+test('Rendering works in a browser, and no process console or file is used', async ({ page }) => {
+  await page.goto('/')
+  const lines = []
+  page.on('console', (message) => lines.push(message.text()))
+  const result = await page.evaluate(() => globalThis.logRendered())
+  expect(result.console).toBe('[00:00:00.000Z INF] Loaded 3\n')
+  expect(result.text).toBe('1970-01-01T00:00:00.000Z [INF] Loaded 3\n')
+  expect(JSON.parse(result.json).properties).toEqual([{ name: 'Count', value: 3 }])
+  expect(result.accepted).toBe(0)
+  // The destinations of Node.js load in the page, and each of them reports that it cannot write.
+  expect(result.written).toBe(0)
+  expect(result.faults).toHaveLength(2)
+  expect(result.faults[0]).toContain('write failed for stderr: the console is not available')
+  expect(result.faults[1]).toContain('create directory failed for files /logs/app.log.lock')
+  expect(lines).toEqual([])
+})

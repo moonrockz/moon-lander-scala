@@ -15,7 +15,7 @@ import moonrockz.lander.config.{
   Value,
   Violation
 }
-import moonrockz.lander.core.{AbsolutePath, Ascii, TimeLimit}
+import moonrockz.lander.core.{AbsolutePath, Ascii, Quoted, TimeLimit}
 import scala.util.boundary
 import scala.util.boundary.break
 
@@ -208,6 +208,19 @@ final case class FileSettings[P](
     case FileFormat.Text => Format.text(record, context)
     case FileFormat.JsonLines => Format.json(record, properties)
 end FileSettings
+
+/** Two file destinations of one session that use the same file set. A file set has one writer.
+  *
+  * @param files
+  *   the file set of the second destination. Its ownership marker is the one that both would take
+  */
+final case class DuplicateFileSet(first: SinkName, second: SinkName, files: FileSet)
+    derives CanEqual:
+  /** Text for people. */
+  def message: String =
+    s"The destinations ${Quoted.text(first.value)} and ${Quoted.text(second.value)} " +
+      s"use the file set ${Quoted.text(files.markerName)} in one directory"
+
 final case class LoggingSettings[P] private (
     rules: FilterRules,
     limits: Limits,
@@ -217,6 +230,18 @@ final case class LoggingSettings[P] private (
   def withRules(rules: FilterRules): LoggingSettings[P] = copy(rules = rules)
   def withLimits(limits: Limits): LoggingSettings[P] = copy(limits = limits)
   def withConsole(console: Option[ConsoleSettings]): LoggingSettings[P] = copy(console = console)
+
+  /** These settings with `files` in place of their files. Two destinations can share a directory,
+    * and not the directory, the stem and the format together.
+    */
+  def withFiles(files: Vector[FileSettings[P]]): Result[DuplicateFileSet, LoggingSettings[P]] =
+    def set(file: FileSettings[P]) = (file.directory, file.files.markerName)
+    files.zipWithIndex
+      .flatMap((file, i) => files.take(i).find(set(_) == set(file)).map(_ -> file))
+      .headOption match
+      case Some((first, second)) =>
+        Result.fail(DuplicateFileSet(first.name, second.name, second.files))
+      case None => Result.succeed(copy(files = files))
 
   /** Whether a destination with the rules `filter` accepts an event. A destination with no rules
     * uses the session rules.
