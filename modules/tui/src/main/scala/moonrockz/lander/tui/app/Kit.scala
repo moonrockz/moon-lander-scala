@@ -646,15 +646,35 @@ object Kit:
   ): View[M] =
     Forms.inlineInput(id, draft, placeholder, InputMask.Masked)(onEdit, onSubmit)
 
-  /** Grapheme-accurate multiline editor with word motion, selection, undo/redo and copy/cut. */
+  /** Grapheme-accurate multiline editor with word motion, selection, undo/redo, copy/cut and
+    * optional pluggable syntax highlighting.
+    */
   def textArea[M](
       id: Id,
       state: EditorState,
       placeholder: String = "",
       lineNumbers: LineNumbers = LineNumbers.Hidden,
-      tabPolicy: TabPolicy = TabPolicy.FocusTraversal
+      tabPolicy: TabPolicy = TabPolicy.FocusTraversal,
+      highlighter: Option[SyntaxHighlighter] = None
   )(onEvent: EditorEvent => M): View[M] =
-    TextAreaView.draw(id, state, placeholder, lineNumbers, tabPolicy)(onEvent)
+    TextAreaView.draw(id, state, placeholder, lineNumbers, tabPolicy, highlighter)(onEvent)
+
+  /** Virtualized list rendering strictly `O(viewport.rows + 2 * overscan)` items for uniform or
+    * variable-height collections of 100,000+ rows, with `FollowTail`, keyboard/mouse navigation and
+    * proportional scrollbar drag.
+    */
+  def virtualList[M](
+      id: Id,
+      state: VirtualListState,
+      heights: HeightIndex,
+      scrollbar: ScrollbarPolicy = ScrollbarPolicy.Auto
+  )(
+      renderItem: (ItemIndex, Columns, ItemSelection) => Block
+  )(
+      onState: VirtualListState => M,
+      onActivate: Option[ItemIndex => M] = None
+  ): View[M] =
+    VirtualListView.draw(id, state, heights, scrollbar)(renderItem)(onState, onActivate)
 
   /** Labeled form field wrapper with an optional mutually exclusive hint or validation error. */
   def field[M](
