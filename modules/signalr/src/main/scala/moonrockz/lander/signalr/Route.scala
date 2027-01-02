@@ -162,3 +162,4 @@ object Negotiations:
   /** An empty registry whose pending connections live for `timeout`. */
   def empty(timeout: TimeLimit = SignalRTimeDefaults.NegotiateTimeout): Negotiations =
     new Negotiations(timeout.millis.toLong, Map.empty, Map.empty, TreeMap.empty, 0L)
+end Negotiations

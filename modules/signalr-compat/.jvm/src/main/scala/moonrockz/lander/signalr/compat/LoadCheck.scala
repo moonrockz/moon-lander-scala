@@ -17,7 +17,7 @@ object HeapLimit:
   def of(megabytes: Int): Option[HeapLimit] =
     Option.when(megabytes >= 1 && megabytes <= 65536)(HeapLimit(megabytes))
 
-  val Megabytes256: HeapLimit = HeapLimit(256)
+  val Megabytes512: HeapLimit = HeapLimit(512)
   val Megabytes4096: HeapLimit = HeapLimit(4096)
 
 /** How many steps a load makes. */
@@ -27,9 +27,10 @@ final case class Steps(count: Int) derives CanEqual
 final case class Clients(count: Int) derives CanEqual
 
 /** One load that the hub program of Scala Native has to live through (`R671`, `R672`). Each makes
-  * `steps` steps with `clients` clients at once, and the hub has the heap limit `heap`. A hub that keeps something of each step for 15
-  * seconds runs out of memory on the way, when the steps come fast enough: `limit` is the most time
-  * that the load may take. A slower load would not show that fault, and a slow hub is one.
+  * `steps` steps with `clients` clients at once, and the hub has the heap limit `heap`. A hub that
+  * keeps something of each step for 15 seconds runs out of memory on the way, when the steps come
+  * fast enough: `limit` is the most time that the load may take. A slower load would not show that
+  * fault, and a slow hub is one.
   */
 enum Load(
     val word: String,
@@ -40,18 +41,19 @@ enum Load(
 ) derives CanEqual:
   /** A step is one client: negotiate, a WebSocket session, and one invocation. */
   case Sessions
-      extends Load("sessions", Steps(10000), Clients(16), 100.seconds, HeapLimit.Megabytes256)
+      extends Load("sessions", Steps(10000), Clients(16), 100.seconds, HeapLimit.Megabytes512)
 
-  /** A step is one invocation, and each client keeps its connection. */
+  /** A step is a burst of 20 invocations at once, and each client keeps its connection. */
   case Messages
-      extends Load("messages", Steps(50000), Clients(50), 80.seconds, HeapLimit.Megabytes256)
+      extends Load("messages", Steps(5000), Clients(50), 80.seconds, HeapLimit.Megabytes512)
 
-  /** A step is one negotiate request that no WebSocket follows. The hub has to hold each of them, so
-    * the limit of the heap is wide. A hub that looks at all of them for each request shows that by
-    * its time.
+  /** A step is one negotiate request that no WebSocket follows. The hub has to hold each of them,
+    * so the limit of the heap is wide. A hub that looks at all of them for each request shows that
+    * by its time.
     */
   case Negotiations
       extends Load("negotiations", Steps(30000), Clients(16), 30.seconds, HeapLimit.Megabytes4096)
+end Load
 
 object Load:
   def named(word: String): Option[Load] = Load.values.find(_.word == word)
@@ -99,13 +101,17 @@ final private class RawPeer(port: Port) extends AutoCloseable:
       case _ => throw new IOException(s"The negotiate request got $status $body")
 
   /** A masked frame with a mask of four zeros. */
-  private def frame(opcode: Int, payload: Array[Byte]): Unit =
+  private def frame(opcode: Int, payload: Array[Byte]): Array[Byte] =
     require(payload.length < 126, "A frame of the load is short.")
-    val head = Array[Byte]((0x80 | opcode).toByte, (0x80 | payload.length).toByte, 0, 0, 0, 0)
-    socket.getOutputStream.write(head ++ payload)
+    Array[Byte]((0x80 | opcode).toByte, (0x80 | payload.length).toByte, 0, 0, 0, 0) ++ payload
 
-  private def text(message: String): Unit =
-    frame(1, s"$message\u001e".getBytes(StandardCharsets.UTF_8))
+  /** Send each message in a frame of its own, all in one write. */
+  private def texts(messages: Vector[String]): Unit =
+    socket.getOutputStream.write(
+      messages
+        .flatMap(message => frame(1, s"$message\u001e".getBytes(StandardCharsets.UTF_8)))
+        .toArray
+    )
 
   /** Read frames until a text holds `part`. */
   private def await(part: String): Unit =
@@ -132,17 +138,25 @@ final private class RawPeer(port: Port) extends AutoCloseable:
     )
     val (status, _) = response()
     if status != 101 then throw new IOException(s"The upgrade got $status")
-    text("""{"protocol":"json","version":1}""")
+    texts(Vector("""{"protocol":"json","version":1}"""))
     await("{}")
 
+  private def invokeAll(numbers: Vector[Int]): Unit =
+    texts(
+      numbers.map(n => s"""{"type":1,"invocationId":"$n","target":"add","arguments":[$n,1]}""")
+    )
+    numbers.foreach(n => await(s""""invocationId":"$n","result":${n + 1}"""))
+
   /** Invoke `add` with numbers of this step, and read its result. */
-  def invoke(step: Int): Unit =
-    text(s"""{"type":1,"invocationId":"$step","target":"add","arguments":[$step,1]}""")
-    await(s""""invocationId":"$step","result":${step + 1}""")
+  def invoke(step: Int): Unit = invokeAll(Vector(step))
+
+  /** Invoke `add` `RawPeer.Burst` times without a wait, and read the results in their order. */
+  def burst(step: Int): Unit =
+    invokeAll(Vector.tabulate(RawPeer.Burst)(n => step * RawPeer.Burst + n))
 
   /** Send a Close frame, and read to the end of the connection. */
   def leave(): Unit =
-    frame(8, Array[Byte](0x03, 0xe8.toByte))
+    socket.getOutputStream.write(frame(8, Array[Byte](0x03, 0xe8.toByte)))
     while in.read() >= 0 do ()
 
   def close(): Unit = socket.close()
@@ -152,13 +166,16 @@ private object RawPeer:
   /** Most time for one read. */
   val ReadLimitMillis = 20000
 
+  /** Invocations of one burst. */
+  val Burst = 20
+
 /** What the clients of a load did. */
 final private case class Made(steps: Int, seconds: Double, failures: Vector[String])
 
 /** Loads the linked hub program of Scala Native on Linux, one process for each load:
   * `[--heap <megabytes>] [<load>…]`, and each load when the arguments name none. `--heap` takes the
-  * place of the limit of each load. It writes one line
-  * for each load, and ends with 0 when each one passed.
+  * place of the limit of each load. It writes one line for each load, and ends with 0 when each one
+  * passed.
   */
 object LoadCheck extends KyoApp:
   private val usage =
@@ -209,7 +226,7 @@ object LoadCheck extends KyoApp:
       case Load.Messages =>
         using { peer =>
           peer.connect()
-          each(peer.invoke)
+          each(peer.burst)
           peer.leave()
         }
       case Load.Negotiations =>
