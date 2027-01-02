@@ -19,6 +19,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `SinkName.parse` fails with a `SinkNameError`, which has the input and its `SinkNameRule`, in place of
   `SinkName.Invalid`.
 
+### Fixed
+
+- `ActorScope.startWith` cancels the startup when its caller is interrupted right after the actor
+  launches. Before, the startup continued and kept its name until the scope closed.
+
 ## [0.1.0] - 2026-12-30
 
 First public release of Moon-Lander for Scala, built with Scala 3.9.0 and Kyo 1.0.0-RC7.
