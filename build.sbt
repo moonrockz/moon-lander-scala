@@ -259,6 +259,9 @@ lazy val root = (project in file("."))
     hostingTck.jvm,
     hostingTck.js,
     hostingTck.native,
+    hostingLogging.jvm,
+    hostingLogging.js,
+    hostingLogging.native,
     mediator.jvm,
     mediator.js,
     mediator.native,
@@ -382,6 +385,9 @@ lazy val root = (project in file("."))
         "hostingTckJVM" -> (hostingTck.jvm / Test / testFull / testResultLogger).value,
         "hostingTckJS" -> (hostingTck.js / Test / testFull / testResultLogger).value,
         "hostingTckNative" -> (hostingTck.native / Test / testFull / testResultLogger).value,
+        "hostingLoggingJVM" -> (hostingLogging.jvm / Test / testFull / testResultLogger).value,
+        "hostingLoggingJS" -> (hostingLogging.js / Test / testFull / testResultLogger).value,
+        "hostingLoggingNative" -> (hostingLogging.native / Test / testFull / testResultLogger).value,
         "mediatorJVM" -> (mediator.jvm / Test / testFull / testResultLogger).value,
         "mediatorJS" -> (mediator.js / Test / testFull / testResultLogger).value,
         "mediatorNative" -> (mediator.native / Test / testFull / testResultLogger).value,
@@ -543,7 +549,8 @@ lazy val hosting = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("modules/hosting"))
   .dependsOn(config, testkit % Test)
   .settings(sharedSettings, name := "moon-lander-hosting")
-  .settings(libraryDependencies += kyo("kyo-core"))
+  // `ConfigFiles` reads files with the portable file API of `kyo-system`.
+  .settings(libraryDependencies ++= Seq(kyo("kyo-core"), kyo("kyo-system")))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
@@ -607,6 +614,18 @@ lazy val hostingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .dependsOn(hosting, testkit, logging % Test)
   .settings(sharedSettings, name := "moon-lander-hosting-tck")
   .settings(libraryDependencies += kyo("kyo-test-api"))
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// A host with a log session, on each target. The JVM launcher of `lander` uses it.
+lazy val hostingLogging = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/hosting-logging"))
+  .dependsOn(hosting, logging, testkit % Test)
+  .settings(sharedSettings, name := "moon-lander-hosting-logging")
+  .settings(libraryDependencies += kyo("kyo-core"))
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
@@ -930,7 +949,14 @@ lazy val prepareParent = taskKey[Unit]("Write an argument file for the enclosing
 
 lazy val lander = (project in file("modules/lander"))
   .enablePlugins(TestCountPlugin)
-  .dependsOn(hosting.jvm, logging.jvm, diagnostics.jvm, loggingTck.jvm % Test, testkit.jvm % Test)
+  .dependsOn(
+    hosting.jvm,
+    logging.jvm,
+    hostingLogging.jvm,
+    diagnostics.jvm,
+    loggingTck.jvm % Test,
+    testkit.jvm % Test
+  )
   .settings(
     sharedSettings,
     kyoTestJvmSettings,
@@ -975,7 +1001,7 @@ lazy val logPrograms = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/log-programs"))
-  .dependsOn(logging, testkit)
+  .dependsOn(logging, hostingLogging, testkit)
   .settings(
     sharedSettings,
     name := "moon-lander-log-programs",

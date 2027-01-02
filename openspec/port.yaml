@@ -126,13 +126,18 @@ capabilities:
       on the JVM, Node.js and Scala Native, with the pinned text of the console and of text files
       (R604 to R608) and one contract on the real streams of each target. Since J1.24
       the session report has the operation, the subject and the error text of each failed destination
-      and keeps a retention failure apart (R609). Shared-kit overload cases and the 20 pinned
-      acceptance tests of a host with a log session remain open. Those need a logging bridge for a
-      host, which Node.js and Scala Native do not have.
+      and keeps a retention failure apart (R609). Since J1.26 a host keeps its log session open until
+      its faults are reported, on the JVM, Node.js and Scala Native (R620 to R624), with 14 of the 20
+      pinned acceptance tests of a host. Since J1.27 the other six pass, with real signals and with
+      configuration files on each target (R625 to R628). Since J1.28 each pinned scenario has a local
+      one with its name and a test (R629 to R640), but for a program under Moonrun, which has no
+      Scala equivalent. Open is an owner decision: upstream has the log API, the sinks and the
+      settings reader in three modules, and Scala has one. The shared-kit overload cases stay apart.
     wave: J1
     modules:
       - moon-lander-logging
       - moon-lander-logging-tck
+      - moon-lander-hosting-logging
       - moon-lander
   - source: browser-console-logging
     target: browser-console-logging
@@ -165,8 +170,9 @@ capabilities:
       Ordered service lifetimes on JVM, JS and Native. See enclosing-host-controls for parent
       ownership and process signals. A signal is a stop reason and never a status: a stop with
       no fault ends with 0, as ASP.NET Core does, where the source ends with 130 or 143 (owner
-      decision, PORTING.md J3.4). The command line model, host environment inputs and an entry
-      point for each target remain open.
+      decision, PORTING.md J3.4). Since J1.27 an option of the command line can set a
+      configuration value on each target (R626). The rest of the command line model, host
+      environment inputs and an entry point for each target remain open.
     wave: J1
     modules:
       - moon-lander-hosting
@@ -274,15 +280,18 @@ capabilities:
       - moon-lander-actors-tck
   - source: actor-workers
     target: actor-workers
-    status: partial
+    status: ported
     note: >-
-      Fixed routing, local first-available dispatch, and since J2.15 supervised ManagedPool
-      (R613–R619): per-slot restart budgets/backoff/idle retirement, elastic scaling with
-      portable unsigned 64-bit SplitMix64 rendezvous placement, safe membership handoffs with
-      key fencing, single-use first-available credits and independent growth, full managed
-      bounded admission/deadlines, and isolated ServiceDirectory routing on JVM, JS, and Native.
-      Coalescing, ProgressivePool, opt-in idempotent retry, and session heartbeats remain open
-      for J2.16. See PORTING.md J2.15 for Rule 4 strengthenings.
+      R100–R103, R550–R553, and R613–R623 cover all 15 requirements and all 43 pinned
+      actor-workers scenarios across JVM, Scala.js, and Scala Native: fixed and elastic
+      supervised ManagedPools, portable unsigned 64-bit SplitMix64 rendezvous placement,
+      key-fenced membership handoffs, single-use FirstAvailable credits, bounded admission
+      and single-authority Clock.Deadline timing, isolated ServiceDirectory routing, opt-in
+      coalescing of waiting reads (managedPoolWithCoalescing), ordered progressive partial
+      replies (ProgressivePool / ProgressiveSession) with post-terminal suppression, opt-in
+      idempotent retries (WorkerRetryPolicy.Idempotent / callWithRetry) keeping NoRetry default
+      and non-retryable worker panics, and optional idle session heartbeats (HeartbeatSpec
+      / ManagedSession.withProbe). See PORTING.md J2.15–J2.16 for Rule 4 owner decisions.
       MoonBit JS and Scala JVM share @case.j2.workers.
     wave: J2
     modules:

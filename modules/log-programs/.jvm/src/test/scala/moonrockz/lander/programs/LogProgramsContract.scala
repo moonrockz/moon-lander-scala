@@ -1,26 +1,19 @@
 package moonrockz.lander.programs
 
-import java.nio.channels.FileChannel
-import java.nio.file.{Files, LinkOption, Path, StandardOpenOption}
+import java.nio.file.{Files, LinkOption, Path}
 import java.nio.file.attribute.PosixFilePermissions
 import kyo.{Path as _, *}
 import kyo.test.*
-import moonrockz.lander.core.AbsolutePath
-import moonrockz.lander.logging.{FileFormat, LogDirectory}
+import moonrockz.lander.logging.FileFormat
 import moonrockz.lander.logging.tck.OwnershipRule
-import moonrockz.lander.testkit.must
-import scala.jdk.CollectionConverters.*
-import scala.util.Using
 
 /** The tests of `tests/logging-sinks-acceptance` of `moonrockz/moon-lander` whose program has a log
   * session and no host, with their pinned names and values. Each test starts a program of one
   * target as a process, and reads what the process wrote and the files that it left.
   */
-abstract class LogProgramsContract extends Test[Async]:
+abstract class LogProgramsContract extends ProcessContract:
   import LogProgramsContract.*
-
-  /** The program of the target under test. */
-  def program: Launcher
+  import ProcessContract.*
 
   /** Programs of other targets that own a file set in the same way. A writer of one target must
     * stop a writer of each other one.
@@ -32,26 +25,6 @@ abstract class LogProgramsContract extends Test[Async]:
       assert(ran.code == 0, ran.toString)
       ran
     }
-
-  /** A line of `text` ends with each of `expected`, in this order. */
-  private def assertSuffixes(text: String, expected: Vector[String])(using AssertScope): Unit =
-    val rest = lines(text).iterator
-    expected.foreach(end =>
-      assert(rest.exists(_.endsWith(end)), s"missing or out of order: $end\n${text.take(4000)}")
-    )
-
-  /** No ownership stays after a clean close: no marker, or a marker that nobody has a lock on. */
-  private def assertNoOwner(directory: Path)(using AssertScope): Unit =
-    val markers = names(directory).filter(_.endsWith(".lock"))
-    program.ownership match
-      case OwnershipRule.Marker => assert(markers.isEmpty, markers.toString)
-      case OwnershipRule.Lock =>
-        assert(markers.nonEmpty)
-        markers.foreach { name =>
-          Using.resource(FileChannel.open(directory.resolve(name), StandardOpenOption.WRITE)) {
-            marker => assert(marker.tryLock() != null, name)
-          }
-        }
 
   "R613 a standalone session writes the console and both files, then drains before exit" in
     inDirectory { directory =>
@@ -260,7 +233,10 @@ abstract class LogProgramsContract extends Test[Async]:
       answer: String = "written"
   )(using AssertScope) =
     def once(message: String) =
-      other.run(Program.Own(OwnerMode.Once, portable(directory), message)).map(_.out.trim)
+      other.run(Program.Own(OwnerMode.Once, portable(directory), message)).map { ran =>
+        assert(ran.code == 0, s"$message: $ran")
+        ran.out.trim
+      }
     Scope.run {
       for
         running <- owner.start(Program.Own(mode, portable(directory), "from the owner"))
@@ -355,7 +331,7 @@ abstract class LogProgramsContract extends Test[Async]:
 end LogProgramsContract
 
 object LogProgramsContract:
-  private val windows = scala.util.Properties.isWin
+  import ProcessContract.*
 
   /** Entries with names like those of the file set `acme`, which are not of it. */
   private val unrelated =
@@ -369,39 +345,6 @@ object LogProgramsContract:
     "      at app.mbt:42"
   )
 
-  private def portable(directory: Path): LogDirectory =
-    must(
-      LogDirectory.fromAbsolute(must(AbsolutePath.parse(directory.toString.replace('\\', '/'))))
-    )
-
-  /** Run `body` in a new empty directory, which goes with all that is in it. */
-  private def inDirectory[A, S](body: Path => A < (S & Async)): A < (S & Async) =
-    Scope.run {
-      Scope
-        .acquireRelease(Sync.defer(Files.createTempDirectory("lander-log-program").toRealPath()))(
-          directory => Sync.defer(delete(directory))
-        )
-        .map(body)
-    }
-
-  private def delete(path: Path): Unit =
-    if Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) then children(path).foreach(delete)
-    val _ = Files.deleteIfExists(path)
-
-  private def children(directory: Path): Vector[Path] =
-    Using.resource(Files.list(directory))(_.iterator.asScala.toVector)
-
-  private def names(directory: Path): Vector[String] =
-    children(directory).map(_.getFileName.toString).sorted
-
-  /** The text of the daily files of `stem` in this format, in the order of their days. */
-  private def read(directory: Path, stem: String, format: FileFormat): String =
-    names(directory)
-      .filter(name => name.startsWith(s"$stem-") && name.endsWith(s".${format.extension}"))
-      .map(name => Files.readString(directory.resolve(name)))
-      .mkString
-
-  private def lines(text: String): Vector[String] = text.linesIterator.filter(_.nonEmpty).toVector
   private def json(text: String): Vector[ujson.Value] = lines(text).map(ujson.read(_))
 
   /** The text files of `acme` with a size limit: `acme.log` and `acme_NNN.log`. No link counts. */

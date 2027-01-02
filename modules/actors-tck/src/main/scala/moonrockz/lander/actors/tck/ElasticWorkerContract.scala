@@ -1,6 +1,7 @@
 package moonrockz.lander.actors.tck
 
 import kyo.*
+import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.actors.AdmissionPolicy.*
@@ -301,6 +302,8 @@ abstract class ElasticWorkerContract extends Test[Async]:
     .run { clock =>
       check {
         for
+          initStarted <- Fiber.Promise.init[Unit, Any]
+          closedGate <- Fiber.Promise.init[Unit, Any]
           closed <- AtomicInt.init(0)
           killed <- AtomicInt.init(0)
           budget = must(RestartBudget.of(restartCount(3), ms(10_000), Vector(ms(5))))
@@ -316,20 +319,21 @@ abstract class ElasticWorkerContract extends Test[Async]:
           ) { _ =>
             Fiber.Promise.init[Unit, Any].map { exitGate =>
               ManagedSession.of[Int, Int](
-                initialize = () => Async.never,
+                initialize = () => initStarted.completeUnitDiscard.andThen(Async.never),
                 invoke = (_, n) => n,
                 // Ignore close() so stopGrace expires and kill() must fire!
-                close = () => closed.incrementAndGet.unit,
+                close = () => closed.incrementAndGet.andThen(closedGate.completeUnitDiscard),
                 kill = () => killed.incrementAndGet.andThen(exitGate.completeUnitDiscard),
                 waitExit = () => exitGate.get
               )
             }
           }
           callFiber <- Fiber.init(Abort.run[ManagedPoolError](pool.call(1)))
-          _ <- clock.awaitPending()
+          // Wait until driver returned the session and initialize() is parked (not just startupTimer).
+          _ <- initStarted.get
           // Advance 20ms: handshake hits callTimeout -> invokes close() and waits stopGrace (10ms).
           _ <- clock.advance(ms(20))
-          _ <- await(closed.get.map(_ == 1))
+          _ <- closedGate.get
           killedBeforeGrace <- killed.get
           // Advance 10ms: stopGrace expires -> invokes kill() and finishes teardown -> call fails!
           _ <- clock.advance(ms(10))

@@ -33,8 +33,15 @@ end Menu
 /** A passive strip until the application opens a snapshot for the current context. */
 final class MenuBar[+A] private (val groups: Vector[Menu[A]]):
   def open: MenuBar.Open[A] = MenuBar.start(this, Columns(0))
+  def open(title: String): Option[MenuBar.Open[A]] =
+    val idx = groups.indexWhere(_.title == title)
+    Option.when(idx >= 0)(MenuBar.start(this, Columns(idx)))
+  private[app] def openAt(index: MenuBar.GroupIndex): MenuBar.Open[A] =
+    MenuBar.start(this, Columns(index.value.max(0).min(groups.size - 1)))
 
 object MenuBar:
+  final private[app] case class GroupIndex private[app] (value: Int)
+
   def apply[A](first: Menu[A], more: Menu[A]*): MenuBar[A] =
     new MenuBar(first +: more.toVector)
 
@@ -54,6 +61,23 @@ object MenuBar:
     def menu: Menu[A] = level.menu
     def selected: Option[Rows] = level.selected
     def current: Option[Menu.Item[A]] = selected.map(row => menu.items(row.count))
+
+    private[app] def switchGroup(index: MenuBar.GroupIndex): Open[A] =
+      start(bar, Columns(index.value.max(0).min(bar.groups.size - 1)))
+
+    private[app] def invokeRow[M](
+        row: Rows,
+        move: Open[A] => M,
+        invoke: A => M
+    ): Option[M] =
+      import Menu.Item.*
+      menu.items.lift(row.count).flatMap {
+        case Command(_, value) => Some(invoke(value))
+        case Check(_, _, value) => Some(invoke(value))
+        case Branch(child) =>
+          Some(move(new Open(bar, group, Level(child, Rows(0)), level :: parents)))
+        case Disabled(_) | Separator => None
+      }
 
     private[app] def handle[M](
         key: Key,

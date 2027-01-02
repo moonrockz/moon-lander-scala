@@ -29,7 +29,7 @@ mise exec -- java @target/tui.args
 
 Run `mise exec -- java @target/tui.args --gallery` to try the
 [component gallery](../../website/docs/journeys/terminal-gallery.md).
-Use `1` through `7` to jump to an example, `t` to switch themes and `Esc`
+Use `1` through `9`, `0`, `f`, `p`, `e` and `z` to jump to an example, `t` to switch themes and `Esc`
 to return to the list.
 
 Press Enter to inspect a tool, Tab to focus the activity log, or `g` to
@@ -57,7 +57,20 @@ Run `mise exec -- java @target/tui.args --workspace` to review simulated files.
 Press `?` for help. See the [workspace guide](../../website/docs/journeys/terminal-workspaces.md)
 for keyboard navigation, tabs, filtered lists, prompts, patch previews and scoped actions.
 
-Try `--panes` for a simulated file browser. The [application skin guide](../../website/docs/journeys/terminal-skins.md) covers filled surfaces, marked rows, scoped roles and the sample `harbor.toml` palette.
+Try `--panes` for a Midnight Commander-style simulated dual-pane workspace
+with function keys (**F1**–**F10**), modifier chords, bracketed paste and
+mouse clicks. See [Keyboard chords, paste, mouse and focus scopes](../../website/docs/journeys/terminal-interaction.md)
+and the [application skin guide](../../website/docs/journeys/terminal-skins.md).
+
+Try `--settings` for a simulated Mission Control configuration workspace
+with inline form fields, masked passwords, anchored select dropdowns,
+cards, badges, deterministic spinners, clickable toasts and help popovers.
+See [Forms, chrome, feedback and popovers](../../website/docs/journeys/terminal-component-kit.md).
+
+Try `--commit` for a simulated Conventional Commit composer with a
+grapheme-accurate multiline `Kit.textArea`, bounded undo/redo history,
+ranked Unicode `Kit.fuzzyPalette` and sanitized OSC 52 clipboard copy.
+See [Multiline editing, undo/redo, fuzzy search and clipboard](../../website/docs/journeys/terminal-editing.md).
 
 Press **m** or **F9** in the pane example to open [keyboard menus](../../website/docs/journeys/terminal-menus.md), including checked commands and submenus.
 
@@ -68,6 +81,19 @@ Press **m** or **F9** in the pane example to open [keyboard menus](../../website
   access, terminal cleanup and platform limits.
 - [Compose an app](../../website/docs/journeys/terminal-apps.md) with
   `App[S, M]`, `View[M]`, `Kit.table` and `Tui.runApp`.
+- [Unicode text, layout and scrolling](../../website/docs/journeys/terminal-layout.md)
+  with grapheme display widths, wrapping, `View.hstack`/`vstack`/`gridWith`,
+  `Insets`, and `Kit.scroll`.
+- [Keyboard chords, paste, mouse and focus scopes](../../website/docs/journeys/terminal-interaction.md)
+  with `Key.chord`, `PasteText`, SGR 1006 mouse hit testing, `View.scope`,
+  focus traps and interactive `Kit.scroll`.
+- [Forms, chrome, feedback and popovers](../../website/docs/journeys/terminal-component-kit.md)
+  with `Kit.textField`, `Kit.passwordField`, `Kit.select`, `Kit.multiSelect`,
+  `Kit.radioGroup`, `Kit.toggle`, `Kit.checkbox`, `Kit.card`, `Kit.badge`,
+  `Kit.statusBar`, `Kit.spinner`, `Kit.alert`, `View.withToasts` and `View.popover`.
+- [Multiline editing, undo/redo, fuzzy search and clipboard](../../website/docs/journeys/terminal-editing.md)
+  with `TextBuffer`, `EditorState`, `Kit.textArea`, `History`, `Fuzzy`,
+  `Kit.fuzzyPalette`, `ClipboardText`, `Action.Copy` and `Osc52`.
 - [Create a dashboard and data grid](../../website/docs/journeys/terminal-grids.md)
   with `View.grid` and `Kit.grid`. The app decides whether to persist edits.
 - [Read the fixture](../tui-demo/src/main/scala/moonrockz/lander/tui/demo/Toolchain.scala)

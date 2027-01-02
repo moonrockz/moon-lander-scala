@@ -33,14 +33,26 @@ private[tui] object TerminalStyle:
   private def ascii(c: Char): Char = c match
     case '─' | '━' | '═' => '-'
     case '│' | '┃' | '║' => '|'
+    case '┆' => ':'
+    case '┄' => '.'
     case c if c <= '~' => c
     case _ => '+'
+
+  private def isBoxDrawing(c: Char): Boolean = c >= '─' && c <= '╿'
 
   def write(span: TextRun, palette: Tui.Palette, charset: Charset, out: java.io.PrintWriter): Unit =
     val text = span.text.value
     val cells =
       if text.forall(_ <= '~') || charset.newEncoder().canEncode(text) then text
-      else text.map(ascii)
+      else
+        val encoder = charset.newEncoder()
+        span.text.clusters.iterator.map { cluster =>
+          val value = cluster.value
+          if encoder.canEncode(value) then value
+          else if value.length == 1 && isBoxDrawing(value.charAt(0)) then
+            ascii(value.charAt(0)).toString
+          else "?" * cluster.width.count
+        }.mkString
     val style = span.style
     if cells.isEmpty || palette == Tui.Palette.Mono || style == Style.default then out.print(cells)
     else

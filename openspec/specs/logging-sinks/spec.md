@@ -721,6 +721,11 @@ WHEN an open succeeds, also the first open after a restart, the writer SHALL del
 - **WHEN** the log directory holds `acme.log`, the directory `acme_001.log`, `acme_002.log`, `acme_003.log`, `acme-old.log` and `acme_04.log`, and a JVM writer with a limit of 4 bytes and `KeepNewest(2)` writes `new`
 - **THEN** the directory holds only `acme-old.log`, `acme.log.lock`, `acme_001.log`, `acme_003.log`, `acme_004.log` and `acme_04.log`
 
+#### Scenario: @j1.file-retain @R347 Retention deletion fails
+
+- **WHEN** the set `acme` rolls at 4 bytes and keeps 1 file, the old `acme.log` cannot be deleted, and the events `first` and `second` come
+- **THEN** each of the two rolls gives one `DeleteOldFile` warning with the subject `acme.log` and the error text, no failure stops the file, both events are written, and `acme_002.log` holds `second`
+
 ### Requirement: R348 Failures of a file set
 
 IF a write step fails, THEN the writer SHALL stop with one fault and keep only successful changes. A failed open SHALL keep the active name. A failed write SHALL count no bytes and replay none. A failed close SHALL drop the file. Close SHALL release ownership and report each fault. IF release fails, THEN the writer SHALL keep the handle for retry and refuse writes with that fault until close succeeds. The next write SHALL acquire ownership and plan from disk.
@@ -1175,6 +1180,11 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on t
 - **WHEN** `JvmFileDeliveryContractTest`, `NodeFileDeliveryTest` and `NativeFileDeliveryTest` run `FileDeliveryContract` in a temporary directory
 - **THEN** each one passes 18 leaves: the 8 file leaves of R336 and 10 leaves of R353
 
+#### Scenario: @j1.files-deliver @R353 The first event of the next day
+
+- **WHEN** the daily set `acme` has files of 2026-10-27 and an event comes at 2026-10-28T00:00:00Z
+- **THEN** the event opens `acme-20261028.jsonl` with no roll number. The leaf of "One day has several size rolls" asserts it
+
 ### Requirement: R604 The text of the console and of readable log files
 
 `Format.console` SHALL write one event as `[<time> <level>] <category>: <message>` and `Format.text` SHALL write it as `<timestamp> [<level>] <category>: <message>`, each with a final line feed. Each further line and each line of the error text SHALL start with four spaces. A control character but line feed and TAB SHALL be the text `\xNN`. The context SHALL be on the first line as `{Key=Value ...}`, only on request, with `\x0a` for a line feed.
@@ -1229,6 +1239,11 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on t
 - **WHEN** a category, a value, a context property and an error have any text
 - **THEN** the plain line has no control character but line feed and TAB, each further line has its indent, and the line with styles differs from it only in its styles
 
+#### Scenario: @j1.console @R604 A property contains an ANSI sequence
+
+- **WHEN** the property `Name` holds `ESC[2J ESC]0;title BEL`, and the event is written to a console with each theme, to a text file and to a JSON Lines file with each property layout
+- **THEN** the console and the text file show `\x1b[2J\x1b]0;title\x07`, the only escape characters are those of the theme, no JSON line has a control character before its final line feed, and the decoded property is the original text
+
 ### Requirement: R605 The styles and the color policy of the console
 
 `Theme.Literate` SHALL give the time, the category and the context names, each level, the literal text, each JSON type of a value and the error text the ANSI style of the pinned formatter, and SHALL end each style before a line feed. `Color.Auto` SHALL write styles only for a color terminal when `NO_COLOR` is empty or not set and `TERM` is not `dumb`. `Color.Always` SHALL write them for each stream, and `Color.Never` for none.
@@ -1263,11 +1278,26 @@ On Scala Native, `NativeFiles.fileIo()` SHALL give a `FileIo[LogDirectory]` on t
 - **WHEN** a console asks for its theme with Auto, Always and Never
 - **THEN** Auto gives `Literate` for a color terminal and `Plain` for a redirected and an unknown one, Always gives `Literate` and Never gives `Plain`
 
+#### Scenario: @j1.console @R605 Styled values are distinct from text
+
+- **WHEN** an event with a text, a number, a boolean and a null is written with each theme
+- **THEN** the values have the styles 96, 95, 94 and 34, the words between them have 37, and the literate line without its styles is the plain line
+
+#### Scenario: @j1.console @R605 Redirected and unknown terminals stay plain
+
+- **WHEN** a console with the standard settings writes to a redirected stream and to one whose kind is unknown
+- **THEN** the line has no escape character. The same console on a color terminal writes styles
+
+#### Scenario: @j1.console @R605 NO_COLOR and explicit force
+
+- **WHEN** `NO_COLOR` is `1` and a console writes with each color mode to each kind of terminal
+- **THEN** Auto and Never write no style, and Always writes styles
+
 ### Requirement: R606 The console destination on each target
 
 `ConsoleOutput.destination` SHALL write each event to the selected stream of a `ConsoleIo`, and to standard error by default. The JVM, Node.js and Scala Native SHALL each have an adapter that writes UTF-8, with half of a surrogate pair as U+FFFD, and that completes when the operating system has the text. Events of two sessions SHALL stay whole, also when they are written at the same time. A failed write SHALL stop only the console.
 
-#### Scenario: @j1.console @R606 the default console writes to standard error, and standard output stays free
+#### Scenario: @j1.console @R606 Application output stays separate: the default console writes to standard error
 
 - **WHEN** a program writes `{"count":1}` to standard output and logs `Loaded 3` in the category `app`
 - **THEN** standard output holds only the JSON text, and standard error holds only the event
@@ -1437,3 +1467,411 @@ A program on the JVM, on Node.js and on Scala Native that opens a log session SH
 
 - **WHEN** a process on Node.js owns a file set or was killed while it owned the set, and another process writes an event to that set and to a second file set
 - **THEN** the writes to the first set fail with `EEXIST`, the marker stays, the second set and the console have each event, and a program can write again after someone deletes the marker
+
+### Requirement: R620 The log of a host stays open until its faults are reported
+
+On the JVM, on Node.js and on Scala Native a host with a log session SHALL keep the session open through the command, the stop hooks, its last event and the reports of its faults, and SHALL then close it once within the drain limit of the session. Each fault SHALL go through the logger, and also to standard error when no console of the session wrote it there. A failed delivery SHALL go to standard error and SHALL change only the exit code 0, to 1.
+
+#### Scenario: @j1.hosted-logs @R620 Shutdown hook and final report are logged
+
+- **WHEN** a program logs from each hook of two services and from its command to a console on standard output and to a file, and its command succeeds or fails with a usage error
+- **THEN** the two outputs have each hook in order and, after the last hook, the line `command.usage Invalid command usage` of the failed one, the exit code is 0 or 2, and no writer owns the files
+
+#### Scenario: @j1.hosted-logs @R620 Drain failure preserves the primary exit reason
+
+- **WHEN** a destination fails, and the command succeeds or fails with a usage error
+- **THEN** the exit code is 1 or 2, a healthy console has each event, and standard error ends with `Log delivery failed` and a line with the destination and the failed step, and has no error text of the destination
+
+#### Scenario: @j1.hosted-logs @R620 Cancellation or timeout before service startup
+
+- **WHEN** the configuration fails in the factory, a start hook fails, the stop hooks take longer than the shutdown limit, or the caller cancels the run
+- **THEN** the session is closed once, its file has the events from before and the fault, if there is one, and the exit code of a run that was not cancelled is 2 for the configuration and 1 for the other faults
+
+#### Scenario: @j1.hosted-logs @R620 a fault goes directly to standard error when the console there does not show it
+
+- **WHEN** a command fails, and the session has no console, a console on standard output, a console whose filter refuses the event, a console that failed before, a console that fails for that line alone or beside one whose filter refuses it, or a hook closed the session
+- **THEN** standard error has the fault one time, as it has with a healthy console on standard error
+
+#### Scenario: @j1.hosted-logs @R620 standard error has JSON records only when a program asks for them
+
+- **WHEN** a host with the direct format JSON Lines and a console on standard error has a command that fails
+- **THEN** standard error has one JSON record and no line of the log
+
+#### Scenario: @j1.hosted-logs @R620 a standard error that is stalled ends the wait of the host at its limit
+
+- **WHEN** a command fails and a write to standard error does not end
+- **THEN** the run ends after 1 second with the exit code 2
+
+### Requirement: R621 The signals of a parent and the log of its child
+
+A host with a log session SHALL take the signals that a parent reads and hands to it, and SHALL keep the first one as its stop reason through the close of the session, a failed delivery and the result. A fault after the close of the session SHALL go to standard error one time.
+
+#### Scenario: @j1.hosted-logs @R621 Signal remains authoritative during finalization
+
+- **WHEN** the reader of a parent gives Interrupt one time while the command reads the stop request without giving up its thread, and the log file can be made or not
+- **THEN** the stop hook reads `Signal(Interrupt)`, and the exit code is 0 when each record is written and 1 when the file failed
+
+#### Scenario: @j1.hosted-logs @R621 a fault after the close of the session goes to standard error
+
+- **WHEN** a stop hook closes the session and a later stop hook fails
+- **THEN** standard error has the fault one time, the file does not have it, and the exit code is 1
+
+### Requirement: R622 A hook can close the log session of its host
+
+A program SHALL be able to close the log session of its host in a hook, so that a later hook finds each accepted record written. Each close SHALL give the same report. An event after the close SHALL be rejected and counted. The host SHALL close the session also when that hook does not run, fails or runs out of time, and when the factory raises an exception or the caller cancels the run.
+
+#### Scenario: @j1.hosted-logs @R622 Diagnostic drain precedes telemetry flush
+
+- **WHEN** the stop hook of a diagnostic service closes the session two times, before the stop hook of the telemetry service that started first, after a normal end or after a signal
+- **THEN** the two closes give one equal report, and the telemetry hook sees the phase `Closed` and each accepted record confirmed
+
+#### Scenario: @j1.hosted-logs @R622 Records after hosted close
+
+- **WHEN** a hook gives an event to the logger after the close
+- **THEN** no output has the event, and the report counts one rejected event
+
+#### Scenario: @j1.hosted-logs @R622 Cleanup cannot depend on a successful stop hook
+
+- **WHEN** the start hook of the service that closes the session fails, a stop hook before it takes all the time, or its own stop hook runs out of time before the close
+- **THEN** the host closes the session, the file has the events from before and the fault, the fault is one line on standard error, and the exit code is 1
+
+#### Scenario: @j1.hosted-logs @R622 an exception of the factory closes the session and passes out without a result
+
+- **WHEN** a factory writes an event and then raises an exception
+- **THEN** the destination has the event and is closed, the caller gets the exception, and the completion function does not run
+
+#### Scenario: @j1.hosted-logs @R622 a resource of the factory lives until the result is reported
+
+- **WHEN** a factory opens a resource in the scope of the run
+- **THEN** the resource is released after the close of the session and after the completion function
+
+### Requirement: R623 The result of a hosted run comes after its log
+
+A host with a log session SHALL give the outcome, the exit code and the final report of the session to a completion function one time, after the close of the session. This SHALL also happen for a signal before the start and for a start that failed. A completion function that fails SHALL change only the exit code 0, to 1. Without that function the host SHALL write nothing to standard output.
+
+#### Scenario: @j1.hosted-logs @R623 completion reports a pending signal before any hook or command
+
+- **WHEN** Interrupt or Terminate waits before the run starts
+- **THEN** the completion function prints one record with the reason `signal`, the code 0, no hook and no command, after the file has the event of the factory
+
+#### Scenario: @j1.hosted-logs @R623 completion retains real lifecycle outcomes and closes before reporting
+
+- **WHEN** a run ends with a signal during its start or its command, with a clean end, with a failed command, with a failed configuration, with a shutdown that timed out or with a session that the command closed
+- **THEN** the completion function prints one record with the reason, the code, and the number of started hooks and commands, and its report has the phase `Closed` and each accepted record confirmed
+
+#### Scenario: @j1.hosted-logs @R623 a completion function that fails changes the code 0 to 1
+
+- **WHEN** the completion function prints its record and then fails, after a clean end or after a signal
+- **THEN** standard output has that one record and the exit code is 1
+
+#### Scenario: @j1.hosted-logs @R623 omitting completion preserves empty stdout and final drain on early signals
+
+- **WHEN** a program without a completion function gets a signal before its start
+- **THEN** standard output is empty, the file has the event of the factory, and the exit code is 0
+
+### Requirement: R624 An interrupted fiber does not stop the log
+
+A session SHALL write each event that it accepted, also when the fiber that logged it is interrupted in the same moment, such as by a shutdown limit. Later events of other fibers SHALL be written too, and the close SHALL NOT wait for its time limit.
+
+#### Scenario: @j1.hosted-logs @R624 a fiber that is interrupted while it logs does not stop the writer
+
+- **WHEN** the writer of a session has no work, a fiber logs an event and is interrupted in the step that takes the event, and then another fiber logs an event and closes the session
+- **THEN** the destination has the two events in order, and the phase of the report is `Closed`
+
+### Requirement: R625 A signal of the system and the log of a host
+
+On the JVM, on Node.js and on Scala Native a host with a log session SHALL stop at the first signal that the system sends to its process, run its stop hooks and write the accepted records before the process ends. The exit code SHALL be 0 when no fault came. A second signal SHALL end the process at once with the status of that signal.
+
+#### Scenario: @j1.hosted-logs @R625 a first signal stops gracefully and the stop hook logs reach the outputs
+
+- **WHEN** a program on Linux or macOS waits in its command and gets a signal that the target can receive
+- **THEN** the command ends, the console and the file have each stop hook in order, the exit code is 0, and no writer owns the files
+
+#### Scenario: @j1.hosted-logs @R625 a second signal still ends the process at once
+
+- **WHEN** a stop hook waits after the first signal and a second one comes
+- **THEN** the process ends with 130, 131 or 143, and no later hook runs
+
+#### Scenario: @j1.hosted-logs @R625 Parent-owned non-yielding worker
+
+- **WHEN** SIGINT or SIGTERM comes while a command reads the stop request without giving up its thread, on Node.js in a worker whose parent thread has the listeners
+- **THEN** the program stops with that signal as its reason, writes its records before the telemetry stops, and the listeners of the parent are the same ones as before
+
+### Requirement: R628 A host takes its log session from its configuration
+
+On the JVM, on Node.js and on Scala Native a host SHALL parse its arguments and load its configuration before it opens the log session that the configuration describes. A run that ends before that SHALL write no log file, SHALL write only its usage to standard output, and SHALL write a problem to standard error. Such a run SHALL end with 0 after `--help` and with 2 after wrong usage or a refused configuration.
+
+#### Scenario: @j1.configured-logs @R628 Help and invalid config create no log files or lock markers
+
+- **WHEN** a program gets `--help` beside a malformed file, or a file that is malformed or has the unknown key `logging.console.colour` beside a file output
+- **THEN** help shows `--log-level` and ends with 0, each other run ends with 2 and names `acme.toml` or the key on standard error, and the directory has no new entry
+
+#### Scenario: @j1.configured-logs @R628 CLI override controls session filtering and file output end to end
+
+- **WHEN** the file has the level `Warning` and a JSON Lines file output, and the program gets `--log-level Debug` and writes a debug event
+- **THEN** the console and the file have the event with its context, the exit code is 0, and no writer owns the files
+
+#### Scenario: @j1.configured-logs @R628 Post-config session preserves drain, signal, and completion guarantees
+
+- **WHEN** a configured run gets a signal while its command runs, its factory or a hook fails, or its shutdown runs out of time
+- **THEN** its session is closed with each accepted record written, the code is that of a run with no configuration, and the completion function gets the result and the report one time
+
+#### Scenario: @j1.configured-logs @R628 a refused run has one report in the chosen format
+
+- **WHEN** a run is refused before its session opens, with the direct format text or JSON Lines
+- **THEN** standard error has one text, or one JSON record in each line, and the completion function gets no report of a session
+
+#### Scenario: @j1.configured-logs @R628 a stalled output does not keep a program that only shows its usage
+
+- **WHEN** a write of the usage does not end
+- **THEN** the run ends after 1 second
+
+### Requirement: R629 Typed settings of a session
+
+`Limits.create` SHALL accept queue and record limits of 1 and more, a record limit that is not above the queue limit, and a drain limit above zero that has an end. Each other value SHALL give a `LimitError` with that value and the broken rule. `LoggingSettings.withFiles` SHALL refuse two destinations that use one file set in one directory, and SHALL name both. The standard settings SHALL be valid typed values.
+
+#### Scenario: @j1.log-settings @R629 Invalid limits fail before work starts
+
+- **WHEN** a program asks for 0 events, -1 bytes, a record of 0 bytes, a drain limit of zero or with no end, a file of 0 bytes or -1 kept files
+- **THEN** each call gives a typed error with the input and its rule. No call is an effect, so no output is open
+
+#### Scenario: @j1.log-settings @R629 Typed defaults
+
+- **WHEN** a program takes `LoggingSettings.standard`
+- **THEN** it has a console on standard error with `Auto`, `Literate` and `Information`, no file, 1024 events, 8388608 bytes, 1048576 bytes for a record and 5 seconds. A new file destination has text, a daily roll at 10485760 bytes and the default retention
+
+#### Scenario: @j1.log-settings @R629 two file destinations cannot share a file set, but the formats can share a directory (pinned test)
+
+- **WHEN** a program gives a text and a JSON Lines destination of the stem `acme` in `/logs`, and then a second text destination of that stem
+- **THEN** the first two are accepted, and the third gives `DuplicateFileSet` with both names and the file set, and its message has `acme.log.lock`. In another directory it is accepted
+
+#### Scenario: @j1.log-settings @R629 the other rows of settings_test.mbt (pinned tests)
+
+- **WHEN** the limits, the JSON layouts, the log directory, the filter rules and the context option of the pinned tests are built
+- **THEN** each one gives the value or the typed error of its pinned row
+
+
+### Requirement: R630 Names of the destinations of a program
+
+`SinkName.parse` SHALL refuse a name that is empty or has only white space, and a name with a NUL or another control character. The `SinkNameError` SHALL have the input and the broken rule, and its message SHALL show control characters as escapes. The name of a custom destination SHALL be in its failures and its report.
+
+#### Scenario: @j1.log-settings @R630 Invalid custom sink names fail at parse time
+
+- **WHEN** a program parses the empty text, three spaces and `bad\nname`
+- **THEN** the errors have that input with the rule `Blank`, `Blank` and `Control`, and the last message is `Invalid sink name "bad\nname": the name has a control character`
+
+#### Scenario: @j1.log-settings @R630 Valid custom sink name formats in reports
+
+- **WHEN** the destination `browser-console` has a failed write
+- **THEN** its failure and the message of the report are `logging: write failed for custom browser-console: blocked`, and the counts have the name `browser-console`
+
+
+### Requirement: R631 One captured record for each accepted event
+
+A session SHALL take one time, one sequence number and the text of the error when it accepts an event, before the event enters the queue. Each destination SHALL get that same record. The time SHALL be the time of acceptance and not of the write.
+
+#### Scenario: @j1.log-session @R631 A delayed write retains its timestamp
+
+- **WHEN** an event is accepted at 2026-10-27T23:59:59.999Z while the console stalls, and the writer writes it after midnight to the console and a daily file
+- **THEN** both lines have the accepted time, and the file is `acme-20261028.log`, the one of the day of the write
+
+#### Scenario: @j1.log-session @R631 Two destinations observe one record
+
+- **WHEN** an event with a category, a context property, an argument and an error goes to a console and a file
+- **THEN** both get an equal record with the same time, sequence, level, category, template, properties, message and error text
+
+#### Scenario: @j1.log-session @R631 capture keeps each part of the event and the error text of that time (pinned test)
+
+- **WHEN** the text of an error changes after the event is accepted and before it is written
+- **THEN** the record has the text from before
+
+
+### Requirement: R632 Bounded delivery that raises nothing
+
+A log call SHALL return without waiting for a write. A session SHALL limit the number of accepted events that wait and the bytes of their texts for all destinations, with the record that is being written. An event that does not fit SHALL be dropped and counted as `full`. A record above its own limit SHALL be counted as `oversized`. Neither SHALL remove an earlier record.
+
+#### Scenario: @j1.log-session @R632 A slow writer cannot grow the queue without limit
+
+- **WHEN** the writer stalls, and five events come to a session with room for two events and to one with room for the bytes of two
+- **THEN** each call returns, each session counts 2 accepted and 3 full, and after the stall each destination has the first two events in order
+
+#### Scenario: @j1.log-session @R632 A record exceeds its own limit
+
+- **WHEN** a session with a record limit of 40 bytes gets a short event, a longer one and a short one while its writer stalls
+- **THEN** the longer one is counted as oversized, and the other two are written whole and in order
+
+#### Scenario: @j1.log-session @R632 the byte limit counts every destination and the in-flight record (pinned test)
+
+- **WHEN** events of 30 bytes go to two destinations with a limit of 150 bytes, and one more comes while the first is being written
+- **THEN** two events are accepted and four are full
+
+#### Scenario: @j1.log-session @R632 a record at each byte limit fits, and a written record gives its bytes back (Scala only)
+
+- **WHEN** three events of 30 bytes come to a stalled session with limits of 30 bytes for a record and 60 for the queue, and one more comes after a drain
+- **THEN** the first two are accepted, the third is full, and the one after the drain is accepted and written
+
+#### Scenario: @j1.log-session @R632 a log call from the observer or from the text of an error is dropped as reentrant (pinned tests)
+
+- **WHEN** the failure observer or the text function of an error logs to the same session
+- **THEN** that event is counted as reentrant and is not written
+
+
+### Requirement: R633 Drain and close
+
+`drain` SHALL wait for the events that were accepted before it and not for later ones. `close` SHALL stop the acceptance, write what was accepted within the drain limit, close each destination one time and give the report. A later `close` SHALL give the same report. After a close each level SHALL be disabled, and a direct `receive` SHALL be counted as `rejected` and raise nothing.
+
+#### Scenario: @j1.log-session @R633 Producers continue during drain
+
+- **WHEN** five events wait behind a stalled write, a drain starts, and a producer logs until the drain has ended
+- **THEN** the drain ends with the session open and the five events written
+
+#### Scenario: @j1.log-session @R633 Repeated close and writes after close
+
+- **WHEN** a program closes a session two times, logs with a level method and then gives an event to `receive`
+- **THEN** the two reports are equal, the destination closes one time, the level method reads none of its arguments, the report after `receive` differs only in 1 rejected event, and nothing raises
+
+#### Scenario: @j1.log-session @R633 a drain timeout ends close and counts the records it did not write (pinned tests)
+
+- **WHEN** a write never ends, in the first or in the second destination, and the drain limit passes
+- **THEN** the report has `TimedOut` and the unwritten events of each destination, a record that the first destination has is not counted again for it, and a later drain returns at once
+
+#### Scenario: @j1.log-session @R633 an interrupted close and a body that fails (pinned tests)
+
+- **WHEN** the fiber of a close is interrupted while the writer stalls, or the body of a scope with a session fails
+- **THEN** the accepted events are written and the destination closes one time
+
+
+### Requirement: R634 Filters of a session and of a destination
+
+A destination with its own rules SHALL use them, and each other one SHALL use the rules of the session. `enabledFor` SHALL be true only when the session is open and a destination that has not failed accepts the category and the level. A change of the rules of a running session SHALL hold for the next log call, with no restart of the writer.
+
+#### Scenario: @j1.log-session @R634 SessionLogger fast-paths disabled categories
+
+- **WHEN** each destination of a session refuses `Debug` for `morphir.http`, and a program logs at that level in that category
+- **THEN** `enabledFor` is false, the value of the argument is not read, and the session counts nothing
+
+#### Scenario: @j1.log-session @R634 Existing minimum parameter stays compatible
+
+- **WHEN** a console has `FilterRules.fromLevel(Warning)` and a file has `FilterRules.fromLevel(Debug)`, and an event of each level comes with and without a category
+- **THEN** each one writes the events at its level and above, and the rules equal a default of `AtLeast` with no category
+
+#### Scenario: @j1.log-session @R634 Live switch enables debug records in an active session
+
+- **WHEN** a session at `Warning` gets a debug event of `morphir.build`, its rules then permit `Debug` there, and a second one comes
+- **THEN** only the second event is accepted and written, and the session closes with one written record
+
+#### Scenario: @j1.log-session @R634 filter switch mutation during the capture cannot admit a zero-destination record (pinned test)
+
+- **WHEN** the rules become `off` while the session captures an accepted event
+- **THEN** the event is written to the destination that accepted it
+
+
+### Requirement: R635 Destinations of a program
+
+A program SHALL be able to give a session its own destination with a name, a filter, a render function and an effect that writes. The write SHALL get the captured record and its text. A write that fails SHALL stop only that destination, SHALL NOT be tried again, and SHALL be in the report with its operation and its error text.
+
+#### Scenario: @j1.log-session @R635 Custom destination receives structured record and rendered line
+
+- **WHEN** the destination `devtools` gets an event with an argument, a warning, and an error with a category and a context property
+- **THEN** each write has the record with its level, time, category, properties, context and error text, and the text that the destination rendered, and the report has the target `custom devtools` with 3 written events
+
+#### Scenario: @j1.log-session @R635 Custom destination failure isolates and reports without stopping others
+
+- **WHEN** the destination `telemetry` fails at its second of four events, and a console takes all of them
+- **THEN** the console has four events, `telemetry` has 1 written and 3 lost after two attempts, the observer gets one failure, and the report has `logging: write failed for custom telemetry: disk full`
+
+
+### Requirement: R636 A session on each target with no I/O of its own
+
+A session SHALL run on the JVM, on a JavaScript runtime and on Scala Native with the clock of Kyo, so that a test controls its time. It SHALL have only the destinations that the program gives it.
+
+#### Scenario: @j1.log-session @R636 Session package runs on wasm-gc under virtual time
+
+- **WHEN** on each target of Scala a session with a drain limit of 50 ms has one destination in memory and one that stalls, and the clock of the test moves 50 ms
+- **THEN** the first destination has one written and one unwritten event, the second has two unwritten ones, the report has `TimedOut`, and no real time passed for the limit. Scala has no wasm-gc target
+
+#### Scenario: @j1.log-session @R636 Session package builds on all four targets without OS I/O
+
+- **WHEN** a program opens a session with no destination, logs and closes it, on each target of Scala
+- **THEN** no level is enabled, nothing is accepted, and the report is closed with no destination
+
+
+### Requirement: R637 The records of a log file
+
+`Format.json` SHALL write one JSON object and a line feed for each event, with its time, level, category, template, message, properties and error text, and no raw control character. Schema version 1 SHALL be the default and have all properties in order. `JsonProperties.NamedObject` SHALL write version 2. `Format.text` SHALL write the time in UTC, the level code, the category, the message and the indented error text with no style.
+
+#### Scenario: @j1.log-records @R637 Structured values survive JSON output
+
+- **WHEN** an event has a number, an object with an array, a null and a boolean, two properties `Name`, and an error of two lines
+- **THEN** the decoded line has version 1, each property in order with its JSON type, both properties `Name`, and the whole error text
+
+#### Scenario: @j1.log-records @R637 Named JSON output
+
+- **WHEN** an event with two properties `Name` is written with each layout
+- **THEN** version 2 has the last `Name` in `properties` and both values in `duplicateProperties`, and its other fields equal those of version 1
+
+#### Scenario: @j1.log-records @R637 Human-readable file output
+
+- **WHEN** the pinned event of a failed compilation is written as text
+- **THEN** the line has the time in UTC, `[ERR]`, the category and the message, and each line of the error has four more spaces
+
+#### Scenario: @j1.log-records @R637 the rows of json_test.mbt (pinned tests)
+
+- **WHEN** the pinned events, an event with no category and no property, one with escapes and one with numbers that are not finite are written
+- **THEN** the lines equal the pinned ones, and a number that is not finite is null
+
+
+### Requirement: R638 The context in the records of a log file
+
+`Format.json` SHALL write the context properties of an event, from the outer one to the inner one, before the properties of its template. An event with no context SHALL give the line that it gave before the context existed.
+
+#### Scenario: @j1.log-records @R638 JSON Lines v1 includes context before event properties
+
+- **WHEN** an event has the context `RequestId` with `req-42` and the template `Loaded {Count}` with 3
+- **THEN** the decoded line has version 1 and the properties `RequestId` and `Count` in that order
+
+#### Scenario: @j1.log-records @R638 Event without context keeps identical JSON Lines output
+
+- **WHEN** the pinned event `Loaded 3 files from src` is written with each layout
+- **THEN** each line equals the pinned line byte for byte
+
+
+### Requirement: R639 The context in the text of a destination
+
+A console and a text file SHALL write the context only when their settings ask for it. The context SHALL then be on the first line, from the outer property to the inner one, with control characters as visible text and each style ended before the line end.
+
+#### Scenario: @j1.log-records @R639 Default console and text output stay unchanged
+
+- **WHEN** an event with the context `RequestId` goes to a console and a text file with their standard settings
+- **THEN** each line equals the line of the same event with no context
+
+#### Scenario: @j1.log-records @R639 Opt-in context rendering escapes terminal control characters
+
+- **WHEN** both ask for the context, and the context has `RequestId` with `req-42` and `Note` with `ESC[2J`
+- **THEN** each line ends with `{RequestId=req-42 Note=\x1b[2J}`, and the literate line has only the escape characters of its styles
+
+
+### Requirement: R640 The module of the log on each target
+
+`moon-lander-logging` SHALL give a program the log API, the session and its settings on each target, and the console and the files of a runtime only on the target of that runtime. It SHALL NOT bring the host. In a browser the formats SHALL work, no console or file SHALL be used by itself, and a Node.js destination that a program installs there SHALL report a failure.
+
+#### Scenario: @j1.log-targets @R640 A library imports only logging
+
+- **WHEN** a library that has only this module names a logger, and then the host or the terminal interface
+- **THEN** the logger compiles and the other two do not. The module also brings `moon-lander-config` and the sinks, which the pinned root does not. `PORTING.md` records that difference
+
+#### Scenario: @j1.log-targets @R640 Standalone sinks do not import the application host
+
+- **WHEN** a program that has only this module names a session, a console and a file destination, and then the host
+- **THEN** the first three compile and the host does not
+
+#### Scenario: @j1.log-targets @R640 Portable settings and explicit runtime target limits
+
+- **WHEN** a program names the settings, the report, and the console and file adapters of Node.js and of Scala Native on each target
+- **THEN** the settings and the report compile on each target, and an adapter compiles only on its own target
+
+#### Scenario: @j1.log-targets @R640 Unsupported browser runtime
+
+- **WHEN** a page in Chromium, Firefox or WebKit formats an event, opens a session with no destination, and opens one with the console and a file of Node.js
+- **THEN** the three texts are right, the first session accepts nothing, the second one reports a failed write for `stderr` and a failed operation for the file, and the console of the page has no line
+

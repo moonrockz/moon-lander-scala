@@ -148,7 +148,8 @@ object HubServer:
   private def describe(error: Throwable): String =
     Option(error.getMessage).getOrElse(error.getClass.getName)
 
-  /** Bind `address` and serve `hub` until the scope ends.
+  /** Bind `address` and serve `hub` until the scope ends. The port is free when the scope has
+    * ended.
     *
     * The start fails with `ServerError.BindFailed`, which names the address, when the address
     * cannot be bound, and with `ServerError.UnsupportedBackend` when `kyo-net` selected a backend
@@ -201,11 +202,16 @@ object HubServer:
               Abort.fail(ServerError.BindFailed(address, describe(error)))
           ): kyo.net.Listener < Abort[ServerError]
           _ <- Scope.ensure {
-            Sync.Unsafe.defer {
-              val open = links.stop()
-              started.close()
-              open.foreach(_.disconnect())
-            }
+            Sync.Unsafe
+              .defer {
+                val open = links.stop()
+                started.close()
+                open.foreach(_.disconnect())
+                started.released
+              }
+              // `close` returns before the system releases the port. Until then a client can still
+              // connect, and a new server cannot bind.
+              .map(_.safe.get)
           }
           actual <- Abort.get(
             BindAddress

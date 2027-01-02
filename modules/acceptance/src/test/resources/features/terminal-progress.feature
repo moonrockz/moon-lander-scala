@@ -104,3 +104,67 @@ Feature: Watch work without interfering with scripts
   Scenario: Keep gallery output out of machine streams
     When I capture the gallery with machine output
     Then the fixture emits no UI output
+
+  @JLayout.unicode @JLayout.wrap @R31 @R32 @R35
+  Scenario: Wrap and align multilingual text without breaking terminal columns
+    When I lay out a multilingual panel with wide CJK glyphs, accents, emoji and escapes
+    Then control escapes are neutralized and every wrapped or bordered line fits display columns
+
+  @JLayout.compose @JLayout.scroll @R33 @R34
+  Scenario: Compose a constrained layout inside a scrollable container
+    When I scroll a responsive multilingual dashboard across vertical and two-axis modes
+    Then scroll offsets clamp cleanly, scrollbars stay bounded and inactive axes reset to zero
+
+  @JLayout.explore @R36
+  Scenario: Explore the multilingual layout and scroll examples in the gallery
+    When I open the layout and scroll previews in the interactive gallery
+    Then both previews cycle their modes cleanly and remain bounded down to one cell
+
+  @JInteract.keys @JInteract.paste @R37 @R38
+  Scenario: Edit with modifier chords, non-BMP clusters and sanitized paste
+    When I apply modifier chords, emoji input and hostile multiline paste in a single-line field
+    Then redundant chords normalize cleanly and pasted escapes or newlines never trigger shortcuts
+
+  @JInteract.mouse @JInteract.focus @R39 @R40 @R41
+  Scenario: Scroll interactive controls by focus and mouse with scoped IDs
+    When I navigate scoped interactive controls inside a scroll container by Tab, click and mouse wheel
+    Then tabbing reveals off-screen controls, wheel scrolls freely and backdrop clicks restore focus
+
+  @JInteract.workspace @R42
+  Scenario: Operate the dual-pane workspace with function keys, chords, paste and mouse
+    When I drive the dual-pane workspace with function keys, Alt chords, paste and pointer clicks
+    Then every modal, menu, filter and rename stays bounded and F10 exits cleanly
+
+  @JKit.forms @JKit.popover @R43 @R46
+  Scenario: Typed forms validate inputs, mask secrets and float anchored select popups
+    When I edit a form with text, masked password, anchored select and validation jump
+    Then cleartext secrets stay hidden, the dropdown commits and validation jumps to the field
+
+  @JKit.chrome @JKit.feedback @R44 @R45
+  Scenario: Chrome cards, deterministic spinners, alerts and non-modal toasts compose cleanly
+    When I compose cards, badges, spinners, dismissible alerts and corner toast stacks
+    Then toasts expire deterministically, stay clickable above selects and leave base controls active
+
+  @JKit.settings @R47
+  Scenario: Settings workspace prints a masked plain summary and stays silent in machine mode
+    When I capture the settings workspace with plain output
+    Then stderr summarizes the simulated settings with a masked token and zero escapes
+    When I capture the settings workspace with machine output
+    Then the fixture emits no UI output
+
+  @JEdit.textarea @JEdit.history @JEdit.clipboard @R48 @R49 @R51
+  Scenario: Multiline editor supports word motion, selection, undo/redo and OSC 52 copy
+    When I edit a multiline buffer with word motion, selection, undo, redo and Alt+C copy
+    Then edits round-trip through undo and redo and copy produces a valid bounded OSC 52 frame
+
+  @JEdit.fuzzy @R50
+  Scenario: Fuzzy search ranks prefix and word-boundary matches across Unicode text
+    When I query the fuzzy command palette with initials and accented Unicode text
+    Then ranked results outrank scattered matches and highlight matched clusters
+
+  @JEdit.commit @R52
+  Scenario: Commit message editor prints a clean plain draft and stays silent in machine mode
+    When I capture the commit editor with plain output
+    Then stderr summarizes the simulated commit draft with zero escapes
+    When I capture the commit editor with machine output
+    Then the fixture emits no UI output

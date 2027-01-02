@@ -3,6 +3,7 @@ package moonrockz.lander.logging
 import kyo.{
   Abort,
   Async,
+  AtomicRef,
   Clock,
   Duration,
   Emit,
@@ -17,35 +18,79 @@ import kyo.{
   <
 }
 import kyo.Fiber.Promise
+import moonrockz.lander.core.Quoted
+import moonrockz.lander.diagnostics.Diagnostic
 import scala.collection.immutable.Queue
 import scala.util.control.NonFatal
 
-enum LimitError:
-  case Events, Bytes, Record, Deadline
+/** The rule of the session limits that a value breaks, with that value. */
+enum LimitError derives CanEqual:
+  /** The queue takes no event. */
+  case Events(count: Int)
+
+  /** The queue takes no byte. */
+  case Bytes(count: Long)
+
+  /** A record can have no byte. */
+  case Record(count: Long)
+
+  /** A record at the limit `record` could never enter a queue with the limit `queue`. */
+  case RecordAboveQueue(record: Long, queue: Long)
+
+  /** The time limit of a drain is zero or has no end. */
+  case Deadline(limit: Duration)
+
+  /** Text for people that names the value and the rule. */
+  def message: String = this match
+    case Events(count) => s"Invalid queue event limit $count: it must be 1 or more"
+    case Bytes(count) => s"Invalid queue byte limit $count: it must be 1 or more"
+    case Record(count) => s"Invalid record byte limit $count: it must be 1 or more"
+    case RecordAboveQueue(record, queue) =>
+      s"Invalid record byte limit $record: it must not be more than the queue byte limit $queue"
+    case Deadline(limit) =>
+      s"Invalid drain limit ${limit.show}: it must be more than zero and have an end"
+end LimitError
+
 final case class Limits private (events: Int, bytes: Long, record: Long, deadline: Duration)
 object Limits:
   val standard: Limits = new Limits(1024, 8388608, 1048576, Duration.fromNanos(5000000000L))
+
+  /** The limits of a session, or the first rule that a value breaks. */
   def create(
       events: Int,
       bytes: Long,
       record: Long,
       deadline: Duration
   ): Result[LimitError, Limits] =
-    if events <= 0 then Result.fail(LimitError.Events)
-    else if bytes <= 0 then Result.fail(LimitError.Bytes)
-    else if record <= 0 || record > bytes then Result.fail(LimitError.Record)
+    if events <= 0 then Result.fail(LimitError.Events(events))
+    else if bytes <= 0 then Result.fail(LimitError.Bytes(bytes))
+    else if record <= 0 then Result.fail(LimitError.Record(record))
+    else if record > bytes then Result.fail(LimitError.RecordAboveQueue(record, bytes))
     else if deadline == Duration.Zero || deadline == Duration.Infinity then
-      Result.fail(LimitError.Deadline)
+      Result.fail(LimitError.Deadline(deadline))
     else Result.succeed(new Limits(events, bytes, record, deadline))
+end Limits
+
+/** The rule of a sink name that a text breaks, with the rule in words. */
+enum SinkNameRule(val text: String) derives CanEqual:
+  case Blank extends SinkNameRule("the name must not be empty")
+  case Nul extends SinkNameRule("the name has a NUL character")
+  case Control extends SinkNameRule("the name has a control character")
+
+/** A text that is no sink name, and the rule that it breaks. */
+final case class SinkNameError(input: String, rule: SinkNameRule) derives CanEqual:
+  /** Text for people. The input is quoted and escaped. */
+  def message: String = s"Invalid sink name ${Quoted.text(input)}: ${rule.text}"
 
 opaque type SinkName = String
 object SinkName:
-  enum Invalid:
-    case Blank, Control
-  def parse(s: String): Result[Invalid, SinkName] =
-    if s.isBlank then Result.fail(Invalid.Blank)
-    else if s.exists(_.isControl) then Result.fail(Invalid.Control)
-    else Result.succeed(s)
+  /** A name with at least one visible character and no control character. */
+  def parse(text: String): Result[SinkNameError, SinkName] =
+    text.find(_.isControl) match
+      case Some('\u0000') => Result.fail(SinkNameError(text, SinkNameRule.Nul))
+      case Some(_) => Result.fail(SinkNameError(text, SinkNameRule.Control))
+      case None if text.isBlank => Result.fail(SinkNameError(text, SinkNameRule.Blank))
+      case None => Result.succeed(text)
   val console: SinkName = "console"
   def file(id: SinkName): SinkName = "file." + id.value
   extension (name: SinkName) def value: String = name
@@ -75,6 +120,25 @@ final case class Destination(
 object Destination:
   /** One step of a destination. A step that only runs effects is one too. */
   type Step = Unit < (Async & Abort[SinkFault] & Emit[SinkFault])
+
+/** The destinations of a session that took one record, by their position in its reports. Two
+  * destinations can have the same target. One that took a record can still fail to write it, which
+  * only the report of the session shows.
+  */
+final private[lander] class Receipt private[logging] (takers: Vector[(Int, SinkTarget)]):
+  /** The part for the destinations with `target`, or none when none of them took the record. */
+  def at(target: SinkTarget): Option[Receipt] =
+    Option(takers.filter(_._2 == target)).filter(_.nonEmpty).map(new Receipt(_))
+
+  /** True when one of these destinations wrote each record that it took. `delivery` is the final
+    * report of the session that gave this receipt.
+    */
+  def written(delivery: Delivery): Boolean = takers.exists { (i, _) =>
+    val counts = delivery.destinations(i).counts
+    counts.lost == 0 && counts.unsettled == 0
+  }
+private[lander] object Receipt:
+  val none: Receipt = new Receipt(Vector.empty)
 
 /** Admission, shutdown and sequence barriers share one short critical section. Only the worker
   * performs destination I/O, always outside that section.
@@ -172,20 +236,35 @@ final class Session private (
       count(i)(_.taken)
       if failed(i) then lost(i)
     }
+
+  /** What came of one event.
+    *
+    * @param wake
+    *   the gate of the worker, when the worker waits
+    * @param failures
+    *   the destinations that could not render the event
+    * @param took
+    *   the destinations that the worker gives the event to
+    */
+  final private case class Admission(
+      wake: Option[Ack] = None,
+      failures: Vector[SinkFailure] = Vector.empty,
+      took: Receipt = Receipt.none
+  )
   private def admit(
       event: LogEvent,
       time: Instant,
       rules: FilterRules,
       ack: Ack
-  ): (Option[Ack], Vector[SinkFailure]) =
+  ): Admission =
     val current = Thread.currentThread()
     synchronized {
       if activeThreads.contains(current) then
         report = report.copy(reentrant = report.reentrant + 1)
-        (None, Vector.empty)
+        Admission()
       else if !open then
         report = report.copy(rejected = report.rejected + 1)
-        (None, Vector.empty)
+        Admission()
       else
         val _ = activeThreads.add(current)
         try
@@ -206,30 +285,35 @@ final class Session private (
             .toVector
           val renderFailures = newFailures.result()
           if lines.isEmpty then
-            if renderFailures.isEmpty then (None, renderFailures)
+            if renderFailures.isEmpty then Admission(failures = renderFailures)
             else if count >= limits.events then
               report = report.copy(full = report.full + 1)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
             else
               accept(record, selected)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
           else
             val bytes = lines.iterator
               .map(_._2.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong)
               .sum
             if bytes > limits.record then
               report = report.copy(oversized = report.oversized + 1)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
             else if count >= limits.events || bytes > limits.bytes - usedBytes then
               report = report.copy(full = report.full + 1)
-              (None, renderFailures)
+              Admission(failures = renderFailures)
             else
               accept(record, selected)
               pending = pending.enqueue(Work(record, lines, bytes, ack))
               last = Some(ack)
               count += 1
               usedBytes += bytes
-              (wake(), renderFailures)
+              Admission(
+                wake(),
+                renderFailures,
+                Receipt(lines.map((i, _) => i -> outputs(i).target))
+              )
+            end if
           end if
         finally
           val _ = activeThreads.remove(current)
@@ -295,22 +379,39 @@ final class Session private (
         open && outputs.indices.exists(i => eligible(i, category, level, rules))
       )
     }
-    def receive(event: LogEvent): Unit < Sync =
-      Session.activeSessions.get.map { active =>
-        if active.contains(Session.this) then
-          Sync.defer(Session.this.synchronized {
-            report = report.copy(reentrant = report.reentrant + 1)
-          })
-        else
-          for
-            rules <- filters.get
-            now <- Clock.now
-            ack <- Promise.init[Unit, Any]
-            outcome <- Sync.defer(admit(event, now, rules, ack))
-            _ <- signal(outcome._1)
-            _ <- Kyo.foreachDiscard(outcome._2)(notifyObserver)
-          yield ()
-      }
+    def receive(event: LogEvent): Unit < Sync = take(event).unit
+
+  private def take(event: LogEvent): Receipt < Sync =
+    Session.activeSessions.get.map { active =>
+      if active.contains(this) then
+        Sync.defer(synchronized {
+          report = report.copy(reentrant = report.reentrant + 1)
+          Receipt.none
+        })
+      else
+        for
+          rules <- filters.get
+          now <- Clock.now
+          ack <- Promise.init[Unit, Any]
+          // These two are one step, so an interrupt of this fiber cannot come between them. `admit`
+          // takes the gate of the worker. If nobody opened it, the worker would sleep for good.
+          admission <- Sync.Unsafe.defer {
+            val taken = admit(event, now, rules, ack)
+            taken.wake.foreach(_.unsafe.completeUnitDiscard())
+            taken
+          }
+          _ <- Kyo.foreachDiscard(admission.failures)(notifyObserver)
+        yield admission.took
+    }
+
+  /** Log `record`, and tell which destinations took it. */
+  private[lander] def offer(record: Diagnostic): Receipt < Sync =
+    AtomicRef.init(Receipt.none).map { took =>
+      val receipt: Logger = new Logger:
+        override def enabled(level: Level) = logger.enabled(level)
+        def receive(event: LogEvent) = take(event).map(took.set)
+      receipt.diagnostic(record).andThen(took.get)
+    }
 
   /** The counts and faults now. */
   def status: Delivery < Sync = Sync.defer(synchronized(snapshot))

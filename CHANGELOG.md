@@ -7,6 +7,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `LoggingSettings.withFiles` puts file destinations into the log settings of a program that has no
+  configuration file. It refuses two destinations that use one file set.
+
+### Changed
+
+- Each case of `LimitError` has the refused value, and `RecordAboveQueue` is a new case. Match
+  `LimitError.Events(count)` where you matched `LimitError.Events`.
+- `SinkName.parse` fails with a `SinkNameError`, which has the input and its `SinkNameRule`, in place of
+  `SinkName.Invalid`.
+
 ## [0.1.0] - 2026-12-30
 
 First public release of Moon-Lander for Scala, built with Scala 3.9.0 and Kyo 1.0.0-RC7.

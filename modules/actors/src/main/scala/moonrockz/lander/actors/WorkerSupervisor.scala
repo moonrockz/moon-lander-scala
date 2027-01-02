@@ -88,6 +88,9 @@ enum SupervisorEvent derives CanEqual:
   case IdleExpired(now: WorkerTime)
   case StopRequested(now: WorkerTime)
   case ChildExitedOrKilled(now: WorkerTime)
+  case HeartbeatOk
+  case HeartbeatMissed(reason: String, now: WorkerTime)
+end SupervisorEvent
 
 /** Ordered effects returned by `WorkerSupervisor.step` for the async shell to execute. */
 enum SupervisorAction derives CanEqual:
@@ -109,15 +112,20 @@ final class WorkerSupervisor private (
     val spec: WorkerSpec,
     val state: SupervisorState,
     val queue: PriorityCallQueue,
-    val restartTimestamps: Vector[WorkerTime]
+    val restartTimestamps: Vector[WorkerTime],
+    val missedHeartbeats: ActorCount
 ) derives CanEqual:
 
   private def withState(
       nextState: SupervisorState = state,
       nextQueue: PriorityCallQueue = queue,
-      nextRestarts: Vector[WorkerTime] = restartTimestamps
+      nextRestarts: Vector[WorkerTime] = restartTimestamps,
+      nextMissed: ActorCount = missedHeartbeats
   ): WorkerSupervisor =
-    new WorkerSupervisor(spec, nextState, nextQueue, nextRestarts)
+    val normalizedMissed = nextState match
+      case SupervisorState.Ready(_) => nextMissed
+      case _ => ActorCount.zero
+    new WorkerSupervisor(spec, nextState, nextQueue, nextRestarts, normalizedMissed)
 
   private def recordFailure(
       reason: String,
@@ -239,9 +247,30 @@ final class WorkerSupervisor private (
           // --- Ready ---
           case (SupervisorState.Ready(_), SupervisorEvent.CallArrived(callId, _, now)) =>
             (
-              withState(nextState = SupervisorState.Busy(callId, now)),
+              withState(
+                nextState = SupervisorState.Busy(callId, now),
+                nextMissed = ActorCount.zero
+              ),
               Vector(SupervisorAction.DispatchCall(callId))
             )
+          case (SupervisorState.Ready(_), SupervisorEvent.HeartbeatOk) =>
+            (withState(nextMissed = ActorCount.zero), Vector.empty)
+          case (SupervisorState.Ready(_), SupervisorEvent.HeartbeatMissed(reason, now)) =>
+            spec.heartbeat match
+              case None => (this, Vector.empty)
+              case Some(hb) =>
+                val nextMissed = missedHeartbeats.increment
+                if nextMissed.value >= hb.maxMissed.value then
+                  recordFailure(
+                    reason,
+                    now,
+                    Vector(
+                      SupervisorAction.KillWorker,
+                      SupervisorAction.RecordUnexpectedExit(reason)
+                    ),
+                    failQueuedOnBackoff = false
+                  )
+                else (withState(nextMissed = nextMissed), Vector.empty)
           case (
                 SupervisorState.Ready(_),
                 SupervisorEvent.WorkerExitedUnexpectedly(reason, now)
@@ -449,20 +478,27 @@ final class WorkerSupervisor private (
       this.spec == that.spec &&
       this.state == that.state &&
       this.queue == that.queue &&
-      this.restartTimestamps == that.restartTimestamps
+      this.restartTimestamps == that.restartTimestamps &&
+      this.missedHeartbeats == that.missedHeartbeats
     case _ => false
 
   override def hashCode(): Int =
-    (((spec.hashCode * 31 + state.hashCode) * 31 + queue.hashCode) * 31) +
-      restartTimestamps.hashCode
+    ((((spec.hashCode * 31 + state.hashCode) * 31 + queue.hashCode) * 31) +
+      restartTimestamps.hashCode) * 31 + missedHeartbeats.hashCode
 
   override def toString: String =
-    s"WorkerSupervisor(state=$state, queued=${queue.length}, restarts=${restartTimestamps.length})"
+    s"WorkerSupervisor(state=$state, queued=${queue.length}, restarts=${restartTimestamps.length}, missedHeartbeats=${missedHeartbeats.value})"
 end WorkerSupervisor
 
 object WorkerSupervisor:
   def init(spec: WorkerSpec = WorkerSpec.default): WorkerSupervisor =
-    new WorkerSupervisor(spec, SupervisorState.Idle, PriorityCallQueue.empty, Vector.empty)
+    new WorkerSupervisor(
+      spec,
+      SupervisorState.Idle,
+      PriorityCallQueue.empty,
+      Vector.empty,
+      ActorCount.zero
+    )
 
   /** Prune timestamps strictly older than the sliding window ending at `now`. Timestamps ahead of
     * `now` (e.g. backward wall-clock step) are retained so a clock adjustment cannot wipe an active

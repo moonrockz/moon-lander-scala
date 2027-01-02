@@ -94,16 +94,126 @@ class GalleryTest extends Test[Any]:
     assert(menu.press(Key.Escape).snapshot == open('7').snapshot)
   }
 
-  "R28 JGallery.browse each example stays reachable and bounded on resize" in {
+  "R36 JLayout.explore layout and scroll examples cycle modes and stay display-column bounded" in {
+    val layout = open('8')
+    assert(layout.text.contains("東京基地") && layout.text.contains("Estación"))
+    val wrapped = layout.press(Key.Text('a')).press(Key.Text('w'))
+    assert(wrapped.text.contains("SpaceAround") && wrapped.text.contains("Character"), wrapped.text)
+
+    val scroll = open('9')
+    assert(scroll.text.contains("Axes: Vertical") && scroll.text.contains("東京基地"))
+    val bottom = scroll.press(Key.End)
+    assert(bottom.text.contains("Mission briefing ready"), bottom.text)
+    val horiz = bottom.press(Key.Text('a'))
+    assert(horiz.text.contains("Axes: Horizontal") && horiz.text.contains("Offset: (0, 0)"))
+    val both = horiz.press(Key.Text('a')).press(Key.Right).press(Key.Right)
+    assert(both.text.contains("Axes: Both") && both.text.contains("Offset: (2, 0)"))
+    assert(both.snapshot.frame.lines.forall(_.width.count <= wide.columns.count))
+    val barsOff = both.press(Key.Text('b')).press(Key.Text('b'))
+    assert(!barsOff.text.contains("┃") && !barsOff.text.contains("━"))
+  }
+
+  "R28 R36 R42 JGallery.browse each example stays reachable and bounded on resize" in {
     Gallery.Sample.values.foreach { sample =>
-      val app = open(('1' + sample.ordinal).toChar)
+      val app = open(sample.hotkey)
       for size <- Seq(wide, narrow, Viewport(Columns(6), Rows(2)), Viewport(Columns(1), Rows(1))) do
         val small = app.resize(size)
-        assert(small.focus.contains(Id("preview")) && small.conflicts.isEmpty, sample.toString)
-        assert(small.text.linesIterator.size <= size.rows.count)
-        assert(small.text.linesIterator.forall(_.length <= size.columns.count))
-        assert(small.press(Key.Tab).focus.contains(Id("catalog")))
+        val inPreview =
+          small.focus.exists(id => id == Id("preview") || id.stripPrefix(Id("preview")).isDefined)
+        assert(
+          inPreview && small.conflicts.isEmpty,
+          s"$sample size=$size focus=${small.focus} conflicts=${small.conflicts}"
+        )
+        assert(small.snapshot.frame.lines.size <= size.rows.count)
+        assert(small.snapshot.frame.lines.forall(_.width.count <= size.columns.count))
+        var cur = small
+        var reachedCatalog = false
+        var steps = 0
+        while !reachedCatalog && steps < 12 do
+          cur = cur.press(Key.Tab)
+          steps += 1
+          if cur.focus.contains(Id("catalog")) then reachedCatalog = true
+        assert(reachedCatalog, s"Tab did not return to catalog for $sample")
+      end for
     }
     succeed
+  }
+
+  "R42 JInteract.workspace gallery Interact example supports chords, paste, interactive scroll and backdrop dismiss" in {
+    val inter = open('0')
+    assert(inter.focus.contains(Id("preview") / Id("pulse")))
+    val pulsed = inter.press(Key.F5)
+    assert(pulsed.text.contains("Hits: 1") && pulsed.text.contains("F5 pulse"))
+    val reset = pulsed.press(Key.alt(ChordKey.Alpha(Letter.R)))
+    assert(reset.text.contains("Hits: 0") && reset.text.contains("Alt+R reset"))
+
+    // Tab to Edit note, open modal input, paste hostile text + emoji, save
+    val noteBtn = reset.press(Key.Tab)
+    assert(noteBtn.focus.contains(Id("preview") / Id("note")))
+    val saved = noteBtn.press(Key.Enter).paste("q\u001b[31m 東京\n").press(Key.Enter)
+    assert(!saved.stopped && saved.text.contains("Ready 🚀q?[31m 東京"))
+
+    // Open backdrop dialog and dismiss by clicking outside its centered rectangle
+    val modal = saved.press(Key.Tab).press(Key.Enter)
+    assert(modal.focus.contains(Id("detail")) && modal.text.contains("Downlink"))
+    val dismissed = modal.click(Columns(0), Rows(0))
+    assert(dismissed.focus.contains(Id("preview") / Id("modal")))
+
+    // Tab down to off-screen bottom button triggers focus-driven scroll so Bottom command becomes visible
+    val atBottom = dismissed.press(Key.Tab).press(Key.Tab).press(Key.Tab)
+    assert(atBottom.focus.contains(Id("preview") / Id("bottom")))
+    assert(atBottom.text.contains("Bottom command"))
+  }
+
+  "R43 R44 R45 R46 R47 JKit.settings gallery Forms and Feedback examples exercise forms, select, badges, spinner, popover and toasts" in {
+    // Forms ('f'): inline textField absorbs 'q', passwordField masks secret, select commits Scala.js
+    val forms = open('f')
+    assert(forms.focus.contains(Id("preview") / Id("name")))
+    assert(!forms.text.contains("s3cr3t") && forms.text.contains("••••••"))
+    val typedQ = forms.press(Key.Text('q'))
+    assert(!typedQ.stopped && typedQ.text.contains("lander-nodeq"))
+    val onSelect = typedQ.press(Key.Tab).press(Key.Tab)
+    assert(onSelect.focus.contains(Id("preview") / Id("target")))
+    val chosenJs = onSelect.press(Key.Enter).press(Key.Down).press(Key.Enter)
+    assert(
+      chosenJs.text.contains("Scala.js") && chosenJs.focus.contains(Id("preview") / Id("target"))
+    )
+
+    // Feedback ('p'): badges, deterministic spinner step, toast click-to-dismiss and anchored popover
+    val feedback = open('p')
+    assert(feedback.text.contains("INFO") && feedback.text.contains("WARN"))
+    val stepped = feedback.press(Key.Enter)
+    assert(stepped.text.contains("frame 1"))
+    val pushedToast = stepped.press(Key.Tab).press(Key.Tab).press(Key.Enter)
+    assert(pushedToast.text.contains("Notification") && pushedToast.text.contains("Toasts: 1"))
+    val dismissedToast = pushedToast.click(Columns(70), Rows(1))
+    assert(dismissedToast.text.contains("Toasts: 0"))
+    val popOpen = dismissedToast.press(Key.Tab).press(Key.Enter)
+    assert(popOpen.text.contains("Anchored popover"))
+    val popClosed = popOpen.click(Columns(0), Rows(0))
+    assert(!popClosed.text.contains("Anchored popover"))
+  }
+
+  "R48 R49 R50 R51 R52 JEdit.commit gallery Editor and Fuzzy examples exercise textArea, undo/redo, copy and fuzzyPalette" in {
+    // Editor ('e'): multiline edit, undo/redo, select all + Alt+C copy emits Action.Copy
+    val ed = open('e')
+    assert(ed.focus.contains(Id("preview") / Id("area")))
+    val typed = ed.press(Key.Enter).press(Key.Text('q')).press(Key.Text('k'))
+    assert(!typed.stopped && typed.text.contains("qk"))
+    val undone = typed.press(Key.Ctrl(Control.Z))
+    assert(!undone.text.contains("qk"))
+    val redone = undone.press(Key.Ctrl(Control.Y))
+    assert(redone.text.contains("qk"))
+    val copied = redone.press(Key.Ctrl(Control.A)).press(Key.alt(ChordKey.Alpha(Letter.C)))
+    assert(copied.clipboard.exists(_.text.text.contains("qk")))
+    assert(copied.text.contains("Copied"))
+
+    // Fuzzy ('z'): open fuzzyPalette, search 'café' against NFD 'Cafe\u0301' and pick match
+    val fz = open('z')
+    assert(fz.focus.contains(Id("preview") / Id("open-fuzzy")))
+    val pal = fz.press(Key.Enter)
+    assert(pal.focus.contains(Id("fuzzy-pal")))
+    val picked = pal.paste("café").press(Key.Enter)
+    assert(picked.text.contains("Inspect Cafe\u0301 checksum"), picked.text)
   }
 end GalleryTest

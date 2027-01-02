@@ -285,5 +285,6 @@ has no process API for each target. They start the JVM program (`logProgramsJVM`
 the linked Node.js program (`nodeLogPrograms`) and the linked Scala Native program
 (`nativeLogPrograms`) as processes, and read the output and the files. They also
 kill a writer, and on Linux and Windows they let a JVM writer and a Scala Native
-writer compete for one file set. `logging-sinks` stays `partial` for the programs
-that run a host with a log session.
+writer compete for one file set. The programs with a host and a log session
+(R620 to R623) run in the same way. `logging-sinks` stays `partial` for the
+programs that get a real signal or read a configuration file.

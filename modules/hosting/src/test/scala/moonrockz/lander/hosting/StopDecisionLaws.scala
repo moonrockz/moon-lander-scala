@@ -1,6 +1,6 @@
 package moonrockz.lander.hosting
 
-import kyo.*
+import kyo.{ExitCode as _, *}
 import kyo.test.*
 import kyo.test.prop.*
 import moonrockz.lander.testkit.must

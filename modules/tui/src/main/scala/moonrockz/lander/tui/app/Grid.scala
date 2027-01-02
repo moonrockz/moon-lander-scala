@@ -1,6 +1,6 @@
 package moonrockz.lander.tui.app
 
-import moonrockz.lander.tui.{Columns, Rows, Style}
+import moonrockz.lander.tui.{Columns, PrintableCells, Rows, Style, Unicode}
 
 /** Immutable data grid. Row keys survive sorting and data refreshes. */
 final case class Grid[A, K] private (
@@ -55,8 +55,11 @@ final case class Grid[A, K] private (
       copy(cursor = Cursor.Editing(id, value.copy(error = Some(reason))))
     input match
       case Key.Escape => copy(cursor = Cursor.Browsing(id))
-      case Key.Backspace => typing(value.text.dropRight(1))
-      case Key.Text(c) if c >= ' ' && c <= '~' => typing(value.text + c)
+      case Key.Backspace =>
+        val kept = PrintableCells.sanitize(value.text).clusters.dropRight(1)
+        typing(PrintableCells.fromClusters(kept).value)
+      case Key.Text(c) if Unicode.isKeyChar(c) => typing(value.text + c)
+      case Key.Cluster(kc) => typing(value.text + kc.value)
       case Key.Enter =>
         val result = for
           row <- current
@@ -71,6 +74,14 @@ final case class Grid[A, K] private (
       case _ => this
     end match
   end edit
+
+  private[app] def paste[M](text: PasteText, change: Grid[A, K] => M): Option[M] =
+    cursor match
+      case Cursor.Editing(id, value) =>
+        val inserted = text.singleLine.value
+        if inserted.isEmpty then None
+        else Some(change(copy(cursor = Cursor.Editing(id, Draft(value.text + inserted, None)))))
+      case _ => None
 
   private[app] def handle[M](input: Key, change: Grid[A, K] => M, activate: A => M): Option[M] =
     cursor match

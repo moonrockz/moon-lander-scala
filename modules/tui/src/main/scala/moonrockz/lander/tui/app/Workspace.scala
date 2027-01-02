@@ -5,18 +5,22 @@ import moonrockz.lander.tui.{View as Block, *}
 /** A reusable action for a focused view and its help strip. First matching shortcut wins. */
 final case class Shortcut[+M](key: Key, label: String, message: M):
   def hint: Line = hint(Theme.dark)
+
   def hint(theme: Theme): Line =
     val name = key match
       case Key.Text(' ') => "Space"
       case Key.Text(c) => c.toString
+      case Key.Cluster(kc) => kc.value
       case Key.Escape => "Esc"
       case Key.Ctrl(letter) => s"Ctrl+$letter"
+      case Key.Chord(chord) => chord.label
       case other => other.toString
     val keyPart = Line.plain(name, Tone.Active)
     val caption = Line.plain(" " + label, Tone.Hint)
     def part(value: Line, role: Role) =
       theme.roles.get(role).fold(value)(s => value.paint(theme.normal ++ s))
     part(keyPart, Role.Hotkey) ++ part(caption, Role.Caption)
+end Shortcut
 
 object Shortcut:
   private[app] def row(keys: Seq[Shortcut[?]], theme: Theme, width: Columns): Line =
@@ -59,12 +63,20 @@ object Workspace:
 
   private def deck[M](panes: Vector[View[M]]): View[M] = new View((size, theme) =>
     val parts = panes.map(_.layout(size, theme))
-    parts.reverseIterator.find(_.routing != Routing.Normal).getOrElse {
+    parts.reverseIterator.find(p => p.routing != Routing.Normal || p.portals.nonEmpty).getOrElse {
+      def activePane(focus: Drawing): Option[Layout[M]] =
+        parts
+          .find(_.targets.exists(t => focus.pane.contains(t.id)))
+          .orElse(parts.headOption)
       Layout(
         parts.flatMap(_.bindings),
-        focus =>
-          val selected = parts.find(_.targets.exists(t => focus.pane.contains(t.id)))
-          selected.orElse(parts.headOption).fold(Block.empty)(_.draw(focus))
+        focus => activePane(focus).fold(Block.empty)(_.draw(focus)),
+        Routing.Normal,
+        focus => activePane(focus).fold(Vector.empty)(_.regionsFor(focus)),
+        None,
+        focus => activePane(focus).fold(Vector.empty)(_.anchorsFor(focus)),
+        Vector.empty,
+        focus => activePane(focus).fold(Vector.empty)(_.toastsFor(focus))
       )
     }
   )

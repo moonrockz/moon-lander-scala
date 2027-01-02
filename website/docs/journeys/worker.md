@@ -134,5 +134,6 @@ and the status as they are.
 
 For a parent-owned process, see [Embed and control a host](parent.md).
 The worker delegates configured execution to `ConfiguredHost.run` and
-selects the installed signal adapter explicitly. A parent can keep its own
+selects the installed signal adapter explicitly. For Node.js and Scala Native see
+[Take the log settings from a file](parent.md#take-the-log-settings-from-a-file). A parent can keep its own
 listeners, request a child stop and receive completion without exiting.

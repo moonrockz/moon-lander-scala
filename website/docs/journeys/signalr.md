@@ -108,6 +108,9 @@ group changes.
   `onConnected` succeeded. A close first cancels the running handlers and waits
   until they released what they hold, then runs `onDisconnected`, then removes the
   membership. A close lets an `onConnected` that still runs finish.
+  As in ASP.NET Core, the hub adds a connection just after it answers the
+  handshake, so a message that it sends at that moment can miss the new client.
+  A client that made one call and has the answer is surely added.
   `HubRuntime.stop` closes all sessions at the same time and returns after each of
   them ended. [Set the time of the connect and disconnect handlers](#set-the-time-of-the-connect-and-disconnect-handlers)
   tells how long it waits. Per-connection

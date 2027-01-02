@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture
 import kyo.*
 import kyo.net.NetTlsConfig
 import kyo.test.*
+import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.signalr.{AccessToken, HubUrl, SizeLimit}
 import moonrockz.lander.signalr.testkit.{Limits, Names, Tokens}
 import moonrockz.lander.testkit.{OwnThread, must}
@@ -85,7 +86,7 @@ abstract class KyoNetTransportContract extends Test[Async]:
       serve(plainListener())(fragmentedSession).map { served =>
         Abort
           .run[TransportFailure](
-            exchange(new KyoNetTransport(), url("http", served.port), served)
+            exchange(new KyoNetTransport(PatientClose), url("http", served.port), served)
           )
           .map { result =>
             val (first, last, seen) = must(result)
@@ -225,6 +226,11 @@ end KyoNetTransportContract
 
 /** A server for one connection on a plain Java socket, and the frames that it reads. */
 object RawServer:
+  /** The close wait of a case that is not about that wait. A busy machine with few processors can
+    * need more than the 5 seconds of the default before the client writes its Close frame.
+    */
+  val PatientClose: TimeLimit = Limits.seconds(60)
+
   /** Marks the end of the input of the client in what a session saw. It is no opcode. */
   val EndOfInput: Int = -1
 

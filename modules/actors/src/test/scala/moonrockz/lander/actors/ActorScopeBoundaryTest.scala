@@ -1,6 +1,7 @@
 package moonrockz.lander.actors
 
 import kyo.{Admission as _, *}
+import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.testkit.must
@@ -11,7 +12,7 @@ class ActorScopeBoundaryTest extends Test[Async]:
   private def awaitUntil(cond: Boolean < Sync): Unit < Async =
     cond.map {
       case true => ()
-      case false => Fiber.use(Async.defer(()))(_.get).andThen(awaitUntil(cond))
+      case false => Clock.let(Clock.live)(Async.sleep(1.milli)).andThen(awaitUntil(cond))
     }
   private def actorName(text: String): ActorName = must(ActorName.parse(text))
   private def ms(n: Int): TimeLimit = must(TimeLimit.ofMillis(n))
@@ -1320,74 +1321,94 @@ class ActorScopeBoundaryTest extends Test[Async]:
 
   "R562 R594 J214-C6 Observed structured scope immediate Receive.done and immediate failure always emit ordered Started then Ended" in check {
     final case class ImmediateErr(msg: String) extends Exception(msg)
-    Actors.events.map { events =>
-      for
-        log <- AtomicRef.init(Vector.empty[ActorEvent])
-        observer <- events.runtime.start(()) { (_, ev: ActorEvent) =>
-          log.updateAndGet(_ :+ ev).andThen(Next.Continue(()))
-        }
-        _ <- events.subscribe(observer.ref.eventTarget(identity))
-        addrs <- events.runtime.scope { scope =>
-          for
-            a1 <- scope.startReceive(Receive.done[Int, Int](42))
-            r1 <- a1.join
-            a2 <- scope.startReceiveWith[Int, Int]()(_ => Receive.done(99))
-            r2 <- a2.join
-          yield (a1.address, a2.address, r1, r2)
-        }
-        failAddrCell <- AtomicRef.init(Option.empty[ActorAddress])
-        failRes <- Abort.run[StartError | Throwable] {
-          events.runtime.scope { scope =>
+    enum FailPacing derives CanEqual:
+      case Direct, YieldBeforeRecord
+
+    def verifyOnce(pacing: FailPacing) =
+      Actors.events.map { events =>
+        for
+          log <- AtomicRef.init(Vector.empty[ActorEvent])
+          observer <- events.runtime.start(()) { (_, ev: ActorEvent) =>
+            log.updateAndGet(_ :+ ev).andThen(Next.Continue(()))
+          }
+          reg <- events.subscribe(observer.ref.eventTarget(identity))
+          addrs <- events.runtime.scope { scope =>
             for
-              a3 <- scope.startReceive(Receive.eval[Int, Int](Abort.fail(ImmediateErr("now"))))
-              _ <- failAddrCell.set(Some(a3.address))
-              _ <- a3.join
-            yield ()
+              a1 <- scope.startReceive(Receive.done[Int, Int](42))
+              r1 <- a1.join
+              a2 <- scope.startReceiveWith[Int, Int]()(_ => Receive.done(99))
+              r2 <- a2.join
+            yield (a1.address, a2.address, r1, r2)
           }
-        }
-        a3Addr <- failAddrCell.get
-        _ <- awaitUntil(log.get.map { evs =>
-          evs.exists {
-            case ActorEvent.Ended(a, _) if a == addrs._1 => true
-            case _ => false
-          } && evs.exists {
-            case ActorEvent.Ended(a, _) if a == addrs._2 => true
-            case _ => false
-          } && evs.exists {
-            case ActorEvent.Ended(a, _) if a3Addr.contains(a) => true
-            case _ => false
+          failAddrCell <- AtomicRef.init(Option.empty[ActorAddress])
+          failRes <- Abort.run[StartError | Throwable] {
+            events.runtime.scope { scope =>
+              for
+                a3 <- scope.startReceive(Receive.eval[Int, Int](Abort.fail(ImmediateErr("now"))))
+                // When `a3` fails immediately it can cancel this owner scope (R608) before the
+                // next step executes, so `failAddrCell` may stay `None`.
+                _ <- pacing match
+                  case FailPacing.Direct => Sync.defer(())
+                  case FailPacing.YieldBeforeRecord => Clock.let(Clock.live)(Async.sleep(5.millis))
+                _ <- failAddrCell.set(Some(a3.address))
+                _ <- a3.join
+              yield ()
+            }
           }
-        })
-        allEvents <- log.get
-      yield
-        assert(addrs._3 == ReceiveEnd.Finished(42) && addrs._4 == ReceiveEnd.Finished(99))
-        val e1 = allEvents.collect {
-          case e @ ActorEvent.Started(a) if a == addrs._1 => e
-          case e @ ActorEvent.Ended(a, _) if a == addrs._1 => e
-        }
-        val e2 = allEvents.collect {
-          case e @ ActorEvent.Started(a) if a == addrs._2 => e
-          case e @ ActorEvent.Ended(a, _) if a == addrs._2 => e
-        }
-        val e3 = allEvents.collect {
-          case e @ ActorEvent.Started(a) if a3Addr.contains(a) => e
-          case e @ ActorEvent.Ended(a, _) if a3Addr.contains(a) => e
-        }
-        assert(
-          e1 == Vector(ActorEvent.Started(addrs._1), ActorEvent.Ended(addrs._1, ActorEnd.Completed))
-        )
-        assert(
-          e2 == Vector(ActorEvent.Started(addrs._2), ActorEvent.Ended(addrs._2, ActorEnd.Completed))
-        )
-        assert(failRes.failure.contains(ImmediateErr("now")))
-        assert(
-          e3 == Vector(
-            ActorEvent.Started(a3Addr.get),
-            ActorEvent.Ended(a3Addr.get, ActorEnd.Failed(ImmediateErr("now")))
+          // `events.runtime.scope` returns only after `a1`, `a2`, and `a3` have published `Ended`
+          // to `EventHub` and settled; draining `observer` delivers every queued event without
+          // busy-spinning and fails fast if any event were ever lost or delayed past scope exit.
+          _ <- reg.unsubscribe
+          _ <- observer.drain
+          capturedA3 <- failAddrCell.get
+          allEvents <- log.get
+        yield
+          assert(addrs._3 == ReceiveEnd.Finished(42) && addrs._4 == ReceiveEnd.Finished(99))
+          val e1 = allEvents.collect {
+            case e @ ActorEvent.Started(a) if a == addrs._1 => e
+            case e @ ActorEvent.Ended(a, _) if a == addrs._1 => e
+          }
+          val e2 = allEvents.collect {
+            case e @ ActorEvent.Started(a) if a == addrs._2 => e
+            case e @ ActorEvent.Ended(a, _) if a == addrs._2 => e
+          }
+          val otherAddrs = allEvents.collect {
+            case ActorEvent.Started(a) if a != addrs._1 && a != addrs._2 => a
+            case ActorEvent.Ended(a, _) if a != addrs._1 && a != addrs._2 => a
+          }.distinct
+          assert(otherAddrs.size == 1)
+          val a3Addr = otherAddrs.head
+          assert(capturedA3.forall(_ == a3Addr))
+          val e3 = allEvents.collect {
+            case e @ ActorEvent.Started(a) if a == a3Addr => e
+            case e @ ActorEvent.Ended(a, _) if a == a3Addr => e
+          }
+          assert(
+            e1 == Vector(
+              ActorEvent.Started(addrs._1),
+              ActorEvent.Ended(addrs._1, ActorEnd.Completed)
+            )
           )
-        )
-      end for
-    }
+          assert(
+            e2 == Vector(
+              ActorEvent.Started(addrs._2),
+              ActorEvent.Ended(addrs._2, ActorEnd.Completed)
+            )
+          )
+          assert(failRes.failure.contains(ImmediateErr("now")))
+          assert(
+            e3 == Vector(
+              ActorEvent.Started(a3Addr),
+              ActorEvent.Ended(a3Addr, ActorEnd.Failed(ImmediateErr("now")))
+            )
+          )
+        end for
+      }
+
+    for
+      _ <- Kyo.foreachDiscard(1 to 20)(_ => verifyOnce(FailPacing.Direct).unit)
+      _ <- verifyOnce(FailPacing.YieldBeforeRecord).unit
+    yield ()
   }
 
   "R606 J214-C8 External Destination reply reports Expired whenever timeout or cancellation wins" in ActorTestClock

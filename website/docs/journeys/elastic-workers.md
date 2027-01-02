@@ -1,10 +1,12 @@
-# Scale supervised worker pools and route named services (J2.15)
+# Scale supervised worker pools, route services, and extend worker sessions (J2.15–J2.16)
 
-Use `ManagedPool` (via `ManagedWorkerPlatform`, mixed into `Actors`) to run
-supervised worker sessions with per-slot restart budgets, elastic scaling driven
-by portable unsigned 64-bit rendezvous placement, safe membership handoffs with
-key fencing, bounded admission and request deadlines, and isolated named routing
-through `ServiceDirectory`.
+Use `ManagedPool` and `ProgressivePool` (via `ManagedWorkerPlatform`, mixed into
+`Actors`) to run supervised worker sessions with per-slot restart budgets,
+elastic scaling driven by portable unsigned 64-bit rendezvous placement, safe
+membership handoffs with key fencing, bounded admission and request deadlines,
+isolated named routing through `ServiceDirectory`, optional coalescing of
+waiting reads, ordered progressive partial replies, opt-in idempotent retries,
+and optional idle session heartbeats.
 
 ## Elastic keyed pools, restart budgets, and rendezvous placement
 
@@ -94,8 +96,8 @@ def runFirstAvailableWithDeadlines(
     ) { _ =>
       ManagedSession.inMemory[Int, Int]((_, n) => n * 10)
     }
-    cutoff <- Clock.deadline(100.millis)
-    budget <- Clock.deadline(1.second)
+    cutoff <- Clock.deadline(5.seconds)
+    budget <- Clock.deadline(10.seconds)
     fast <- pool.call(
       2,
       priority = CallPriority.Interactive,
@@ -175,8 +177,165 @@ def runNamedServiceDirectory(
   queue and admission isolation between registered services.
 - `directory.shutdown` shuts down every registered pool cleanly.
 
+## Opt-in coalescing of waiting reads and idempotent retries (J2.16)
+
+```scala
+// example:coalescing-and-retry
+final case class CoalesceAndRetrySummary(
+    sharedReplyA: String,
+    sharedReplyB: String,
+    sharedInvocations: Int,
+    recoveredReply: String
+)
+
+def runCoalescingAndRetry(
+    platform: ManagedWorkerPlatform
+): CoalesceAndRetrySummary < (Async & Scope & Abort[Any]) =
+  for
+    size <- Abort.get(PoolSize.of(1))
+    limits <- Abort.get(QueueLimits.of(pending = 4, waiters = 1))
+    maxRetries <- Abort.get(RetryCount.of(2))
+    delay <- Abort.get(TimeLimit.ofMillis(10))
+    budget <- Abort.get(RetryBudget.of(maxRetries, Vector(delay)))
+    holdStarted <- Fiber.Promise.init[Unit, Any]
+    holdRelease <- Fiber.Promise.init[Unit, Any]
+    profileRuns <- AtomicInt.init(0)
+    retryAttempts <- AtomicInt.init(0)
+    retryPolicy = WorkerRetryPolicy.Idempotent(
+      budget = budget,
+      retryable = {
+        case ManagedPoolError.Failed(_) => true
+        case _ => false
+      }
+    )
+    pool <- platform.managedPoolWithCoalescing[String, String](
+      sizing = PoolSizing.Fixed(size),
+      dispatch = DispatchPolicy.FirstAvailable,
+      limits = limits,
+      coalesce = (a, b) => a == b,
+      spec = WorkerSpec.default.withRestartPolicy(RestartPolicy.Temporary)
+    ) { _ =>
+      ManagedSession.inMemory[String, String]((_, req) =>
+        req match
+          case "hold" =>
+            holdStarted.completeUnitDiscard.andThen(holdRelease.get).andThen("held")
+          case "tenant-a:profile" =>
+            profileRuns.incrementAndGet.andThen(s"ok:$req")
+          case "flaky-read" =>
+            retryAttempts.incrementAndGet.map { n =>
+              if n == 1 then Abort.fail(new RuntimeException("transient")) else s"ok:$req"
+            }
+          case other => s"ok:$other"
+      )
+    }
+    active <- Fiber.init(pool.call("hold"))
+    _ <- holdStarted.get
+    fa <- Fiber.init(pool.call("tenant-a:profile"))
+    fb <- Fiber.init(pool.call("tenant-a:profile"))
+    _ <- moonrockz.lander.testkit.Waits.eventually(pool.metrics)(_.pending.value == 2)
+    _ <- holdRelease.completeUnitDiscard
+    _ <- active.get
+    a <- fa.get
+    b <- fb.get
+    runs <- profileRuns.get
+    recovered <- pool.callWithRetry("flaky-read", retryPolicy)
+    _ <- pool.shutdown
+  yield CoalesceAndRetrySummary(a, b, runs, recovered)
+  end for
+end runCoalescingAndRetry
+```
+
+- `managedPoolWithCoalescing` keeps coalescing off by default (`managedPool`
+  never merges waiting calls) and only merges waiting requests of the same
+  priority tier and routing owner when the caller-supplied `coalesce` predicate
+  declares them fully interchangeable (including caller authorization and
+  freshness context). Each caller keeps its own pending permit, `Clock.Deadline`,
+  and independent cancellation.
+- `WorkerRetryPolicy.NoRetry` remains the default on every `ManagedPool`,
+  `ProgressivePool`, and `ServiceDirectory`. Opting in via `callWithRetry` with
+  `WorkerRetryPolicy.Idempotent(budget, retryable)` retries only failures accepted by
+  the classifier within `maxRetries` and the caller's original absolute
+  `Clock.Deadline` and never replays worker `Abort.panic` defects. Built-in
+  pools wake waiting retries immediately on pool shutdown; custom external
+  `ManagedPool` implementations using the default `callWithRetry` fallback stop
+  on the next attempt boundary.
+
+## Progressive partial replies and opt-in session heartbeats (J2.16)
+
+```scala
+// example:progressive-and-heartbeats
+final case class ProgressiveHeartbeatSummary(
+    partials: Vector[String],
+    finalReply: String,
+    probedReply: Int,
+    probeObserved: Boolean
+)
+
+def runProgressiveAndHeartbeats(
+    platform: ManagedWorkerPlatform
+): ProgressiveHeartbeatSummary < (Async & Scope & Abort[Any]) =
+  val partials = scala.collection.mutable.ArrayBuffer.empty[String]
+  for
+    size <- Abort.get(PoolSize.of(1))
+    limits <- Abort.get(QueueLimits.of(pending = 2, waiters = 1))
+    interval <- Abort.get(TimeLimit.ofMillis(10))
+    maxMissed <- Abort.get(MissedProbeLimit.of(2))
+    heartbeat = HeartbeatSpec.of(interval, maxMissed)
+    probeSeen <- Fiber.Promise.init[Unit, Any]
+    progPool <- platform.progressivePool[String, String, String](
+      sizing = PoolSizing.Fixed(size),
+      dispatch = DispatchPolicy.FirstAvailable,
+      limits = limits
+    ) { _ =>
+      ProgressiveSession.inMemory[String, String, String]((_, req, emit) =>
+        Sync.defer {
+          emit(s"$req:parsed")
+          emit(s"$req:compiled")
+          s"$req:ready"
+        }
+      )
+    }
+    finalReply <- progPool.call(
+      "module-a",
+      onPartial = p => partials.synchronized { val _ = partials += p }
+    )
+    _ <- progPool.shutdown
+    probedPool <- platform.managedPool[Int, Int](
+      sizing = PoolSizing.Fixed(size),
+      dispatch = DispatchPolicy.FirstAvailable,
+      limits = limits,
+      spec = WorkerSpec.default.withHeartbeat(heartbeat)
+    ) { _ =>
+      ManagedSession
+        .inMemory[Int, Int]((_, n) => n * 2)
+        .map(_.withProbe(() => probeSeen.completeUnitDiscard))
+    }
+    probedReply <- probedPool.call(21)
+    _ <- probeSeen.get
+    _ <- probedPool.shutdown
+  yield ProgressiveHeartbeatSummary(partials.toVector, finalReply, probedReply, true)
+  end for
+end runProgressiveAndHeartbeats
+```
+
+- `ProgressivePool` and `ProgressiveSession` stream ordered typed partial
+  updates `P` to `onPartial` before the final reply `A`. Once a call settles,
+  times out, cancels, fails, exits naturally, or the pool shuts down, its
+  emission gate closes before settlement is published so late post-terminal
+  updates are dropped.
+- Heartbeats are disabled by default (`WorkerSpec.default.heartbeat == None`),
+  skipping heartbeat scheduling and probes for local in-process workers.
+  Configuring both `WorkerSpec.withHeartbeat(HeartbeatSpec.of(interval, maxMissed))`
+  and `ManagedSession.withProbe` (or `ProgressiveSession.withProbe`) runs
+  liveness probes only while the slot is idle (`Ready`), resets consecutive
+  misses on a healthy probe, fences probes before incoming calls or teardown
+  touch the session adapter, and kills unresponsive sessions strictly before
+  emitting `WorkerEvent.UnexpectedExit`.
+
 Extend `moonrockz.lander.actors.tck.ElasticWorkerContract`,
-`moonrockz.lander.actors.tck.RendezvousAndPolicyContract`, and
-`moonrockz.lander.actors.tck.ServiceDirectoryContract` with a
+`moonrockz.lander.actors.tck.RendezvousAndPolicyContract`,
+`moonrockz.lander.actors.tck.ServiceDirectoryContract`,
+`moonrockz.lander.actors.tck.CoalescingAndRetryContract`, and
+`moonrockz.lander.actors.tck.ProgressiveAndHeartbeatContract` with a
 `ManagedWorkerPlatform`. Run the built-in implementation across all three targets
 with `sbt "actorsTckJVM/testFull; actorsTckJS/testFull; actorsTckNative/testFull"`.

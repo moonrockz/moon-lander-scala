@@ -1910,14 +1910,14 @@ The pinned `logging-sinks` scenarios about the console and the text:
 | Pinned requirement and scenario | Scala evidence |
 | --- | --- |
 | Literate console output: "Styled values are distinct from text" | R605 "each JSON type of a value has its own style" and "literate output without styles equals plain output for each event" |
-| Literate console output: "Application output stays separate" | R606 "the default console writes to standard error, and standard output stays free", and `console_output.feature` |
+| Literate console output: "Application output stays separate" | R606 "Application output stays separate: the default console writes to standard error", and `console_output.feature` |
 | Explicit console color policy: "Redirected and unknown terminals stay plain" | R605 "Auto colors need a color terminal, no NO_COLOR and a terminal that is not dumb", and R606 "redirected output is plain for Auto and has styles for Always" |
 | Explicit console color policy: "NO_COLOR and explicit force" | R605, the same test, and R607 "the hint comes from the environment of the process" |
 | Log text cannot inject terminal commands: "A property contains an ANSI sequence" | R604 "control characters become visible text before any style", the law "no input adds a style, a control character or a line without its indent", and `console_output.feature` |
 | Readable and JSON Lines file formats: "Human-readable file output" | R604 "text file output matches the examples byte for byte" |
 | Opt-in console and text context rendering: both scenarios | R604 "console and text formatting omit context by default and render escaped context on opt-in" |
 | Sink failures are observable and isolated: "File output fails but console output survives" | In part. R606 "a console without a reader stops, and another destination goes on" has the two roles exchanged. |
-| Portable formatting and host-only I/O: "Unsupported browser runtime" | R607 "a runtime without process streams has an unknown terminal and a failed write". No session installs a console by itself. |
+| Portable formatting and host-only I/O: "Unsupported browser runtime" | R607 "a runtime without process streams has an unknown terminal and a failed write". No session installs a console by itself. Since J1.28 R640 shows it in three browsers. |
 
 `ConsoleIoContract` reads what the streams got without the adapter. On the JVM and Node.js its two
 streams are real streams that lead to files. On Scala Native they are the standard streams of the
@@ -2058,10 +2058,10 @@ the child process.
 | `on js, an ownership marker left by a crash stops only its file set` | R613 "an ownership marker left by a crash stops only its file set", on Node.js |
 | `a writer in another process stops a second one, and only until its process is killed` | R613, same name, for each pair of the JVM and Scala Native |
 | `public rolling files retain approved object properties and the array default` | R336 in `FileDeliveryContract` since J1.19, in the process of the test |
-| The other 20: hosted hooks, start failure, shutdown time limit, signals, completion, failed file with a host, probe and the configured host | Open. Each runs a host with a log session |
+| The other 20: hosted hooks, start failure, shutdown time limit, signals, completion, failed file with a host, probe and the configured host | Each runs a host with a log session. J1.26 has 14 of them and J1.27 has the other 6 |
 
-The last row needs the pinned `hosting/logging` bridge. Scala has `ConfiguredHost` on the JVM, which covers a
-part of it, and nothing on Node.js and Scala Native. So `logging-sinks` stays `partial`.
+The last row needs the pinned `hosting/logging` bridge, which Scala has on each target since J1.26.
+`logging-sinks` stays `partial`.
 
 **A defect was found and removed.** On Linux a JVM writer and a Scala Native writer did not stop each
 other. `FileChannel.tryLock` takes a record lock, the Scala Native adapter took a `flock`, and the two do
@@ -2106,12 +2106,277 @@ second writer in the process of the owner is for it, and fails with that fault.
 Not covered by a test: a JVM writer and a Scala Native writer on macOS, because the Native tests of CI do
 not run there; the Node.js program on macOS runs in no slice; a kill during the write of a partial line; and a network file system.
 
+## J1.26 — Hosted log evidence
+
+`moon-lander-hosting-logging` runs a host with a log session on the JVM, Node.js and Scala Native. It
+ports the pinned package
+[`hosting/logging`](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/pkgs/hosting/logging)
+with `LoggedHost`, and `ConfiguredHost` on the JVM now uses it. `modules/log-programs` has 28 more programs,
+and `HostProgramsContract` starts them as processes, one time for each target.
+
+These are the 20 pinned acceptance tests of a host that J1.25 left open.
+
+| Pinned acceptance test | State |
+| --- | --- |
+| `a hosted run logs every hook and drains before the driver ends the process` | R620, same name |
+| `the default report goes through the logger before the final drain` | R620, same name |
+| `a configuration failure before any hook still reaches the final drain` | R620, same name |
+| `a start failure still reaches the final drain` | R620, same name |
+| `a shutdown timeout skips hooks but not the final drain` | R620, same name |
+| `a failed file destination keeps the console and gives exit code 1` | R620, same name |
+| `the logger-only bridge forwards a consuming probe through its final drain` | R621, same name |
+| `post-close failure reports bypass the logger and signal codes survive sink failures` | R621, same name. The exit code differs, see below |
+| `hosted session close drains before telemetry and remains idempotent` | R622, same name |
+| `session-aware finalization drains after startup failure and skipped or timed-out stop hooks` | R622, same name |
+| `completion reports a pending signal before any hook or command` | R623, same name |
+| `completion retains real lifecycle outcomes and closes before reporting` | R623, same name |
+| `logger-only completion reports an early signal exactly once` | R623, in the first test of the completion. Scala has one entry point, and its factory always gets the session |
+| `omitting completion preserves empty stdout and final drain on early signals` | R623, same name |
+| `real parent signals stop a non-yielding logging worker and drain before telemetry` | R625, same name, since J1.27 |
+| `a first signal stops gracefully and the stop hook logs reach the outputs` | R625, same name, since J1.27 |
+| `a second signal still ends the process at once` | R625, same name, since J1.27 |
+| The three tests `config-driven host ...` | R628, since J1.27, which adds a loader for the configuration file on Node.js and Scala Native |
+
+Differences from the pinned bridge:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| A run that a signal stopped ends with 130 or 143 | It ends with 0 | Owner decision of J3.4 |
+| A failed delivery after a signal keeps 130 or 143 | It gives 1 | The code was 0, and a failed delivery changes 0 to 1. The stop reason stays the signal |
+| Entry points with a logger and with a session | One entry point with the session | A session has the logger |
+| The factory is a plain function | It is an effect that can log, open resources and refuse to start | A log event is an effect in Kyo |
+| The shutdown limits of the programs are 100 and 200 ms | 2 seconds | On a busy computer the short limit ended before the hook that waits. The tests also see that the run came to that hook |
+| A report names the program and has the error text | It has neither | An error text can hold a value of the program. The completion function gets the whole report |
+| The host does not log its own events | It logs them in the category `host` | The JVM launcher did so since J1.5 |
+| The bridge compares the counts of the session before and after a fault, to see if the console took it | The session tells which destinations took it | Another event at the same time changes the counts too |
+| A console that fails while it writes the fault loses it | The host writes the fault to standard error after the close | The fault is the line that an operator needs most |
+
+**A defect was found and removed.** A fiber that was interrupted in the moment of a log event could stop the log
+of the whole program. The session had taken the gate of its sleeping writer and the fiber did not live to
+open it, so the writer slept until the process ended. The program `completion-timeout`, whose shutdown ends after
+20 ms, failed in 3 of 300 runs on Node.js. After the change it failed in none of 900. R624 in
+`DeliveryContract` shows it on each target with an interrupt at that exact step.
+
+Two changes for users of `ConfiguredHost` on the JVM: a fault that the default console shows comes one time on
+standard error and not two times, and `Log delivery failed` has a second line with the destination and
+the failed step.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `hostingLoggingJVM` | 16 passed | 16 passed |
+| `hostingLoggingJS` | 16 passed | 16 passed |
+| `hostingLoggingNative` | 16 passed | 16 passed |
+| `logProgramsJVM` | 39 passed | 40 passed |
+| `nodeLogPrograms` | 36 passed | 37 passed |
+| `nativeLogPrograms` | 41 passed | 42 passed |
+| `loggingJVM` | 316 passed | 316 passed |
+| `loggingJS` | 332 passed | not run |
+| `loggingNative` | 329 passed | 330 passed |
+| `loggingTckNative` | 86 passed | 85 passed |
+| `lander` | 78 passed | 78 passed |
+| `loggingTckJVM` | 29 passed | 29 passed |
+| `loggingTckJS` | 81 passed | 81 passed |
+| `acceptance` | 48 passed | not run |
+
+Seeded faults: 16 faults were put one at a time into `LoggedHost.scala`, `HostLog.scala`, `HostReports.scala` and
+`Session.scala`. Two of them failed no test at first. One made a run use the default shutdown limit, which only
+made the tests slower, and the other counted a destination that had refused a report as one that took it. A test
+was added for each, and now each fault fails at least one test.
+
+The tests of a suite that start programs run one at a time. At first the test runner started up to 40 programs
+together. In CI on Windows 6 tests then failed, because programs waited for a processor until their time
+limits ran out. On a computer limited to two processors, 8 of the 41 tests of `nativeLogPrograms` failed that way,
+and none of them fails one at a time. The slowest test went from 59 to 7 seconds, and the time of the suite is the
+same. Each program also has a small heap, and waits 30 seconds for its last records and not 5.
+
+A Scala Native program on Windows sometimes ended with the code `0xC0000005` and no output, in 2 runs of the suite
+and in 1 of more than 1300 runs of that program alone. The cause is not proven. The same end comes when Windows
+refuses memory to the program during its start: with limits from 218 to 230 MB, 10 of 360 starts ended so. The program
+of `main` and the one of this slice each had no such end in 1000 runs, so nothing shows that this slice brought it.
+
+Not covered by a test: the programs on macOS with Scala Native and Node.js, because those slices of CI run only the
+JVM there; and a process that ends while standard error is stalled, which only the test with a controlled clock shows.
+
+## J1.27 — Configured host evidence
+
+A host takes its settings from a configuration file and the command line on the JVM, Node.js and
+Scala Native. `ConfigFiles` in `moon-lander-hosting` reads the files, `Override` in
+`moon-lander-config` holds a value of the command line, and `ConfiguredHost` in
+`moon-lander-hosting-logging` opens the log session from them. The JVM `ConfiguredHost` of
+`moon-lander` now calls the shared one.
+
+These are the 6 pinned acceptance tests of a host that J1.26 left open.
+
+| Pinned acceptance test | Scala |
+| --- | --- |
+| `real parent signals stop a non-yielding logging worker and drain before telemetry` | R625, same name |
+| `a first signal stops gracefully and the stop hook logs reach the outputs` | R625, same name |
+| `a second signal still ends the process at once` | R625, same name |
+| `config-driven host keeps --help, malformed file, and invalid logging config side-effect-free` | R628, same name |
+| `config-driven host applies CLI --log-level override and drains JSONL v2 files` | R628, same name |
+| `config-driven host preserves running signal exit code, early hosted close, and completion` | R628 "config-driven host preserves running signal, early hosted close, and completion". The exit code differs, see below |
+
+R626 has the values of the command line and R627 has the files.
+
+Differences from the pinned host:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| A run that a signal stopped ends with 130 or 143 | It ends with 0. A second signal still gives 130 or 143 | Owner decision of J3.4 |
+| An option has an action: flag, count, value or list | An option takes one text, one time | No open scenario of `logging-sinks` needs the others. They belong to the command line model of `host-lifecycle` |
+| A value of an option is a text, unless the option has a parser | It becomes a value by the rules for a variable, so `8080` is a whole number | A Scala decoder reads no number from a text |
+| `OverrideOption` refuses the 6 names that find the configuration | It also refuses `help` and `version`, and each text that is no lowercase name | The host reads `help` itself, and `version` is kept for it. Upstream leaves the other names to its argument parser |
+| On Node.js a file with malformed UTF-8 is read with replacement characters | It is refused on each target | The value would change without a word |
+
+The JVM programs keep their own TOML parser, tomlj. The portable parser reads the files on Node.js and
+Scala Native.
+
+`kyo.Path` has two limits on Scala Native on Windows. An absent file fails with a general error, and a
+directory reads as an empty file. `ConfigFiles` looks for the name in the directory listing when such an error
+comes, and refuses a directory before it reads. R627 shows both on that target.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `configJVM` | 59 passed | 59 passed |
+| `configJS` | 59 passed | 59 passed |
+| `configNative` | 59 passed | 59 passed |
+| `hostingJVM` | 25 passed | 25 passed |
+| `hostingJS` | 33 passed | 33 passed |
+| `hostingNative` | 30 passed | 30 passed |
+| `hostingTckJVM` | 62 passed | 62 passed |
+| `hostingTckJS` | 62 passed | 62 passed |
+| `hostingTckNative` | 62 passed | 62 passed |
+| `hostingLoggingJVM` | 33 passed | 33 passed |
+| `hostingLoggingJS` | 33 passed | 33 passed |
+| `hostingLoggingNative` | 33 passed | 33 passed |
+| `logProgramsJVM` | 45 passed | 49 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 50 passed |
+| `lander` | 78 passed | 78 passed |
+| `acceptance` | 52 passed | 59 passed |
+
+Seeded faults: 22 faults were put one at a time into `Override.scala`, `Discovery.scala`, `Environment.scala`,
+`Arguments.scala`, `Host.scala`, `ConfigFiles.scala`, `Preflight.scala` and `ConfiguredHost.scala`. One failed no
+test at first: an option took the next option as its value, and the test ended as wrong usage for a different
+reason. Two rows were added, and now each fault fails at least one test.
+
+The worker that only polls once lost its line `polled=true`. The stop interrupts the fiber of the command, and
+the interrupt could come between the end of the loop and the record of it. That was a fault of the test program:
+46 of 246 runs on Linux lost the line. The announcement, the loop and its record are now one step that an
+interrupt cannot split, and the stop hook waits for the record. None of 328 runs lost it.
+
+The end with `0xC0000005` and no output that J1.26 describes came again on Windows, in one run of the
+`nativeLogPrograms` suite and in 11 of 480 single starts just after that. All later starts were clean: 1199 of this
+program and 1606 of the one from before this slice. A program file that Windows never ran before made no
+difference. The cause is still not known.
+
+Not covered by a test: the three tests with a real signal on Windows, where a program cannot send a signal to
+one other process. The console events of Windows have their own test since J1.21.
+
+## J1.28 — Logging sinks scenario evidence
+
+The pinned `logging-sinks` specification has 59 scenarios. Before this slice 19 had a local scenario with
+the pinned name and 5 had a longer name that holds it. Now 58 have one, each with a test, and one has no
+Scala equivalent.
+
+| Pinned requirement | Scenarios | Scala |
+| --- | --- | --- |
+| Portable formatting and host-only I/O | 2 | R640, the same names. `console.spec.mjs` proves "Unsupported browser runtime" in Chromium, Firefox and WebKit |
+| Standalone logging runtime | 3 | R640 has two. "A command under Moonrun writes a log file" has no equivalent, see below |
+| Typed sink settings | 2 | R629 |
+| One captured record per accepted event | 2 | R631 |
+| Literate console output | 2 | R605 "Styled values are distinct from text", R606 "Application output stays separate" |
+| Explicit console color policy | 2 | R605 |
+| Log text cannot inject terminal commands | 1 | R604 |
+| Readable and JSON Lines file formats | 3 | R637 |
+| Bounded non-raising delivery | 2 | R632 |
+| Sink failures are observable and isolated | 2 | R613 "File output fails but console output survives", R347 "Retention deletion fails" |
+| The scenarios about rolling files, retention and ownership | 11 | R353 and R613. J1.18 and J1.19 have their tables |
+| Explicit drain and close | 2 | R633 |
+| The scenarios of a host | 11 | R620 to R628. J1.26 and J1.27 have their tables |
+| Session and per-sink category filtering | 3 | R634, R613 |
+| Dynamic sink filtering | 1 | R634 |
+| Context in formatted outputs | 2 | R638 |
+| Opt-in console and text context rendering | 2 | R639 |
+| Portable four-target async logging sessions | 2 | R636 |
+| Record-aware pluggable destinations | 2 | R635 |
+| Validated custom sink names | 2 | R630 |
+
+The rows of the pinned tests:
+
+| Pinned source | Tests | Scala evidence |
+| --- | --- | --- |
+| `session/session_cases_wbtest.mbt`, which two test files run | 19 | `SessionParityTest`, R631 to R635, one leaf for each case |
+| `settings_test.mbt` | 17 | `SinkSettingsParityTest` R629 and R630 has 11, where "Typed defaults" has the two tests of the defaults. The two tests of the colors are R605. The live switch is R634 and `FileWriterParityTest`. Two tests of a report are in J1.24, and the third changes an array, see below |
+| `formatting/json_test.mbt` | 5 | `RecordFormatParityTest` R637 has 4. The fifth is about number text, see below |
+| `formatting/context_format_test.mbt` | 6 | R638, R639, R604, R334 and R335 |
+| `formatting/record_test.mbt` | 4 | R631, R637 and the byte limit of R632. The fourth changes a mutable copy, see below |
+| `formatting/timestamp_test.mbt` | 7 | `TextEncodingTest` and `RollingLaws` have the text forms, the day boundary and the leap days. The other rows are about the limits of a type, see below |
+
+What has no Scala equivalent:
+
+- "A command under Moonrun writes a log file". Moonrun runs MoonBit programs as WebAssembly. R613 writes
+  the same records with a program on the JVM, on Node.js and on Scala Native.
+- The `wasm-gc` part of two scenarios: a session that runs there, and an import that fails there. Scala
+  has no such target. R636 runs on each target of Scala, and R640 shows that an adapter compiles only on
+  its own target.
+- `LogTimestamp` refuses a time before 1970 and after 9999. Scala has the `Instant` of Kyo. J1.17 lists
+  the rule for a time outside that range.
+- `Json` keeps the text of a number and can hold a text that is no number. A Scala `LogValue` has typed
+  numbers.
+- Two tests change an array that a record or a report gave. A Scala `Vector` does not change.
+
+Differences:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| The root of the log has only the core as a dependency, and the sinks are a module of their own that does not import the configuration | `moon-lander-logging` has the API, the sinks and the reader of settings. It brings `moon-lander-config`, `moon-lander-diagnostics` and `kyo-core` | **Open.** It is the result of the pinned scenarios "A library imports only logging" and "Standalone sinks do not import the application host". The owner decides, see [the decisions](#hosting-core-and-logging-parity-campaign) |
+| A console or a file takes `minimum=` beside its rules | It takes `FilterRules.fromLevel(level)` | One value says it. The result is the same, as "Existing minimum parameter stays compatible" shows |
+| The pinned test of the switch changes it when the session reads its clock | The Scala test changes it when the destination renders the event | Kyo lets no test make a clock. Both are steps of the same capture |
+| `validate_files` is part of the constructor of the settings | `LoggingSettings.withFiles` refuses two destinations of one file set | Before this slice a Scala program could not put files into the settings without a configuration |
+
+**Changes for a caller.** `LimitError` has the refused value in each case, and the new case
+`RecordAboveQueue` has both limits. `SinkName.parse` fails with a `SinkNameError`, which has the input and
+its `SinkNameRule`, and not with `SinkName.Invalid`. Each has a `message`.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `loggingJVM` | 378 passed | 378 passed |
+| `loggingJS` | 394 passed | 394 passed |
+| `loggingNative` | 391 passed | 392 passed |
+| `loggingTckJVM` | 29 passed | 29 passed |
+| `loggingTckJS` | 81 passed | 81 passed |
+| `loggingTckNative` | 86 passed | 85 passed |
+| `hostingLoggingJVM` | 33 passed | 33 passed |
+| `hostingLoggingJS` | 33 passed | 33 passed |
+| `hostingLoggingNative` | 33 passed | 33 passed |
+| `logProgramsJVM` | 45 passed | 49 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 50 passed |
+| `lander` | 78 passed | 78 passed |
+| `mediatorJVM` | 9 passed | 9 passed |
+| `acceptance` | 52 passed | 59 passed |
+| `browser-tests` | 13 passed in Chromium and 13 in Firefox, and 2 of the console in WebKit | not run |
+
+Seeded faults: 28 faults were put one at a time into `Session.scala` and `Settings.scala`, against `loggingJVM`.
+Three failed no test at first: a record at its own limit, a record that fills the queue to its limit, and bytes
+that a written record does not give back. One test was added for them. Now 27 fail at least one test. The last
+one changes nothing that a caller can see: a drain after a close that timed out waits for a gate that the close
+has opened.
+
+One run of `loggingNative` on Windows lost three of its suites. Scala Native could not get the memory for its heap at
+the start of those processes, while Linux ran its suites on the same machine. With `GC_MAXIMUM_HEAP_SIZE=4G` no run
+lost one.
+
+Not covered by a test: a program whose class path has only `moon-lander-logging`. `typeChecks` sees the class path of
+the tests, which shows that the host is absent and does not show what the module brings.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth and J1.25 is the thirteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth and J1.28 is the sixteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2122,7 +2387,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. | A logging bridge for a host on the JVM, Node.js and Scala Native, the 20 pinned acceptance tests of a host that need it, and a local scenario for each pinned scenario name. The shared-kit overload cases stay apart (rule 5). |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. J1.28 adds the local scenario and the test for each name that was missing, so 58 of 59 have one and one has no Scala equivalent. | The decision of the owner about the modules of the log. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -2188,11 +2453,18 @@ Decisions the owner must make before the slice that needs them:
 - **First or last write.** `ServicePlan.run` keeps the first application exit code and the
   first signal. Upstream keeps the last of each.
 - **Command line.** Upstream requires subcommands, application options, `--version`,
-  `--isolated`, `--project` and argument overrides. Port the argument model, or define a
-  smaller one and record the rest as a difference.
+  `--isolated`, `--project` and argument overrides. J1.27 has argument overrides with one text
+  value for each option. Port the rest of the argument model, or define a smaller one and record
+  the rest as a difference.
 - **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
   The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
   `partial`.
+- **The modules of the log.** Upstream has three: the log API with no dependency but the core, the sinks
+  that need no configuration, and the reader of settings. Scala has one. The owner asks for the split,
+  which changes what a published artifact brings, or accepts the one module. The recommendation is the
+  split into `moon-lander-logging` (API, formats and rolling plan), a module for the session and the
+  sinks, and a module for the settings of a configuration. It also settles where the file system
+  adapters live. Until then `logging-sinks` stays `partial`.
 - **Exit code after a failed deletion of an old log file.** J1.24 takes the upstream rule: the
   failure is a warning and the exit code does not change. It was 1. The owner confirms the rule.
 
@@ -2951,11 +3223,89 @@ Scala design choices in J2.15:
    private constructors with `with*` / `ManagedSession.of` / `inMemory` builders
    so J2.16 additions preserve source compatibility.
 
-`actor-workers` stays `partial` in [openspec/port.yaml](openspec/port.yaml)
-until Wave J2.16 delivers the remaining four extension requirements from the
-pinned `actor-workers` specification: optional coalescing of waiting reads,
-`ProgressivePool` / `ProgressiveSession`, opt-in `RetryPolicy.Idempotent` with
-`RetryBudget`, and session `HeartbeatSpec` probes.
+`actor-workers` stayed `partial` in [openspec/port.yaml](openspec/port.yaml)
+until Wave J2.16 delivered the remaining four extension requirements below.
+
+## J2.16 — Coalescing waiting reads, progressive replies, idempotent retries, and session heartbeats
+
+[The elastic workers journey](website/docs/journeys/elastic-workers.md#opt-in-coalescing-of-waiting-reads-and-idempotent-retries-j216)
+delivers slice 2 of 2 (`R620`–`R623`) for the pinned
+[`actor-workers` specification](https://github.com/moonrockz/moon-lander/blob/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs/actor-workers/spec.md),
+bringing `actor-workers` to **100% parity (15/15 requirements, 43/43 pinned
+scenario names preserved verbatim)** across JVM, Scala.js, and Scala Native and
+promoting `actor-workers` from `partial` to `ported` in
+[openspec/port.yaml](openspec/port.yaml).
+
+| Pinned `actor-workers` scenario (all 43 verbatim titles) & pinned upstream test rows | Local requirement & executable Scala evidence (JVM, Scala.js, Scala Native + JVM BDD) |
+| --- | --- |
+| 1. `Independent calls` (`workers.mbt`) | `R100`, `R102`: `ActorContract` (`R100` / `R102` independent routing slots), `ActorPlatformContract`, `actors.feature`. |
+| 2. `Backpressure` (`workers.mbt`) | `R100`, `R101`: `ActorContract` (`R101` bounded rejection), `ActorPlatformContract`, `actors.feature`. |
+| 3. `A short read arrives during a long build` (`workers.mbt`) | `R101`: `ActorContract` (`R101` interactive priority ahead of batch), `ElasticWorkerContract`, `actors.feature`. |
+| 4. `One session fails` (`workers.mbt`) | `R102`: `ActorContract` (`R102` isolated slot failure), `ElasticWorkerContract`, `actors.feature`. |
+| 5. `An exit arrives before the final reply` (`workers.mbt`) | `R613`: `WorkerSupervisorTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 6. `A worker times out` (`workers.mbt`) | `R102`, `R613`: `ActorContract`, `ElasticWorkerContract` (`R613` `TimedOut(limit)`), `actors.feature`. |
+| 7. `Restart window` (`workers.mbt`) | `R613`: `WorkerSupervisorTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 8. `Closed pool` (`workers.mbt`) | `R103`, `R616`: `ActorContract`, `ElasticWorkerContract`, `actors.feature`. |
+| 9. `In-memory worker` (`workers.mbt`) | `R102`, `R613`: `ActorContract`, `ElasticWorkerContract` (`ManagedSession.inMemory`), `actors.feature`. |
+| 10. `Invalid limits` | `R614`: `RendezvousAndPolicyTest`, `RendezvousAndPolicyContract`, `elastic_workers_and_service_pools.feature`. |
+| 11. `Sustained independent demand` | `R614`: `ManagedPoolStateTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 12. `No useful growth` | `R614`: `RendezvousAndPolicyTest`, `ElasticWorkerContract`. |
+| 13. `Failed growth` | `R614`: `ElasticWorkerContract` (`R614` candidate rollback preserves membership and restart budget). |
+| 14. `Idle capacity` | `R614`: `ManagedPoolStateTest` (`J215-8`), `ElasticWorkerContract` (retiring above minimum preserves `idleSince`). |
+| 15. `Addition and removal` | `R615`: `RendezvousAndPolicyLaws`, `RendezvousAndPolicyContract`, `elastic_workers_and_service_pools.feature`. |
+| 16. `Portable selection` | `R615`: `RendezvousAndPolicyLaws`, `RendezvousAndPolicyContract` (pinned MoonBit UTF-8 FNV-1a vectors & unsigned SplitMix64). |
+| 17. `Work in flight` | `R616`: `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature` (key fencing). |
+| 18. `Stale submission` | `R616`: `ManagedPoolBoundaryTest`, `ElasticWorkerContract` (re-lookup on revision change). |
+| 19. `Stop during resize` | `R616`: `ManagedPoolStateTest` (`J215-4`), `ManagedPoolBoundaryTest`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 20. `Cold start and variable job duration` | `R550`, `R617`: `ActorPlatformContract`, `ElasticWorkerContract`, `available_workers.feature`. |
+| 21. `No credit during cancellation or retirement` | `R617`: `ManagedPoolStateTest` (`J215-C9`), `ElasticWorkerContract` (detached caller retains deadline). |
+| 22. `Shared queue priority` | `R550`, `R617`: `ActorPlatformContract`, `ElasticWorkerContract`. |
+| 23. `Duplicate and late offers` | `R617`: `ManagedPoolStateTest` (`J215-5`), `ManagedPoolBoundaryTest` (`deliverReservationForTest`). |
+| 24. `Lost reservation` | `R617`: `ManagedPoolStateTest` (`J215-5`), `ManagedPoolBoundaryTest` (`beforeReserveAccept`). |
+| 25. `Independent growth` | `R617`: `ElasticWorkerContract` (`FirstAvailable` elastic growth under sustained demand). |
+| 26. `Work limit reached` | `R551`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`. |
+| 27. `Bounded producers` | `R551`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract` (FIFO producer promotion). |
+| 28. `Shutdown at capacity` | `R553`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`. |
+| 29. `Admission expires first` | `R552`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`, `elastic_workers_and_service_pools.feature`. |
+| 30. `Deadline during transfer` | `R618`: `ManagedPoolBoundaryTest` (`J215-6`), `ElasticWorkerContract` (single-authority `Clock.Deadline` across transfer). |
+| 31. `Deadline during execution` | `R552`, `R618`: `ActorPlatformContract`, `ElasticWorkerContract`, `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-C5`). |
+| 32. `Independent recipients` | `R620`: `RetryAndHeartbeatLaws`, `CoalescingAndRetryContract`, `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A3`–`A5`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.coalesce`). |
+| 33. `All callers leave` | `R620`: `RetryAndHeartbeatLaws`, `CoalescingAndRetryContract`, `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A3`–`A4`), `elastic_workers_and_service_pools.feature` (`@j216.coalesce`). |
+| 34. `Different context` | `R620`: `CoalescingAndRetryContract` (`FirstAvailable` + `Keyed` auth/freshness + colliding `KeyHash` `sameKey` guard, `J216-A13`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.coalesce`). |
+| 35. `Independent service isolation` | `R619`: `ServiceDirectoryContract` (`J215-9`), `ElasticWorkerGuideExamples`, `ElasticWorkerGuideSyncTest`, `elastic_workers_and_service_pools.feature` (`@j215.directory`). |
+| 36. `Unknown service rejected` | `R619`: `RendezvousAndPolicyLaws`, `ServiceDirectoryContract`, `elastic_workers_and_service_pools.feature` (`@j215.directory`). |
+| 37. `Ordered partial progress before completion` | `R621`: `RetryAndHeartbeatLaws`, `ProgressiveAndHeartbeatContract`, `ElasticWorkerGuideExamples`, `elastic_workers_and_service_pools.feature` (`@j216.progress`). |
+| 38. `Late partial update after timeout` | `R621`: `ProgressiveAndHeartbeatContract` (`J216-A7`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A6`, `J216-C4` natural exit before buffered reply), `elastic_workers_and_service_pools.feature` (`@j216.progress`). |
+| 39. `Default policy never replays` | `R622`: `CoalescingAndRetryContract`, `elastic_workers_and_service_pools.feature` (`@j216.retry`). |
+| 40. `Opt-in retry respects deadline and budget` (pinned rows: `delay_for(-1)` -> `RetryCount.of(-1)` rejected; `delay_for(0)` -> `RetryCount.of(0)` rejected; `delay_for(1)` -> `delayFor(RetryCount.first)` == step 1; `delay_for(5)` -> `delayFor(RetryCount.of(5))` clamped to final step — Rule 4 decision #1) | `R622`: `RetryAndHeartbeatTest`, `RetryAndHeartbeatLaws` (`J216-A15`), `CoalescingAndRetryContract` (`maxRetries + 1`, clamping, `ServiceDirectory.callWithRetry`, `J216-C17`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A8`, `J216-A10`, `J216-C11`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.retry`). |
+| 41. `Non-retryable failure stops immediately` (plus worker `Abort.panic` non-retryability) | `R622`: `CoalescingAndRetryContract` (`TransientNetworkError` vs identical-message `IllegalArgumentException`, `J216-C17`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-A9`, `J216-C9` `Interrupted` & 2-slot `Transient`), `elastic_workers_and_service_pools.feature` (`@j216.retry`). |
+| 42. `Default local sessions send no probes` | `R623`: `WorkerSupervisorTest`, `RetryAndHeartbeatTest`, `ProgressiveAndHeartbeatContract` (`J216-A16`), `elastic_workers_and_service_pools.feature` (`@j216.heartbeat`). |
+| 43. `Missed remote heartbeats trigger supervised recovery` | `R623`: `WorkerSupervisorTest`, `RetryAndHeartbeatLaws` (`J216-A14`, `J216-C14`), `ProgressiveAndHeartbeatContract` (`J216-A12`, `J216-A14`, `J216-C15`), `ManagedPoolCoalescingAndHeartbeatBoundaryTest` (`J216-C1`–`C3`, `J216-C14`), `elastic_workers_and_service_pools.feature` (`@j216.heartbeat`). |
+
+### Owner Rule 4 intentional strengthenings (J2.16)
+
+Under Rule 4 of the porting policy, the repository owner approved four Scala
+design decisions in J2.16:
+
+1. **Checked `RetryCount` on `RetryBudget.delayFor(attempt: RetryCount)` (`J216-A15`):**
+   Replaces raw `Int` attempt indices with checked positive 1-based
+   `RetryCount` (`RetryCount.first`, saturating `.next`, `RetryCount.of`),
+   matching `RestartBudget.backoffFor(RestartCount)`.
+2. **Checked `MissedProbeLimit` & `ActorCount` heartbeat counters (`J216-A15`):**
+   `HeartbeatSpec.of(interval: TimeLimit, maxMissed: MissedProbeLimit)` rejects
+   raw integers at compile time, and `WorkerSupervisor.missedHeartbeats` exposes
+   checked `ActorCount` (via `ActorCount.increment`) rather than raw `Int`.
+3. **Additive source-compatible extension methods (`J216-A2`):**
+   Existing abstract signatures of `ManagedWorkerPlatform.managedPool`,
+   `ManagedPool.call`, and `ManagedSession.of` / `inMemory` stay unchanged so
+   external implementations compile without modification; J2.16 adds
+   `managedPoolWithCoalescing`, `progressivePool`, `callWithRetry`, and
+   `ManagedSession.withProbe`.
+4. **Kyo fiber interruption semantics during retry backoff and calls (`J216-A8`):**
+   External Kyo fiber interruption cancels waiting work / detaches active work
+   and propagates Kyo `Panic(Interrupted)` to the interrupted fiber while
+   leaving zero leaked alarms on `ActorTestClock`; internal/explicit
+   cancellation settles waiting recipients with `ManagedPoolError.Cancelled`.
 
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 

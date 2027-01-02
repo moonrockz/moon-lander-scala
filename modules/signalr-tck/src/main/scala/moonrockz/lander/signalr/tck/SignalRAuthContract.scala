@@ -173,6 +173,8 @@ abstract class SignalRAuthContract extends Test[Async]:
         first <- connect(served, Requests.bearer(SampleTokens.Ana))
         second <- connect(served, Requests.bearer(SampleTokens.Ana))
         other <- connect(served, Requests.bearer(SampleTokens.Bob))
+        // A client can read the answer to its handshake before the hub adds its connection.
+        _ <- eventually(probe.connected)(_.length == 3)
         _ <- other.invoke("1", "whisper", HubValue.Str("ana"), HubValue.Str("hello"))
         done <- other.message
         toFirst <- first.message

@@ -6,6 +6,7 @@ import kyo.test.*
 import moonrockz.lander.config.ConfigNode
 import moonrockz.lander.config.ConfigValue.*
 import moonrockz.lander.diagnostics.Severity
+import moonrockz.lander.hosting.logging.HostReports
 import moonrockz.lander.logging.*
 import moonrockz.lander.testkit.must
 import scala.util.Using
@@ -139,7 +140,7 @@ class FileDeliveryTest extends Test[Async]:
       end <- session.close
     yield
       assert(end.failures.map(_.operation) == Vector(SinkOperation.OpenFile))
-      assert(Reports.notes(end).map(_.code.value) == Vector("logging.delivery"))
+      assert(HostReports.delivery(end).map(_.code.value) == Vector("logging.delivery"))
       assert(Files.readString(dir.resolve("unrelated")) == "keep")
       assert(Files.readString(dir.resolve("audit.jsonl")).contains("original"))
   }
@@ -162,7 +163,7 @@ class FileDeliveryTest extends Test[Async]:
       assert(result.messages.exists(_.endsWith("cannot delete")), result.messages.toString)
       // The host tells it as a warning and without the error text.
       assert(
-        Reports.notes(result).map(note => (note.code.value, note.severity, note.message)) ==
+        HostReports.delivery(result).map(note => (note.code.value, note.severity, note.message)) ==
           Vector(("logging.maintenance", Severity.Warning, "Log maintenance failed"))
       )
       assert(ujson.read(Files.readString(dir.resolve("audit_002.jsonl")))("message").str == "c")

@@ -788,6 +788,41 @@ abstract class DeliveryContract extends Test[Async]:
     }
   }
 
+  "R624 a fiber that is interrupted while it logs does not stop the writer" in Scope.run {
+    // The session calls the renderer in the step that takes the event. The renderer interrupts the
+    // fiber that logs, so this is the last step of that fiber.
+    val caller = new java.util.concurrent.atomic.AtomicReference(Option.empty[Fiber[Unit, Any]])
+    def render(record: LogRecord): String =
+      import AllowUnsafe.embrace.danger
+      if record.event.message == "interrupted" then
+        caller.get.foreach(fiber => fiber.unsafe.interrupt())
+      record.event.message
+    for
+      writes <- AtomicRef.init(Vector.empty[String])
+      session <- Session.open(
+        Vector(
+          adapt(Destination(custom("good"), render, (_, s) => writes.updateAndGet(_ :+ s).unit))
+        )
+      )
+      _ <- session.logger.info("first")
+      _ <- session.drain
+      // The writer goes to sleep only after the drain.
+      _ <- Async.sleep(50.millis)
+      ready <- Fiber.Promise.init[Unit, Any]
+      fiber <- Fiber.init(ready.get.andThen(session.logger.info("interrupted")))
+      _ <- Sync.defer(caller.set(Some(fiber)))
+      _ <- ready.completeUnitDiscard
+      end <- fiber.getResult
+      _ <- session.logger.info("last")
+      result <- session.close
+      lines <- writes.get
+    yield
+      assert(end.isPanic, end.toString)
+      assert(result.phase == SessionPhase.Closed, result.toString)
+      assert(lines == Vector("first", "interrupted", "last"), lines.toString)
+    end for
+  }
+
   List(true, false).foreach { writing =>
     s"R47 one bounded snapshot for concurrent closers with blocked write = $writing" in Clock
       .withTimeControl { time =>

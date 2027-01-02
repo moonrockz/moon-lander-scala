@@ -117,6 +117,40 @@ final class TuiSteps extends ScalaDsl with EN:
   When("I capture the review workspace in machine mode")(() =>
     capture(Vector("--workspace", "--machine"))
   )
+  When("I capture the settings workspace with plain output")(() =>
+    capture(Vector("--settings", "--plain"))
+  )
+  When("I capture the settings workspace with machine output")(() =>
+    capture(Vector("--settings", "--machine"))
+  )
+  When("I capture the commit editor with plain output")(() =>
+    capture(Vector("--commit", "--plain"))
+  )
+  When("I capture the commit editor with machine output")(() =>
+    capture(Vector("--commit", "--machine"))
+  )
+  Then("stderr summarizes the simulated commit draft with zero escapes") { () =>
+    assert(
+      result.exists { r =>
+        r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+        r.err.contains("Moon Lander commit draft (simulated)") &&
+        r.err.contains("feat(tui):")
+      },
+      result
+    )
+  }
+  Then("stderr summarizes the simulated settings with a masked token and zero escapes") { () =>
+    assert(
+      result.exists { r =>
+        r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+        r.err.contains("Moon Lander settings (simulated)") &&
+        r.err.contains("Service: lander-worker") &&
+        r.err.contains("(masked)") &&
+        !r.err.contains("ml_live_9481")
+      },
+      result
+    )
+  }
   Then("the workspace summarizes the files on stderr without commands") { () =>
     assert(
       result.exists { r =>
@@ -412,3 +446,350 @@ final class PaneSteps extends ScalaDsl with EN:
     assert(screen.text.contains(">+test.log") && screen.press(Key.Text('q')).stopped)
   }
 end PaneSteps
+
+final class LayoutScrollSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{View as Block, *}
+  import moonrockz.lander.tui.app.{View as Ui, *}
+  import moonrockz.lander.tui.demo.Gallery
+
+  private var unicodeFrame = Block.empty
+  private var scrollLog = Vector.empty[Boolean]
+  private var galleryChecks = Vector.empty[Boolean]
+
+  When("I lay out a multilingual panel with wide CJK glyphs, accents, emoji and escapes") { () =>
+    val view = Ui
+      .vstack(gap = Rows(1))(
+        Ui.paragraph(
+          "東京基地 \u001b[2J Cafe\u0301 🚀 relay\nEstación Madrid ready",
+          Wrap.Word,
+          Tone.Normal
+        ),
+        Ui.line(Line.plain("東京基地 🚀 telemetry", Tone.Active), Overflow.Ellipsis())
+      )
+      .pad(Insets.symmetric(horizontal = Columns(1)))
+      .border("東京 — Résumé")
+    val app =
+      App[Unit, Unit]((), (_, _) => Action.Continue(()), _ => view, _ => true, _ => Block.empty)
+    unicodeFrame = TestApp(app, Viewport(Columns(24), Rows(9))).snapshot.frame
+  }
+
+  Then("control escapes are neutralized and every wrapped or bordered line fits display columns") {
+    () =>
+      assert(!unicodeFrame.text.contains('\u001b'), unicodeFrame.text)
+      assert(unicodeFrame.text.contains("東京基地") && unicodeFrame.text.contains("🚀"))
+      assert(unicodeFrame.text.contains("…"))
+      assert(unicodeFrame.lines.size <= 9)
+      assert(unicodeFrame.lines.forall(_.width.count <= 24))
+  }
+
+  When("I scroll a responsive multilingual dashboard across vertical and two-axis modes") { () =>
+    final case class Model(scroll: ScrollState, axes: ScrollAxes)
+    val content = Ui.vstack(gap = Rows(1))(
+      Ui.hstack(gap = Columns(1), justify = Justify.SpaceBetween)(
+        Ui.text("東京基地").fitWidth,
+        Ui.text("🚀 LIVE").fitWidth
+      ),
+      Ui.paragraph("Multilingual 東京基地 telemetry and Estación Madrid status.", Wrap.Word),
+      Ui.text("Wide: " + ("東京" * 12)),
+      Ui.vstack()((1 to 8).map(i => Ui.text(s"Event $i — Résumé"))*)
+    )
+    val app = App[Model, Model](
+      Model(ScrollState(), ScrollAxes.Both),
+      (_, next) => Action.Continue(next),
+      m => Kit.scroll(Id("feed"), m.scroll, m.axes)(content)(s => m.copy(scroll = s)),
+      _ => true,
+      _ => Block.empty
+    )
+    val size = Viewport(Columns(22), Rows(6))
+    val panned = (1 to 10).foldLeft(TestApp(app, size).press(Key.End))((a, _) => a.press(Key.Right))
+    val vertical = panned.send(panned.state.copy(axes = ScrollAxes.Vertical)).press(Key.Up)
+    val tiny = vertical.resize(Viewport(Columns(1), Rows(1)))
+    scrollLog = Vector(
+      panned.state.scroll.offset.x.count > 0 && panned.state.scroll.offset.y.count > 0,
+      panned.snapshot.frame.lines.forall(_.width == Columns(22)),
+      vertical.state.scroll.offset.x == Columns(0),
+      tiny.focus.contains(Id("feed")) && tiny.snapshot.frame.lines.forall(_.width.count <= 1)
+    )
+  }
+
+  Then("scroll offsets clamp cleanly, scrollbars stay bounded and inactive axes reset to zero") {
+    () =>
+      assert(scrollLog.nonEmpty && scrollLog.forall(identity), scrollLog)
+  }
+
+  When("I open the layout and scroll previews in the interactive gallery") { () =>
+    val wide = Viewport(Columns(86), Rows(20))
+    val start = TestApp(Gallery.app, wide)
+    val layout = start.press(Key.Text('8')).press(Key.Text('a')).press(Key.Text('w'))
+    val layoutTiny = layout.resize(Viewport(Columns(1), Rows(1)))
+    val scroll = start.press(Key.Text('9')).press(Key.End)
+    val horiz = scroll.press(Key.Text('a')).press(Key.Text('b'))
+    val both = horiz.press(Key.Text('a')).press(Key.Right)
+    val scrollTiny = both.resize(Viewport(Columns(1), Rows(1)))
+    galleryChecks = Vector(
+      layout.text.contains("東京基地") && layout.text.contains("Character"),
+      layoutTiny.focus.contains(Id("preview")) &&
+        layoutTiny.snapshot.frame.lines.forall(_.width.count <= 1),
+      horiz.text.contains("Axes: Horizontal") && horiz.text.contains("Bars: Always") &&
+        horiz.text.contains("Offset: (0, 0)"),
+      both.text.contains("Axes: Both") && both.text.contains("Offset: (1, 0)") &&
+        both.snapshot.frame.lines.forall(_.width.count <= 86),
+      scrollTiny.focus.contains(Id("preview")) &&
+        scrollTiny.snapshot.frame.lines.forall(_.width.count <= 1)
+    )
+  }
+
+  Then("both previews cycle their modes cleanly and remain bounded down to one cell") { () =>
+    assert(galleryChecks.nonEmpty && galleryChecks.forall(identity), galleryChecks)
+  }
+end LayoutScrollSteps
+
+final class InteractionSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{View as Block, *}
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.{Gallery, Panes}
+
+  private var chordChecks = Vector.empty[Boolean]
+  private var scrollInteractChecks = Vector.empty[Boolean]
+  private var workspaceChecks = Vector.empty[Boolean]
+
+  When("I apply modifier chords, emoji input and hostile multiline paste in a single-line field") {
+    () =>
+      val rocket = Key.text("🚀").getOrElse(sys.error("rocket"))
+      val space = KeySymbol.parse(' ').getOrElse(sys.error("space"))
+      val app = App[Input, Either[Input, String]](
+        Input("ok "),
+        (_, m) =>
+          m match
+            case Left(next) => Action.Continue(next)
+            case Right(tag) => Action.Exit(Input(tag))
+        ,
+        draft => Kit.input(Id("f"), draft)(Left.apply, v => Right(s"SUB:$v"), Right("ESC")),
+        _ => true,
+        _ => Block.empty,
+        (_, k) => Option.when(k == Key.Text('q'))(Right("QUIT"))
+      )
+      val after = TestApp(app, Viewport(Columns(40), Rows(3)))
+        .paste("q\u001b[31m\r\n東京\n")
+        .press(rocket)
+      chordChecks = Vector(
+        Key.chord(ChordKey.Tab, ChordModifiers.Shift) == Key.BackTab,
+        Key.chord(ChordKey.Alpha(Letter.A), ChordModifiers.Ctrl) == Key.Ctrl(Control.A),
+        Key.shift(ChordKey.Symbol(space)) != Key.Text(' '),
+        !after.stopped && after.state.text == "ok q?[31m 東京🚀",
+        !after.state.text.contains('\u001b')
+      )
+  }
+
+  Then("redundant chords normalize cleanly and pasted escapes or newlines never trigger shortcuts") {
+    () =>
+      assert(chordChecks.nonEmpty && chordChecks.forall(identity), chordChecks)
+  }
+
+  When(
+    "I navigate scoped interactive controls inside a scroll container by Tab, click and mouse wheel"
+  ) { () =>
+    val start = TestApp(Gallery.app, Viewport(Columns(86), Rows(18))).press(Key.Text('0'))
+    val pulsed = start.press(Key.F5)
+    val modal = pulsed.press(Key.Tab).press(Key.Tab).press(Key.Enter)
+    val dismissed = modal.click(Columns(0), Rows(0))
+    val bottom = dismissed.press(Key.Tab).press(Key.Tab).press(Key.Tab)
+    val bottomRect = bottom.regionOf(Id("preview") / Id("bottom"))
+    val wheeled = bottomRect.fold(bottom)(r => bottom.wheel(WheelDirection.Up, r.origin))
+    scrollInteractChecks = Vector(
+      start.conflicts.isEmpty && start.focus.contains(Id("preview") / Id("pulse")),
+      pulsed.text.contains("Hits: 1"),
+      modal.focus.contains(Id("detail")) && dismissed.focus.contains(Id("preview") / Id("modal")),
+      bottom.focus.contains(Id("preview") / Id("bottom")) && bottom.text.contains("Bottom command"),
+      wheeled.focus.contains(Id("preview") / Id("bottom")) && wheeled.text.contains("scroll y=")
+    )
+  }
+
+  Then(
+    "tabbing reveals off-screen controls, wheel scrolls freely and backdrop clicks restore focus"
+  ) { () =>
+    assert(
+      scrollInteractChecks.nonEmpty && scrollInteractChecks.forall(identity),
+      scrollInteractChecks
+    )
+  }
+
+  When("I drive the dual-pane workspace with function keys, Alt chords, paste and pointer clicks") {
+    () =>
+      val start = TestApp(Panes.app, Viewport(Columns(84), Rows(16)))
+      val helpClosed = start.press(Key.F1).click(Columns(1), Rows(1))
+      val renamed = helpClosed.press(Key.F6).paste(" 🚀\n").press(Key.Enter)
+      val filtered = renamed.press(Key.F7).paste("README\n").press(Key.Enter)
+      val cleared = filtered.press(Key.Ctrl(Control.R))
+      val switched = cleared.press(Key.alt(ChordKey.Alpha(Letter.P))).click(Columns(2), Rows(0))
+      val closedMenu = switched.click(Columns(72), Rows(10))
+      val rightRect = closedMenu.regionOf(Id("/artifacts") / Id("list")).get
+      val clickedRight = closedMenu.click(Point(rightRect.x, Rows(rightRect.y.count + 1)))
+      val tiny = clickedRight.resize(Viewport(Columns(1), Rows(1)))
+      workspaceChecks = Vector(
+        helpClosed.focus.contains(Id("/project") / Id("list")),
+        renamed.text.contains("/src 🚀"),
+        filtered.text.contains("/project [README]"),
+        !cleared.text.contains("[README]"),
+        switched.text.contains("[File]") && closedMenu.focus.contains(Id("/project") / Id("list")),
+        clickedRight.focus.contains(Id("/artifacts") / Id("list")),
+        tiny.snapshot.frame.lines.forall(_.width.count <= 1),
+        clickedRight.press(Key.F10).stopped
+      )
+  }
+
+  Then("every modal, menu, filter and rename stays bounded and F10 exits cleanly") { () =>
+    assert(workspaceChecks.nonEmpty && workspaceChecks.forall(identity), workspaceChecks)
+  }
+end InteractionSteps
+
+final class ComponentKitSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{View as Block, *}
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.{Gallery, Settings}
+
+  private var formChecks = Vector.empty[Boolean]
+  private var feedbackChecks = Vector.empty[Boolean]
+
+  When("I edit a form with text, masked password, anchored select and validation jump") { () =>
+    val start = TestApp(Settings.app, Viewport(Columns(92), Rows(20)))
+    val invalid = start.send(Settings.Msg.EditService(Input("")))
+    val jumped = invalid
+      .send(Settings.Msg.SelectSection(Settings.Section.Security))
+      .send(Settings.Msg.JumpToField(Settings.serviceFieldId))
+    val typed = jumped.press(Key.Text('q')).paste("-svc\n")
+    val chosen = typed.press(Key.Tab).press(Key.Enter).press(Key.Down).press(Key.Enter)
+    val inSec = chosen.send(Settings.Msg.SelectSection(Settings.Section.Security))
+    formChecks = Vector(
+      invalid.text.contains("Validation (1)"),
+      jumped.focus.contains(
+        Settings.serviceFieldId
+      ) && jumped.state.section == Settings.Section.General,
+      !typed.stopped && typed.state.serviceName.text == "q-svc",
+      chosen.state.runtime == SelectState.Closed(Settings.RuntimeTarget.Js),
+      !inSec.text.contains("ml_live_9481") && inSec.text.contains("••••••••••••")
+    )
+  }
+
+  Then("cleartext secrets stay hidden, the dropdown commits and validation jumps to the field") {
+    () =>
+      assert(formChecks.nonEmpty && formChecks.forall(identity), formChecks)
+  }
+
+  When("I compose cards, badges, spinners, dismissible alerts and corner toast stacks") { () =>
+    val start = TestApp(Gallery.app, Viewport(Columns(86), Rows(20))).press(Key.Text('p'))
+    val stepped = start.press(Key.Enter)
+    val withToast = stepped.press(Key.Tab).press(Key.Tab).press(Key.Enter)
+    val dismissed = withToast.click(Columns(70), Rows(1))
+    val popOpen = dismissed.press(Key.Tab).press(Key.Enter)
+    val popClosed = popOpen.click(Columns(0), Rows(0))
+    // Dismiss the warning alert banner via its close button
+    val alertRect = popClosed.regionOf(Id("preview") / Id("alert")).get
+    val alertDismissed = popClosed.click(alertRect.origin)
+    val (stack0, tid) = ToastStack
+      .empty()
+      .push(Severity.Info, "Note", "", ToastLifetime.Expires(PositiveTicks.one))
+    val expired = stack0.tick
+    // Verify toast stays clickable above an open Kit.select AND leaves base controls active when closed
+    final case class Combo(sel: SelectState[String], toasts: ToastStack, clicks: Int)
+    enum CMsg:
+      case Sel(next: SelectState[String])
+      case Dismiss(id: ToastId)
+      case ClickBg
+    val comboApp = TestApp(
+      App[Combo, CMsg](
+        Combo(SelectState.Open("JVM", Rows(0)), stack0, 0),
+        (s, m) =>
+          m match
+            case CMsg.Sel(n) => Action.Continue(s.copy(sel = n))
+            case CMsg.Dismiss(id) => Action.Continue(s.copy(toasts = s.toasts.dismiss(id)))
+            case CMsg.ClickBg => Action.Continue(s.copy(clicks = s.clicks + 1))
+        ,
+        s =>
+          View
+            .vstack()(
+              Kit.select(Id("csel"), Vector("JVM", "JS"), s.sel)(identity, CMsg.Sel.apply),
+              Kit.button(Id("ok"), "OK", CMsg.ClickBg)
+            )
+            .withToasts(s.toasts, ToastCorner.TopRight, Some(CMsg.Dismiss.apply)),
+        _ => true,
+        _ => Block.empty
+      ),
+      Viewport(Columns(60), Rows(10))
+    )
+    val toastClickedAboveSelect = comboApp.click(Columns(50), Rows(1))
+    val closedCombo = comboApp.press(Key.Escape)
+    val okRect = closedCombo.regionOf(Id("ok")).get
+    feedbackChecks = Vector(
+      start.text.contains("INFO") && start.text.contains("WARN"),
+      stepped.text.contains("frame 1"),
+      withToast.text.contains("Notification") && dismissed.text.contains("Toasts: 0"),
+      popOpen.text.contains("Anchored popover") && !popClosed.text.contains("Anchored popover"),
+      popClosed.text.contains("Simulated feedback") && !alertDismissed.text.contains(
+        "Simulated feedback"
+      ),
+      expired.isEmpty && tid.value == 1L,
+      toastClickedAboveSelect.state.toasts.isEmpty && toastClickedAboveSelect.state.sel.isOpen,
+      closedCombo.click(okRect.origin).state.clicks == 1
+    )
+  }
+
+  Then(
+    "toasts expire deterministically, stay clickable above selects and leave base controls active"
+  ) { () =>
+    assert(feedbackChecks.nonEmpty && feedbackChecks.forall(identity), feedbackChecks)
+  }
+end ComponentKitSteps
+
+final class EditingNavigationSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.*
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.{CommitEditor, Gallery}
+
+  private var editChecks = Vector.empty[Boolean]
+  private var fuzzyChecks = Vector.empty[Boolean]
+
+  When("I edit a multiline buffer with word motion, selection, undo, redo and Alt+C copy") { () =>
+    val start = TestApp(CommitEditor.app, Viewport(Columns(100), Rows(24)))
+    val onBody = start.send(CommitEditor.Msg.JumpToField(CommitEditor.bodyFieldId))
+    val edited = onBody
+      .press(Key.ctrl(ChordKey.End))
+      .press(Key.Enter)
+      .paste("東京 alpha_beta")
+      .press(Key.Ctrl(Control.W))
+      .paste("gamma")
+    val undone = edited.press(Key.Ctrl(Control.Z))
+    val redone = undone.press(Key.Ctrl(Control.Y))
+    val copied = redone.press(Key.Ctrl(Control.A)).press(Key.alt(ChordKey.Alpha(Letter.C)))
+    val frameOpt = copied.clipboard.map(Osc52.encodeCopy)
+    val decoded = frameOpt.flatMap(f => Osc52.decodeWire(f.raw))
+    editChecks = Vector(
+      edited.state.body.text.endsWith("東京 gamma"),
+      !undone.state.body.text.endsWith("東京 gamma"),
+      redone.state.body.text.endsWith("東京 gamma"),
+      frameOpt.exists(f => f.raw.startsWith("\u001b]52;c;") && f.raw.endsWith("\u001b\\")),
+      decoded == copied.clipboard
+    )
+  }
+
+  Then("edits round-trip through undo and redo and copy produces a valid bounded OSC 52 frame") {
+    () =>
+      assert(editChecks.nonEmpty && editChecks.forall(identity), editChecks)
+  }
+
+  When("I query the fuzzy command palette with initials and accented Unicode text") { () =>
+    val fz = TestApp(Gallery.app, Viewport(Columns(96), Rows(24))).press(Key.Text('z'))
+    val pal = fz.press(Key.Enter)
+    val picked = pal.paste("café").press(Key.Enter)
+    val ranked =
+      Fuzzy.search(FuzzyQuery.fromRaw("fix"), Vector("f-i-x", "fix bug", "fix"))(identity)
+    fuzzyChecks = Vector(
+      ranked.map(_.item) == Vector("fix", "fix bug", "f-i-x"),
+      picked.text.contains("Inspect Cafe\u0301 checksum")
+    )
+  }
+
+  Then("ranked results outrank scattered matches and highlight matched clusters") { () =>
+    assert(fuzzyChecks.nonEmpty && fuzzyChecks.forall(identity), fuzzyChecks)
+  }
+end EditingNavigationSteps

@@ -4,7 +4,8 @@ import kyo.{System as _, *}
 import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
-import moonrockz.lander.logging.{Logger, Session, Arg}
+import moonrockz.lander.hosting.logging.{LoggedHost, Preflight}
+import moonrockz.lander.logging.{Logger, Session}
 import java.nio.file.Path
 
 /** Small JVM application with a strict text greeting and a single command. */
@@ -72,33 +73,16 @@ object Launcher:
     })
     finish(app, discovery, exit)
 
-  private[lander] def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
-    val extra =
-      if discovery then " [--environment NAME] [--profiles LIST ... | --no-profiles]" else ""
-    val usage = s"Usage: ${app.value} [--config PATH | --config=PATH | -h | --help]$extra"
+  private def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
+    Preflight.notice(exit, Preflight.usage(app, discovery), Reports.format).foreach {
+      case Preflight.Notice.Help(usage) => println(usage)
+      case Preflight.Notice.Problem(text) => System.err.println(text)
+      case Preflight.Notice.Records(records) => Reports.write(records)
+    }
     exit match
-      case Exit.Success => 0
-      case Exit.Help =>
-        println(usage)
-        0
-      case Exit.InvalidOption(error) =>
-        Reports.report(error.message, Reports.configuration(error))
-        Reports.report(usage, Vector(Reports.diagnostic("command.usage", usage)))
-        2
-      case Exit.Usage =>
-        Reports.report(usage, Vector(Reports.diagnostic("command.usage", usage)))
-        2
-      case Exit.ConfigurationFailed(error) =>
-        Reports.report(error.message, Reports.configuration(error))
-        2
-      case Exit.CommandFailed =>
-        Reports.report(
-          "Command failed",
-          Vector(Reports.diagnostic("command.failed", "Command failed"))
-        )
-        1
-    end match
-  end finish
+      case Exit.Success | Exit.Help => 0
+      case Exit.InvalidOption(_) | Exit.Usage | Exit.ConfigurationFailed(_) => 2
+      case Exit.CommandFailed => 1
 
   /** Load and validate once. Opening the optional session occurs before the first source event. */
   def configured[A](app: AppName, args: Vector[String], options: DiscoveryOptions, base: Path)(
@@ -133,7 +117,9 @@ object Launcher:
         }
       }(value => Async.defer(command(value, logger)))
       Emit
-        .runForeach[HostEvent](program)(event => record(logger, trace, event))
+        .runForeach[HostEvent](program)(event =>
+          Launcher.trace(trace, event).andThen(LoggedHost.record(logger, event))
+        )
         .map { exit =>
           val status = finish(app, true, exit)
           current match
@@ -150,13 +136,8 @@ object Launcher:
     }
     Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity))).getOrElse(1)
   end configured
-  private[lander] def record(logger: Logger, trace: Boolean, event: HostEvent): Unit < Async =
-    Sync.defer {
-      if trace then System.err.println(describe(event))
-      val host = logger.category("host").withProperty("App", event.app.value)
-      event match
-        case HostEvent.Source(_, key, origin) =>
-          host.debug("Source {Key} {Origin}", Arg(key.dotted), Arg(origin.label))
-        case other => host.info(other.productPrefix)
-    }
+
+  /** Write `event` to standard error when the program traces its host. */
+  private[lander] def trace(on: Boolean, event: HostEvent): Unit < Sync =
+    Sync.defer(if on then System.err.println(describe(event)))
 end Launcher

@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.{KeyManagerFactory, SSLContext}
 import kyo.*
 import kyo.net.{NetPlatform, NetTlsConfig}
-import moonrockz.lander.signalr.{SignalRTimeDefaults, SizeLimit}
+import moonrockz.lander.signalr.SizeLimit
 import moonrockz.lander.testkit.{OwnThread, must}
 
 /** The cases of both targets on the JVM, and what only the JVM has: TLS with a server of the JDK
@@ -21,7 +21,7 @@ class KyoNetTransportTest extends KyoNetTransportContract:
     MessageDigest.getInstance("SHA-1").digest(bytes)
 
   private def tlsTransport(trust: NetTlsConfig): KyoNetTransport =
-    new KyoNetTransport(SignalRTimeDefaults.CloseGrace, SizeLimit.DefaultWebSocketMessage, trust)
+    new KyoNetTransport(PatientClose, SizeLimit.DefaultWebSocketMessage, trust)
 
   overTheNetwork()
 
