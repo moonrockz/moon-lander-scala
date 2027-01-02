@@ -34,19 +34,20 @@ abstract class SelectorContract extends Test[Any]:
         "--no-profiles --profiles=a",
         "--environment A --environment=B"
       )
-    do assert(observe(input.split(" ").toVector) == (Vector.empty, Vector.empty, Exit.Usage))
+    do
+      observe(input.split(" ").toVector) match
+        case (calls, events, Exit.Usage(_)) => assert(calls.isEmpty && events.isEmpty)
+        case other => fail(other.toString)
     for (value, rule) <- List("Local" -> "reserved name", "" -> "empty name") do
       val error = ConfigError.Control("--environment", "environment", rule)
-      assert(
-        observe(Vector("--environment=" + value)) == (
-          Vector.empty,
-          Vector.empty,
-          Exit.InvalidOption(error)
-        )
-      )
-    assert(
-      observe(Vector("--profiles", "metrics", "--help")) == (Vector.empty, Vector.empty, Exit.Help)
-    )
+      observe(Vector("--environment=" + value)) match
+        case (calls, events, Exit.Usage(UsageError(problem, _))) =>
+          assert(calls.isEmpty && events.isEmpty)
+          assert(problem == UsageProblem.Configuration(error), problem.toString)
+        case other => fail(other.toString)
+    observe(Vector("--profiles", "metrics", "--help")) match
+      case (calls, events, Exit.Help(_)) => assert(calls.isEmpty && events.isEmpty)
+      case other => fail(other.toString)
   }
   "R26 Parse once in order and report ignored flags without enabling policy" in {
     val (calls, _, exit) = observe(

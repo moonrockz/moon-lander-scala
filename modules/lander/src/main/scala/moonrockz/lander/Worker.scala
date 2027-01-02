@@ -115,8 +115,8 @@ object Worker:
       source = SignalSource.Installed(signals)
     )(
       bind(_, base, fallback)
-    ) { (settings, session) =>
-      Result.succeed(Child(State(settings, session.logger), plan, command))
+    ) { startup =>
+      Result.succeed(Child(State(startup.settings, startup.session.logger), plan, command))
     }
     Sync.Unsafe
       .evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity)))

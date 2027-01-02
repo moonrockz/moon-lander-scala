@@ -1,7 +1,7 @@
 package moonrockz.lander.hosting.logging
 
 import kyo.{ExitCode as _, Stream as _, *}
-import moonrockz.lander.config.{Bound, ConfigError, DiscoveryOptions, KeyPath, OverrideOption}
+import moonrockz.lander.config.{Bound, ConfigError, DiscoveryOptions}
 import moonrockz.lander.core.{AppName, TimeLimit}
 import moonrockz.lander.hosting.*
 import moonrockz.lander.logging.{ConsoleIo, Delivery, LoggingSettings, Session, Stream}
@@ -17,6 +17,13 @@ final case class Configured[A, P](
     logging: LoggingSettings[P]
 )
 
+/** What the factory of a run gets.
+  *
+  * @param arguments
+  *   the options and the command that the arguments select
+  */
+final case class Startup[A](settings: A, session: Session, arguments: Parsed)
+
 /** Receives the result of a run and the final report of its log session. A run that ended before it
   * opened a session has no report.
   */
@@ -25,16 +32,17 @@ type ConfiguredComplete =
 
 /** Runs a host whose settings and log session come from its configuration, on each target.
   *
-  * The arguments are parsed first. `--help` and wrong arguments end the run before `load`, and a
-  * refused configuration ends it before the log session opens. So such a run writes no log file.
+  * The arguments are parsed first. `--help`, `--version` and wrong arguments end the run before
+  * `load`, and a refused configuration ends it before the log session opens. So such a run writes
+  * no log file.
   */
 object ConfiguredHost:
   /** @param discovery
     *   the options of a run whose arguments select nothing
     * @param console
-    *   the streams for the usage and for the problems that come before the session opens
-    * @param overrides
-    *   the options of the application and the configuration key that each of them sets
+    *   the streams for the help and for the problems that come before the session opens
+    * @param line
+    *   the options and commands of the program
     * @param load
     *   reads the configuration and binds it, such as with `ConfigFiles.discover`
     * @param log
@@ -42,10 +50,10 @@ object ConfiguredHost:
     */
   def run[A, P, S](
       app: AppName,
-      args: Vector[String],
+      invocation: Invocation,
       discovery: DiscoveryOptions,
       console: ConsoleIo,
-      overrides: Map[OverrideOption, KeyPath] = Map.empty,
+      line: CommandLine = CommandLine.standard,
       format: DirectFormat = DirectFormat.Text,
       source: SignalSource = SignalSource.Quiet,
       observe: HostEvent => Unit < Async = _ => (),
@@ -53,7 +61,7 @@ object ConfiguredHost:
       complete: ConfiguredComplete = (_, _, _) => ()
   )(load: DiscoveryOptions => Configured[A, P] < (Async & Abort[ConfigError]))(
       log: LoggingSettings[P] => HostLog
-  )(factory: (A, Session) => Child[S] < Build): RunResult < Async =
+  )(factory: Startup[A] => Child[S] < Build): RunResult < Async =
     def say(stream: Stream, text: String): Unit < Async =
       Abort
         .run[Timeout](
@@ -63,10 +71,9 @@ object ConfiguredHost:
 
     /** End a run that no log session has. */
     def refused(exit: Exit): Execution < (Scope & Sync) =
-      val usage = Preflight.usage(app, selectors = true, overrides.keys)
       val reporting = Reporting(
         _ =>
-          Kyo.foreachDiscard(Preflight.notice(exit, usage, format).toVector)(notice =>
+          Kyo.foreachDiscard(Preflight.notice(exit, format).toVector)(notice =>
             say(notice.stream, notice.output)
           ),
         finalizeRun,
@@ -76,7 +83,7 @@ object ConfiguredHost:
         control.outcome.map(reporting.finish)
       )
 
-    def hosted(ready: Configured[A, P]): Execution < (Scope & Sync) =
+    def hosted(ready: Configured[A, P], arguments: Parsed): Execution < (Scope & Sync) =
       LoggedHost.start(
         app,
         log(ready.logging),
@@ -86,18 +93,18 @@ object ConfiguredHost:
         observe,
         finalizeRun,
         (outcome, code, delivery) => complete(outcome, code, Some(delivery))
-      )(factory(ready.settings.value, _))
+      )(session => factory(Startup(ready.settings.value, session, arguments)))
 
     Scope.run {
       val started: Execution < (Scope & Async) =
-        Host.select(args, discovery, overrides) match
+        Host.select(app, invocation, discovery, line) match
           case Left(exit) => refused(exit)
-          case Right((options, warning)) =>
+          case Right(Selected(options, arguments, warning)) =>
             val noted = Kyo.foreachDiscard(
               warning.filter(_ => format == DirectFormat.Text).toVector
             )(text => say(Stream.Stderr, text + "\n"))
             noted.andThen(Abort.run[ConfigError](load(options))).map {
-              case Result.Success(ready) => hosted(ready)
+              case Result.Success(ready) => hosted(ready, arguments)
               case Result.Failure(error) => refused(Exit.ConfigurationFailed(error))
               case Result.Panic(error) => throw error
             }
@@ -107,9 +114,11 @@ object ConfiguredHost:
 
   private def reason(exit: Exit): StopReason = exit match
     case Exit.Success => StopReason.Completed
-    case Exit.Help => StopReason.Requested
-    case Exit.Usage => StopReason.StartFailed(Fault.Usage())
-    case Exit.InvalidOption(error) => StopReason.StartFailed(Fault.Configuration(error))
+    case Exit.Help(_) | Exit.Version(_) => StopReason.Requested
+    case Exit.Usage(UsageError(UsageProblem.Configuration(error), _)) =>
+      StopReason.StartFailed(Fault.Configuration(error))
+    case Exit.Usage(UsageError(problem, _)) =>
+      StopReason.StartFailed(Fault.Usage(Some(PublicText(problem.message))))
     case Exit.ConfigurationFailed(error) => StopReason.StartFailed(Fault.Configuration(error))
     case Exit.CommandFailed => StopReason.StartFailed(Fault.Command())
 end ConfiguredHost

@@ -38,8 +38,11 @@ abstract class HostContract extends Test[Any]:
     (calls.toVector, events.toVector, exit)
 
   "R5 Help and usage never load, start or invoke" in {
-    for args <- Vector(Vector("-h"), Vector("--help")) do
-      assert(observe(args)(()) == (Vector.empty, Vector.empty, Exit.Help))
+    for args <- Vector(Vector("-h"), Vector("--help"), Vector("-h", "--help")) do
+      observe(args)(()) match
+        case (calls, events, Exit.Help(page)) =>
+          assert(calls.isEmpty && events.isEmpty && page.usage == "Usage: hello [options]")
+        case other => fail(other.toString)
     for args <- Vector(
         Vector("--bad"),
         Vector("--config"),
@@ -47,10 +50,12 @@ abstract class HostContract extends Test[Any]:
         Vector("--config", " "),
         Vector("--config", "--help"),
         Vector("extra"),
-        Vector("-h", "--help"),
         Vector("--config=a.toml", "--config=b.toml")
       )
-    do assert(observe(args)(()) == (Vector.empty, Vector.empty, Exit.Usage))
+    do
+      observe(args)(()) match
+        case (calls, events, Exit.Usage(_)) => assert(calls.isEmpty && events.isEmpty)
+        case other => fail(other.toString)
   }
   "R6 Each selection loads and invokes once with a value-free lifetime" in {
     for (args, selection) <- Vector(

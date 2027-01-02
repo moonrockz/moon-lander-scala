@@ -196,21 +196,33 @@ def serve(
     args: Vector[String],
     root: AbsolutePath,
     env: Map[String, String],
-    logLevel: OverrideOption, // OverrideOption.parse("log-level")
-    loggingLevel: KeyPath // KeyPath.parse("logging.level")
+    line: CommandLine
 ): RunResult < Async =
   // On Node.js: NodeConsole.consoleIo and NodeFiles.fileIo().
   val console = NativeConsole.consoleIo
-  ConfiguredHost.run(app, args, DiscoveryOptions(), console, Map(logLevel -> loggingLevel)) {
+  ConfiguredHost.run(app, Invocation(args, env), DiscoveryOptions(), console, line) {
     options =>
       for
         files <- ConfigFiles.discover(root, app, options, env)
         section = files.root.section(LoggingConfig.defaultPath)
         logging <- Abort.get(LoggingConfig.bind(section, root)(Some(_)))
       yield Configured(Bound((), Map.empty), Shutdown.default, logging)
-  }(HostLog.of(_, console, () => NativeFiles.fileIo())) { (_, session) =>
-    Child((), ServicePlan.empty[Unit], _ => session.logger.debug("working"))
+  }(HostLog.of(_, console, () => NativeFiles.fileIo())) { startup =>
+    Child((), ServicePlan.empty[Unit], _ => startup.session.logger.debug("working"))
   }
+```
+
+`line` describes the options of the program. This one has an option that sets the
+key `logging.level`:
+
+```scala
+val line = for
+  option <- OverrideOption.parse("log-level")
+  key <- KeyPath.parse("logging.level")
+  line <- CommandLine.of(
+    CommandSpec(options = Vector(CliOption.Single(Reader.text, Target.key(option, key))))
+  )
+yield line
 ```
 
 With `acme.toml` in the directory `root`, the program `acme` now answers:
@@ -220,17 +232,43 @@ With `acme.toml` in the directory `root`, the program `acme` now answers:
 | none | The log has the levels and outputs of `acme.toml` |
 | `--log-level Debug` | As before, with debug events. The option wins over the file and the variables |
 | `--config other.toml` | The settings of that file, which must exist |
-| `--help` | The usage with `--log-level`, and exit code 0. No file is read |
-| `--log-level` | The usage on standard error, and exit code 2 |
+| `--help` | The help with `--log-level`, and exit code 0. No file is read |
+| `--log-level` | `error: a value is required for '--log-level' but none was supplied` and the help on standard error, and exit code 2 |
 
 A file that cannot be used, or a wrong key in it, ends the run with exit code 2 and
 one line on standard error that names the file or the key. Such a run makes no log
 file. The completion function then gets no report of a log session.
 
-A value of the command line has the rules of an environment variable, so `8080` is
-a number and `true` is a flag. Write `--port=-1` for a value that starts with a
-hyphen. An application cannot declare an option that the host reads itself, such as
-`config` or `profiles`.
+### Describe options and commands
+
+Each option is a case of `CliOption`:
+
+| Case | Arguments | Value |
+| --- | --- | --- |
+| `Flag` | `--cache`, and `--no-cache` when it has `Negation.Allowed` | `Boolean` |
+| `Count` | `-vvv` | `Int` |
+| `Single` | `--port 8080` or `--port=8080`, at most one time | what its `Reader` makes |
+| `Repeated` | `--item a --item b` | a `Vector`, also with one item |
+
+- `Target.key(option, key)` sets a configuration key. It wins over the files and the
+  variables. `Target.Program(name)` gives the value only to your program.
+- The reader decides the type. `Reader.text` keeps `8080` as a text, and `Reader.whole`
+  makes a number. Write your own reader to check a value, and fail with a
+  `PublicText` that names the rule. Never repeat the value in it.
+- `Details` has the text for the help, a short name and an environment variable. An
+  argument wins over that variable.
+- A default goes only to your program. It never hides a value of a file.
+- Write `--port=-1` for a value that starts with a hyphen.
+
+`CommandSpec` also has `subcommands`, the options that are `shared` with them, and a
+`version` for `--version`. The factory gets the result in `startup.arguments`:
+`arguments.value(port)` has the type of the option, and `arguments.path` has the words
+of the selected command.
+
+`CommandLine.of` fails when two options of one command have the same name. The host
+adds `--config`, `--environment`, `--profiles` and `--no-profiles`. To use one of these
+names yourself, give `StandardFlags.all.without(StandardFlag.Environment)` as the
+second argument. Such an option cannot set a configuration key.
 
 `ConfigFiles` reads TOML. It also reads the files of an environment and of profiles
 when the discovery options turn them on.
@@ -239,9 +277,9 @@ when the discovery options turn them on.
 
 On the JVM `moonrockz.lander.ConfiguredHost.run` takes the directory and the
 environment itself. Use it with the app, arguments, directory and discovery
-options, and with `overrides` for options of your own. Supply a binding function that returns `Configured[A]` with
+options, and with `line` for options of your own. Supply a binding function that returns `Configured[A]` with
 settings, their origins, a shutdown limit and JVM logging settings.
-The factory receives the bound value and session and returns a
+The factory receives a `Startup` with the bound value, the session and the arguments, and returns a
 `Child[S]` with initial state, service plan and command, or a typed fault.
 [Worker](https://github.com/moonrockz/moon-lander-scala/blob/main/modules/lander/src/main/scala/moonrockz/lander/Worker.scala)
 shows the adapter in use. Only the standalone main exits.

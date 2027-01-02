@@ -9,6 +9,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- A program can describe its command line with `CommandLine`: flags, counts, single values, lists, subcommands
+  and `--version`. Each option is a case of `CliOption`, and `Parsed` gives its value with its type. An option
+  can have a short name, a default and an environment variable. `StandardFlags` has the options that the host
+  reads itself, and a program can take one out.
+
 - `LoggingSettings.withFiles` puts file destinations into the log settings of a program that has no
   configuration file. It refuses two destinations that use one file set.
 
@@ -25,6 +30,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `ConfiguredHost.run` takes an `Invocation` with the arguments and the variables, and a `CommandLine` in place of
+  the map of options to keys. Its factory gets one `Startup` with the settings, the session and the parsed
+  arguments.
+- `Host.select` takes the name of the application, an `Invocation` and a `CommandLine`, and gives a `Selected`.
+- The text of an option stays a text. `--port 8080` is a number only when the option has `Reader.whole`. An
+  `Override` has a `Value` in place of a text.
+- A wrong argument prints a message that names the option, and then the help. `Exit.Usage` has a `UsageError`, and
+  `Exit.InvalidOption` is now its case `UsageProblem.Configuration`. `Exit.Help` has the help.
+- `--help` ends the reading of arguments at once, so `-h --help` shows the help. An empty value after an option of
+  the program, as in `--name ""`, is a value.
+- `Preflight.usage` is gone. `HelpPage` has the usage, and `Preflight.Notice.Help` is now `Answer`.
 - `ServicePlan.run` ends with the last exit code that the application set. Before, it kept the first one.
   The first stop request can also give a code after the command has ended or failed.
 - A usage or configuration error of a hook, a worker or an event handler ends the run with 2. It was 1.

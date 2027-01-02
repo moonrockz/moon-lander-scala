@@ -59,7 +59,7 @@ class OverrideTest extends Test[Any]:
   }
 
   "R626 a value of the command line wins over the files and the environment" in {
-    val values = Vector(Override(port, key("server.port"), "3"))
+    val values = Vector(Override(port, key("server.port"), Value.Whole(3)))
     val snapshot = must(
       resolve(DiscoveryOptions(overrides = values), Map("CHECK_SERVER__PORT" -> "2"))
     )
@@ -77,8 +77,8 @@ class OverrideTest extends Test[Any]:
       resolve(
         DiscoveryOptions(overrides =
           Vector(
-            Override(port, key("server.port"), "3"),
-            Override(other, key("server.port"), "4")
+            Override(port, key("server.port"), Value.Whole(3)),
+            Override(other, key("server.port"), Value.Whole(4))
           )
         )
       )
@@ -88,7 +88,7 @@ class OverrideTest extends Test[Any]:
   }
 
   "R626 an option does not select a profile" in {
-    val values = Vector(Override(port, key("profiles.active"), "x"))
+    val values = Vector(Override(port, key("profiles.active"), Value.Text("x")))
     val enabled = DiscoveryOptions(profiles = Some(ProfilePolicy()), overrides = values)
     assert(
       resolve(enabled).failure.contains(

@@ -27,11 +27,10 @@ private object Environment:
         })
   end layers
 
-  /** The layer of one command line value, whose text has the rules of a variable. */
+  /** The layer of one command line value. */
   def layer(entry: Override): (Origin, Value) =
-    val tree = entry.key.segments.foldRight(decode(entry.text))((name, value) =>
-      Value.Table(Map(name -> value))
-    )
+    val tree =
+      entry.key.segments.foldRight(entry.value)((name, value) => Value.Table(Map(name -> value)))
     Origin.Argument(entry.option) -> tree
 
   private def decode(text: String): Value =

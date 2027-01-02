@@ -62,7 +62,7 @@ printf '[greeting]\nname = "Grace"\n' > other.toml
 # Hello, Grace!
 ```
 
-Use `-h` or `--help` alone for usage. Unknown options, repeated options and
+Use `-h` or `--help` for the help. Unknown options, repeated options and
 missing paths fail before loading. The launcher returns 0 for success or help,
 1 for a command failure and 2 for usage or configuration errors. Only a
 successfully configured command starts the host lifetime.

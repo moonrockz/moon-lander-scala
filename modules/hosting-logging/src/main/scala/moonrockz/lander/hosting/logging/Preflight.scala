@@ -1,30 +1,15 @@
 package moonrockz.lander.hosting.logging
 
-import moonrockz.lander.config.OverrideOption
-import moonrockz.lander.core.AppName
 import moonrockz.lander.diagnostics.{Code, Diagnostic, Severity}
-import moonrockz.lander.hosting.Exit
+import moonrockz.lander.hosting.{Exit, HelpPage, UsageError, UsageProblem}
 import moonrockz.lander.logging.Stream
 
 /** What a program says about a run that ends before its command starts. */
 object Preflight:
-  /** The usage line of a host.
-    *
-    * @param selectors
-    *   true when the host reads `--environment` and the profile options
-    * @param overrides
-    *   the options of the application that set a configuration value
-    */
-  def usage(app: AppName, selectors: Boolean, overrides: Iterable[OverrideOption] = Nil): String =
-    val more =
-      if selectors then " [--environment NAME] [--profiles LIST ... | --no-profiles]" else ""
-    val own = overrides.toVector.map(_.flag).sorted.map(flag => s" [$flag VALUE]").mkString
-    s"Usage: ${app.value} [--config PATH | --config=PATH | -h | --help]$more$own"
-
   /** What to write before a run ends. A text for people can never be taken for a record. */
   enum Notice:
-    /** The answer to `--help`, and the only notice for standard output. */
-    case Help(usage: String)
+    /** The answer to `--help` or `--version`. Nothing else goes to standard output. */
+    case Answer(text: String)
 
     /** The problem as text for people. */
     case Problem(text: String)
@@ -33,20 +18,21 @@ object Preflight:
     case Records(records: Vector[Diagnostic])
 
     def stream: Stream = this match
-      case Help(_) => Stream.Stdout
+      case Answer(_) => Stream.Stdout
       case Problem(_) | Records(_) => Stream.Stderr
 
     /** The complete output, with the end of its last line. */
     private[lander] def output: String = this match
-      case Help(usage) => usage + "\n"
+      case Answer(text) => text + "\n"
       case Problem(text) => text + "\n"
       case Records(records) => records.map(DirectFormat.JsonLines.line).mkString
   end Notice
 
-  /** What to write for `exit`, or nothing after a success. Only the text of `--help` goes to
-    * standard output. With `DirectFormat.JsonLines` standard error has one record in each line.
+  /** What to write for `exit`, or nothing after a success. Only the answer to `--help` or
+    * `--version` goes to standard output. With `DirectFormat.JsonLines` standard error has one
+    * record in each line.
     */
-  def notice(exit: Exit, usage: String, format: DirectFormat): Option[Notice] =
+  def notice(exit: Exit, format: DirectFormat): Option[Notice] =
     def problem(text: String, records: => Vector[Diagnostic]) =
       Some(
         format match
@@ -55,10 +41,10 @@ object Preflight:
       )
     exit match
       case Exit.Success => None
-      case Exit.Help => Some(Notice.Help(usage))
-      case Exit.Usage => problem(usage, Vector(wrong(usage)))
-      case Exit.InvalidOption(error) =>
-        problem(s"${error.message}\n$usage", HostReports.configuration(error) :+ wrong(usage))
+      case Exit.Help(page) => Some(Notice.Answer(page.text))
+      case Exit.Version(text) => Some(Notice.Answer(text))
+      case Exit.Usage(UsageError(wrong, page)) =>
+        problem(s"error: ${wrong.message}\n\n${page.text}", records(wrong, page))
       case Exit.ConfigurationFailed(error) =>
         problem(error.message, HostReports.configuration(error))
       case Exit.CommandFailed =>
@@ -66,5 +52,10 @@ object Preflight:
   end notice
 
   private val usageCode = Code.parse("command.usage").getOrElse(sys.error("invalid internal code"))
-  private def wrong(usage: String) = Diagnostic(usageCode, Severity.Error, usage)
+  private def records(problem: UsageProblem, page: HelpPage): Vector[Diagnostic] =
+    def wrong(text: String) = Diagnostic(usageCode, Severity.Error, text)
+    problem match
+      case UsageProblem.Configuration(error) =>
+        HostReports.configuration(error) :+ wrong(page.usage)
+      case other => Vector(wrong(other.message))
 end Preflight

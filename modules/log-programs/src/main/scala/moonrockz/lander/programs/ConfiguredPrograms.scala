@@ -46,10 +46,10 @@ final private class ConfiguredPrograms[P](machine: Machine[P]):
     ConfiguredHost
       .run(
         app("acme"),
-        args,
+        Invocation(args, Map.empty),
         DiscoveryOptions(),
         machine.console,
-        Map(LogLevel -> LoggingLevel),
+        Line,
         source = source,
         complete = complete
       )(options =>
@@ -61,7 +61,7 @@ final private class ConfiguredPrograms[P](machine: Machine[P]):
             )
           )
         yield Configured(Bound((), Map.empty), Shutdown.default, logging)
-      )(HostLog.of(_, machine.console, () => machine.files))((_, session) => factory(session))
+      )(HostLog.of(_, machine.console, () => machine.files))(startup => factory(startup.session))
       .map(_.selected)
   end hosted
 
@@ -115,3 +115,10 @@ end ConfiguredPrograms
 private object ConfiguredPrograms:
   val LogLevel: OverrideOption = must(OverrideOption.parse("log-level"))
   val LoggingLevel: KeyPath = must(KeyPath.parse("logging.level"))
+  val Line: CommandLine = must(
+    CommandLine.of(
+      CommandSpec(options =
+        Vector(CliOption.Single(Reader.text, Target.key(LogLevel, LoggingLevel)))
+      )
+    )
+  )

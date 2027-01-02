@@ -80,7 +80,8 @@ class HelloProcessTest extends Test[Any]:
       Files.writeString(file, "greeting.name = 'sentinel")
       val help = HelloProcess(dir, Vector("--help"), trace)
       assert(help.status == 0 && help.out.startsWith("Usage: hello") && help.err.isEmpty)
-      assert(HelloProcess(dir, Vector("--config"), trace) == Output(2, "", help.out))
+      val missing = "error: a value is required for '--config' but none was supplied\n\n"
+      assert(HelloProcess(dir, Vector("--config"), trace) == Output(2, "", missing + help.out))
       val broken = HelloProcess(dir, env = trace.updated("HELLO_GREETING__NAME", "Ada"))
       assert(broken == Output(2, "", s"Configuration file hello.toml (InvalidToml)$newline"))
       Files.writeString(file, "greeting.name = 82461")

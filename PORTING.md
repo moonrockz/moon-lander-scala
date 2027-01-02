@@ -2223,7 +2223,7 @@ Differences from the pinned host:
 | Upstream | Scala | Reason |
 | --- | --- | --- |
 | A run that a signal stopped ends with 130 or 143 | It ends with 0. A second signal still gives 130 or 143 | Owner decision of J3.4 |
-| An option has an action: flag, count, value or list | An option takes one text, one time | No open scenario of `logging-sinks` needs the others. They belong to the command line model of `host-lifecycle` |
+| An option has an action: flag, count, value or list | An option takes one text, one time | No open scenario of `logging-sinks` needs the others. J1.31 adds them |
 | A value of an option is a text, unless the option has a parser | It becomes a value by the rules for a variable, so `8080` is a whole number | A Scala decoder reads no number from a text |
 | `OverrideOption` refuses the 6 names that find the configuration | It also refuses `help` and `version`, and each text that is no lowercase name | The host reads `help` itself, and `version` is kept for it. Upstream leaves the other names to its argument parser |
 | On Node.js a file with malformed UTF-8 is read with replacement characters | It is refused on each target | The value would change without a word |
@@ -2521,7 +2521,7 @@ Differences:
 | --- | --- | --- |
 | A run that a signal stopped ends with 130, 143 or 131, also above a fault and above the code of the application | A signal is a reason and gives no code. The run ends with 2 or 1 for a fault, then with the code of the application, then with 0 | Owner decision, J3.4. "Timeout after a signal" gives 1 and "Signal wins over application code" gives 3 |
 | The report shows the message of each error | It shows a `PublicText` that the program chose. For an exception it says only what failed | Owner decision in this slice. An exception can hold a secret |
-| The message of the argument parser says which argument is wrong | The usage of the program | The model of the command line in the next slice gives typed errors |
+| The message of the argument parser says which argument is wrong | The usage of the program | Since J1.31 the message names the option, see there |
 | A report line starts with the name of the program | It has no name | The line goes through the logger, which has its own layout |
 | A command that asks for a stop and then fails has its failure in the outcome | The stop interrupts the command, so a failure after that can be lost | Kyo interrupts at once. The source cancels at the next wait |
 | The services factory can raise a stop request | It fails with a `Fault` | There is no run to stop before the services exist |
@@ -2572,12 +2572,82 @@ The runs also showed a race in three older tests of R363. Their command publishe
 in the next, and the host could interrupt it between the two. Then the test waited for ever. A pause between the steps
 made all three fail each time. They now do both in one step.
 
+## J1.31 — Command line evidence
+
+The 12 pinned scenarios of `host-lifecycle` about the command line have a local scenario with their name and a test.
+With them 81 of the 121 are done. Eight have no Scala equivalent. 23 wait for the inputs of a host and 9 for the entry
+point. The source uses the argument parser of the MoonBit core library. Scala has its own model in
+`moon-lander-hosting`, with the same grammar for the parts below.
+
+| Pinned requirements | Scenarios | Scala |
+| --- | --- | --- |
+| A command reads its subcommand, the version in an embedded run, the standard flags | 4 | R655 |
+| Parsed arguments become the top configuration layer | 2 | R656 |
+| Argument value types | 6 | R657 |
+
+`CommandLineParityTest` runs a whole host for each of them. `CommandLineTest` has the grammar and the rows of the pinned
+tests:
+
+| Pinned source | Tests | Scala evidence |
+| --- | --- | --- |
+| `overrides_wbtest.mbt` | 11 | R655, R656 and R657 have nine. R626 in `OverrideTest` has the names. "a command snapshots mappings and a later command replaces them" has no equivalent, because the description is a value that does not change |
+| `arguments_wbtest.mbt` | 7 | R655 and R658 have six. "the command step preserves the earlier builder and the last command wins" has no equivalent, for the same reason |
+| `host_test.mbt`, the standard flags | 1 | R655, same name |
+
+Differences:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| An argument and a mapping with an action. A mapping of another kind fails in the run | The option has its key, and its case has the kind | Such a mapping does not compile |
+| The result has maps from names to texts, flags and counts | `parsed.value(option)` has the type of the option | A wrong name or type does not compile |
+| A conversion gets the text of a count or flag, such as `0` | It gets the number or the boolean | The type says what it is |
+| Two options with one name fail in the parse | `CommandLine.of` fails before a run, with the path and the name | The parser takes only a checked description |
+| The message has the argument as the user wrote it, and a failed conversion has the value | The message has the name of the option or the place of the argument, and the rule | An argument can be a secret. Public failures have no source values |
+| A message proposes a similar option | It does not | No scenario needs it |
+| The help shows a default | It does not. The text of the option can say it | A default is a value with a type and has no text |
+| The command `help build`, positional arguments, groups, required options and options that need another one | They do not exist | They are parts of the core library of MoonBit and not of this specification. `build --help` shows the same help |
+| An option of a program can have the name `version`, or a name with uppercase letters | It cannot | As since J1.27. Each name has one shape |
+| `--config " "` is a path | It is wrong usage | As since R5 |
+| `--isolated` and `--project` are standard flags | Not yet | They come with the inputs of a host. An option that does nothing would be a false promise |
+
+**Changes for a caller.**
+
+- `ConfiguredHost.run` takes an `Invocation`, which has the arguments and the variables, and a `CommandLine`. Its factory
+  gets a `Startup`. `Host.select` takes the same two and gives a `Selected`.
+- The text of an option stays a text. Before, `--port 8080` was a number because of how it looked. Use `Reader.whole`.
+- `Exit.Usage` has a `UsageError`. `Exit.InvalidOption` is gone, and `Exit.Help` has the help.
+- `-h --help` shows the help. It was wrong usage.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `config`, on each of the three targets | 59 passed | 59 passed |
+| `configTck`, on each of the three targets | 26 passed | 26 passed |
+| `hostingJVM` | 56 passed | 56 passed |
+| `hostingJS` | 64 passed | 64 passed |
+| `hostingNative` | 61 passed | 61 passed |
+| `hostingTck`, on each of the three targets | 157 passed | 157 passed |
+| `hostingLogging`, on each of the three targets | 75 passed | 75 passed |
+| `logProgramsJVM` | 45 passed | 50 passed |
+| `logProgramsJS` and `logProgramsNative` | 3 passed | 3 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 51 passed |
+| `lander` | 32 passed | 32 passed |
+| `acceptance` | 57 passed | 64 passed |
+
+In one run on Linux two property tests of `configJS` reached their time limit of almost four minutes. Two other builds
+ran on the same machine, and a suite that needs 18 ms took 95 seconds. With less load all 59 tests passed in each of three runs.
+
+Seeded faults: 48 faults were put one at a time into the new files of `moon-lander-hosting`, `Host.scala`,
+`Override.scala`, `Preflight.scala` and `ConfiguredHost.scala`. One changes nothing that a caller can see. Five failed
+no test at first: a lone `--`, an option after `--`, `-V`, a short name that is a punctuation mark, and the JSON record
+of a wrong argument. Three tests were added and two were extended, and the other 47 now fail.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth, J1.28 is the sixteenth, J1.29 is the seventeenth and J1.30 is the eighteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth, J1.28 is the sixteenth, J1.29 is the seventeenth, J1.30 is the eighteenth and J1.31 is the nineteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2590,7 +2660,7 @@ one in its own slice.
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. J1.28 adds the local scenario and the test for each name that was missing, so 58 of 59 have one and one has no Scala equivalent. J1.29 splits the log into three modules, as upstream. | None. `ported` since J1.29. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
-| `host-lifecycle` | 121 | 69 after J1.30. Eight have no Scala equivalent. | The command line model (12), the inputs of a host and the discovery of files (23), and one entry point for each target (9). |
+| `host-lifecycle` | 121 | 81 after J1.31. Eight have no Scala equivalent. | The inputs of a host and the discovery of files (23), and one entry point for each target (9). |
 
 Decisions the owner must make before the slice that needs them:
 
