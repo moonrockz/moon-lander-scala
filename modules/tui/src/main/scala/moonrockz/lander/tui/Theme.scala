@@ -26,6 +26,13 @@ enum Emphasis:
 enum Attribute:
   case Bold, Dim, Italic, Underline, Reverse, Strike
 
+/** Semantic severity shared by badges, alert banners and toast notifications. */
+enum Severity(val tone: Tone, val tag: String):
+  case Info extends Severity(Tone.Heading, "INFO")
+  case Success extends Severity(Tone.Success, "OK")
+  case Warning extends Severity(Tone.Active, "WARN")
+  case Error extends Severity(Tone.Failure, "ERR")
+
 /** Overlay colors independently and combine emphasis. */
 final case class Style(
     foreground: Option[Ink] = None,
@@ -128,7 +135,16 @@ object Theme:
         Hotkey -> Style.fg(White).bg(Black),
         Caption -> bar,
         ScrollbarTrack -> Style.fg(White).bg(Blue).dim,
-        ScrollbarThumb -> Style.fg(Cyan).bg(Blue).bold
+        ScrollbarThumb -> Style.fg(Cyan).bg(Blue).bold,
+        Card -> plain,
+        CardFrame -> Style.fg(Cyan),
+        CardTitle -> Style.fg(White).bg(Blue).bold,
+        Badge -> Style.bg(Black).bold,
+        Divider -> Style.fg(Cyan).dim,
+        Popover -> paper,
+        PopoverFrame -> paper.fg(Blue),
+        Toast -> Style.fg(White).bg(Black),
+        Match -> Style.bold.underline
       )
     )
   end midnight

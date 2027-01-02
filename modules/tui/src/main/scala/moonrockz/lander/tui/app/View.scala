@@ -136,13 +136,46 @@ final private[app] case class HitRegion[+M](
     copy(target = target.scope(prefix))
 end HitRegion
 
+/** Floating overlay hoisted to the nearest toast or root viewport boundary. */
+final private[app] case class Portal[+M](
+    anchorId: Id,
+    popup: View[M],
+    limit: Viewport,
+    placement: Placement,
+    gap: PopoverGap,
+    onBackdrop: Option[M]
+):
+  def scope(prefix: Id): Portal[M] =
+    copy(anchorId = prefix / anchorId, popup = popup.scope(prefix))
+
+  def withTheme(theme: Theme): Portal[M] =
+    copy(popup = popup.withTheme(theme))
+
+/** Non-modal corner toast stack rendered above resolved portals inside `rect`. */
+final private[app] case class ToastOverlay[+M](
+    stack: ToastStack,
+    corner: ToastCorner,
+    onDismiss: Option[ToastId => M],
+    theme: Theme,
+    rect: Rect
+):
+  def translate(dx: Columns, dy: Rows): ToastOverlay[M] =
+    copy(rect = rect.translate(dx, dy))
+
+  def clip(bounds: Rect): Option[ToastOverlay[M]] =
+    val clipped = rect.intersect(bounds)
+    Option.when(!clipped.isEmpty)(copy(rect = clipped))
+
 /** Draw only after the runtime has resolved focus against visible controls. */
 final private[app] case class Layout[+M](
     bindings: Vector[Binding[M]],
     draw: Drawing => Block,
     routing: Routing = Routing.Normal,
     regionsFor: Drawing => Vector[HitRegion[M]] = (_: Drawing) => Vector.empty,
-    backdrop: Option[M] = None
+    backdrop: Option[M] = None,
+    anchorsFor: Drawing => Vector[(Id, Rect)] = (_: Drawing) => Vector.empty,
+    portals: Vector[Portal[M]] = Vector.empty,
+    toastsFor: Drawing => Vector[ToastOverlay[M]] = (_: Drawing) => Vector.empty
 ):
   lazy val conflicts: Set[Id] = bindings
     .groupBy(_.id)
@@ -167,11 +200,21 @@ final private[app] case class Layout[+M](
     else
       copy(
         bindings = bindings.map(_.translate(dx, dy)),
-        regionsFor = drawing => regionsFor(drawing).map(_.translate(dx, dy))
+        regionsFor = drawing => regionsFor(drawing).map(_.translate(dx, dy)),
+        anchorsFor = drawing => anchorsFor(drawing).map((id, r) => id -> r.translate(dx, dy)),
+        toastsFor = drawing => toastsFor(drawing).map(_.translate(dx, dy))
       )
 
   def clipRegions(bounds: Rect): Layout[M] =
-    copy(regionsFor = drawing => regionsFor(drawing).flatMap(_.clip(bounds)))
+    copy(
+      regionsFor = drawing => regionsFor(drawing).flatMap(_.clip(bounds)),
+      anchorsFor = drawing =>
+        anchorsFor(drawing).flatMap { (id, r) =>
+          val c = r.intersect(bounds)
+          Option.when(!c.isEmpty)(id -> c)
+        },
+      toastsFor = drawing => toastsFor(drawing).flatMap(_.clip(bounds))
+    )
 end Layout
 
 final private[app] case class AxisSpec[+D](
@@ -370,7 +413,10 @@ final class View[+M] private[app] (
   def withTheme(theme: Theme): View[M] = new View(
     (size, _) =>
       val child = layout(size, theme)
-      child.copy(draw = focus => child.draw(focus).resolve(theme))
+      child.copy(
+        draw = focus => child.draw(focus).resolve(theme),
+        portals = child.portals.map(_.withTheme(theme))
+      )
     ,
     spec,
     (available, _) => measure(available, theme)
@@ -413,8 +459,69 @@ final class View[+M] private[app] (
         drawing => child.draw(drawing.stripScope(prefix)),
         child.routing,
         drawing => child.regionsFor(drawing.stripScope(prefix)).map(_.scope(prefix)),
-        child.backdrop
+        child.backdrop,
+        drawing => child.anchorsFor(drawing.stripScope(prefix)).map((id, r) => (prefix / id) -> r),
+        child.portals.map(_.scope(prefix)),
+        drawing => child.toastsFor(drawing.stripScope(prefix))
       )
+    ,
+    spec,
+    measureFn
+  )
+
+  /** Register this view's visible bounds as a popover anchor under `id`, overriding any descendant
+    * anchor with the same `id` so `control(id).anchor(id)` does not self-conflict.
+    */
+  def anchor(id: Id): View[M] = new View(
+    (size, theme) =>
+      val child = layout(size, theme)
+      val bounds = Rect.atOrigin(size)
+      if bounds.isEmpty then child
+      else
+        child.copy(anchorsFor =
+          drawing => (id -> bounds) +: child.anchorsFor(drawing).filterNot(_._1 == id)
+        )
+    ,
+    spec,
+    measureFn
+  )
+
+  /** Hoist a modal popover anchored to `anchorId` to the root viewport, flipping automatically when
+    * the preferred edge overflows and falling back to centered placement if hidden.
+    */
+  def popover[N >: M](
+      anchorId: Id,
+      popup: View[N],
+      limit: Viewport,
+      placement: Placement = Placement.BelowStart,
+      onBackdrop: Option[N] = None,
+      gap: PopoverGap = PopoverGap.zero
+  ): View[N] = new View(
+    (size, theme) =>
+      val base = layout(size, theme)
+      base.copy(portals =
+        base.portals :+ Portal(anchorId, popup, limit, placement, gap, onBackdrop)
+      )
+    ,
+    spec,
+    measureFn
+  )
+
+  /** Layer non-modal toast notifications in a viewport corner above resolved popovers without
+    * trapping keyboard focus or obstructing background clicks outside the toasts.
+    */
+  def withToasts[N >: M](
+      stack: ToastStack,
+      corner: ToastCorner = ToastCorner.TopRight,
+      onDismiss: Option[ToastId => N] = None
+  ): View[N] = new View(
+    (size, theme) =>
+      val base = layout(size, theme)
+      val rect = Rect.atOrigin(size)
+      if stack.isEmpty || rect.isEmpty then base
+      else
+        val overlay = ToastOverlay(stack, corner, onDismiss, theme, rect)
+        base.copy(toastsFor = drawing => base.toastsFor(drawing) :+ overlay)
     ,
     spec,
     measureFn
@@ -452,42 +559,8 @@ final class View[+M] private[app] (
       extraRegions: Vector[HitRegion[N]] = Vector.empty
   ): View[N] = new View(
     (size, theme) =>
-      val width = size.columns.count.min(limit.columns.count)
-      val height = size.rows.count.min(limit.rows.count)
-      val x =
-        anchor.fold((size.columns.count - width) / 2)(_._1.count.min(size.columns.count - width))
-      val y = anchor.fold((size.rows.count - height) / 2)(_._2.count.min(size.rows.count - height))
       val base = layout(size, theme)
-      val aboveArea = Viewport(Columns(width), Rows(height))
-      val aboveRect = Rect(Point(Columns(x), Rows(y)), aboveArea)
-      val above = top.layout(aboveArea, theme)
-      val shifted = above
-        .translate(Columns(x), Rows(y))
-        .clipRegions(aboveRect)
-      val shield = Option.when(!aboveRect.isEmpty)(
-        HitRegion[N](
-          HitTarget.Anonymous,
-          aboveRect,
-          aboveRect,
-          Point.zero,
-          (_, _, _, _) => None
-        )
-      )
-      shifted.copy(
-        routing = above.routing.overlayOn(base.routing),
-        regionsFor = drawing => (shield.toVector ++ shifted.regionsFor(drawing)) ++ extraRegions,
-        backdrop = onBackdrop.orElse(above.backdrop),
-        draw = focus =>
-          val below = base.draw(focus.background(base.routing)).lines
-          val lines = above.draw(focus).lines
-          Block(Vector.tabulate(below.size.max(y + height)) { index =>
-            val line = below.lift(index).getOrElse(Line.plain(""))
-            if index < y || index >= y + height then line
-            else
-              val middle = lines.lift(index - y).getOrElse(Line.plain("")).pad(Columns(width))
-              line.pad(Columns(x)) ++ middle ++ line.drop(Columns(x + width))
-          })
-      )
+      View.overlayLayout(base, size, theme, top, limit, anchor, onBackdrop, extraRegions)
     ,
     spec,
     measureFn
@@ -517,7 +590,9 @@ final class View[+M] private[app] (
         val child = layout(childArea, theme).clipRegions(Rect.atOrigin(childArea))
         child.copy(draw = focus =>
           val local = child.targets.find(b => focus.active.contains(b.id)).toVector.flatMap(_.keys)
-          val keys = if child.routing == Routing.Normal then local ++ global else local
+          val keys =
+            if child.routing == Routing.Normal && child.portals.isEmpty then local ++ global
+            else local
           val line = Shortcut.row(keys, theme, size.columns)
           Block(child.draw(focus).lines.padTo(rows, Line.plain("")) :+ line))
     ,
@@ -771,32 +846,156 @@ object View:
       onMouse: (Viewport, MouseEvent, Point, Rect, Focus) => Option[M] =
         (_: Viewport, _: MouseEvent, _: Point, _: Rect, _: Focus) => None,
       backdrop: Option[M] = None,
-      capture: PointerCapture = PointerCapture.None
+      capture: PointerCapture = PointerCapture.None,
+      measure: (Viewport, Theme) => Viewport = (size, _) => size
   )(draw: (Viewport, Focus) => Block): View[M] =
-    new View((size, _) =>
-      val visible = size.columns.count > 0 && size.rows.count > 0
-      val bounds = Rect.atOrigin(size)
-      Layout(
-        Option.when(visible)(Binding(id, handle, onPaste = onPaste, rect = bounds)).toVector,
-        drawing =>
-          draw(size, if drawing.active.contains(id) then Focus.Active else Focus.Inactive)
-            .fit(size),
-        Routing.Normal,
-        _ =>
-          Option
-            .when(visible)(
-              HitRegion(
-                HitTarget.Control(id, PressFocus.Focus, capture),
-                bounds,
-                bounds,
-                Point.zero,
-                (ev, local, ref, focus) => onMouse(size, ev, local, ref, focus)
+    new View(
+      (size, _) =>
+        val visible = size.columns.count > 0 && size.rows.count > 0
+        val bounds = Rect.atOrigin(size)
+        Layout(
+          Option.when(visible)(Binding(id, handle, onPaste = onPaste, rect = bounds)).toVector,
+          drawing =>
+            draw(size, if drawing.active.contains(id) then Focus.Active else Focus.Inactive)
+              .fit(size),
+          Routing.Normal,
+          _ =>
+            Option
+              .when(visible)(
+                HitRegion(
+                  HitTarget.Control(id, PressFocus.Focus, capture),
+                  bounds,
+                  bounds,
+                  Point.zero,
+                  (ev, local, ref, focus) => onMouse(size, ev, local, ref, focus)
+                )
               )
-            )
-            .toVector,
-        backdrop
+              .toVector,
+          backdrop,
+          _ => Option.when(visible)(id -> bounds).toVector
+        )
+      ,
+      LayoutSpec(),
+      measure
+    )
+
+  /** Single-pass modal overlay over an already-evaluated `base` layout (no double layout pass). */
+  private[app] def overlayLayout[M](
+      base: Layout[M],
+      size: Viewport,
+      theme: Theme,
+      top: View[M],
+      limit: Viewport,
+      anchor: Option[(Columns, Rows)],
+      onBackdrop: Option[M] = None,
+      extraRegions: Vector[HitRegion[M]] = Vector.empty
+  ): Layout[M] =
+    val paintedBase = Feedback.applyToastsDynamic(base, base.toastsFor)
+    val width = size.columns.count.min(limit.columns.count)
+    val height = size.rows.count.min(limit.rows.count)
+    val x =
+      anchor.fold((size.columns.count - width) / 2)(_._1.count.min(size.columns.count - width))
+    val y = anchor.fold((size.rows.count - height) / 2)(_._2.count.min(size.rows.count - height))
+    val aboveArea = Viewport(Columns(width), Rows(height))
+    val aboveRect = Rect(Point(Columns(x), Rows(y)), aboveArea)
+    val above = top.layout(aboveArea, theme)
+    val shifted = above
+      .translate(Columns(x), Rows(y))
+      .clipRegions(aboveRect)
+    val shield = Option.when(!aboveRect.isEmpty)(
+      HitRegion[M](
+        HitTarget.Anonymous,
+        aboveRect,
+        aboveRect,
+        Point.zero,
+        (_, _, _, _) => None
       )
     )
+    shifted.copy(
+      routing = above.routing.overlayOn(paintedBase.routing),
+      regionsFor = drawing => (shield.toVector ++ shifted.regionsFor(drawing)) ++ extraRegions,
+      backdrop = onBackdrop.orElse(above.backdrop),
+      portals = above.portals,
+      draw = focus =>
+        val below = paintedBase.draw(focus.background(paintedBase.routing)).lines
+        val lines = above.draw(focus).lines
+        Block(Vector.tabulate(below.size.max(y + height)) { index =>
+          val line = below.lift(index).getOrElse(Line.plain(""))
+          if index < y || index >= y + height then line
+          else
+            val middle = lines.lift(index - y).getOrElse(Line.plain("")).pad(Columns(width))
+            line.pad(Columns(x)) ++ middle ++ line.drop(Columns(x + width))
+        })
+    )
+  end overlayLayout
+
+  /** Resolve hoisted portals (such as `View.popover` and open `Kit.select`) up to depth 4,
+    * preserving any root `ToastOverlay` layers so toasts remain painted and clickable on top.
+    */
+  private[app] def resolvePortals[M](
+      raw: Layout[M],
+      size: Viewport,
+      theme: Theme,
+      layerHints: Vector[Option[Id]]
+  ): Layout[M] =
+    @scala.annotation.tailrec
+    def loop(
+        current: Layout[M],
+        savedToastsFor: Drawing => Vector[ToastOverlay[M]],
+        depth: Int
+    ): Layout[M] =
+      if current.portals.isEmpty || depth >= 4 then
+        val combined: Drawing => Vector[ToastOverlay[M]] =
+          drawing => current.toastsFor(drawing) ++ savedToastsFor(drawing)
+        Feedback.applyToastsDynamic(current.copy(portals = Vector.empty), combined)
+      else
+        val hint = layerHints.lift(depth).flatten
+        val layerDraw = Drawing(Vector(hint), Focus.Active)
+        val curToasts = current.toastsFor
+        val curRouting = current.routing
+        val allToastsFor: Drawing => Vector[ToastOverlay[M]] =
+          drawing => savedToastsFor(drawing) ++ curToasts(drawing.background(curRouting))
+        val layerAnchors = current.anchorsFor(layerDraw)
+        val layerConflicts = current.conflicts
+        def lookupAnchor(id: Id): Option[Rect] =
+          if layerConflicts(id) then None
+          else
+            val found = layerAnchors.collect { case (aid, r) if aid == id => r }
+            if found.size == 1 then found.headOption else None
+
+        val portalsToResolve = current.portals
+        val baseWithoutOverlays =
+          current.copy(portals = Vector.empty, toastsFor = _ => Vector.empty)
+        var acc = baseWithoutOverlays
+        var nextPortals = Vector.empty[Portal[M]]
+        var nextToastsFor = allToastsFor
+        portalsToResolve.foreach { portal =>
+          val placedOpt = lookupAnchor(portal.anchorId).map(a =>
+            PopoverGeometry.place(a, portal.limit, size, portal.placement, portal.gap)
+          )
+          val (limit, anchorPos) = placedOpt match
+            case Some(r) if !r.isEmpty => (r.size, Some(r.origin.column -> r.origin.row))
+            case _ => (portal.limit, None)
+          val overlaid = overlayLayout(
+            acc,
+            size,
+            theme,
+            portal.popup,
+            limit,
+            anchorPos,
+            portal.onBackdrop
+          )
+          val ovToasts = overlaid.toastsFor
+          val prevToasts = nextToastsFor
+          nextPortals = nextPortals ++ overlaid.portals
+          nextToastsFor = drawing => prevToasts(drawing) ++ ovToasts(drawing)
+          acc = overlaid.copy(portals = Vector.empty, toastsFor = _ => Vector.empty)
+        }
+        loop(acc.copy(portals = nextPortals), nextToastsFor, depth + 1)
+    end loop
+
+    loop(raw, _ => Vector.empty, 0)
+  end resolvePortals
 
   private[app] def hitRegions[M](
       draw: Viewport => Block,
@@ -955,6 +1154,13 @@ object View:
           val regionFn: Drawing => Vector[HitRegion[M]] = modal match
             case Some(m) => m.regionsFor
             case None => drawing => flatLayouts.flatMap(_.regionsFor(drawing))
+          val anchorFn: Drawing => Vector[(Id, Rect)] = modal match
+            case Some(m) => m.anchorsFor
+            case None => drawing => flatLayouts.flatMap(_.anchorsFor(drawing))
+          val portals = modal.fold(flatLayouts.flatMap(_.portals))(_.portals)
+          val toastFn: Drawing => Vector[ToastOverlay[M]] = modal match
+            case Some(m) => m.toastsFor
+            case None => drawing => flatLayouts.flatMap(_.toastsFor(drawing))
           Layout(
             controls,
             active =>
@@ -990,7 +1196,10 @@ object View:
             ,
             modal.fold(Routing.Normal)(_.routing),
             regionFn,
-            modal.flatMap(_.backdrop)
+            modal.flatMap(_.backdrop),
+            anchorFn,
+            portals,
+            toastFn
           )
       ,
       LayoutSpec(),
@@ -1169,6 +1378,13 @@ object View:
           val regionFn: Drawing => Vector[HitRegion[M]] = modal match
             case Some(m) => m.regionsFor
             case None => drawing => parts.flatMap(_._4.regionsFor(drawing))
+          val anchorFn: Drawing => Vector[(Id, Rect)] = modal match
+            case Some(m) => m.anchorsFor
+            case None => drawing => parts.flatMap(_._4.anchorsFor(drawing))
+          val portals = modal.fold(parts.flatMap(_._4.portals))(_.portals)
+          val toastFn: Drawing => Vector[ToastOverlay[M]] = modal match
+            case Some(m) => m.toastsFor
+            case None => drawing => parts.flatMap(_._4.toastsFor(drawing))
           Layout(
             controls,
             active =>
@@ -1227,7 +1443,10 @@ object View:
             ,
             modal.fold(Routing.Normal)(_.routing),
             regionFn,
-            modal.flatMap(_.backdrop)
+            modal.flatMap(_.backdrop),
+            anchorFn,
+            portals,
+            toastFn
           )
       ,
       LayoutSpec(),

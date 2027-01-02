@@ -63,6 +63,7 @@ enum Action[+S]:
   case Continue(state: S)
   case Exit(state: S)
   case Focus(state: S, target: Id)
+  case Copy(state: S, text: ClipboardText, target: ClipboardTarget = ClipboardTarget.System)
 
 /** Pure program. Completion stops background polling but leaves interactive inspection available.
   */
@@ -154,7 +155,8 @@ private enum Phase[S, M]:
 final class TestApp[S, M] private (
     app: App[S, M],
     phase: Phase[S, M],
-    val snapshot: Snapshot
+    val snapshot: Snapshot,
+    private val ledger: ClipboardLedger
 ):
   def state: S = phase match
     case Phase.Running(value, _, _, _) => value
@@ -163,6 +165,21 @@ final class TestApp[S, M] private (
   def stopped: Boolean = phase match
     case Phase.Stopped(_) => true
     case _ => false
+
+  /** Latest clipboard payload emitted by `Action.Copy`, preserved across quit/exit. */
+  def clipboard: Option[ClipboardWrite] = ledger.last
+
+  /** Un-flushed clipboard writes accumulated since the last `drainCopies` (capped at 64). */
+  def pendingCopies: Vector[ClipboardWrite] = ledger.pending
+
+  /** Deliver the latest copied clipboard text back into the focused control as `Event.Paste`. */
+  def pasteClipboard: TestApp[S, M] =
+    ledger.last.fold(this)(w => step(Event.Paste(w.text.toPaste)))
+
+  private[tui] def drainCopies: (TestApp[S, M], Vector[ClipboardWrite]) =
+    val (nextLedger, writes) = ledger.drain
+    if writes.isEmpty then (this, Vector.empty)
+    else (new TestApp(app, phase, snapshot, nextLedger), writes)
 
   def focus: Option[Id] = phase match
     case Phase.Running(_, layout, path, _) => path.active(layout).map(_.id)
@@ -241,7 +258,8 @@ final class TestApp[S, M] private (
     case Phase.Stopped(_) => this
     case Phase.Running(value, layout, path, pointer) =>
       val active = path.active(layout)
-      def stop(end: S) = new TestApp(app, Phase.Stopped(end), snapshot)
+      def stop(end: S, currentLedger: ClipboardLedger = ledger) =
+        new TestApp(app, Phase.Stopped(end), snapshot, currentLedger)
       def dispatch(
           message: M,
           nextPath: FocusPath = path,
@@ -249,45 +267,63 @@ final class TestApp[S, M] private (
           onFocusMode: OnFocusMode = OnFocusMode.FireOnce
       ): TestApp[S, M] = app.update(value, message) match
         case Action.Continue(next) =>
-          TestApp.mount(app, next, snapshot.size, nextPath, nextPointer)
+          TestApp.mount(app, next, snapshot.size, nextPath, nextPointer, ledger = ledger)
         case Action.Focus(next, id) =>
-          TestApp.mount(app, next, snapshot.size, nextPath, nextPointer, Some(id), onFocusMode)
+          TestApp.mount(
+            app,
+            next,
+            snapshot.size,
+            nextPath,
+            nextPointer,
+            Some(id),
+            onFocusMode,
+            ledger
+          )
+        case Action.Copy(next, clip, target) =>
+          val nextLedger = ledger.record(ClipboardWrite(clip, target))
+          TestApp.mount(app, next, snapshot.size, nextPath, nextPointer, ledger = nextLedger)
         case Action.Exit(end) => stop(end)
 
       def finishPointer(nextPath: FocusPath, nextPointer: PointerState): TestApp[S, M] =
         val prevHover = TestApp.hoveredId(layout, path, pointer)
         val nextHover = TestApp.hoveredId(layout, nextPath, nextPointer)
         if nextPath == path && nextHover == prevHover then
-          new TestApp(app, Phase.Running(value, layout, path, nextPointer), snapshot)
-        else TestApp.paint(app, value, snapshot.size, layout, nextPath, nextPointer)
+          new TestApp(app, Phase.Running(value, layout, path, nextPointer), snapshot, ledger)
+        else TestApp.paint(app, value, snapshot.size, layout, nextPath, nextPointer, ledger)
 
       event match
         case Event.Message(message) => dispatch(message)
         case Event.Resize(size) =>
           if size == snapshot.size then this
-          else TestApp.mount(app, value, size, path, pointer)
+          else TestApp.mount(app, value, size, path, pointer, ledger = ledger)
         case Event.Press(Key.Interrupt | Key.Eof) => stop(value)
         case Event.Press(key @ (Key.Tab | Key.BackTab)) =>
-          val targets = layout.targets
-          active match
-            case None => this
-            case Some(current) =>
-              val delta = if key == Key.Tab then 1 else -1
-              val next = targets(Math.floorMod(targets.indexOf(current) + delta, targets.size))
-              val nextPath = path.resolve(layout, Some(next.id))
-              if next.id != current.id then
-                if next.onFocus.nonEmpty then
-                  TestApp.dispatchAll(
-                    app,
-                    value,
-                    next.onFocus,
-                    snapshot.size,
-                    nextPath,
-                    pointer,
-                    snapshot
-                  )
-                else TestApp.paint(app, value, snapshot.size, layout, nextPath, pointer)
-              else TestApp.paint(app, value, snapshot.size, layout, nextPath, pointer)
+          val localTab = if key == Key.Tab then active.flatMap(_.local(Key.Tab)) else None
+          localTab match
+            case Some(msg) => dispatch(msg)
+            case None =>
+              val targets = layout.targets
+              active match
+                case None => this
+                case Some(current) =>
+                  val delta = if key == Key.Tab then 1 else -1
+                  val next = targets(Math.floorMod(targets.indexOf(current) + delta, targets.size))
+                  val nextPath = path.resolve(layout, Some(next.id))
+                  if next.id != current.id then
+                    if next.onFocus.nonEmpty then
+                      TestApp.dispatchAll(
+                        app,
+                        value,
+                        next.onFocus,
+                        snapshot.size,
+                        nextPath,
+                        pointer,
+                        snapshot,
+                        ledger
+                      )
+                    else TestApp.paint(app, value, snapshot.size, layout, nextPath, pointer, ledger)
+                  else TestApp.paint(app, value, snapshot.size, layout, nextPath, pointer, ledger)
+              end match
           end match
         case Event.Press(key) =>
           active
@@ -412,17 +448,27 @@ object TestApp:
       size: Viewport,
       path: FocusPath,
       pointer: PointerState,
-      fallbackSnapshot: => Snapshot
+      fallbackSnapshot: => Snapshot,
+      initialLedger: ClipboardLedger = ClipboardLedger.empty
   ): TestApp[S, M] =
     @annotation.tailrec
-    def loop(current: S, remaining: Vector[M], req: Option[Id]): TestApp[S, M] =
-      if remaining.isEmpty then mount(app, current, size, path, pointer, req, OnFocusMode.Skip)
+    def loop(
+        current: S,
+        remaining: Vector[M],
+        req: Option[Id],
+        ledger: ClipboardLedger
+    ): TestApp[S, M] =
+      if remaining.isEmpty then
+        mount(app, current, size, path, pointer, req, OnFocusMode.Skip, ledger)
       else
         app.update(current, remaining.head) match
-          case Action.Continue(next) => loop(next, remaining.tail, req)
-          case Action.Focus(next, id) => loop(next, remaining.tail, Some(id))
-          case Action.Exit(end) => new TestApp(app, Phase.Stopped(end), fallbackSnapshot)
-    loop(state, messages, None)
+          case Action.Continue(next) => loop(next, remaining.tail, req, ledger)
+          case Action.Focus(next, id) => loop(next, remaining.tail, Some(id), ledger)
+          case Action.Copy(next, clip, target) =>
+            loop(next, remaining.tail, req, ledger.record(ClipboardWrite(clip, target)))
+          case Action.Exit(end) =>
+            new TestApp(app, Phase.Stopped(end), fallbackSnapshot, ledger)
+    loop(state, messages, None, initialLedger)
   end dispatchAll
 
   private def mount[S, M](
@@ -432,9 +478,16 @@ object TestApp:
       prior: FocusPath,
       pointer: PointerState,
       request: Option[Id] = None,
-      onFocusMode: OnFocusMode = OnFocusMode.Skip
+      onFocusMode: OnFocusMode = OnFocusMode.Skip,
+      ledger: ClipboardLedger = ClipboardLedger.empty
   ): TestApp[S, M] =
-    val layout = app.view(state).layout(size, app.theme)
+    val baseFocusHint =
+      Option.when(prior.layers.size <= 1)(request).flatten.orElse(prior.layers.headOption.flatten)
+    val layerHints =
+      if prior.layers.isEmpty then Vector(baseFocusHint)
+      else prior.layers.updated(0, baseFocusHint)
+    val layout =
+      View.resolvePortals(app.view(state).layout(size, app.theme), size, app.theme, layerHints)
     val resolvedPath = prior.resolve(layout, request)
     val active = resolvedPath.active(layout)
     val baseDraw = baseDrawing(layout, resolvedPath)
@@ -449,9 +502,10 @@ object TestApp:
         size,
         resolvedPath,
         resolvedPointer,
-        paint(app, state, size, layout, resolvedPath, resolvedPointer).snapshot
+        paint(app, state, size, layout, resolvedPath, resolvedPointer, ledger).snapshot,
+        ledger
       )
-    else paint(app, state, size, layout, resolvedPath, resolvedPointer)
+    else paint(app, state, size, layout, resolvedPath, resolvedPointer, ledger)
   end mount
 
   private def paint[S, M](
@@ -460,7 +514,8 @@ object TestApp:
       size: Viewport,
       layout: Layout[M],
       path: FocusPath,
-      pointer: PointerState
+      pointer: PointerState,
+      ledger: ClipboardLedger
   ): TestApp[S, M] =
     val baseDraw = baseDrawing(layout, path)
     val validRegions = layout.validRegions(baseDraw)
@@ -470,6 +525,11 @@ object TestApp:
     )
     val drawing = baseDraw.copy(hovered = hover)
     val frame = layout.draw(drawing).fit(size).resolve(app.theme)
-    new TestApp(app, Phase.Running(state, layout, path, resolvedPointer), Snapshot(size, frame))
+    new TestApp(
+      app,
+      Phase.Running(state, layout, path, resolvedPointer),
+      Snapshot(size, frame),
+      ledger
+    )
   end paint
 end TestApp

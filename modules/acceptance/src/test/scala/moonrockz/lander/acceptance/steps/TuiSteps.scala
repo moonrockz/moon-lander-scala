@@ -117,6 +117,40 @@ final class TuiSteps extends ScalaDsl with EN:
   When("I capture the review workspace in machine mode")(() =>
     capture(Vector("--workspace", "--machine"))
   )
+  When("I capture the settings workspace with plain output")(() =>
+    capture(Vector("--settings", "--plain"))
+  )
+  When("I capture the settings workspace with machine output")(() =>
+    capture(Vector("--settings", "--machine"))
+  )
+  When("I capture the commit editor with plain output")(() =>
+    capture(Vector("--commit", "--plain"))
+  )
+  When("I capture the commit editor with machine output")(() =>
+    capture(Vector("--commit", "--machine"))
+  )
+  Then("stderr summarizes the simulated commit draft with zero escapes") { () =>
+    assert(
+      result.exists { r =>
+        r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+        r.err.contains("Moon Lander commit draft (simulated)") &&
+        r.err.contains("feat(tui):")
+      },
+      result
+    )
+  }
+  Then("stderr summarizes the simulated settings with a masked token and zero escapes") { () =>
+    assert(
+      result.exists { r =>
+        r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+        r.err.contains("Moon Lander settings (simulated)") &&
+        r.err.contains("Service: lander-worker") &&
+        r.err.contains("(masked)") &&
+        !r.err.contains("ml_live_9481")
+      },
+      result
+    )
+  }
   Then("the workspace summarizes the files on stderr without commands") { () =>
     assert(
       result.exists { r =>
@@ -608,3 +642,154 @@ final class InteractionSteps extends ScalaDsl with EN:
     assert(workspaceChecks.nonEmpty && workspaceChecks.forall(identity), workspaceChecks)
   }
 end InteractionSteps
+
+final class ComponentKitSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.{View as Block, *}
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.{Gallery, Settings}
+
+  private var formChecks = Vector.empty[Boolean]
+  private var feedbackChecks = Vector.empty[Boolean]
+
+  When("I edit a form with text, masked password, anchored select and validation jump") { () =>
+    val start = TestApp(Settings.app, Viewport(Columns(92), Rows(20)))
+    val invalid = start.send(Settings.Msg.EditService(Input("")))
+    val jumped = invalid
+      .send(Settings.Msg.SelectSection(Settings.Section.Security))
+      .send(Settings.Msg.JumpToField(Settings.serviceFieldId))
+    val typed = jumped.press(Key.Text('q')).paste("-svc\n")
+    val chosen = typed.press(Key.Tab).press(Key.Enter).press(Key.Down).press(Key.Enter)
+    val inSec = chosen.send(Settings.Msg.SelectSection(Settings.Section.Security))
+    formChecks = Vector(
+      invalid.text.contains("Validation (1)"),
+      jumped.focus.contains(
+        Settings.serviceFieldId
+      ) && jumped.state.section == Settings.Section.General,
+      !typed.stopped && typed.state.serviceName.text == "q-svc",
+      chosen.state.runtime == SelectState.Closed(Settings.RuntimeTarget.Js),
+      !inSec.text.contains("ml_live_9481") && inSec.text.contains("••••••••••••")
+    )
+  }
+
+  Then("cleartext secrets stay hidden, the dropdown commits and validation jumps to the field") {
+    () =>
+      assert(formChecks.nonEmpty && formChecks.forall(identity), formChecks)
+  }
+
+  When("I compose cards, badges, spinners, dismissible alerts and corner toast stacks") { () =>
+    val start = TestApp(Gallery.app, Viewport(Columns(86), Rows(20))).press(Key.Text('p'))
+    val stepped = start.press(Key.Enter)
+    val withToast = stepped.press(Key.Tab).press(Key.Tab).press(Key.Enter)
+    val dismissed = withToast.click(Columns(70), Rows(1))
+    val popOpen = dismissed.press(Key.Tab).press(Key.Enter)
+    val popClosed = popOpen.click(Columns(0), Rows(0))
+    // Dismiss the warning alert banner via its close button
+    val alertRect = popClosed.regionOf(Id("preview") / Id("alert")).get
+    val alertDismissed = popClosed.click(alertRect.origin)
+    val (stack0, tid) = ToastStack
+      .empty()
+      .push(Severity.Info, "Note", "", ToastLifetime.Expires(PositiveTicks.one))
+    val expired = stack0.tick
+    // Verify toast stays clickable above an open Kit.select AND leaves base controls active when closed
+    final case class Combo(sel: SelectState[String], toasts: ToastStack, clicks: Int)
+    enum CMsg:
+      case Sel(next: SelectState[String])
+      case Dismiss(id: ToastId)
+      case ClickBg
+    val comboApp = TestApp(
+      App[Combo, CMsg](
+        Combo(SelectState.Open("JVM", Rows(0)), stack0, 0),
+        (s, m) =>
+          m match
+            case CMsg.Sel(n) => Action.Continue(s.copy(sel = n))
+            case CMsg.Dismiss(id) => Action.Continue(s.copy(toasts = s.toasts.dismiss(id)))
+            case CMsg.ClickBg => Action.Continue(s.copy(clicks = s.clicks + 1))
+        ,
+        s =>
+          View
+            .vstack()(
+              Kit.select(Id("csel"), Vector("JVM", "JS"), s.sel)(identity, CMsg.Sel.apply),
+              Kit.button(Id("ok"), "OK", CMsg.ClickBg)
+            )
+            .withToasts(s.toasts, ToastCorner.TopRight, Some(CMsg.Dismiss.apply)),
+        _ => true,
+        _ => Block.empty
+      ),
+      Viewport(Columns(60), Rows(10))
+    )
+    val toastClickedAboveSelect = comboApp.click(Columns(50), Rows(1))
+    val closedCombo = comboApp.press(Key.Escape)
+    val okRect = closedCombo.regionOf(Id("ok")).get
+    feedbackChecks = Vector(
+      start.text.contains("INFO") && start.text.contains("WARN"),
+      stepped.text.contains("frame 1"),
+      withToast.text.contains("Notification") && dismissed.text.contains("Toasts: 0"),
+      popOpen.text.contains("Anchored popover") && !popClosed.text.contains("Anchored popover"),
+      popClosed.text.contains("Simulated feedback") && !alertDismissed.text.contains(
+        "Simulated feedback"
+      ),
+      expired.isEmpty && tid.value == 1L,
+      toastClickedAboveSelect.state.toasts.isEmpty && toastClickedAboveSelect.state.sel.isOpen,
+      closedCombo.click(okRect.origin).state.clicks == 1
+    )
+  }
+
+  Then(
+    "toasts expire deterministically, stay clickable above selects and leave base controls active"
+  ) { () =>
+    assert(feedbackChecks.nonEmpty && feedbackChecks.forall(identity), feedbackChecks)
+  }
+end ComponentKitSteps
+
+final class EditingNavigationSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.*
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.{CommitEditor, Gallery}
+
+  private var editChecks = Vector.empty[Boolean]
+  private var fuzzyChecks = Vector.empty[Boolean]
+
+  When("I edit a multiline buffer with word motion, selection, undo, redo and Alt+C copy") { () =>
+    val start = TestApp(CommitEditor.app, Viewport(Columns(100), Rows(24)))
+    val onBody = start.send(CommitEditor.Msg.JumpToField(CommitEditor.bodyFieldId))
+    val edited = onBody
+      .press(Key.ctrl(ChordKey.End))
+      .press(Key.Enter)
+      .paste("東京 alpha_beta")
+      .press(Key.Ctrl(Control.W))
+      .paste("gamma")
+    val undone = edited.press(Key.Ctrl(Control.Z))
+    val redone = undone.press(Key.Ctrl(Control.Y))
+    val copied = redone.press(Key.Ctrl(Control.A)).press(Key.alt(ChordKey.Alpha(Letter.C)))
+    val frameOpt = copied.clipboard.map(Osc52.encodeCopy)
+    val decoded = frameOpt.flatMap(f => Osc52.decodeWire(f.raw))
+    editChecks = Vector(
+      edited.state.body.text.endsWith("東京 gamma"),
+      !undone.state.body.text.endsWith("東京 gamma"),
+      redone.state.body.text.endsWith("東京 gamma"),
+      frameOpt.exists(f => f.raw.startsWith("\u001b]52;c;") && f.raw.endsWith("\u001b\\")),
+      decoded == copied.clipboard
+    )
+  }
+
+  Then("edits round-trip through undo and redo and copy produces a valid bounded OSC 52 frame") {
+    () =>
+      assert(editChecks.nonEmpty && editChecks.forall(identity), editChecks)
+  }
+
+  When("I query the fuzzy command palette with initials and accented Unicode text") { () =>
+    val fz = TestApp(Gallery.app, Viewport(Columns(96), Rows(24))).press(Key.Text('z'))
+    val pal = fz.press(Key.Enter)
+    val picked = pal.paste("café").press(Key.Enter)
+    val ranked =
+      Fuzzy.search(FuzzyQuery.fromRaw("fix"), Vector("f-i-x", "fix bug", "fix"))(identity)
+    fuzzyChecks = Vector(
+      ranked.map(_.item) == Vector("fix", "fix bug", "f-i-x"),
+      picked.text.contains("Inspect Cafe\u0301 checksum")
+    )
+  }
+
+  Then("ranked results outrank scattered matches and highlight matched clusters") { () =>
+    assert(fuzzyChecks.nonEmpty && fuzzyChecks.forall(identity), fuzzyChecks)
+  }
+end EditingNavigationSteps
