@@ -117,6 +117,24 @@ class RequestTest extends Test[Any] with Assertions:
     assert(short.attach("t2", 10L)._2 == Lookup.NotFound)
   }
 
+  "R672 the expiry of some connections among 200,000 takes exactly those, and a request does not walk the others" in {
+    // One connection comes each millisecond, and each request expires first, as the endpoint does.
+    // A registry that walks all entries for that looks at 20,000,000,000 of them here.
+    val count = 200000
+    val limit = must(TimeLimit.ofMillis(count))
+    val full = (0 until count).foldLeft(Negotiations.empty(limit)) { (registry, n) =>
+      registry.expire(n.toLong).add(v1(s"c$n", s"t$n"), Identity.Anonymous, n.toLong)
+    }
+    assert(full.pending == count)
+    // At this time the first 1,000 reached the limit.
+    val now = count.toLong + 999L
+    val later = full.expire(now)
+    assert(later.pending == count - 1000)
+    assert(later.attach("t999", now)._2 == Lookup.NotFound)
+    assert(later.attach("t1000", now)._2.isInstanceOf[Lookup.Found])
+    assert(later.attach(s"t${count - 1}", now)._2.isInstanceOf[Lookup.Found])
+  }
+
   "R126 a repeated header is one value joined with a comma, and names are lower case" in {
     val built = request(
       HttpMethod.Get,

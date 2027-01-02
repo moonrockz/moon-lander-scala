@@ -1,6 +1,8 @@
 package moonrockz.lander.signalr
 
 import moonrockz.lander.core.TimeLimit
+import scala.annotation.tailrec
+import scala.collection.immutable.Queue
 
 /** What a request asks of one hub endpoint. */
 enum Route derives CanEqual:
@@ -57,11 +59,16 @@ enum Lookup derives CanEqual:
   * A connection is pending from `add` until its WebSocket attaches or its timeout passes. A pending
   * entry at exactly `addedAt + timeout` is expired. An attached entry answers `InUse` until
   * `release` removes it. `toString` shows counts only, because the keys are connection tokens.
+  *
+  * Any client can add an entry, so the work of one request must not grow with the number of
+  * entries. `order` holds the keys in the order of `add`, and `expire` looks at the front of it
+  * only.
   */
 final class Negotiations private (
     private val timeoutMillis: Long,
     private val entries: Map[String, Negotiations.Entry],
-    private val attachedIds: Map[ConnectionId, String]
+    private val attachedIds: Map[ConnectionId, String],
+    private val order: Queue[String]
 ):
   import Negotiations.Entry
 
@@ -77,7 +84,8 @@ final class Negotiations private (
         connection.transportId,
         Entry(connection, identity, nowMillis, attached = false)
       ),
-      attachedIds
+      attachedIds,
+      order.enqueue(connection.transportId)
     )
 
   /** Attach the WebSocket of the connection whose transport `id` is given: the token of a version 1
@@ -88,26 +96,43 @@ final class Negotiations private (
       case None => (this, Lookup.NotFound)
       case Some(entry) if entry.attached => (this, Lookup.InUse)
       case Some(entry) if isExpired(entry, nowMillis) =>
-        (new Negotiations(timeoutMillis, entries - id, attachedIds), Lookup.NotFound)
+        (new Negotiations(timeoutMillis, entries - id, attachedIds, order), Lookup.NotFound)
       case Some(entry) =>
         val next = new Negotiations(
           timeoutMillis,
           entries.updated(id, entry.copy(attached = true)),
-          attachedIds.updated(entry.connection.connectionId, id)
+          attachedIds.updated(entry.connection.connectionId, id),
+          order
         )
         (next, Lookup.Found(entry.connection, entry.identity))
 
-  /** Remove each pending connection whose timeout has passed. */
+  /** Remove each pending connection whose timeout has passed.
+    *
+    * All entries have one timeout, so they expire in the order of `add`.
+    */
   def expire(nowMillis: Long): Negotiations =
-    val kept = entries.filter { case (_, entry) => entry.attached || !isExpired(entry, nowMillis) }
-    if kept.size == entries.size then this
-    else new Negotiations(timeoutMillis, kept, attachedIds)
+    @tailrec
+    def loop(kept: Map[String, Entry], rest: Queue[String]): Negotiations =
+      rest.dequeueOption match
+        case None => new Negotiations(timeoutMillis, kept, attachedIds, rest)
+        case Some((id, later)) =>
+          kept.get(id) match
+            case Some(entry) if entry.attached => loop(kept, later)
+            case Some(entry) if isExpired(entry, nowMillis) => loop(kept - id, later)
+            // `later` with the key in front again is `rest` with the key at hand, so the next call does
+            // not have to walk the queue for it.
+            case Some(_) =>
+              new Negotiations(timeoutMillis, kept, attachedIds, later.prepended(id))
+            case None => loop(kept, later)
+    loop(entries, order)
+  end expire
 
   /** Remove the attached connection whose WebSocket ended. Its token then answers `NotFound`. */
   def release(connectionId: ConnectionId): Negotiations =
     attachedIds.get(connectionId) match
       case None => this
-      case Some(id) => new Negotiations(timeoutMillis, entries - id, attachedIds - connectionId)
+      case Some(id) =>
+        new Negotiations(timeoutMillis, entries - id, attachedIds - connectionId, order)
 
   /** Number of negotiated connections that have no WebSocket yet. */
   def pending: Int = entries.size - attachedIds.size
@@ -131,4 +156,4 @@ object Negotiations:
 
   /** An empty registry whose pending connections live for `timeout`. */
   def empty(timeout: TimeLimit = SignalRTimeDefaults.NegotiateTimeout): Negotiations =
-    new Negotiations(timeout.millis.toLong, Map.empty, Map.empty)
+    new Negotiations(timeout.millis.toLong, Map.empty, Map.empty, Queue.empty)
