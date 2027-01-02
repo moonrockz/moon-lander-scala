@@ -16,7 +16,8 @@ abstract class EventingContract
     with MediatorCases
     with NotifyCases
     with DecideCases
-    with ProjectCases:
+    with ProjectCases
+    with HostCases:
   def newStore: EventStore < Async
   def newCheckpoints: CheckpointStore < Async
 

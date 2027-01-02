@@ -75,6 +75,8 @@ object EventServices:
           for
             ready <- Fiber.Promise.init[Result[EventStoreError, Unit], Any]
             wait = Option.when(startup == StartupMode.CatchUpBeforeReady)(ready)
+            // Before the launch, so that no record of a batch comes ahead of this one.
+            _ <- if wait.isEmpty then log.started else Kyo.unit
             worker <- ProjectionActor.launch(
               runner,
               options,
@@ -102,7 +104,7 @@ object EventServices:
                         case Result.Panic(cause) => Abort.panic(cause)
                         case Result.Success(_) => ()
                   }
-            _ <- log.started
+            _ <- if wait.nonEmpty then log.started else Kyo.unit
             _ <- ctx.check
             _ <- started(worker)
           yield ()

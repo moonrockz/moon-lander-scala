@@ -25,7 +25,7 @@ Tracking: GitHub issue `#37` (Wave J2.17).
 
 ## 5. The host
 
-- [ ] 5.1 Write the tests of R671 to R676, add the hosted records (EVT-6) and give `reactor` its missing parameters. Verify with the same suites.
+- [x] 5.1 Write the tests of R671 to R676, add the hosted records (EVT-6) and give `reactor` its missing parameters. Verify with the same suites.
 
 ## 6. The journey and the records
 
