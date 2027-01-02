@@ -23,6 +23,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `CodePoint` in `moon-lander-core` is one code point of Unicode.
 
+- Decider actors can start from a snapshot (`snapshots`), read old records (`upcaster`) and read a long stream in
+  parts (`readBatchSize`). `DeciderActor.receive` gives the same program as a value for a test without an actor.
+- `EventBridge.publishAll`, `ActorReactions.projection`, `Decision.step`, `EventLog.describe`,
+  `FailureDisposition` and `BackoffPolicy.default`. `EventServices.reactor` accepts `upcaster`, `streamType` and
+  `onStartupFailure`.
+
 ### Changed
 
 - `ServicePlan.run` ends with the last exit code that the application set. Before, it kept the first one.
@@ -33,14 +39,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `Fault.Timeout` has the time limit that ended.
 - `ServiceName.parse` fails with a `ServiceNameError`, which has the input and its `ServiceNameRule`.
   `RegistrationError.InvalidName` has that error, and `ExitCode.OutOfRange` has the number.
-- Decider actors can start from a snapshot (`snapshots`), read old records (`upcaster`) and read a long stream in
-  parts (`readBatchSize`). `DeciderActor.receive` gives the same program as a value for a test without an actor.
-- `EventBridge.publishAll`, `ActorReactions.projection`, `Decision.step`, `EventLog.describe`,
-  `FailureDisposition` and `BackoffPolicy.default`. `EventServices.reactor` accepts `upcaster`, `streamType` and
-  `onStartupFailure`.
-
-### Changed
-
 - `moon-lander-eventing` is now three modules with one package. The imports stay the same. Programs that use the eventing
   modules must be compiled again.
 

@@ -364,7 +364,7 @@ private[tck] trait HostCases:
       (outcome, status) <- endless(Logger.silent, trace.observer())
       ends <- trace.ends
     yield
-      assert(outcome.faults == Vector(Fault.Timeout))
+      assert(outcome.faults == Vector(Fault.Timeout(ms(10))))
       assert(status.phase == ProjectionPhase.Stopped(ProjectionEnd.Cancelled))
       assert(ends == Vector(ProjectionEnd.Cancelled))
   }
