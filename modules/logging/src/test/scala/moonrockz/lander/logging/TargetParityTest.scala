@@ -12,7 +12,7 @@ class TargetParityTest extends Test[Any]:
       assert(typeChecks("(log: Logger) => log.info(\"Loaded {Count}\", Arg(3))"))
       assert(typeChecks("Logger.memory"))
       assert(!typeChecks("moonrockz.lander.hosting.Host"))
-      assert(!typeChecks("moonrockz.lander.tui.Program"))
+      assert(!typeChecks("moonrockz.lander.tui.Board"))
     }
 
     "Standalone sinks do not import the application host" in {

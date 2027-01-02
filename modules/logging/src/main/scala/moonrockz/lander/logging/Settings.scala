@@ -211,15 +211,15 @@ end FileSettings
 
 /** Two file destinations of one session that use the same file set. A file set has one writer.
   *
-  * @param marker
-  *   the name of the ownership marker that both would take
+  * @param files
+  *   the file set of the second destination. Its ownership marker is the one that both would take
   */
-final case class DuplicateFileSet(first: SinkName, second: SinkName, marker: String)
+final case class DuplicateFileSet(first: SinkName, second: SinkName, files: FileSet)
     derives CanEqual:
   /** Text for people. */
   def message: String =
     s"The destinations ${Quoted.text(first.value)} and ${Quoted.text(second.value)} " +
-      s"use the file set ${Quoted.text(marker)} in one directory"
+      s"use the file set ${Quoted.text(files.markerName)} in one directory"
 
 final case class LoggingSettings[P] private (
     rules: FilterRules,
@@ -240,7 +240,7 @@ final case class LoggingSettings[P] private (
       .flatMap((file, i) => files.take(i).find(set(_) == set(file)).map(_ -> file))
       .headOption match
       case Some((first, second)) =>
-        Result.fail(DuplicateFileSet(first.name, second.name, second.files.markerName))
+        Result.fail(DuplicateFileSet(first.name, second.name, second.files))
       case None => Result.succeed(copy(files = files))
 
   /** Whether a destination with the rules `filter` accepts an event. A destination with no rules

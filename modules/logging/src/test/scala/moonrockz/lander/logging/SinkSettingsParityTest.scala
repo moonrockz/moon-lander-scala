@@ -81,7 +81,7 @@ class SinkSettingsParityTest extends Test[Any]:
       val (text, json) = (acme(), acme(FileFormat.JsonLines))
       assert(must(settings.withFiles(Vector(text, json))).files == Vector(text, json))
       val daily = acme(policy = RollingPolicy.Daily).copy(name = file("daily"))
-      val duplicate = DuplicateFileSet(text.name, daily.name, "acme.log.lock")
+      val duplicate = DuplicateFileSet(text.name, daily.name, daily.files)
       assert(settings.withFiles(Vector(text, json, daily)) == Result.fail(duplicate))
       assert(
         duplicate.message == "The destinations \"file.acme\" and \"file.daily\" use the file set " +
@@ -99,7 +99,7 @@ class SinkSettingsParityTest extends Test[Any]:
       assert(legacy.files.markerName == named.files.markerName)
       assert(
         LoggingSettings.standard[String].withFiles(Vector(legacy, named)) ==
-          Result.fail(DuplicateFileSet(legacy.name, named.name, "acme.jsonl.lock"))
+          Result.fail(DuplicateFileSet(legacy.name, named.name, named.files))
       )
     }
 

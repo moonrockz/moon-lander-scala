@@ -1643,7 +1643,7 @@ On the JVM, on Node.js and on Scala Native a host SHALL parse its arguments and 
 #### Scenario: @j1.log-settings @R629 two file destinations cannot share a file set, but the formats can share a directory (pinned test)
 
 - **WHEN** a program gives a text and a JSON Lines destination of the stem `acme` in `/logs`, and then a second text destination of that stem
-- **THEN** the first two are accepted, and the third gives `DuplicateFileSet` with both names and `acme.log.lock`. In another directory it is accepted
+- **THEN** the first two are accepted, and the third gives `DuplicateFileSet` with both names and the file set, and its message has `acme.log.lock`. In another directory it is accepted
 
 #### Scenario: @j1.log-settings @R629 the other rows of settings_test.mbt (pinned tests)
 
