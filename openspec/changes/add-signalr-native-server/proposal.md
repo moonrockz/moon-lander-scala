@@ -26,6 +26,7 @@ journey
       j37.host Run it as a hosted service that a signal stops with 0: 5: Operator
     section Last
       j37.steady Keep its memory bounded under steady traffic: 5: Operator
+      j37.pending Take many negotiate requests that no client follows: 5: Operator
     section Prove
       j37.pairs Run the scenario list of every client against it: 5: Developer
       j37.report Read in the report why Windows and macOS do not run it: 3: Operator
@@ -34,6 +35,7 @@ journey
 - New module `moon-lander-signalr-server-net` (Scala Native only): `HubServer` and `HubHosting` for Linux, with the names, the package and the rules of the JVM.
 - New module `moon-lander-signalr-net` (Scala Native only): the choice of the network backend and the random source of the system. The client of J3.6 has them today, and the server needs the same. The client module uses it too.
 - The listener takes cancelled timers out of the queue of the clock at once, so they do not hold memory until their time limit.
+- A negotiate request costs the same with many pending connections as with one, on each target. The review of this design found that each request walked all of them.
 - `moon-lander-signalr-compat` runs its eleven pairs with our server against both servers, thirty pairs in all, and both signal runs of our hub program against both, eight in all. A new load run checks the memory.
 - `PORTING.md`, `openspec/port.yaml` and the guides.
 
@@ -53,9 +55,9 @@ None.
 
 ### Modified Capabilities
 
-- `signalr-server`: R129 names Scala Native. R670 (network backend of the Scala Native listener) and R671 (memory under steady traffic) are new.
+- `signalr-server`: R129 names Scala Native. R670 (network backend of the Scala Native listener), R671 (memory under steady traffic) and R672 (cost of a pending connection) are new.
 - `signalr-hubs`: R144 gets a scenario for Scala Native.
-- `signalr-compatibility`: R146 lists thirty pairs, R159 eight signal runs, and R614 covers the Scala Native server.
+- `signalr-compatibility`: R146 lists thirty pairs, R159 and R169 eight signal runs, and R614 covers the Scala Native server.
 
 ## Tracking
 
@@ -63,7 +65,8 @@ Wave J3, after J3.6 (#101). The source is the requirement "Server targets" of `o
 
 ## Impact
 
-- `modules/signalr-server`: the listener and the hosted service move to sources that the JVM and the new module share. The JVM artifact, its API and its behaviour stay as they are.
+- `modules/signalr-server`: the listener and the hosted service move to sources that the JVM and the new module share. The JVM artifact keeps its API and its behaviour.
+- `modules/signalr`: the registry of negotiated connections, with the same API.
 - `modules/signalr-server-net` and `modules/signalr-net` (new, Scala Native, published), `modules/signalr-client-net` (its private `NetHost` gets smaller). Domain code stays free of I/O.
 - `modules/signalr-compat`, `build.sbt`, `.config/mise/config.toml`, `mise-tasks/check/signalr`, `scripts/ci`, `scripts/release/verify.sh`, `website`.
 - A program that uses the new module needs the OpenSSL headers and libraries, as with the client, although the listener has no TLS: `kyo-net` compiles its C sources in each program.

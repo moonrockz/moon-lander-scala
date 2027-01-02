@@ -32,7 +32,16 @@ Kyo puts each sleep into a `ScheduledThreadPoolExecutor`. A cancelled task stays
 
 The collectors of Scala Native do not move objects. One small live object keeps the memory around it from being used again. A program of 20 lines with no Kyo shows it: 50,000 rounds that each make 20 KB of garbage take 9 MB, and with one object of 32 bytes kept for each round 198 to 333 MB. That is about 6 KB for each kept object. `commix` gave the same numbers as the default `immix`.
 
-The server arms three to five timers for each connection, and each one stays for up to 15 seconds.
+The server arms three to five timers for each connection, and one more for each frame that it writes. Each one stays for up to 15 seconds, so an open connection that only works makes the same fault: 50 connections that invoke again and again ended the server after 34,800 invocations. With the clock of LISTEN-3 the same load stayed at 239 MB for 398,539 invocations.
+
+### Negotiate requests that no WebSocket follows
+
+The adversarial review found a second fault, which the clock does not cure: with a limit of 1 GB the server ended after 9,300 to 9,500 negotiate requests in 15 seconds. `Negotiations.expire` walks every pending connection on each request, so the work and the garbage of one request grow with the number of the others. The JVM server has the same fault, without the memory.
+
+| Registry, 8 clients, no WebSocket | Requests each second | With a limit of 1 GB |
+| --- | --- | --- |
+| As it is | 494 | Out of memory after 9,261 |
+| `expire` looks at the oldest entry only | 4,996 | 102,717 requests in 25 seconds, 1,125 MB |
 
 Not explained yet: a cancelled Kyo sleep costs about 20 KB and the plain program only 6 KB for each object. The cure does not depend on the answer, and the load run of LISTEN-6 decides if it is enough.
 
@@ -50,7 +59,7 @@ Non-goals: see "Out of Scope" in the proposal.
 
 It depends on `signalr-server`, `hosting`, `signalr-net` and `kyo("kyo-net")`. It does not need `kyo-http`.
 
-`HubServer.scala` and `HubHosting.scala` move to `modules/signalr-server/.jvm-native`, which the JVM project and the new module compile. Their tests and the raw client move with them, so each target runs the same cases. What differs is one file for each target:
+`HubServer.scala` and `HubHosting.scala` move to `modules/signalr-server/.jvm-native`, which the JVM project and the new module compile. What differs in the main sources is one file for each target:
 
 ```scala
 /** What the listener needs of its target. */
@@ -63,6 +72,13 @@ private[server] object ServerHost:
 ```
 
 `SecureEntropy` stays a public object with this name on both targets.
+
+The tests follow the pattern of `KyoNetTransportContract` of J3.6:
+
+- The cases of both targets become the abstract classes `HubServerContract` and `HubHostingContract` in `.jvm-native`, with `RawClient`. A target gives its count of open descriptors.
+- `HubServerTest` of the JVM keeps the two cases about the NIO class and `checkBackend`, and counts descriptors with the management bean. The one of Scala Native counts `/proc/self/fd`.
+- On Scala Native these cases are declared on Linux only. On macOS one case takes their place: the bind is refused and no port is bound.
+- `LiveNetwork` moves to `modules/signalr-tck/.jvm-native`. `signalr-tck` also runs on Windows, where `kyo-net` does not link, so its Scala Native project does not compile that directory. `signalr-server-net` does, in its tests, with `signalr-tck` and `signalr-client-net` as test dependencies.
 
 ### LISTEN-2. One place for the backend rule (Call)
 
@@ -83,17 +99,23 @@ Alternatives: `signalr-server-net` depends on `signalr-client-net` (each server 
 - On the JVM `clockFor` gives its argument back. The queue is the same there, but a moving collector makes a cancelled task cost about 100 bytes.
 - The handlers of the hub run on this clock too, because the endpoint starts in it. So a handler that calls `Async.timeout` gets the same cure.
 
+`Clock.withTimeShift` and `Clock.withTimeOffset` make a clock that is not `Clock.live` but sleeps on its executor. It stays as it is, and so do its cancelled timers. R671 therefore speaks of a caller that did not replace the clock, and the guide says so.
+
 When Kyo sets this policy itself, `clockFor` goes away. The change there is one line, and the owner decides if this repository reports it.
 
 Alternatives: a timer wheel of our own in `Deadline` (more code for what one setting does), a shorter handshake timeout (it changes the behaviour and only makes the problem smaller), and a guide that tells each program to do it (a default that fails under load).
 
-### LISTEN-4. Negotiated connections (Call)
+### LISTEN-4. Pending negotiated connections (Call)
 
-A negotiated connection waits up to 15 seconds for its WebSocket (R123). Each one is a small live object, so it has the same cost, and here the object is needed. The trial survived 520 negotiations each second for 18 seconds with the limit of 1 GB, and no more than that is claimed.
+All entries of `Negotiations` have one timeout, so they expire in the order in which they came. The registry keeps its keys in a queue in this order, and `expire` takes expired keys from the front and stops at the first one that is not. Each key goes in and out one time, so a request costs the same with one pending connection as with 100,000. It is shared code, so the JVM server and the Scala.js build get it too.
 
-This change does not limit their number. ASP.NET Core has no such limit, and neither has our JVM server. The guide tells an operator to limit the rate of negotiate requests in front of a Scala Native server, and to set `GC_MAXIMUM_HEAP_SIZE`.
+If the clock of the system goes back, an entry can wait behind one that expires later. `attach` checks the time of its own entry, so it still refuses an expired one. Only `pendingNegotiations` can count it for longer.
+
+This change does not limit the number of pending connections. The measured load of 4,088 abandoned requests each second is above what this listener serves of complete sessions. The guide names the numbers and tells an operator to limit the rate in front of the server and to set `GC_MAXIMUM_HEAP_SIZE`.
 
 ### LISTEN-5. The suite (Call)
+
+`HubProgram`, `SignalHubProgram` and `Pages` move to the sources that the JVM and Scala Native share. `Pages` serves the page of the Chromium pair.
 
 Our server becomes a value with two cases, so no pair with our server can leave open which one it is:
 
@@ -113,16 +135,24 @@ enum Pair:
 - `SignalServer.Ours(server: OurServer)` gives `signal-int-native-hub` and `signal-term-native-hub`.
 - The matrix has 11 pairs for each of our servers and 8 with ASP.NET Core: thirty. Two silent servers would test the client twice, so the silent runs stay four.
 - `NativeRun` of J3.6 is "a run whose client is the native one". It becomes "a run with a native side", of a client or of a server, and covers a signal run too. Its three reasons stay.
-- The programs `HubProgram` and `SignalHubProgram` move to the sources that the JVM and Scala Native share. One linked program holds all of them and takes the role as its first argument, because each link takes 60 to 100 seconds.
+- One linked program holds all of them and takes the role as its first argument, because each link takes 60 to 100 seconds.
 
 ### LISTEN-6. The load run (Call)
 
-The functional tests and all pairs passed on the program that runs out of memory. So a check for it is a part of this change, and it has to fail first without LISTEN-3.
+The functional tests and all pairs passed on the program that runs out of memory. So a check for it is a part of this change, and it has to fail first without LISTEN-3 and LISTEN-4.
 
-`check:signalr-backend` gets a second step, `load-check`, in the native program. One process serves the scenario hub with `GC_MAXIMUM_HEAP_SIZE` set, and the other makes 20,000 connections, each with a complete WebSocket session, and reads the answers. The step fails when the server ends, when an answer is missing, or when a connection stays open at the end.
+The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SIZE` set, one time for each of three loads:
 
-- The count is fixed and the time is not, so a slow machine does not change the result. It would only make fewer timers live at once, so the run states how many connections it made in 15 seconds and fails when they are too few to show the fault.
-- The heap limit comes from a measurement with and without LISTEN-3 on the CI machine, with a margin of two to each side. If no such limit exists, the design was wrong, and the work stops there.
+| Load | What it does | Shows the fault of |
+| --- | --- | --- |
+| `sessions` | 20,000 connections, each with a complete WebSocket session and one answer | Timers of connections that ended |
+| `messages` | 100,000 invocations on 50 connections | Timers of connections that live |
+| `negotiations` | 30,000 negotiate requests that no WebSocket follows | The walk over the pending connections |
+
+- The client is a program of the JVM in `signalr-compat`, on plain sockets. It shares no code with the server, and its own timers cannot end it.
+- A load fails when the server ends, when an answer is missing, or when the server still serves a connection at the end. The hub program prints that count when its input ends.
+- The count is fixed and the time is not. A slow machine makes fewer timers live at once, so the load also states its rate, and fails when it took so long that the fault could not show.
+- The heap limit comes from a measurement with and without the cure on the CI machine, with a margin of two to each side. If no such limit exists, the design was wrong, and the work stops there.
 
 ### LISTEN-7. Evidence (Call)
 
@@ -132,7 +162,8 @@ The functional tests and all pairs passed on the program that runs out of memory
 | Descriptors come back | The same case as on the JVM. It counts `/proc/self/fd` on Linux, and on the JVM elsewhere what the JVM counts |
 | The backend rule | The table test of `judge`, and the cases of `backend-check` for a bind |
 | Real clients | Eleven pairs and two signal runs on Linux in CI |
-| Memory | LISTEN-6 |
+| Memory | LISTEN-6, and a test that the clock of the listener keeps no cancelled timer |
+| Cost of a negotiate request | A law: the registry agrees with a model that looks at every entry. A case with 200,000 pending connections, which takes minutes when each request walks them |
 
 ### LISTEN-8. Lists of projects (Call)
 

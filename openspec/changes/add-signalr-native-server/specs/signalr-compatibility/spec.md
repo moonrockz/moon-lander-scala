@@ -27,7 +27,7 @@ The compatibility suite SHALL describe each scenario one time, as data, with the
 
 ### Requirement: R159 Signal stop
 
-The suite SHALL send a signal that asks for a stop to the hosted hub program of this port, on the JVM and on Scala Native, and to each ASP.NET Core hub while an official JavaScript client is connected. The server SHALL end with the exit code 0. The client SHALL reconnect after a Close message from our program, and after a lost connection from ASP.NET Core. If a check fails or the server does not end, then the suite SHALL fail and name the run. R169 names the signals of each system.
+The suite SHALL send a signal that asks for a stop to the hosted hub program of this port, on the JVM and on Scala Native, and to each ASP.NET Core hub while an official JavaScript client is connected. The server SHALL end with the exit code 0. The client SHALL reconnect after a Close message from our program, and after a lost connection from ASP.NET Core. If a check fails or the server does not end, then the suite SHALL fail and name the run. R169 and R614 name the runs of each system.
 
 #### Scenario: @j34.signal @R159 SIGTERM to our hub program
 - **WHEN** the suite sends SIGTERM to the hosted hub program of this port after the official JavaScript client completed an invocation
@@ -71,7 +71,7 @@ The suite SHALL send a signal that asks for a stop to the hosted hub program of 
 
 ### Requirement: R169 Signals of each system
 
-On Linux and macOS the suite SHALL send SIGINT and SIGTERM. On Windows it SHALL send Ctrl+C for the interrupt to a server in a console of its own, and SHALL report each terminate run as not run, because it has no way to send the event of SIGTERM there. On each other system it SHALL report each signal run as not run. A server of a signal run SHALL start with these signals at their default action.
+On Linux and macOS the suite SHALL send SIGINT and SIGTERM to each server that runs there (R614). On Windows it SHALL send Ctrl+C for the interrupt to a server in a console of its own, and SHALL report each terminate run as not run, because it has no way to send the event of SIGTERM there. On each other system it SHALL report each signal run as not run. A server of a signal run SHALL start with these signals at their default action.
 
 #### Scenario: @j35.signal @R169 Signals on macOS
 - **WHEN** the suite runs its signal runs on macOS

@@ -68,16 +68,32 @@ The Scala Native listener SHALL run on Linux, on `epoll`. Where the program chos
 
 ### Requirement: R671 Memory under steady traffic
 
-While clients connect and leave at a steady rate, a Scala Native listener SHALL hold no memory for the time limits of a connection that ended.
+Where the program did not replace the `Clock`, a Scala Native listener SHALL hold no memory for a time limit that ended before its time, of a connection that ended or of one that is open.
 
 #### Scenario: @j37.steady @R671 Many short sessions
-- **WHEN** 20,000 clients one after another or at once open a WebSocket, complete the handshake, get one answer and leave, and the heap limit of the server is the one that the load run names
-- **THEN** each client gets its answer, the server still runs, and it has no open connection at the end
+- **WHEN** 20,000 clients each open a WebSocket, complete the handshake, get one answer and leave, and the server has the heap limit of the load run
+- **THEN** each client gets its answer, the server still runs, and it serves no connection at the end
+
+#### Scenario: @j37.steady @R671 Many messages on few connections
+- **WHEN** 50 clients make 100,000 invocations, and the server has the heap limit of the load run
+- **THEN** each invocation gets its result, and the server still runs
 
 #### Scenario: @j37.steady @R671 Timer of a limit that did not pass
-- **WHEN** a connection ends before its handshake timeout
-- **THEN** the clock of the listener has no timer of that connection in its queue
+- **WHEN** work under a time limit of the listener ends before the limit
+- **THEN** the clock of the listener has no timer of that limit in its queue
 
 #### Scenario: @j37.steady @R671 Clock of the caller
 - **WHEN** a program binds a server under a clock of its own
 - **THEN** each time limit of the listener follows that clock
+
+### Requirement: R672 Cost of a pending connection
+
+The work of a negotiate request and of a connect request SHALL NOT grow with the number of negotiated connections that have no WebSocket.
+
+#### Scenario: @j37.pending @R672 Many requests that no client follows
+- **WHEN** 30,000 negotiate requests come, no WebSocket follows, and a Scala Native server has the heap limit of the load run
+- **THEN** each request gets its answer, and the server still runs
+
+#### Scenario: @j37.pending @R672 Expiry among many
+- **WHEN** 200,000 negotiated connections are pending and the timeout of the first ones passes
+- **THEN** exactly those are gone, and each other one still attaches
