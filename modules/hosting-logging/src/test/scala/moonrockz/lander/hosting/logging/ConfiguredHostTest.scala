@@ -19,8 +19,16 @@ class ConfiguredHostTest extends Test[Async]:
         assert(seen.code == 0 && seen.reason == StopReason.Requested)
         assert(
           seen.shown == Vector(
-            Stream.Stdout -> ("Usage: acme [--config PATH | --config=PATH | -h | --help] " +
-              "[--environment NAME] [--profiles LIST ... | --no-profiles] [--log-level VALUE]\n")
+            Stream.Stdout -> """Usage: acme [options]
+              |
+              |Options:
+              |  -h, --help                   Show help information.
+              |  --config <config>            The primary configuration file.
+              |  --environment <environment>  The environment name, for example Staging.
+              |  --profiles <profiles>        Select ordered configuration profiles, separated by commas.
+              |  --no-profiles                Disable configuration profiles.
+              |  --log-level <log-level>      The lowest level that the log keeps.
+              |""".stripMargin
           ),
           seen.toString
         )
@@ -30,11 +38,15 @@ class ConfiguredHostTest extends Test[Async]:
   "R628 a run that is refused before its session opens tells why and ends with 2" - {
     val error = ConfigError.File("acme.toml", FileProblem.InvalidToml)
     for (name, args, text) <- Vector(
-        ("wrong usage", Vector("--unknown", "x"), "Usage: acme "),
+        (
+          "wrong usage",
+          Vector("--unknown", "x"),
+          "error: unexpected argument '--unknown' found\n\nUsage: acme "
+        ),
         (
           "a wrong name",
           Vector("--environment=local"),
-          "environment [--environment]: reserved name"
+          "error: environment [--environment]: reserved name"
         ),
         ("a refused configuration", Vector.empty, "Configuration file acme.toml (InvalidToml)")
       )
@@ -54,10 +66,21 @@ class ConfiguredHostTest extends Test[Async]:
       assert(lines(0).contains("config.control") && lines(1).contains("command.usage"))
     }
 
+  "R685 a record of wrong usage has the message" in
+    run(Vector("--unknown"), format = DirectFormat.JsonLines).map { seen =>
+      val lines = seen.shown.flatMap(_._2.linesIterator)
+      assert(lines.size == 1 && lines.head.contains("command.usage"), seen.toString)
+      assert(lines.head.contains("unexpected argument '--unknown' found"), seen.toString)
+    }
+
   "R628 no text for people can be written as a record" in {
     val failed = ConfigError.File("acme.toml", FileProblem.InvalidToml)
-    for exit <- Vector(Exit.Usage, Exit.ConfigurationFailed(failed), Exit.CommandFailed) do
-      Preflight.notice(exit, "Usage: acme", DirectFormat.JsonLines) match
+    val usage = Host
+      .select(app, Invocation(Vector("--unknown"), Map.empty), DiscoveryOptions())
+      .swap
+      .getOrElse(fail("accepts --unknown"))
+    for exit <- Vector(usage, Exit.ConfigurationFailed(failed), Exit.CommandFailed) do
+      Preflight.notice(exit, DirectFormat.JsonLines) match
         case Some(notice: Preflight.Notice.Records) =>
           val lines = notice.output.linesIterator.toVector
           assert(lines == notice.records.map(Canonical.encode), exit.toString)
@@ -79,7 +102,7 @@ class ConfiguredHostTest extends Test[Async]:
   "R628 the settings and the command line reach the program and its report" in
     run(Vector("--log-level=Debug")).map { seen =>
       assert(seen.code == 0 && seen.reason == StopReason.Completed)
-      assert(seen.settings == Vector(Vector(Override(level, levelKey, "Debug"))))
+      assert(seen.settings == Vector(Vector(Override(level, levelKey, Value.Text("Debug")))))
       assert(seen.report.exists(_.successful) && seen.sessions == 1)
     }
 
@@ -140,14 +163,14 @@ class ConfiguredHostTest extends Test[Async]:
           )
           result <- ConfiguredHost.run(
             app,
-            Vector.empty,
+            Invocation(Vector.empty, Map.empty),
             DiscoveryOptions(),
             screen,
             source = source,
             complete = (_, code, report) => results.updateAndGet(_ :+ (code, report)).unit
           )(options => configured(options).copy(timeout = must(TimeLimit.ofMillis(50))))(_ =>
             HostLog(Vector(destination), screen)
-          )((_, session) => session.logger.info("factory").andThen(build))
+          )(startup => startup.session.logger.info("factory").andThen(build))
           lines <- written.get
           completed <- results.get
         yield
@@ -175,14 +198,14 @@ class ConfiguredHostTest extends Test[Async]:
       start = (args: Vector[String]) =>
         ConfiguredHost.run(
           app,
-          args,
+          Invocation(args, Map.empty),
           DiscoveryOptions(),
           screen,
           observe = event => events.updateAndGet(_ :+ event).unit,
           finalizeRun = code => shifted(code)
         )(options =>
           configured(options).copy(settings = Bound(Vector.empty, Map(levelKey -> origin)))
-        )(_ => HostLog(Vector.empty, screen))((_, _) => Child((), ServicePlan.empty[Unit], _ => ()))
+        )(_ => HostLog(Vector.empty, screen))(_ => Child((), ServicePlan.empty[Unit], _ => ()))
       refused <- start(Vector("--unknown"))
       before <- events.get
       ran <- start(Vector.empty)
@@ -205,9 +228,12 @@ class ConfiguredHostTest extends Test[Async]:
             Map(Phase.Stop -> (_ => reached.completeUnitDiscard.andThen(Fiber.never.map(_.get))))
           )
           run <- Fiber.init(
-            ConfiguredHost.run(app, Vector.empty, DiscoveryOptions(), screen)(options =>
-              configured(options)
-            )(_ => HostLog(Vector.empty, screen))((_, _) =>
+            ConfiguredHost.run(
+              app,
+              Invocation(Vector.empty, Map.empty),
+              DiscoveryOptions(),
+              screen
+            )(options => configured(options))(_ => HostLog(Vector.empty, screen))(_ =>
               Child((), must(ServicePlan.empty[Unit].add(stuck)), _ => ())
             )
           )
@@ -226,9 +252,12 @@ class ConfiguredHostTest extends Test[Async]:
           reached <- Promise.init[Unit, Any]
           stalled = new Output(_ => reached.completeUnitDiscard.andThen(Fiber.never.map(_.get)))
           run <- Fiber.init(
-            ConfiguredHost.run(app, Vector("--help"), DiscoveryOptions(), stalled)(_ =>
-              configured(DiscoveryOptions())
-            )(_ => HostLog(Vector.empty, stalled))((_, _) =>
+            ConfiguredHost.run(
+              app,
+              Invocation(Vector("--help"), Map.empty),
+              DiscoveryOptions(),
+              stalled
+            )(_ => configured(DiscoveryOptions()))(_ => HostLog(Vector.empty, stalled))(_ =>
               Child((), ServicePlan.empty[Unit], _ => ())
             )
           )
@@ -245,6 +274,19 @@ object ConfiguredHostTest:
   private val app = must(AppName.parse("acme"))
   private val level = must(OverrideOption.parse("log-level"))
   private val levelKey = must(KeyPath.parse("logging.level"))
+  private val line = must(
+    CommandLine.of(
+      CommandSpec(options =
+        Vector(
+          CliOption.Single(
+            Reader.text,
+            Target.key(level, levelKey),
+            Details(about = Some("The lowest level that the log keeps."))
+          )
+        )
+      )
+    )
+  )
 
   /** What one run did. */
   final private case class Seen(
@@ -283,15 +325,15 @@ object ConfiguredHostTest:
       console = new Output(one => shown.updateAndGet(_ :+ one).unit)
       result <- ConfiguredHost.run(
         app,
-        args,
+        Invocation(args, Map.empty),
         DiscoveryOptions(),
         console,
-        Map(level -> levelKey),
+        line,
         format,
         complete = (_, _, report) => reports.set(report)
-      )(load)(_ => HostLog(Vector.empty, console, format)) { (bound, _) =>
+      )(load)(_ => HostLog(Vector.empty, console, format)) { startup =>
         sessions.incrementAndGet
-          .andThen(settings.updateAndGet(_ :+ bound))
+          .andThen(settings.updateAndGet(_ :+ startup.settings))
           .andThen(Child((), ServicePlan.empty[Unit], _ => ()))
       }
       all <- shown.get

@@ -45,15 +45,13 @@ object Launcher:
   def run[A](app: AppName, args: Vector[String])(
       load: Selection => Bound[A] < (Sync & Abort[ConfigError])
   )(command: A => Unit < (Sync & Abort[CommandError])): Int =
-    interpret(app, false, Host.execute[A, Sync](app, args)(load)(command))
+    interpret(Host.execute[A, Sync](app, args)(load)(command))
 
   /** Run a selector-aware command using the same interpreter as the greeting. */
   def discover[A](app: AppName, args: Vector[String], options: DiscoveryOptions)(
       load: DiscoveryOptions => Bound[A] < (Sync & Abort[ConfigError])
   )(command: A => Unit < (Sync & Abort[CommandError])): Int =
     interpret(
-      app,
-      true,
       Host.discover[A, Sync](app, args, options)(msg =>
         Sync.defer(if !Reports.machine then System.err.println(msg))
       )(load)(
@@ -61,27 +59,23 @@ object Launcher:
       )
     )
 
-  private def interpret(
-      app: AppName,
-      discovery: Boolean,
-      program: Exit < (Sync & Emit[HostEvent])
-  ): Int =
+  private def interpret(program: Exit < (Sync & Emit[HostEvent])): Int =
     import kyo.AllowUnsafe.embrace.danger
     val trace = !Reports.machine && System.getenv("MOON_LANDER_TRACE") == "1"
     val exit = Sync.Unsafe.evalOrThrow(Emit.runForeach[HostEvent](program) { event =>
       Sync.defer(if trace then System.err.println(describe(event)))
     })
-    finish(app, discovery, exit)
+    finish(exit)
 
-  private def finish(app: AppName, discovery: Boolean, exit: Exit): Int =
-    Preflight.notice(exit, Preflight.usage(app, discovery), Reports.format).foreach {
-      case Preflight.Notice.Help(usage) => println(usage)
+  private def finish(exit: Exit): Int =
+    Preflight.notice(exit, Reports.format).foreach {
+      case Preflight.Notice.Answer(text) => println(text)
       case Preflight.Notice.Problem(text) => System.err.println(text)
       case Preflight.Notice.Records(records) => Reports.write(records)
     }
     exit match
-      case Exit.Success | Exit.Help => 0
-      case Exit.InvalidOption(_) | Exit.Usage | Exit.ConfigurationFailed(_) => 2
+      case Exit.Success | Exit.Help(_) | Exit.Version(_) => 0
+      case Exit.Usage(_) | Exit.ConfigurationFailed(_) => 2
       case Exit.CommandFailed => 1
 
   /** Load and validate once. Opening the optional session occurs before the first source event. */
@@ -121,7 +115,7 @@ object Launcher:
           Launcher.trace(trace, event).andThen(LoggedHost.record(logger, event))
         )
         .map { exit =>
-          val status = finish(app, true, exit)
+          val status = finish(exit)
           current match
             case None => status
             case Some(session) =>

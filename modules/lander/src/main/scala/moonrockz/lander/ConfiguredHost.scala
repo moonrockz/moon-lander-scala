@@ -6,7 +6,7 @@ import moonrockz.lander.config.*
 import moonrockz.lander.core.AppName
 import moonrockz.lander.hosting.*
 import moonrockz.lander.hosting.logging.HostLog
-import moonrockz.lander.logging.{Destination, LoggingSettings, Session}
+import moonrockz.lander.logging.{Destination, LoggingSettings}
 
 type Configured[A] = moonrockz.lander.hosting.logging.Configured[A, Path]
 val Configured: moonrockz.lander.hosting.logging.Configured.type =
@@ -15,6 +15,9 @@ val Configured: moonrockz.lander.hosting.logging.Configured.type =
 /** The program that the factory of `ConfiguredHost.run` builds. */
 type Child[S] = moonrockz.lander.hosting.logging.Child[S]
 val Child: moonrockz.lander.hosting.logging.Child.type = moonrockz.lander.hosting.logging.Child
+
+/** What the factory of `ConfiguredHost.run` gets. */
+type Startup[A] = moonrockz.lander.hosting.logging.Startup[A]
 
 /** Receives the result of a run and the final report of its log session. A run that ended before it
   * opened a session has no report.
@@ -26,8 +29,10 @@ type ConfiguredComplete = moonrockz.lander.hosting.logging.ConfiguredComplete
   * JVM.
   */
 object ConfiguredHost:
-  /** @param overrides
-    *   the options of the application and the configuration key that each of them sets
+  /** @param env
+    *   the environment variables, for the configuration and for the options that name one
+    * @param line
+    *   the options and commands of the program
     */
   def run[A, S](
       app: AppName,
@@ -40,17 +45,17 @@ object ConfiguredHost:
       complete: ConfiguredComplete = (_, _, _) => (),
       destinations: LoggingSettings[Path] => Vector[Destination] = settings =>
         JvmLogging.outputs(settings, Reports.machine),
-      overrides: Map[OverrideOption, KeyPath] = Map.empty
+      line: CommandLine = CommandLine.standard
   )(bind: LayeredSnapshot => Result[ConfigError, Configured[A]])(
-      factory: (A, Session) => Result[Fault, Child[S]]
+      factory: Startup[A] => Result[Fault, Child[S]]
   ): RunResult < Async =
     val trace = !Reports.machine && env.get("MOON_LANDER_TRACE").contains("1")
     moonrockz.lander.hosting.logging.ConfiguredHost.run[A, Path, S](
       app,
-      args,
+      Invocation(args, env),
       discovery,
       JvmLogging.consoleIo,
-      overrides,
+      line,
       Reports.format,
       source,
       event => Launcher.trace(trace, event),
@@ -65,6 +70,6 @@ object ConfiguredHost:
           settings.rules,
           settings.limits
         )
-    )((settings, session) => Abort.get(factory(settings, session)))
+    )(startup => Abort.get(factory(startup)))
   end run
 end ConfiguredHost

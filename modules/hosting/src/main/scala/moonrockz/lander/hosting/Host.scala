@@ -13,9 +13,20 @@ enum HostEvent(val app: AppName):
 
 /** The host outcome before a launcher chooses a process status. */
 enum Exit:
-  case Success, Help, Usage, CommandFailed
-  case InvalidOption(error: ConfigError)
+  case Success, CommandFailed
+  case Help(page: HelpPage)
+
+  /** The answer to `--version`, which is the text of the command. */
+  case Version(text: String)
+  case Usage(error: UsageError)
   case ConfigurationFailed(error: ConfigError)
+
+/** What a run takes from its arguments before it reads its configuration.
+  *
+  * @param warning
+  *   what to say about an option that has no effect
+  */
+final case class Selected(options: DiscoveryOptions, arguments: Parsed, warning: Option[String])
 
 /** A command can signal failure without exposing its inputs. */
 enum CommandError:
@@ -40,47 +51,79 @@ object Host extends Host with DiscoveryHost:
   def execute[A, S](app: AppName, args: Vector[String])(
       load: Selection => Bound[A] < (S & Abort[ConfigError])
   )(command: A => Unit < (S & Abort[CommandError])): Exit < (S & Emit[HostEvent]) =
-    invoke(app, Arguments.parse(args, false))(o => load(o.primary))(command)
+    val selected =
+      select(app, Invocation(args, Map.empty), DiscoveryOptions(), fileOnly).map(_.options)
+    invoke(app, selected)(options => load(options.primary))(command)
+
+  private val fileOnly = CommandLine.of(
+    StandardFlags.all.without(StandardFlag.Environment).without(StandardFlag.Profiles)
+  )
 
   def discover[A, S](app: AppName, args: Vector[String], options: DiscoveryOptions)(
       note: String => Unit < S
   )(
       load: DiscoveryOptions => Bound[A] < (S & Abort[ConfigError])
   )(command: A => Unit < (S & Abort[CommandError])): Exit < (S & Emit[HostEvent]) =
-    select(args, options) match
+    select(app, Invocation(args, Map.empty), options) match
       case Left(exit) => exit
-      case Right((selected, warning)) =>
-        invoke(app, Right(selected))(o =>
-          warning.fold[Bound[A] < (S & Abort[ConfigError])](load(o))(s => note(s).map(_ => load(o)))
+      case Right(selected) =>
+        invoke(app, Right(selected.options))(o =>
+          selected.warning.fold[Bound[A] < (S & Abort[ConfigError])](load(o))(s =>
+            note(s).map(_ => load(o))
+          )
         )(command)
 
-  /** Parse deployment selection without announcing readiness.
+  /** Read the arguments of a run without announcing readiness.
     *
-    * @param overrides
-    *   the options of the application and the configuration key that each of them sets. Each option
-    *   takes one value, at most one time.
+    * @param options
+    *   the options of a run whose arguments select nothing
+    * @param line
+    *   the options and commands of the program
     */
   def select(
-      args: Vector[String],
+      app: AppName,
+      invocation: Invocation,
       options: DiscoveryOptions,
-      overrides: Map[OverrideOption, KeyPath] = Map.empty
-  ): Either[Exit, (DiscoveryOptions, Option[String])] =
-    Arguments.parse(args, true, overrides).map { selected =>
-      val resolved = options.copy(
-        primary =
-          if selected.primary == Selection.ImplicitFile then options.primary else selected.primary,
-        environment = selected.environment.orElse(options.environment),
-        selection = if selected.selection == SelectionMode.Unspecified then options.selection
-        else selected.selection,
-        overrides = options.overrides ++ selected.overrides
+      line: CommandLine = CommandLine.standard
+  ): Either[Exit, Selected] =
+    for
+      parsed <- CommandParser.parse(app, line, invocation)
+      refuse = (problem: UsageProblem) => Exit.Usage(UsageError(problem, parsed.page))
+      environment <- parsed.value(Standard.environment) match
+        case None => Right(options.environment)
+        case Some(text) =>
+          EnvironmentName.parse(text) match
+            case Result.Success(name) => Right(Some(name))
+            case Result.Failure(error) => Left(refuse(UsageProblem.Configuration(error)))
+            case Result.Panic(error) => throw error
+      profiles <- (parsed.value(Standard.profiles), parsed.value(Standard.noProfiles)) match
+        case (Some(_), Some(true)) =>
+          Left(
+            refuse(
+              UsageProblem.Conflict(
+                Spelling.Long(Standard.noProfiles.long),
+                Spelling.Long(Standard.profiles.long)
+              )
+            )
+          )
+        case (Some(names), _) => Right(SelectionMode.Selected(names.flatten))
+        case (None, Some(true)) => Right(SelectionMode.Disabled)
+        case (None, _) => Right(SelectionMode.Unspecified)
+    yield
+      val ignored = options.profiles.isEmpty && profiles != SelectionMode.Unspecified
+      Selected(
+        options.copy(
+          primary = parsed.value(Standard.config).fold(options.primary)(Selection.ExplicitFile(_)),
+          environment = environment,
+          selection =
+            if ignored then SelectionMode.Unspecified
+            else if profiles == SelectionMode.Unspecified then options.selection
+            else profiles,
+          overrides = options.overrides ++ parsed.overrides
+        ),
+        parsed,
+        Option.when(ignored)("Profile selection ignored because profiles are off")
       )
-      if options.profiles.isEmpty && selected.selection != SelectionMode.Unspecified then
-        (
-          resolved.copy(selection = SelectionMode.Unspecified),
-          Some("Profile selection ignored because profiles are off")
-        )
-      else (resolved, None)
-    }
 
   private def invoke[A, S](app: AppName, parsed: Either[Exit, DiscoveryOptions])(
       load: DiscoveryOptions => Bound[A] < (S & Abort[ConfigError])

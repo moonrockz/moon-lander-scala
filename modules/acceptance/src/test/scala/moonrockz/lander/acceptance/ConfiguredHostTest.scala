@@ -32,9 +32,7 @@ object NoProfilesWorker:
       destinations = _ => Vector.empty
     )(
       Worker.bind(_, base, Shutdown.default)
-    )((_, _) =>
-      Result.succeed(Child((), ServicePlan.empty[Unit], _ => Sync.defer(println("started"))))
-    )
+    )(_ => Result.succeed(Child((), ServicePlan.empty[Unit], _ => Sync.defer(println("started")))))
     val result = Sync.Unsafe.evalOrThrow(Fiber.initUnscoped(run).map(_.block(Duration.Infinity)))
     sys.exit(result.map(_.selected.value).getOrElse(1))
   end main
@@ -97,7 +95,7 @@ class ConfiguredHostTest extends Test[Async]:
       _ => outputs()
     )(
       Worker.bind(_, dir, shutdownLimit)
-    )((_, session) => factory(session))
+    )(startup => factory(startup.session))
 
   "R47 preflight preserves its reason under a pending signal and does not open logging" in {
     val cases = Vector(

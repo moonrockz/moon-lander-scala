@@ -90,15 +90,15 @@ final class DeploymentSteps extends ScalaDsl with EN:
       assert(
         results(4).status == 0 && results(4).out.startsWith("Usage:") && results(4).err.isEmpty
       )
-      for (i, rule) <- List(7 -> "reserved name", 8 -> "empty name") do
-        val out = results(i)
-        val lines = out.err.linesIterator.toList
-        assert(
-          out.status == 2 && out.out.isEmpty && lines.size == 2 && lines.head == s"environment [--environment]: $rule" && lines.last
-            .startsWith("Usage:"),
-          out
-        )
-      for (i, text) <- List(2 -> "CHECK_PROFILES", 5 -> "Usage:", 6 -> "CHECK_ENVIRONMENT") do
+      val wrong = List(
+        5 -> "Cannot read --profiles: expected profile names with commas between them",
+        7 -> "environment [--environment]: reserved name",
+        8 -> "environment [--environment]: empty name"
+      )
+      for (i, message) <- wrong do
+        val expected = Output(2, "", s"error: $message\n\n${results(4).out}")
+        assert(results(i) == expected, results(i))
+      for (i, text) <- List(2 -> "CHECK_PROFILES", 6 -> "CHECK_ENVIRONMENT") do
         val out = results(i)
         assert(
           out.status == 2 && out.out.isEmpty && out.err.linesIterator.size == 1 && out.err.contains(

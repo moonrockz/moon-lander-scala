@@ -30,8 +30,8 @@ def report(app: AppName, log: HostLog): RunResult < Async =
 
 ## Read the settings from a file
 
-`ConfiguredHost` loads the configuration before it opens the log, and takes
-options such as `--log-level` that set one key. Follow
+`ConfiguredHost` loads the configuration before it opens the log, and takes the
+options and commands of your program, such as `--log-level`. Follow
 [Take the log settings from a file](../journeys/parent.md#take-the-log-settings-from-a-file).
 
 Follow [Log until the process ends](../journeys/parent.md#log-until-the-process-ends)
