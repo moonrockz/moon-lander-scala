@@ -279,6 +279,7 @@ private[tck] trait HostCases:
         pair <- seeded(1)
         trace <- trace
         told <- AtomicRef.init(Vector.empty[StartupFailure])
+        log <- Logger.memory
         stopping <- gate
         entry = EventServices.projection[Unit, Int](
           worker,
@@ -292,6 +293,7 @@ private[tck] trait HostCases:
           startup = StartupMode.CatchUpBeforeReady,
           terminal = mode,
           observer = trace.observer(),
+          logger = log,
           onStartupFailure = e => told.updateAndGet(_ :+ e).unit
         )
         outcome <- host(entry).run(shop, ()) {
@@ -301,15 +303,22 @@ private[tck] trait HostCases:
         }(_ => ())
         ends <- trace.ends
         failures <- told.get
-      yield (outcome, ends, failures)
+        records <- log.events
+      yield (outcome, ends, failures, records.map(_.template).toVector)
     for
-      (host, hostEnds, hostTold) <- run(TerminalFailureMode.StopHost)
-      (only, onlyEnds, onlyTold) <- run(TerminalFailureMode.StopServiceOnly)
+      (host, hostEnds, hostTold, records) <- run(TerminalFailureMode.StopHost)
+      (only, onlyEnds, onlyTold, _) <- run(TerminalFailureMode.StopServiceOnly)
     yield
       val failed = Vector(ProjectionEnd.Failed(StoreErrorKind.CodecError))
       assert(hostEnds == failed && onlyEnds == failed && hostTold.isEmpty && onlyTold.isEmpty)
       assert(host.status == 1 && host.faults == Vector(Fault.Worker(worker)))
       assert(only.status == 0 && only.faults.isEmpty)
+      // The service did not start, so there is no record of a start.
+      assert(
+        records == Vector(
+          "{Service} projection {Projection} stopped after terminal failure {ErrorKind}"
+        )
+      )
   }
 
   /** A batch that waits without an end, and a host with a shutdown limit of 10 ms. */
