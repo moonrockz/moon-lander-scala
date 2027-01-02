@@ -165,11 +165,11 @@ run = 'sbt "Test/compile"'
 
 [tasks."test:jvm"]
 description = "Run all kyo-test and cucumber-scala suites on the JVM"
-run = 'sbt "tuiJVM/testFull; tuiTerminal/testFull; coreJVM/testFull; testkitJVM/testFull; configJVM/testFull; hostingJVM/testFull; configTckJVM/testFull; diagnosticsJVM/testFull; loggingJVM/testFull; loggingTckJVM/testFull; hostingTckJVM/testFull; hostingLoggingJVM/testFull; mediatorJVM/testFull; mediatorTckJVM/testFull; actorsJVM/testFull; actorsTckJVM/testFull; eventingJVM/testFull; eventingTckJVM/testFull; signalrJVM/testFull; signalrTestkitJVM/testFull; hubsJVM/testFull; signalrServerJVM/testFull; signalrClientJVM/testFull; signalrTckJVM/testFull; signalrCompatJVM/testFull; authJVM/testFull; authTckJVM/testFull; openrpcJVM/testFull; openrpcTckJVM/testFull; notebooksJVM/testFull; notebooksTckJVM/testFull; lander/testFull; logProgramsJVM/testFull; acceptance/testFull"'
+run = 'sbt "tuiJVM/testFull; tuiTerminal/testFull; coreJVM/testFull; testkitJVM/testFull; configJVM/testFull; hostingJVM/testFull; configTckJVM/testFull; diagnosticsJVM/testFull; loggingJVM/testFull; loggingSinksJVM/testFull; loggingConfigJVM/testFull; loggingTckJVM/testFull; hostingTckJVM/testFull; hostingLoggingJVM/testFull; mediatorJVM/testFull; mediatorTckJVM/testFull; actorsJVM/testFull; actorsTckJVM/testFull; eventingJVM/testFull; eventingTckJVM/testFull; signalrJVM/testFull; signalrTestkitJVM/testFull; hubsJVM/testFull; signalrServerJVM/testFull; signalrClientJVM/testFull; signalrTckJVM/testFull; signalrCompatJVM/testFull; authJVM/testFull; authTckJVM/testFull; openrpcJVM/testFull; openrpcTckJVM/testFull; notebooksJVM/testFull; notebooksTckJVM/testFull; lander/testFull; logProgramsJVM/testFull; acceptance/testFull"'
 
 [tasks."test:js"]
 description = "Run all kyo-test suites on Scala.js (needs Node.js)"
-run = 'sbt "tuiJS/testFull; coreJS/testFull; testkitJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; diagnosticsJS/testFull; loggingJS/testFull; loggingTckJS/testFull; logProgramsJS/testFull; nodeLogPrograms/testFull; hostingTckJS/testFull; hostingLoggingJS/testFull; mediatorJS/testFull; mediatorTckJS/testFull; actorsJS/testFull; actorsTckJS/testFull; eventingJS/testFull; eventingTckJS/testFull; signalrJS/testFull; signalrTestkitJS/testFull; hubsJS/testFull; signalrServerJS/testFull; signalrClientJS/testFull; signalrTckJS/testFull; signalrCompatJS/testFull; authJS/testFull; authTckJS/testFull; openrpcJS/testFull; openrpcTckJS/testFull; notebooksJS/testFull; notebooksTckJS/testFull; browser/testFull"'
+run = 'sbt "tuiJS/testFull; coreJS/testFull; testkitJS/testFull; configJS/testFull; hostingJS/testFull; configTckJS/testFull; diagnosticsJS/testFull; loggingJS/testFull; loggingSinksJS/testFull; loggingConfigJS/testFull; loggingTckJS/testFull; logProgramsJS/testFull; nodeLogPrograms/testFull; hostingTckJS/testFull; hostingLoggingJS/testFull; mediatorJS/testFull; mediatorTckJS/testFull; actorsJS/testFull; actorsTckJS/testFull; eventingJS/testFull; eventingTckJS/testFull; signalrJS/testFull; signalrTestkitJS/testFull; hubsJS/testFull; signalrServerJS/testFull; signalrClientJS/testFull; signalrTckJS/testFull; signalrCompatJS/testFull; authJS/testFull; authTckJS/testFull; openrpcJS/testFull; openrpcTckJS/testFull; notebooksJS/testFull; notebooksTckJS/testFull; browser/testFull"'
 
 [tasks."test:native"]
 description = "Run all kyo-test suites on Scala Native (needs clang)"
@@ -182,16 +182,16 @@ run = [
 # module in the half that already compiles its dependencies. `mise run lint:ci` checks the lists.
 [tasks."test:native:hosting"]
 description = "Test configuration, hosting, logging, mediator and eventing on Scala Native"
-run = 'sbt "tuiNative/testFull; coreNative/testFull; configNative/testFull; configTckNative/testFull; hostingNative/testFull; hostingTckNative/testFull; hostingLoggingNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingTckNative/testFull; logProgramsNative/testFull; nativeLogPrograms/testFull; mediatorNative/testFull; mediatorTckNative/testFull; eventingNative/testFull; eventingTckNative/testFull"'
+run = 'sbt "tuiNative/testFull; coreNative/testFull; configNative/testFull; configTckNative/testFull; hostingNative/testFull; hostingTckNative/testFull; hostingLoggingNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingSinksNative/testFull; loggingConfigNative/testFull; loggingTckNative/testFull; logProgramsNative/testFull; nativeLogPrograms/testFull; mediatorNative/testFull; mediatorTckNative/testFull; eventingNative/testFull; eventingTckNative/testFull"'
 
 [tasks."test:native:protocols"]
 description = "Test actors, SignalR, authorization, OpenRPC and notebooks on Scala Native"
 run = 'sbt "actorsNative/testFull; actorsTckNative/testFull; testkitNative/testFull; signalrNative/testFull; signalrTestkitNative/testFull; hubsNative/testFull; signalrServerNative/testFull; signalrClientNative/testFull; signalrTckNative/testFull; authNative/testFull; authTckNative/testFull; openrpcNative/testFull; openrpcTckNative/testFull; notebooksNative/testFull; notebooksTckNative/testFull"'
 
-# Windows has no file adapter for logging yet. The CI contract checks these lists against Linux.
+# The CI contract checks these lists against Linux.
 [tasks."test:windows-native:hosting"]
 description = "Test the hosting projects on Windows x64"
-run = 'pwsh -NoProfile -File scripts/ci/windows-native.ps1 "tuiNative/testFull; coreNative/testFull; configNative/testFull; configTckNative/testFull; hostingNative/testFull; hostingTckNative/testFull; hostingLoggingNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingTckNative/testFull; logProgramsNative/testFull; nativeLogPrograms/testFull; mediatorNative/testFull; mediatorTckNative/testFull; eventingNative/testFull; eventingTckNative/testFull"'
+run = 'pwsh -NoProfile -File scripts/ci/windows-native.ps1 "tuiNative/testFull; coreNative/testFull; configNative/testFull; configTckNative/testFull; hostingNative/testFull; hostingTckNative/testFull; hostingLoggingNative/testFull; diagnosticsNative/testFull; loggingNative/testFull; loggingSinksNative/testFull; loggingConfigNative/testFull; loggingTckNative/testFull; logProgramsNative/testFull; nativeLogPrograms/testFull; mediatorNative/testFull; mediatorTckNative/testFull; eventingNative/testFull; eventingTckNative/testFull"'
 
 [tasks."test:windows-native:protocols"]
 description = "Test the protocol projects on Windows x64"

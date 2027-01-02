@@ -358,8 +358,8 @@ abstract class FileDeliveryContract[P] extends Test[Async] with RealFiles[P]:
           .load(Vector(RawLayer("acme.toml", toml)), envPrefix = Some("ACME"), env = env)
           .getOrElse(fail("TOML did not load"))
         val base = must(AbsolutePath.parse(fileIo.path(root)))
-        LoggingSettings
-          .bind(config.root.section(LoggingSettings.defaultPath), base) { directory =>
+        LoggingConfig
+          .bind(config.root.section(LoggingConfig.defaultPath), base) { directory =>
             Option.when(directory.value == s"${base.value}/logs")(child(root, "logs"))
           }
           .getOrElse(fail("TOML did not bind"))

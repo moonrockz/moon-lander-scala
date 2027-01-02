@@ -105,7 +105,7 @@ When a maintainer runs manual browser cost measurement, it SHALL report exact si
 
 #### Scenario: @j1.adopt @R85 Keep leaked Scala.js locale and timezone databases out of published POMs
 
-- **WHEN** `moon-lander-core`, `moon-lander-config`, `moon-lander-diagnostics`, `moon-lander-logging`, or `moon-lander-browser` are built and checked with `checkKyoDependencies`
+- **WHEN** `moon-lander-core`, `moon-lander-config`, `moon-lander-diagnostics`, `moon-lander-logging`, `moon-lander-logging-sinks`, or `moon-lander-browser` are built and checked with `checkKyoDependencies`
 - **THEN** published Scala.js POMs exclude `locales-full-currencies-db_sjs1_3` and `scala-java-time-tzdb_sjs1_3`, and the Acme browser consumer passes Chromium, Firefox, and WebKit repair checks without them
 
 ### Requirement: R86 Measure cold browser startup separately from steady-state loops

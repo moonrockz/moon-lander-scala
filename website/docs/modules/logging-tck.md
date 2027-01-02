@@ -32,4 +32,4 @@ For a console adapter supply the captured streams of `RealConsole` and run
 
 In this checkout, run `mise exec -- sbt "loggingTckJVM/testFull"`.
 Replace `JVM` with `JS` or `Native` to exercise that target.
-See the [logging module guide](logging.md) for production use.
+See [log outputs](logging-sinks.md) for production use.

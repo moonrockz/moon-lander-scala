@@ -515,14 +515,14 @@ run `openspec/port.yaml` marks `logging-configuration` as `ported`.
 
 Differences removed:
 
-- **Section path.** `LoggingSettings.bind` takes the path of the section, which starts each
+- **Section path.** `LoggingConfig.bind` takes the path of the section, which starts each
   failure path. Before, each path started with `logging`.
 - **Caller defaults.** The binder takes defaults. A present section keeps the default level,
   the category rules, the console, the files and each queue limit of the defaults for the
   keys that it does not set. Before, the binder had fixed defaults.
 - **Unknown keys.** `UnknownKeys.Allow`, `Reject` and `RejectExcept(paths)`. Before, every
   unknown key failed.
-- **Rules-only binding.** `LoggingSettings.bindRules` reads `level` and `categories` and
+- **Rules-only binding.** `LoggingConfig.bindRules` reads `level` and `categories` and
   checks no other key.
 - **Option text.** An option text ignores ASCII case and tab, line feed, carriage return and
   space at its ends. Before, the Scala binder used the case rules of the JVM and did not
@@ -587,8 +587,8 @@ Differences in API shape that remain:
 
 | Upstream | Scala | Reason |
 | --- | --- | --- |
-| `bind_session_settings(config, base_dir~, key~, defaults?, unknown~)` raises | `LoggingSettings.bind(section, base, path, defaults, unknown)(locate)` returns `Result` | The caller gives the node. Errors are values. |
-| `bind_filter_rules(config, key~, default_level~)` | `LoggingSettings.bindRules(section, path, defaultLevel)` | The same. |
+| `bind_session_settings(config, base_dir~, key~, defaults?, unknown~)` raises | `LoggingConfig.bind(section, base, path, defaults, unknown)(locate)` returns `Result` | The caller gives the node. Errors are values. |
+| `bind_filter_rules(config, key~, default_level~)` | `LoggingConfig.bindRules(section, path, defaultLevel)` | The same. |
 | `SessionSettings` with typed limits | `LoggingSettings[P]` with `Limits` | Existing Scala types. |
 | `RollingPolicy`, `Retention` | `rolling`, `maxBytes`, `retained: Option[Int]` until J1.17, which gives `FileSettings` the values `FileSet` and `Retention` | `logging-sinks` owns the rolling types. |
 | `SinkFilter::Inherit`, `Rules` | `Option[FilterRules]` | A destination with no rules uses the session rules. |
@@ -1324,7 +1324,7 @@ and `FileDeliveryTest` on the JVM.
 
 The group R336 has the 8 file leaves of `ObjectJsonFilesTest`, with the same names and
 expected values. "A configured file drains JSONL v2 records" loads the pinned TOML through
-`MixedConfig.load`, applies `ACME_LOGGING__LEVEL=Debug`, and binds with `LoggingSettings.bind`
+`MixedConfig.load`, applies `ACME_LOGGING__LEVEL=Debug`, and binds with `LoggingConfig.bind`
 on every target. It uses the existing transitive config dependency. The other leaves use
 file settings as values. The JVM class keeps its host-specific `JvmLogging.bind` path.
 
@@ -1673,8 +1673,8 @@ Differences in API shape that remain:
 
 | Upstream | Scala | Reason |
 | --- | --- | --- |
-| `file_io()` in `files.js.mbt` and in `files.native.mbt`, which `moon.pkg` selects by target | `NodeFiles.fileIo()` in the `.js` sources and `NativeFiles.fileIo()` in the `.native` sources of `moon-lander-logging` | A caller names the adapter of its target. sbt-crossproject selects the directory. The JVM adapter stays `JvmLogging.fileIo()` in `moon-lander`. |
-| A `String` path of the log directory | `LogDirectory` | The type that `LoggingSettings.bind` gives on each target. It is absolute and holds no NUL character. |
+| `file_io()` in `files.js.mbt` and in `files.native.mbt`, which `moon.pkg` selects by target | `NodeFiles.fileIo()` in the `.js` sources and `NativeFiles.fileIo()` in the `.native` sources of `moon-lander-logging` | A caller names the adapter of its target. sbt-crossproject selects the directory. The JVM adapter stayed `JvmLogging.fileIo()` in `moon-lander`, and J1.29 moves it. |
+| A `String` path of the log directory | `LogDirectory` | The type that `LoggingConfig.bind` gives on each target. It is absolute and holds no NUL character. |
 | One `FileIo` value with no state | One adapter value for one writer | The adapter remembers the directory that it verified, and whether its writer owns a file set. |
 | A TypeScript adapter with asynchronous functions, bound through FFI | A Scala.js facade for the synchronous functions of `fs`, found at run time | No bridge from a promise to a fiber, and no `import` in the linked code. |
 | The file API of the MoonBit async library | POSIX calls through the bindings of Scala Native, and one C source | Scala Native has no binding for `O_NOFOLLOW` and `flock(2)`. |
@@ -2330,7 +2330,7 @@ Differences:
 
 | Upstream | Scala | Reason |
 | --- | --- | --- |
-| The root of the log has only the core as a dependency, and the sinks are a module of their own that does not import the configuration | `moon-lander-logging` has the API, the sinks and the reader of settings. It brings `moon-lander-config`, `moon-lander-diagnostics` and `kyo-core` | **Open.** It is the result of the pinned scenarios "A library imports only logging" and "Standalone sinks do not import the application host". The owner decides, see [the decisions](#hosting-core-and-logging-parity-campaign) |
+| The root of the log has only the core as a dependency, and the sinks are a module of their own that does not import the configuration | `moon-lander-logging` has the API, the sinks and the reader of settings. It brings `moon-lander-config`, `moon-lander-diagnostics` and `kyo-core` | Closed by [J1.29](#j129--log-modules-evidence), which splits the module as the owner decided |
 | A console or a file takes `minimum=` beside its rules | It takes `FilterRules.fromLevel(level)` | One value says it. The result is the same, as "Existing minimum parameter stays compatible" shows |
 | The pinned test of the switch changes it when the session reads its clock | The Scala test changes it when the destination renders the event | Kyo lets no test make a clock. Both are steps of the same capture |
 | `validate_files` is part of the constructor of the settings | `LoggingSettings.withFiles` refuses two destinations of one file set | Before this slice a Scala program could not put files into the settings without a configuration |
@@ -2368,15 +2368,93 @@ One run of `loggingNative` on Windows lost three of its suites. Scala Native cou
 the start of those processes, while Linux ran its suites on the same machine. With `GC_MAXIMUM_HEAP_SIZE=4G` no run
 lost one.
 
-Not covered by a test: a program whose class path has only `moon-lander-logging`. `typeChecks` sees the class path of
-the tests, which shows that the host is absent and does not show what the module brings.
+Not covered by a test in this slice: a program whose class path has only `moon-lander-logging`. J1.29 covers it.
+
+## J1.29 — Log modules evidence
+
+`moon-lander-logging` is now three modules, as the log of upstream. A library that writes events brings no output and no
+configuration, and a program on the JVM can write to a console and to files without the host.
+
+| Module | What it has | It depends on | Upstream |
+| --- | --- | --- | --- |
+| `moon-lander-logging` | `LogEvent`, `Logger`, `FilterRules`, `Format`, `ConsolePayload` and the rolling plan | `moon-lander-core`, `moon-lander-diagnostics`, `kyo-core`, `kyo-schema-json` | `pkgs/logging` |
+| `moon-lander-logging-sinks` | `Session`, `Delivery`, `LoggingSettings`, `ConsoleOutput`, `FileOutput`, and the console and the files of the JVM, of Node.js and of Scala Native | `moon-lander-logging` | `pkgs/logging-hosting-async` |
+| `moon-lander-logging-config` | `LoggingConfig` and `UnknownKeys` | `moon-lander-logging-sinks`, `moon-lander-config` | `pkgs/hosting/logging/config` |
+
+The three have one package, `moonrockz.lander.logging`. Sections before this one call each of them
+`moon-lander-logging`, and say where a file was at that time.
+
+Evidence for the two pinned scenarios that J1.28 left open:
+
+| Pinned scenario | Test |
+| --- | --- |
+| A library imports only logging | `TargetParityTest` R640 in `moon-lander-logging`. A session, the console settings, the settings reader, a configuration path, the host and the terminal interface do not compile there |
+| Standalone sinks do not import the application host | `SinksTargetParityTest` R640 in `moon-lander-logging-sinks`. The host, a configuration path and the settings reader do not compile there |
+
+The compiler sees the class path of the tests in them. It holds everything that the module brings, so a name that is
+absent from it is absent from the module too.
+
+Differences:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| The root of the log has only the core as a dependency, and no asynchronous and no file system dependency | It also brings `moon-lander-diagnostics` and `kyo-core` | `Logger` needs `Sync`. Kyo has `Sync`, `Async` and `Path` in the one artifact `kyo-core`. The log API uses no `Async` and no `Path`. `Logger` can also take a `Diagnostic` |
+| The reader of settings compares the directory, the stem and the format of two files | It also refuses two files with one handle | On Windows `logs` and `Logs` are one `Path`. The second writer failed only when it opened its file |
+| A module that runs on `wasm-gc` has no console and no files | The same module name has other adapters on each target | sbt selects the sources of a target. R640 shows that an adapter compiles only on its own target |
+
+**Changes for a caller.** A program with a session, a console or a log file adds `moon-lander-logging-sinks`. One that
+reads settings adds `moon-lander-logging-config` and calls `LoggingConfig.bind`, `LoggingConfig.bindRules` and
+`LoggingConfig.defaultPath`, which were members of `LoggingSettings`. The imports stay. `JvmLogging` of `moon-lander`
+keeps its members, and `JvmConsole` and `JvmFiles` are new.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `loggingJVM` | 216 passed | 216 passed |
+| `loggingJS` | 216 passed | 216 passed |
+| `loggingNative` | 216 passed | 216 passed |
+| `loggingSinksJVM` | 101 passed | 101 passed |
+| `loggingSinksJS` | 117 passed | 117 passed |
+| `loggingSinksNative` | 114 passed | 115 passed |
+| `loggingConfigJVM` | 66 passed | 66 passed |
+| `loggingConfigJS` | 66 passed | 66 passed |
+| `loggingConfigNative` | 66 passed | 66 passed |
+| `loggingTckJVM` | 75 passed | 75 passed |
+| `loggingTckJS` | 81 passed | 81 passed |
+| `loggingTckNative` | 86 passed | 85 passed |
+| `hostingLoggingJVM` | 33 passed | 33 passed |
+| `hostingLoggingJS` | 33 passed | 33 passed |
+| `hostingLoggingNative` | 33 passed | 33 passed |
+| `hostingTckJVM` | 62 passed | 62 passed |
+| `logProgramsJVM` | 45 passed | 49 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 50 passed |
+| `lander` | 32 passed | 32 passed |
+| `mediatorJVM` | 9 passed | 9 passed |
+| `eventingJVM` | 6 passed | 6 passed |
+| `acceptance` | 56 passed | 63 passed |
+| `browser-tests` | 13 passed in Chromium and 13 in Firefox, and 2 of the console in WebKit | not run |
+
+The tests of `moon-lander-logging` before the split are now in three suites, and each target has five more: one for two
+directories with one handle, one for the modules of the settings reader, and three that prove a scenario on the
+formats and again on a destination or a configuration. The tests of the JVM adapters moved from `lander` to
+`loggingTckJVM`.
+
+The published POM of `moon-lander-logging` has no configuration, no outputs and no host. The one of
+`moon-lander-logging-sinks` adds only `moon-lander-logging`. The one of `moon-lander-logging-config` adds the sinks and
+`moon-lander-config`.
+
+Seeded faults: 15 faults were put one at a time into `LoggingConfig.scala`, `JvmConsole.scala`, `JvmFiles.scala`,
+`JvmText.scala` and `JvmLogging.scala`. Each fails at least one test.
+
+The first Native run on Windows did not link. The build output of `moon-lander-logging` still held the classes from before
+the split, which name types that the module no longer depends on. `sbt "loggingNative/clean"` repairs such a checkout.
 
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth and J1.28 is the sixteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth, J1.28 is the sixteenth and J1.29 is the seventeenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2387,7 +2465,7 @@ one in its own slice.
 | `object-json-properties` | 10 | 10 after J1.16. Since J1.19 the scenario about file rolls runs on the JVM, on Node.js and on Scala Native. | None. `ported` since J1.19. |
 | `logging-configuration` | 9 | 9 after J1.15 | None. `ported` since J1.15. |
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
-| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. J1.28 adds the local scenario and the test for each name that was missing, so 58 of 59 have one and one has no Scala equivalent. | The decision of the owner about the modules of the log. The shared-kit overload cases stay apart (rule 5). |
+| `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. J1.28 adds the local scenario and the test for each name that was missing, so 58 of 59 have one and one has no Scala equivalent. J1.29 splits the log into three modules, as upstream. | None. `ported` since J1.29. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
 | `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
 
@@ -2420,10 +2498,9 @@ Decisions the owner must make before the slice that needs them:
 - **Scala Native on Windows (decided).** On 2026-12-31 the owner chose to close the gap of Scala
   Native on Windows and not to accept it. J1.21 does this for the signals and J1.22
   for the log files. No known gap of Scala Native on Windows is left.
-- **Where the file system adapters live.** J1.19 puts the Node.js and the Scala Native
-  adapter in the platform source directories of `moon-lander-logging`, with a C source for
-  Scala Native. The JVM adapter stays in `moon-lander`. The owner confirms the place, or asks
-  for a module of their own.
+- **Where the file system adapters live (decided).** J1.19 put the Node.js and the Scala Native
+  adapter in the platform source directories of `moon-lander-logging`, and the JVM adapter stayed
+  in `moon-lander`. Since J1.29 the three are in `moon-lander-logging-sinks`.
 - **No `kyo-system` dependency.** J1.19 writes the two adapters by hand. The file API of
   `kyo-system` 1.0.0-RC7 has no open that follows no link, no byte count for a failed write,
   and neither pinned ownership rule on Scala.js. The owner confirms, or asks for adapters on
@@ -2459,12 +2536,9 @@ Decisions the owner must make before the slice that needs them:
 - **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
   The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
   `partial`.
-- **The modules of the log.** Upstream has three: the log API with no dependency but the core, the sinks
-  that need no configuration, and the reader of settings. Scala has one. The owner asks for the split,
-  which changes what a published artifact brings, or accepts the one module. The recommendation is the
-  split into `moon-lander-logging` (API, formats and rolling plan), a module for the session and the
-  sinks, and a module for the settings of a configuration. It also settles where the file system
-  adapters live. Until then `logging-sinks` stays `partial`.
+- **The modules of the log (decided).** Upstream has three: the log API with no dependency but the
+  core, the sinks that need no configuration, and the reader of settings. Scala had one. On
+  2027-01-01 the owner chose the split, and J1.29 does it.
 - **Exit code after a failed deletion of an old log file.** J1.24 takes the upstream rule: the
   failure is a warning and the exit code does not change. It was 1. The owner confirms the rule.
 

@@ -14,7 +14,7 @@ covers levels, categories and filter rules.
 
 ## Bind a section
 
-`LoggingSettings.bind` reads one configuration node. It is a pure function on
+`LoggingConfig.bind` of `moon-lander-logging-config` reads one configuration node. It is a pure function on
 the JVM, Scala.js and Scala Native: it opens no file and makes no directory.
 
 ```scala
@@ -28,21 +28,21 @@ def settings(
     base: AbsolutePath
 ): Result[ConfigError, LoggingSettings[LogDirectory]] =
   MixedConfig.load(layers).flatMap { config =>
-    val section = config.root.section(LoggingSettings.defaultPath)
-    LoggingSettings.bind(section, base)(directory => Some(directory))
+    val section = config.root.section(LoggingConfig.defaultPath)
+    LoggingConfig.bind(section, base)(directory => Some(directory))
   }
 ```
 
 The last argument gives your handle for each resolved log directory. Return
 `None` when the platform cannot use the directory, and binding fails at the
-`directory` key. On the JVM, `JvmLogging.bind(section, basePath)` gives
+`directory` key. On the JVM, `JvmLogging.bind(section, basePath)` of `moon-lander` gives
 `LoggingSettings[java.nio.file.Path]` and does this check for you.
 
 With no section, binding returns the defaults: a console on stderr from
 Information, no file, and a queue of 1024 events, 8388608 bytes, 1048576
 bytes for one record and a drain limit of 5 seconds.
 
-`LoggingSettings.bindRules(section)` reads only `level` and `categories` and
+`LoggingConfig.bindRules(section)` reads only `level` and `categories` and
 returns `FilterRules`. Use it for a tool that filters events and has no
 output of its own. It does not check the other keys.
 
@@ -124,7 +124,7 @@ val defaults = LoggingSettings
   .standard[LogDirectory]
   .withRules(FilterRules.fromLevel(Level.Debug))
 
-LoggingSettings.bind(config.root.section(path), base, path, defaults)(Some(_))
+LoggingConfig.bind(config.root.section(path), base, path, defaults)(Some(_))
 ```
 
 Each failure path starts with the section path, here
@@ -201,7 +201,7 @@ val policy = UnknownKeys.RejectExcept(
   Vector(DecodePath.field("console").field("colour"))
 )
 
-LoggingSettings.bind(section, base, unknown = policy)(Some(_))
+LoggingConfig.bind(section, base, unknown = policy)(Some(_))
 ```
 
 `console.colour` now binds, and `queue.colour` still fails at

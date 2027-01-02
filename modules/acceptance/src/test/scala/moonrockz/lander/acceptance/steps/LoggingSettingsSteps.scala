@@ -42,8 +42,8 @@ final class LoggingSettingsSteps extends ScalaDsl with EN:
     val config = MixedConfig
       .load(layers, envPrefix = Option.when(env.nonEmpty)("ACME"), env = env)
       .getOrElse(sys.error("the logging files did not load"))
-    val section = config.root.section(LoggingSettings.defaultPath)
-    bound = Some(LoggingSettings.bind(section, root, unknown = unknown)(Some(_)))
+    val section = config.root.section(LoggingConfig.defaultPath)
+    bound = Some(LoggingConfig.bind(section, root, unknown = unknown)(Some(_)))
 
   Given("no logging configuration") { () =>
     layers = Vector.empty

@@ -56,7 +56,7 @@ final private class ConfiguredPrograms[P](machine: Machine[P]):
         for
           snapshot <- ConfigFiles.discover(root, app("acme"), options, Map.empty)
           logging <- Abort.get(
-            LoggingSettings.bind(snapshot.root.section(LoggingSettings.defaultPath), root)(at =>
+            LoggingConfig.bind(snapshot.root.section(LoggingConfig.defaultPath), root)(at =>
               Some(machine.locate(at))
             )
           )

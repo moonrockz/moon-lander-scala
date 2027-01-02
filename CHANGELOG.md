@@ -12,8 +12,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `LoggingSettings.withFiles` puts file destinations into the log settings of a program that has no
   configuration file. It refuses two destinations that use one file set.
 
+- `moon-lander-logging-sinks` has `JvmConsole` and `JvmFiles`, so a JVM program can log to a console and to
+  files without `moon-lander`.
+
 ### Changed
 
+- `moon-lander-logging` is now three modules. It keeps the events, the logger, the formats and the rolling
+  plan. Add `moon-lander-logging-sinks` for a session, a console or log files, and
+  `moon-lander-logging-config` to read the log settings from a configuration. The package and the imports
+  stay the same.
+- `LoggingSettings.bind`, `bindRules` and `defaultPath` are now members of `LoggingConfig`.
+- Two log files whose directories are one `Path`, such as `logs` and `Logs` on Windows, fail when the
+  settings are read. Before, the second file failed at its first event.
 - Each case of `LimitError` has the refused value, and `RecordAboveQueue` is a new case. Match
   `LimitError.Events(count)` where you matched `LimitError.Events`.
 - `SinkName.parse` fails with a `SinkNameError`, which has the input and its `SinkNameRule`, in place of
