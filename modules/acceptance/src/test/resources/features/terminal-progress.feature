@@ -168,3 +168,15 @@ Feature: Watch work without interfering with scripts
     Then stderr summarizes the simulated commit draft with zero escapes
     When I capture the commit editor with machine output
     Then the fixture emits no UI output
+
+  @JScale.syntax @JScale.vlist @JScale.diff @R53 @R54 @R55
+  Scenario: Virtualized list, pluggable syntax highlighting and cell diffs preserve invariants
+    When I scroll a 100,000-row virtual list, highlight Unicode code across strategies and diff frames
+    Then rendering stays visible-window bounded, highlights preserve precedence and cell patches match full repaints
+
+  @JScale.explorer @R57
+  Scenario: Scale explorer prints a clean plain summary and stays silent in machine mode without native warnings
+    When I capture the scale explorer with plain output
+    Then stderr summarizes the simulated scale explorer with zero escapes and zero native warnings
+    When I capture the scale explorer with machine output
+    Then the fixture emits no UI output
