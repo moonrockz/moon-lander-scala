@@ -119,7 +119,7 @@ class RunnerTest extends Test[Async]:
     file.toFile.deleteOnExit()
     Launch(Program(java), file.toString +: arguments.toVector, directory, noEnv)
 
-  private val ourPair: Pair = Pair.Ours(OurClient.Jvm)
+  private val ourPair: Pair = Pair.Ours(OurServer.Jvm, OurClient.Jvm)
   private val quick: RunLimits = RunLimits(60.seconds, 60.seconds, 30.seconds)
 
   /** The failures of a run of `ourPair` that asks for `asked` with these two processes. */
@@ -295,7 +295,7 @@ class RunnerTest extends Test[Async]:
   private val key: RunKey = RunKey.parse("run-1").getOrElse(sys.error("key"))
 
   "R147 our programs get their class path in the environment, and a .NET program its roll forward rule" in {
-    val ours = Launches.server(Pair.Ours(OurClient.Jvm), layout)
+    val ours = Launches.server(Pair.Ours(OurServer.Jvm, OurClient.Jvm), layout)
     assert(
       ours.command == Vector(layout.java.toString, "moonrockz.lander.signalr.compat.HubProgram")
     )
@@ -311,7 +311,8 @@ class RunnerTest extends Test[Async]:
   "R146 each client gets the two hub URLs, the peer, the run key and the scenarios, in that order" in {
     val scenarios = Vector(Scenario.Invoke)
     assert(
-      Launches.clientArguments(Pair.Ours(OurClient.Jvm), ready, key, scenarios) == Vector(
+      Launches
+        .clientArguments(Pair.Ours(OurServer.Jvm, OurClient.Jvm), ready, key, scenarios) == Vector(
         "http://127.0.0.1:5000/scenarios",
         "http://127.0.0.1:5001/scenarios",
         "moon-lander",
@@ -331,7 +332,7 @@ class RunnerTest extends Test[Async]:
     val arguments = Vector("a", "b")
     val dotnet =
       Launches.client(
-        Pair.OurServerWith(Partner.DotNetClient(DotNet.V11)),
+        Pair.OurServerWith(OurServer.Jvm, Partner.DotNetClient(DotNet.V11)),
         layout,
         arguments,
         60.seconds
@@ -348,7 +349,7 @@ class RunnerTest extends Test[Async]:
     )
     assert(dotnet.command == Vector("dotnet", assembly.toString, "a", "b"))
     val official = Launches.client(
-      Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Bun)),
+      Pair.OurServerWith(OurServer.Jvm, Partner.OfficialJs(DotNet.V10, JsHost.Bun)),
       layout,
       arguments,
       60.seconds
@@ -363,7 +364,12 @@ class RunnerTest extends Test[Async]:
     // The client of Scala.js is one linked script, the same file for Node.js and for Bun.
     val linked = Path.of("repo", "signalr-peers", "scala-js", "linked", "main.js").toString
     val inNode =
-      Launches.client(Pair.Ours(OurClient.Js(JsHost.Node)), layout, arguments, 60.seconds)
+      Launches.client(
+        Pair.Ours(OurServer.Jvm, OurClient.Js(JsHost.Node)),
+        layout,
+        arguments,
+        60.seconds
+      )
     val inBun =
       Launches.client(
         Pair.OurClientWith(OurClient.Js(JsHost.Bun), DotNet.V11),
@@ -375,17 +381,26 @@ class RunnerTest extends Test[Async]:
     assert(inBun.command == Vector("bun", linked, "a", "b"))
     // The page of Chromium gets the limit of its run less a margin, and the hub program serves
     // the same linked script beside the hub.
-    val inPage = Launches.client(Pair.OursInChromium, layout, arguments, 60.seconds)
+    val inPage = Launches.client(Pair.OursInChromium(OurServer.Jvm), layout, arguments, 60.seconds)
     assert(inPage.command == Vector("node", "chromium.mjs", "55000", "a", "b"))
     assert(inPage.directory == Path.of("repo", "signalr-peers", "js"))
     assert(
-      Launches.client(Pair.OursInChromium, layout, arguments, 1.seconds).command.drop(2).head ==
+      Launches
+        .client(Pair.OursInChromium(OurServer.Jvm), layout, arguments, 1.seconds)
+        .command
+        .drop(2)
+        .head ==
         "5000"
     )
     assert(
-      Launches.server(Pair.OursInChromium, layout).command.takeRight(2) == Vector("--page", linked)
+      Launches.server(Pair.OursInChromium(OurServer.Jvm), layout).command.takeRight(2) == Vector(
+        "--page",
+        linked
+      )
     )
-    assert(!Launches.server(Pair.Ours(OurClient.Jvm), layout).command.contains("--page"))
+    assert(
+      !Launches.server(Pair.Ours(OurServer.Jvm, OurClient.Jvm), layout).command.contains("--page")
+    )
   }
 
   "R149 the limit of a client grows with the scenarios that it is asked for" in {
@@ -397,14 +412,14 @@ class RunnerTest extends Test[Async]:
   }
 
   "R149 R158 the arguments name pairs, silent runs and scenarios, and no name means each pair and each silent run" in {
-    val jvm = Run.OfPair(Pair.Ours(OurClient.Jvm))
+    val jvm = Run.OfPair(Pair.Ours(OurServer.Jvm, OurClient.Jvm))
     val silentNode = Run.Silent(OurClient.Js(JsHost.Node))
     assert(Runner.parse(Vector.empty) == Right(Runner.Request.Runs(Run.all.map(Asked.of(_)))))
     assert(
       Runner.parse(Vector("--pair", "ours-jvm", "--scenario", "invoke", "--pair", "ours-jvm")) ==
         Right(
           Runner.Request.Runs(
-            Vector(Asked.OfPair(Pair.Ours(OurClient.Jvm), Vector(Scenario.Invoke)))
+            Vector(Asked.OfPair(Pair.Ours(OurServer.Jvm, OurClient.Jvm), Vector(Scenario.Invoke)))
           )
         )
     )
@@ -422,45 +437,45 @@ class RunnerTest extends Test[Async]:
     assert(Runner.parse(Vector("--pair", "silent-node", "--scenario", "invoke")).isLeft)
     assert(Runner.parse(Vector("--pair", "silent-chromium")).isLeft)
     // A signal run is named as a pair is, and it takes no scenario of the list either.
-    val term = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    val term = Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Terminate)
     assert(
       Runner.parse(Vector("--pair", "signal-term-ours")) ==
-        Right(Runner.Request.Runs(Vector(term), SignalRuns.WhereSupported))
+        Right(Runner.Request.Runs(Vector(term), RequiredRuns.WhereSupported))
     )
     assert(Runner.parse(Vector("--pair", "signal-term-ours", "--scenario", "invoke")).isLeft)
     assert(Runner.parse(Vector("--pair", "signal-quit-ours")).isLeft)
-    SignalSystem.values.foreach { system =>
-      val required = SignalRuns.Required(system)
+    SuiteSystem.values.foreach { system =>
+      val required = RequiredRuns.Required(system)
       assert(
-        Runner.parse(Vector("--require-signal-runs", system.word)) ==
+        Runner.parse(Vector("--require-runs", system.word)) ==
           Right(Runner.Request.Runs(Run.all.map(Asked.of(_)), required))
       )
       assert(
-        Runner.parse(Vector("--pair", "signal-term-ours", "--require-signal-runs", system.word)) ==
+        Runner.parse(Vector("--pair", "signal-term-ours", "--require-runs", system.word)) ==
           Right(Runner.Request.Runs(Vector(term), required))
       )
       // The task adds the system to the arguments of its caller, and the pins start no run.
       assert(
-        Runner.parse(Vector("--require-signal-runs", system.word, "--pins")) ==
+        Runner.parse(Vector("--require-runs", system.word, "--pins")) ==
           Right(Runner.Request.Pins)
       )
       assert(
-        Runner.parse(Vector("--pins", "--require-signal-runs", system.word)) ==
+        Runner.parse(Vector("--pins", "--require-runs", system.word)) ==
           Right(Runner.Request.Pins)
       )
     }
     // The argument takes a system that the suite knows, and nothing else.
     assert(
-      Runner.parse(Vector("--require-signal-runs")) ==
-        Left("The argument --require-signal-runs takes one of linux, macos, windows.")
+      Runner.parse(Vector("--require-runs")) ==
+        Left("The argument --require-runs takes one of linux, macos, windows.")
     )
     assert(
-      Runner.parse(Vector("--require-signal-runs", "freebsd")) ==
-        Left("The system 'freebsd' of --require-signal-runs is not one of linux, macos, windows.")
+      Runner.parse(Vector("--require-runs", "freebsd")) ==
+        Left("The system 'freebsd' of --require-runs is not one of linux, macos, windows.")
     )
-    assert(Runner.parse(Vector("--require-signal-runs", "--pair", "ours-jvm")).isLeft)
-    assert(Runner.parse(Vector("--pins", "--require-signal-runs")).isLeft)
-    assert(Runner.parse(Vector("--pins", "--require-signal-runs", "freebsd")).isLeft)
+    assert(Runner.parse(Vector("--require-runs", "--pair", "ours-jvm")).isLeft)
+    assert(Runner.parse(Vector("--pins", "--require-runs")).isLeft)
+    assert(Runner.parse(Vector("--pins", "--require-runs", "freebsd")).isLeft)
     assert(Runner.parse(Vector("--pins")) == Right(Runner.Request.Pins))
     assert(Runner.parse(Vector("--pins", "--pair", "ours-jvm")).isLeft)
     assert(Runner.parse(Vector("--scenario", "invoke", "--pins")).isLeft)
@@ -468,7 +483,7 @@ class RunnerTest extends Test[Async]:
       Runner.parse(Vector("--pair", "ours-node")) ==
         Right(
           Runner.Request
-            .Runs(Vector(Asked.of(Run.OfPair(Pair.Ours(OurClient.Js(JsHost.Node))))))
+            .Runs(Vector(Asked.of(Run.OfPair(Pair.Ours(OurServer.Jvm, OurClient.Js(JsHost.Node))))))
         )
     )
     assert(Runner.parse(Vector("--pair", "nothing")).isLeft)
@@ -576,8 +591,14 @@ class RunnerTest extends Test[Async]:
       "silent-quiet-timeout"
     )
     val inBun =
-      Launches.of(new Asked.Silent(OurClient.Js(JsHost.Bun), checks), layout, key, 60.seconds)
-    val onJvm = Launches.of(new Asked.Silent(OurClient.Jvm, checks), layout, key, 60.seconds)
+      Launches.of(
+        planOf(new Asked.Silent(OurClient.Js(JsHost.Bun), checks)),
+        layout,
+        key,
+        60.seconds
+      )
+    val onJvm =
+      Launches.of(planOf(new Asked.Silent(OurClient.Jvm, checks)), layout, key, 60.seconds)
     assert(inBun.server.command.last == "moonrockz.lander.signalr.compat.SilentProgram")
     assert(inBun.client(ready).command == Vector("bun", linked) ++ arguments)
     assert(
@@ -598,7 +619,68 @@ class RunnerTest extends Test[Async]:
     }
   }
 
-  private val ourTerm = new Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+  "R614 each run of the Scala Native program fails when that program is missing, and names it" in {
+    val root = Files.createTempDirectory("signalr-compat-no-program")
+    root.toFile.deleteOnExit()
+    val empty = layout.copy(root = root)
+    val missing = Program(empty.nativeProgram.toString)
+    val asked = Run.all.map(Asked.of(_)).filter(NativeRun.of(_).nonEmpty)
+    assert(asked.length == 17)
+
+    /** `launch`, and a fixture program in the place of each other program than the missing one. */
+    def only(launch: Launch, other: Launch): Launch =
+      if launch.program == missing then launch else other
+    Kyo
+      .foreach(Chunk.from(asked)) {
+        case run: Asked.Listed =>
+          val launch = Launches.of(planOf(run), empty, key, 60.seconds)
+          val server = only(launch.server, playing("hub", "0"))
+          Runner.run(
+            run,
+            PairLaunch(server, ready => only(launch.client(ready), playing("client"))),
+            quick
+          )
+        case run: Asked.Signal =>
+          val server = Launches.signalServer(run.server, SignalWay.Kill(run.signal), empty)
+          assert(server.arguments.takeRight(2) == Vector(missing.name, "signal-hub"))
+          // Perl starts the program of this run, so the fixture starts it without Perl here.
+          val direct = Launches.native(empty, NativeRole.SignalHub, Vector.empty)
+          Runner.run(
+            run,
+            SignalLaunch(direct, _ => playing("client"), _ => playing("client")),
+            signalQuick
+          )
+      }
+      .map(_.zip(asked).foreach { (verdict, run) =>
+        val named = verdict.failures.collect { case Failure.NotStarted(side, program, _) =>
+          side -> program
+        }
+        val side = run match
+          case listed: Asked.OfPair if listed.pair.ourServer.contains(OurServer.Native) =>
+            Side.Server
+          case _: Asked.Signal => Side.Server
+          case _ => Side.Client
+        assert(named == Vector(side -> missing), verdict.toString)
+      })
+  }
+
+  "R614 a signal run whose Scala Native program is missing names it, where Perl starts it" in {
+    val empty = layout.copy(root = Path.of("no-such-directory").toAbsolutePath)
+    val run = new Asked.Signal(SignalServer.Ours(OurServer.Native), StopSignal.Terminate)
+    val server = Launches
+      .signalServer(run.server, SignalWay.Kill(run.signal), empty)
+      .copy(directory = Path.of("").toAbsolutePath)
+    if !posix then assert(server.program == Program("perl"))
+    else
+      Runner
+        .run(run, SignalLaunch(server, _ => playing("client"), _ => playing("client")), signalQuick)
+        .map { verdict =>
+          val told = verdict.failures.collect { case Failure.ServerNotReady(detail) => detail }
+          assert(told.exists(_.contains(empty.nativeProgram.toString)), verdict.toString)
+        }
+  }
+
+  private val ourTerm = new Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Terminate)
   private val afterClose = "pass signal-reconnect-after-close"
   private val signalQuick: SignalLimits =
     SignalLimits(
@@ -701,40 +783,88 @@ class RunnerTest extends Test[Async]:
       assert(result == (Vector(Failure.TimedOut(Step.ServerStop)), true))
     }
 
-  private val linuxHost: SignalHost = SignalHost.Known(SignalSystem.Linux)
-  private val windowsHost: SignalHost = SignalHost.Known(SignalSystem.Windows)
+  private val linuxHost: SuiteHost = SuiteHost.Known(SuiteSystem.Linux)
+  private val windowsHost: SuiteHost = SuiteHost.Known(SuiteSystem.Windows)
+
+  /** The plan of a run that the system of this test does not matter for. */
+  private def planOf(asked: Asked.Listed): ClientPlan =
+    ClientPlan.of(linuxHost, RequiredRuns.WhereSupported, asked) match
+      case Right(plan) => plan
+      case Left(notRun) => sys.error(notRun.text)
+
+  "R614 a run of the Scala Native program starts the linked program where it runs, and no process elsewhere" in {
+    val native =
+      new Asked.OfPair(Pair.Ours(OurServer.Jvm, OurClient.Native), Vector(Scenario.Invoke))
+    def never[A]: A => Verdict < Async = _ => fail("a process of this run started")
+    def planned(plan: ClientPlan): Verdict < Async = Verdict.of(plan.asked.run, Vector.empty)
+    val launch = Launches.of(planOf(native), layout, key, 60.seconds)
+    val linked = Program(layout.nativeProgram.toString)
+    assert(launch.client(ready).program == linked)
+    assert(
+      launch.client(ready).arguments ==
+        "client" +: Launches.clientArguments(native.pair, ready, key, native.scenarios)
+    )
+    val hubs = Vector(
+      Pair.Ours(OurServer.Native, OurClient.Jvm) -> Vector("hub"),
+      Pair
+        .OursInChromium(OurServer.Native) -> Vector("hub", "--page", layout.scalaJsClient.toString)
+    )
+    hubs.foreach { (pair, arguments) =>
+      val hub = Launches.server(pair, layout)
+      assert(hub.program == linked && hub.arguments == arguments)
+    }
+    for
+      onLinux <- Runner.result(linuxHost, RequiredRuns.WhereSupported, native)(planned, never)
+      onWindows <- Runner.result(windowsHost, RequiredRuns.WhereSupported, native)(never, never)
+      refused <- Runner.result(
+        windowsHost,
+        RequiredRuns.Required(SuiteSystem.Linux),
+        native
+      )(never, never)
+    yield
+      assert(onLinux == SuiteResult.Ran(native, Verdict.of(native.run, Vector.empty)))
+      assert(Judge.reportOf(onWindows).forall(_.startsWith("not run ours-native: ")))
+      assert(Judge.reportOf(refused).forall(_.startsWith("FAIL ours-native: ")))
+  }
 
   "R159 Host that is not Linux: a signal run with no plan starts no process, and each other run still runs" in {
     val pair = new Asked.OfPair(ourPair, Vector(Scenario.Invoke))
-    val ourInt = new Asked.Signal(SignalServer.Ours, StopSignal.Interrupt)
-    val free = SignalRuns.WhereSupported
+    val ourInt = new Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Interrupt)
+    val native = new Asked.Signal(SignalServer.Ours(OurServer.Native), StopSignal.Interrupt)
+    val free = RequiredRuns.WhereSupported
     def never[A]: A => Verdict < Async = _ => fail("a process of this run started")
     val ran = Verdict.of(pair.run, Vector.empty)
     def planned(plan: SignalPlan): Verdict < Async = Verdict.of(plan.asked.run, Vector.empty)
     for
-      skipped <- Runner.result(SignalHost.Other, free, ourTerm)(never, never)
-      elsewhere <- Runner.result(SignalHost.Other, free, pair)(_ => ran, never)
+      skipped <- Runner.result(SuiteHost.Other, free, ourTerm)(never, never)
+      elsewhere <- Runner.result(SuiteHost.Other, free, pair)(_ => ran, never)
       onLinux <- Runner.result(linuxHost, free, ourTerm)(never, planned)
       // Windows runs the interrupt and has no way for the terminate signal.
       interrupt <- Runner.result(windowsHost, free, ourInt)(never, planned)
       terminate <- Runner.result(windowsHost, free, ourTerm)(never, never)
+      nativeThere <- Runner.result(windowsHost, free, native)(never, never)
+      nativeHere <- Runner.result(linuxHost, free, native)(never, planned)
       // A runner that reads another system than the task starts no signal run.
       refused <- Runner.result(
         linuxHost,
-        SignalRuns.Required(SignalSystem.Windows),
+        RequiredRuns.Required(SuiteSystem.Windows),
         ourInt
       )(never, never)
     yield
       assert(skipped == SuiteResult.SignalNotRun(NotRun.UnknownSystem(ourTerm)))
       assert(elsewhere == SuiteResult.Ran(pair, ran))
+      assert(Judge.reportOf(nativeThere).forall(_.startsWith("not run signal-int-native-hub: ")))
+      assert(nativeHere == SuiteResult.Ran(native, Verdict.of(native.run, Vector.empty)))
       assert(onLinux == SuiteResult.Ran(ourTerm, Verdict.of(ourTerm.run, Vector.empty)))
       assert(interrupt == SuiteResult.Ran(ourInt, Verdict.of(ourInt.run, Vector.empty)))
       assert(
-        terminate == SuiteResult.SignalNotRun(NotRun.NoTerminateOnWindows(SignalServer.Ours))
+        terminate == SuiteResult.SignalNotRun(
+          NotRun.NoTerminateOnWindows(SignalServer.Ours(OurServer.Jvm))
+        )
       )
       assert(
         refused == SuiteResult.SignalNotRun(
-          NotRun.OtherSystem(ourInt, SignalSystem.Windows, linuxHost)
+          NotRun.OtherSystem(ourInt, SuiteSystem.Windows, linuxHost)
         )
       )
     end for
@@ -809,9 +939,9 @@ class RunnerTest extends Test[Async]:
     end for
   }
 
-  private def planOf(host: SignalHost, asked: Asked.Signal): SignalPlan =
+  private def planOf(host: SuiteHost, asked: Asked.Signal): SignalPlan =
     SignalPlan
-      .of(host, SignalRuns.WhereSupported, asked)
+      .of(host, RequiredRuns.WhereSupported, asked)
       .getOrElse(sys.error(s"${asked.run.name} has no plan on $host"))
 
   "R159 a signal run starts its server with default signals, the holding client in Node.js, and kill for the process of the server" in {
@@ -820,8 +950,8 @@ class RunnerTest extends Test[Async]:
     val aspnetInt = new Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt)
     val pid = ProcessId.of(4711L)
     // Linux and macOS have one launch.
-    SignalSystem.values.toVector.filter(_ != SignalSystem.Windows).foreach { system =>
-      val host = SignalHost.Known(system)
+    SuiteSystem.values.toVector.filter(_ != SuiteSystem.Windows).foreach { system =>
+      val host = SuiteHost.Known(system)
       val reference = Launches.ofSignal(planOf(host, aspnetInt), layout)
       val ours = Launches.ofSignal(planOf(host, ourTerm), layout)
       val perl = Vector("perl", "-e", Launches.DefaultSignals, "--")
@@ -853,7 +983,7 @@ class RunnerTest extends Test[Async]:
     def built(project: String, version: String): String =
       dotnet.resolve(Path.of(project, "bin", "Release", version, s"$project.dll")).toString
     val console = built("ConsoleEvents", "net11.0")
-    val ourInt = new Asked.Signal(SignalServer.Ours, StopSignal.Interrupt)
+    val ourInt = new Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Interrupt)
     val aspnetInt = new Asked.Signal(SignalServer.AspNet(DotNet.V10), StopSignal.Interrupt)
     val ours = Launches.ofSignal(planOf(windowsHost, ourInt), layout)
     val reference = Launches.ofSignal(planOf(windowsHost, aspnetInt), layout)
@@ -876,7 +1006,7 @@ class RunnerTest extends Test[Async]:
     assert(reference.send(pid).command == ours.send(pid).command)
     assert(ours.client(ready).command == reference.client(ready).command)
     // Windows has no plan for a terminate run, so no launch can be made for one.
-    assert(SignalPlan.of(windowsHost, SignalRuns.WhereSupported, ourTerm).isLeft)
+    assert(SignalPlan.of(windowsHost, RequiredRuns.WhereSupported, ourTerm).isLeft)
   }
 
   private val posix: Boolean = !sys.props.get("os.name").exists(_.startsWith("Windows"))

@@ -71,7 +71,8 @@ trait ActorScope:
   )(
       handle: (ActorContext[M], S, M) => Next[S] < (Scope & Async & Abort[Throwable])
   ): Actor[M] < (Async & Abort[StartError | Throwable]) =
-    beginWith(init, name, mailbox, cleanupLimit, payload)(handle).map { pending =>
+    // `ensureMap`, not `map`: `map` can drop the handle on an interrupt before the guard exists.
+    beginWith(init, name, mailbox, cleanupLimit, payload)(handle).ensureMap { pending =>
       Sync.ensure[Actor[M], StartError | Throwable, Async] {
         case Maybe.Present(_) =>
           pending match
@@ -223,6 +224,7 @@ private[actors] object LocalActorScope:
   final private[actors] class Hooks(
       val onReserved: ActorAddress => Unit < Sync = _ => (),
       val beforeLaunch: () => Unit < Sync = () => (),
+      val afterLaunch: () => Unit < Sync = () => (),
       val beforeAnnounce: () => Unit < Async = () => (),
       val beforeRelease: () => Unit < Sync = () => (),
       val afterRelease: () => Unit < Sync = () => (),
@@ -1118,11 +1120,15 @@ private[actors] object LocalActorScope:
             outcome.map(inbox.finish(_, () => ()))
 
           var launchPhase = LaunchPhase.Unreserved
-          Sync.ensure[PendingStart[M], StartError, Sync](_ =>
+          // An interrupt can arrive after the worker launches and before the caller owns the handle.
+          // Nobody else can cancel that startup, so this finalizer does.
+          Sync.ensure[PendingStart[M], StartError, Sync](failure =>
             Sync.Unsafe.defer {
-              if launchPhase == LaunchPhase.Reserved then
-                inbox.abortUnlaunched(ReceiveEnd.Cancelled)
-              else ()
+              launchPhase match
+                case LaunchPhase.Reserved => inbox.abortUnlaunched(ReceiveEnd.Cancelled)
+                case LaunchPhase.Installed if failure.isDefined =>
+                  abortFrom(AbortOrigin.CallerCancelled, CancelPolicy.Always)
+                case _ => ()
             }
           ) {
             Sync
@@ -1153,6 +1159,7 @@ private[actors] object LocalActorScope:
                           def cancel = inbox.cancel(task).andThen(join)
                           def joinWaiterCount: ActorCount = settled.waiterCount
 
+                        Sync.Unsafe.evalOrThrow(hooks.afterLaunch())
                         new LocalPendingStart[M]:
                           def await: Actor[M] < (Async & Abort[StartError | Throwable]) =
                             ready.await.map {

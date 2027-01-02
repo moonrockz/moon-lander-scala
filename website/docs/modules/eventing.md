@@ -1,29 +1,35 @@
 ---
-title: Eventing integration
+title: Eventing base
 sidebar_label: eventing
 ---
 
 import Module from '@site/src/components/Module';
 
-Use this bridge to dispatch a command through a mediator and store the events produced by a decider. The application supplies the event store.
+Classify the errors of an event store, plan retries and report what happened. This module has the parts that the
+mediator and the actor modules share. It needs no mediator, no actors and no host.
 
 <Module />
 
-## Wrap a decider runner
+## Decide what to do with a store error
 
 ```scala
-import moonrockz.eventing.*
+import moonrockz.eventing.EventStoreError
 import moonrockz.lander.eventing.*
 
-def orders(runner: DeciderRunner[Int, Int, Int, String]) =
-  EventBridge.sender[Unit, Int, Int, Int, String](runner)
+def retry(error: EventStoreError): Boolean =
+  StoreErrorKind.classify(error).disposition match
+    case FailureDisposition.TransientConflict => true
+    case FailureDisposition.Duplicate | FailureDisposition.Permanent => false
 ```
 
-Here the command is a quantity, the state a total, the event a change in that
-total and the rejection a string. Send a `StreamCommand` to select the stream.
-The default publisher is silent. Supply `EventPublisher.perEvent` to notify
-subscribers after storage.
+`EventLog.describe(error)` gives a message without the free text of the store, so it is safe in a log.
 
-If publication fails, check what was stored before retrying the command.
-A projection can resume from its checkpoint. See [the order and shipping
-example](../journeys/eventing.md) and [eventing contracts](eventing-tck.md).
+## Choose the next module
+
+| You want to | Add |
+| --- | --- |
+| Send commands through a mediator and notify after a commit | [eventing-mediator](eventing-mediator.md) |
+| Own a stream in an actor or run projections in a host | [eventing-actors](eventing-actors.md) |
+| Check your own event store | [eventing-tck](eventing-tck.md) |
+
+All of them use the package `moonrockz.lander.eventing`. See [the order and shipping example](../journeys/eventing.md).

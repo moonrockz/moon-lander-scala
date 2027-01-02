@@ -147,7 +147,8 @@ class ScopeTest extends Test[Any]:
         "modules/hosting/src/main/scala/moonrockz/lander/hosting/ServicePlan.scala",
         "modules/hosting/.jvm/src/main/scala/moonrockz/lander/hosting/ProcessSignals.scala",
         "signalr-peers/js/hold.mjs",
-        "mise-tasks/check/signalr"
+        "mise-tasks/check/signalr",
+        "project/OpenSsl.scala"
       ).foreach(path => assert(Policy.signalrInput(path), path))
       List(
         "modules/core/src/main/scala/Core.scala",

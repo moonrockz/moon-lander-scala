@@ -6,6 +6,7 @@ import moonrockz.lander.tui.app.*
 private[tui] enum ReadWait(val millis: Long):
   case Poll extends ReadWait(1L)
   case Escape extends ReadWait(30L)
+  case Idle extends ReadWait(50L)
   case Paste extends ReadWait(200L)
 
 /** Typed result of reading or peeking one UTF-16 code unit from a terminal stream. */
@@ -64,7 +65,7 @@ private[tui] object TerminalInput:
     /** Drain buffered motion/drag bursts in one tick, stopping after at most one non-motion event
       * so every discrete key press, click or paste renders its resulting frame.
       */
-    def decodeBatch(): Vector[Event[Nothing]] =
+    def decodeBatch(firstWait: ReadWait = ReadWait.Poll): Vector[Event[Nothing]] =
       val out = Vector.newBuilder[Event[Nothing]]
       var pendingMotion: Option[Event[Nothing]] = None
       var rawReads = 0
@@ -96,7 +97,7 @@ private[tui] object TerminalInput:
           out += other
           done = true
 
-      decodeOne(ReadWait.Poll) match
+      decodeOne(firstWait) match
         case None => Vector.empty
         case Some(first) =>
           rawReads += 1

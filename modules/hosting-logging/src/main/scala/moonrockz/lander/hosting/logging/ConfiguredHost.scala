@@ -108,8 +108,8 @@ object ConfiguredHost:
   private def reason(exit: Exit): StopReason = exit match
     case Exit.Success => StopReason.Completed
     case Exit.Help => StopReason.Requested
-    case Exit.Usage => StopReason.StartFailed(Fault.Usage)
+    case Exit.Usage => StopReason.StartFailed(Fault.Usage())
     case Exit.InvalidOption(error) => StopReason.StartFailed(Fault.Configuration(error))
     case Exit.ConfigurationFailed(error) => StopReason.StartFailed(Fault.Configuration(error))
-    case Exit.CommandFailed => StopReason.StartFailed(Fault.Command)
+    case Exit.CommandFailed => StopReason.StartFailed(Fault.Command())
 end ConfiguredHost

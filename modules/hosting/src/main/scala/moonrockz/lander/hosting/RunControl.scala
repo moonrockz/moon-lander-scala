@@ -34,23 +34,54 @@ enum SignalSource:
   case Installed(owner: Signals)
   case External(reader: SignalProbe)
 
+/** How far the decision to stop is. The reason of a run is its first cause. A cause that is a stop
+  * request can also give an exit code, and only the first request can, also when the work ended
+  * before it.
+  */
+private[hosting] enum Progress derives CanEqual:
+  /** Nothing ends the run yet. */
+  case Running
+
+  /** The work ended or failed, and no stop request came. */
+  case Ended(reason: StopReason.Completed.type | StopReason.StartFailed | StopReason.Failed)
+
+  /** The first stop request came. Its code, if it has one, is in the decision. */
+  case Asked(reason: StopReason)
+
+  def first: Option[StopReason] = this match
+    case Running => None
+    case Ended(reason) => Some(reason)
+    case Asked(reason) => Some(reason)
+
 final private[hosting] case class Decision(
-    chronological: Boolean,
-    first: Option[StopReason] = None,
+    progress: Progress = Progress.Running,
     signal: Option[SignalKind] = None,
     application: Option[ExitCode] = None,
     faults: Vector[Fault] = Vector.empty
 ):
-  def exit(code: ExitCode): Decision =
-    if chronological || application.isEmpty then copy(application = Some(code)) else this
+  def first: Option[StopReason] = progress.first
+
+  /** The last code is the one that counts. */
+  def exit(code: ExitCode): Decision = copy(application = Some(code))
 
   def finish(cause: StopReason, code: Option[ExitCode] = None): Decision =
-    val next = if first.isEmpty then code.fold(this)(exit).copy(first = Some(cause)) else this
     cause match
-      case StopReason.Signal(kind) if signal.isEmpty => next.copy(signal = Some(kind))
-      case StopReason.StartFailed(fault) => next.copy(faults = faults :+ fault)
-      case StopReason.Failed(fault) => next.copy(faults = faults :+ fault)
-      case _ => next
+      case StopReason.Requested | StopReason.Embedder => ask(cause, code)
+      case StopReason.Signal(kind) =>
+        ask(cause, code).copy(signal = signal.orElse(Some(kind)))
+      case ended: StopReason.Completed.type => end(ended)
+      case ended: StopReason.StartFailed => end(ended).copy(faults = faults :+ ended.fault)
+      case ended: StopReason.Failed => end(ended).copy(faults = faults :+ ended.fault)
+
+  private def ask(cause: StopReason, code: Option[ExitCode]): Decision = progress match
+    case Progress.Asked(_) => this
+    case _ => code.fold(this)(exit).copy(progress = Progress.Asked(first.getOrElse(cause)))
+
+  private def end(
+      cause: StopReason.Completed.type | StopReason.StartFailed | StopReason.Failed
+  ): Decision = progress match
+    case Progress.Running => copy(progress = Progress.Ended(cause))
+    case _ => this
 
   def outcome: Outcome = Outcome(first.get, faults, signal, application)
 end Decision
@@ -58,7 +89,6 @@ end Decision
 /** A retained control holds neither the service plan nor application state. */
 final private[lander] class RunState(
     initial: Fiber.Promise[Unit, Any],
-    chronological: Boolean,
     reader: Option[SignalProbe],
     initialCause: Option[StopReason] = None
 ) extends RunControl:
@@ -66,7 +96,7 @@ final private[lander] class RunState(
   private var probe = reader
   private var wake = Some(initial): Option[Fiber.Promise[Unit, Any]]
   private var decision =
-    initialCause.fold(Decision(chronological))(cause => Decision(chronological).finish(cause))
+    initialCause.fold(Decision())(cause => Decision().finish(cause))
   val token: StopToken = new StopToken:
     def stopRequested = RunState.this.stopRequested
 

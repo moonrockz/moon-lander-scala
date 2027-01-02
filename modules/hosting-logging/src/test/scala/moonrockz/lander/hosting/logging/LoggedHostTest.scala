@@ -10,7 +10,7 @@ import moonrockz.lander.testkit.must
 class LoggedHostTest extends Test[Async]:
   import LoggedHostTest.*
 
-  private def usage: Child[Unit] = child(_ => Abort.fail(HostedCommandError.Usage))
+  private def usage: Child[Unit] = child(_ => Abort.fail(HostedCommandError.Usage()))
   private def console(io: ConsoleIo, filter: Option[FilterRules] = None) =
     ConsoleOutput.destination(ConsoleSettings(Stream.Stderr, Color.Never, filter = filter), io)
 
@@ -67,7 +67,7 @@ class LoggedHostTest extends Test[Async]:
       .map((code, count, lines) => assert(code == 2 && count == 1, lines.toString))
     "a session that a hook closed" in direct(
       io => HostLog(Vector(console(io)), io),
-      session => child(_ => session.close.andThen(Abort.fail(HostedCommandError.Usage)))
+      session => child(_ => session.close.andThen(Abort.fail(HostedCommandError.Usage())))
     )(Screen.init()).map((code, count, lines) => assert(code == 2 && count == 1, lines.toString))
   }
 
@@ -85,9 +85,9 @@ class LoggedHostTest extends Test[Async]:
       )
       _ <- session.logger.critical("first")
       _ <- session.drain
-      took <- session.offer(HostReports.fault(Fault.Usage).head)
+      took <- session.offer(HostReports.fault(Fault.Usage()).head)
       _ <- session.close
-      late <- session.offer(HostReports.fault(Fault.Usage).head)
+      late <- session.offer(HostReports.fault(Fault.Usage()).head)
     yield
       val names = Vector("healthy", "failed", "strict")
       assert(names.filter(name => took.at(named(name)).isDefined) == Vector("healthy"))
@@ -148,7 +148,10 @@ class LoggedHostTest extends Test[Async]:
           lines <- io.lines
         yield
           assert(!before && result.selected.value == 1)
-          assert(lines.last.endsWith("ERR] host.timeout Shutdown timed out"), lines.toString)
+          assert(
+            lines.last.endsWith("ERR] host.timeout Shutdown timed out after 2s"),
+            lines.toString
+          )
       }
     }
 

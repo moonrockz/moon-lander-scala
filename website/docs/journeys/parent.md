@@ -34,11 +34,12 @@ Add `StopReason.Embedder` to exhaustive matches. A request from application
 code yields Requested. The first terminal reason survives cleanup, and so
 does the selected status when a signal comes later. Only the first stop request can
 supply a code. Omission consumes that opportunity and preserves any previous
-application code. A request after completion or failure cannot supply one.
+application code. The first request can supply one also after completion or
+failure, and the older reason stays.
 
-In the enclosing entry, `ctx.exit(three)` followed by a request for four
-selects four. A cleanup write of five then wins, even if a second request
-supplies nine. The older `ServicePlan.run` keeps its first application write.
+The last code wins. `ctx.exit(three)` followed by a request for four selects
+four. A cleanup write of five then wins, even if a second request supplies
+nine. `ServicePlan.run` has the same rule.
 Usage or configuration errors take precedence, then other failures, then
 the application code (zero by default). A signal is a stop reason and never
 a code: a run that a signal stopped with no fault selects zero.

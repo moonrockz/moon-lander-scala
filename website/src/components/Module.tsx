@@ -16,18 +16,27 @@ function moduleName(input: string): ModuleName {
   return input;
 }
 
+// The network of SignalR on Scala Native. The JVM has the same types in the module without `-net`.
+const nativeOnly = (name: ModuleName) =>
+  name === 'signalr-client-net' || name === 'signalr-server-net';
+
 function targets(name: ModuleName) {
   const project = name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
   if (name === 'browser') return [['Scala.js', project]];
-  if (name === 'lander' || name === 'tui-terminal') return [['JVM', project]];
+  if (nativeOnly(name)) return [['Native', project + 'Native']];
+  if (name === 'lander' || name === 'tui-terminal' || name === 'tui-treesitter') return [['JVM', project]];
   return [['JVM', project + 'JVM'], ['Scala.js', project + 'JS'], ['Native', project + 'Native']];
 }
 
 // These modules add types to the package of another module.
 const shared: Partial<Record<ModuleName, string>> = {
   'tui-terminal': 'tui',
+  'signalr-client-net': 'signalr/client',
+  'signalr-server-net': 'signalr/server',
   'logging-sinks': 'logging',
   'logging-config': 'logging',
+  'eventing-mediator': 'eventing',
+  'eventing-actors': 'eventing',
 };
 
 function Reference({ name }: { name: ModuleName }) {
@@ -88,7 +97,7 @@ export default function Module() {
   const name = moduleName(metadata.id.replace(/^modules\//, ''));
   const artifact = name === 'lander' ? 'moon-lander' : 'moon-lander-' + name;
   const scope = name.endsWith('testkit') || name.endsWith('-tck') ? ' % Test' : '';
-  const operator = name === 'browser' ? '%%%' : '%%';
+  const operator = name === 'browser' || nativeOnly(name) ? '%%%' : '%%';
   return (
     <>
       <p><strong>Scaladoc</strong> · <Reference name={name} /></p>

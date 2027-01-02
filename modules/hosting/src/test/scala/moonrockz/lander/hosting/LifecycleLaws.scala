@@ -30,7 +30,7 @@ class LifecycleLaws extends PropertyTest[Async]:
               trace += ((phase, i))
               if (phase, i) != interrupted then ()
               else if request then ctx.requestStop
-              else Abort.fail(HostedCommandError.Failed)
+              else Abort.fail(HostedCommandError.Failed())
             }
           phase -> hook
         }.toMap
@@ -52,19 +52,19 @@ end LifecycleLaws
 
 class OutcomeLaws extends PropertyTest[Async]:
   private val app = must(AppName.parse("worker"))
-  "R39 R42 repeated requests and command return preserve first status and reason" - forAll(
+  "R39 R42 the last code counts, and repeated requests and the return keep it and the reason" - forAll(
     Gen.int
   ) { seed =>
     val code = seed & 255
-    val first = must(ExitCode.from(code))
+    val last = must(ExitCode.from(code))
     val other = must(ExitCode.from(255 - code))
     val request = (seed & 256) != 0
     ServicePlan
       .empty[Unit]
       .run(app, ())(_ => ()) { ctx =>
         ctx
-          .exit(first)
-          .map(_ => ctx.exit(other))
+          .exit(other)
+          .map(_ => ctx.exit(last))
           .map(_ => if request then ctx.requestStop.map(_ => ctx.requestStop) else ())
       }
       .map { out =>
@@ -75,14 +75,20 @@ class OutcomeLaws extends PropertyTest[Async]:
 
   "R42 a signal never changes the status of an outcome" - forAll(Gen.int) { seed =>
     val pool =
-      Vector(Fault.Command, Fault.Usage, Fault.Timeout, Fault.SignalOwnership, Fault.Source)
+      Vector(
+        Fault.Command(),
+        Fault.Usage(),
+        Fault.Timeout(Shutdown.default),
+        Fault.SignalOwnership,
+        Fault.Source
+      )
     val faults = pool.zipWithIndex.collect { case (fault, i) if (seed >>> i & 1) == 1 => fault }
     val application = Option.when((seed & 32) != 0)(must(ExitCode.from(seed >>> 8 & 255)))
     val kind = SignalKind.values((seed >>> 16) % SignalKind.values.length)
     val quiet = Outcome(StopReason.Completed, faults, None, application)
     val signalled = quiet.copy(reason = StopReason.Signal(kind), signal = Some(kind))
     val expected =
-      if faults.contains(Fault.Usage) then 2
+      if faults.contains(Fault.Usage()) then 2
       else if faults.nonEmpty then 1
       else application.fold(0)(_.value)
     assert(signalled.status == quiet.status && quiet.status == expected)

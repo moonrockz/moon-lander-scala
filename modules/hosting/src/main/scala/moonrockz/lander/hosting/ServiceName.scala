@@ -1,14 +1,56 @@
 package moonrockz.lander.hosting
 
 import kyo.Result
+import moonrockz.lander.core.{CodePoint, Quoted}
 
-enum RegistrationError:
-  case InvalidName
+/** The rule of a service name that a text breaks. */
+enum ServiceNameRule derives CanEqual:
+  case Empty
+  case FirstNotLetter
+  case CharNotAllowed(codePoint: CodePoint)
+  case Invisible(codePoint: CodePoint)
+  case TrailingDot
+  case TooLong(bytes: Int)
+  case DeviceName
+
+/** A text that is not a service name, and the rule that it breaks. */
+final case class ServiceNameError(input: String, rule: ServiceNameRule) derives CanEqual:
+  def message: String =
+    val reason = rule match
+      case ServiceNameRule.Empty => "the name is empty"
+      case ServiceNameRule.FirstNotLetter => "the name must start with a letter"
+      case ServiceNameRule.CharNotAllowed(codePoint) =>
+        s"the character ${Quoted.text(codePoint.text)} is not allowed; " +
+          "use letters, combining marks, digits, '_', '-' and '.'"
+      case ServiceNameRule.Invisible(codePoint) =>
+        s"the character ${Quoted.text(codePoint.text)} is not allowed; it is invisible"
+      case ServiceNameRule.TrailingDot => "the name must not end with '.'"
+      case ServiceNameRule.TooLong(bytes) =>
+        s"the name is $bytes bytes in UTF-8; the limit is ${ServiceName.MaxBytes}"
+      case ServiceNameRule.DeviceName => "the name is a Windows device name"
+    s"Invalid service name ${Quoted.text(input)}: $reason"
+end ServiceNameError
+
+/** Why a plan refuses a service. */
+enum RegistrationError derives CanEqual:
+  case InvalidName(error: ServiceNameError)
   case Duplicate(existing: ServiceName, attempted: ServiceName)
+
+  def message: String = this match
+    case InvalidName(error) => error.message
+    case Duplicate(existing, attempted) =>
+      val taken = s"The host already has a service named ${Quoted.text(existing.value)}"
+      if existing == attempted then taken
+      else s"$taken; ${Quoted.text(attempted.value)} differs from it only in letter case"
 
 /** Original spelling. Only the registration index uses the per-scalar case mapping. */
 opaque type ServiceName = String
 object ServiceName:
+  given CanEqual[ServiceName, ServiceName] = CanEqual.derived
+
+  /** The longest name in UTF-8 bytes. */
+  val MaxBytes = 128
+
   extension (name: ServiceName) def value: String = name
   private def numbers(s: String) = s.split("[ \\n]").map(Integer.parseInt(_, 16))
   private lazy val starts = numbers(IdentifierData.start)
@@ -41,31 +83,48 @@ object ServiceName:
 
   private[hosting] def folded(name: ServiceName): String =
     val result = new StringBuilder
-    var i = 0
-    while i < name.length do
-      val cp = Character.codePointAt(name, i)
-      result.append(mappings.getOrElse(cp, new String(Character.toChars(cp))))
-      i += Character.charCount(cp)
+    CodePoint.all(name).foreach { point =>
+      result.append(mappings.getOrElse(point.value, point.text))
+    }
     result.toString
 
-  def parse(text: String): Result[RegistrationError, ServiceName] =
-    var i = 0
-    var bytes = 0
-    while i < text.length && bytes <= 128 do
-      val cp = Character.codePointAt(text, i)
-      val allowed = if i == 0 then contains(starts, cp)
-      else cp == '-' || cp == '.' || contains(continues, cp)
-      if !allowed || invisible(cp) then return Result.fail(RegistrationError.InvalidName)
-      bytes += (if cp < 128 then 1 else if cp < 2048 then 2 else if cp < 65536 then 3 else 4)
-      i += Character.charCount(cp)
-    if bytes == 0 || bytes > 128 || text.endsWith(".") || device(text) then
-      Result.fail(RegistrationError.InvalidName)
-    else Result.succeed(text)
+  def parse(text: String): Result[ServiceNameError, ServiceName] =
+    def refused(rule: ServiceNameRule) = Result.fail(ServiceNameError(text, rule))
+    def brokenCharacter: Option[ServiceNameRule] =
+      CodePoint
+        .all(text)
+        .flatMap { point =>
+          val cp = point.value
+          if !(cp == '-' || cp == '.' || contains(continues, cp)) then
+            Some(ServiceNameRule.CharNotAllowed(point))
+          else if invisible(cp) then Some(ServiceNameRule.Invisible(point))
+          else None
+        }
+        .nextOption()
+    if text.isEmpty then refused(ServiceNameRule.Empty)
+    else
+      val first = text.codePointAt(0)
+      if !contains(starts, first) || invisible(first) then refused(ServiceNameRule.FirstNotLetter)
+      else
+        brokenCharacter match
+          case Some(rule) => refused(rule)
+          case None =>
+            val bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+            if text.endsWith(".") then refused(ServiceNameRule.TrailingDot)
+            else if bytes > MaxBytes then refused(ServiceNameRule.TooLong(bytes))
+            else if device(text) then refused(ServiceNameRule.DeviceName)
+            else Result.succeed(text)
+  end parse
 end ServiceName
 
 opaque type ExitCode = Int
 object ExitCode:
-  case object OutOfRange
-  def from(code: Int): Result[OutOfRange.type, ExitCode] =
-    if code >= 0 && code <= 255 then Result.succeed(code) else Result.fail(OutOfRange)
+  given CanEqual[ExitCode, ExitCode] = CanEqual.derived
+
+  /** A number that no process can end with on each target. */
+  final case class OutOfRange(code: Int) derives CanEqual:
+    def message: String = s"Invalid exit code $code: an exit code is in the range 0 to 255"
+
+  def from(code: Int): Result[OutOfRange, ExitCode] =
+    if code >= 0 && code <= 255 then Result.succeed(code) else Result.fail(OutOfRange(code))
   extension (code: ExitCode) def value: Int = code

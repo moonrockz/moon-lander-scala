@@ -149,6 +149,16 @@ ThisBuild / nativeConfig := Def.uncached {
   else config
 }
 
+// Sources of a module that its JVM and its Scala Native project share, in `.jvm-native`.
+def jvmNativeSources(module: String) = Seq(Compile -> "main", Test -> "test").map {
+  (configuration, kind) =>
+    configuration / unmanagedSourceDirectories +=
+      (LocalRootProject / baseDirectory).value / "modules" / module / s".jvm-native/src/$kind/scala"
+}
+
+// For a Scala Native project whose programs link `kyo-net`.
+lazy val openSslSettings = Seq(nativeConfig := Def.uncached(OpenSsl.configure(nativeConfig.value)))
+
 lazy val kyoTestNativeSettings = Seq(
   libraryDependencies ++= Seq(
     kyo("kyo-test-runner") % Test,
@@ -201,7 +211,8 @@ def stageReference(source: File, destination: File): Unit =
 // Keep parallelism within each platform. Standalone projects have no crossProjectPlatform.
 def stageApi(platform: Option[sbtcrossproject.Platform]) =
   val published = Def.taskDyn {
-    if (publish / skip).value || crossProjectPlatform.?.value != platform then
+    val staged = !(publish / skip).value && !(apiDocs / skip).?.value.getOrElse(false)
+    if !staged || crossProjectPlatform.?.value != platform then
       Def.task(Option.empty[(String, File)])
     else Def.task(Option(thisProject.value.id -> (Compile / doc).value))
   }
@@ -221,6 +232,7 @@ lazy val root = (project in file("."))
     tui.js,
     tui.native,
     tuiTerminal,
+    tuiTreesitter,
     tuiDemo,
     core.jvm,
     core.js,
@@ -273,6 +285,12 @@ lazy val root = (project in file("."))
     eventing.jvm,
     eventing.js,
     eventing.native,
+    eventingMediator.jvm,
+    eventingMediator.js,
+    eventingMediator.native,
+    eventingActors.jvm,
+    eventingActors.js,
+    eventingActors.native,
     eventingTck.jvm,
     eventingTck.js,
     eventingTck.native,
@@ -291,11 +309,15 @@ lazy val root = (project in file("."))
     signalrClient.jvm,
     signalrClient.js,
     signalrClient.native,
+    signalrNet.native,
+    signalrClientNet.native,
+    signalrServerNet.native,
     signalrTck.jvm,
     signalrTck.js,
     signalrTck.native,
     signalrCompat.jvm,
     signalrCompat.js,
+    signalrCompat.native,
     auth.jvm,
     auth.js,
     auth.native,
@@ -352,6 +374,7 @@ lazy val root = (project in file("."))
         "tuiJS" -> (tui.js / Test / testFull / testResultLogger).value,
         "tuiNative" -> (tui.native / Test / testFull / testResultLogger).value,
         "tuiTerminal" -> (tuiTerminal / Test / testFull / testResultLogger).value,
+        "tuiTreesitter" -> (tuiTreesitter / Test / testFull / testResultLogger).value,
         "coreJVM" -> (core.jvm / Test / testFull / testResultLogger).value,
         "coreJS" -> (core.js / Test / testFull / testResultLogger).value,
         "coreNative" -> (core.native / Test / testFull / testResultLogger).value,
@@ -403,6 +426,12 @@ lazy val root = (project in file("."))
         "eventingJVM" -> (eventing.jvm / Test / testFull / testResultLogger).value,
         "eventingJS" -> (eventing.js / Test / testFull / testResultLogger).value,
         "eventingNative" -> (eventing.native / Test / testFull / testResultLogger).value,
+        "eventingMediatorJVM" -> (eventingMediator.jvm / Test / testFull / testResultLogger).value,
+        "eventingMediatorJS" -> (eventingMediator.js / Test / testFull / testResultLogger).value,
+        "eventingMediatorNative" -> (eventingMediator.native / Test / testFull / testResultLogger).value,
+        "eventingActorsJVM" -> (eventingActors.jvm / Test / testFull / testResultLogger).value,
+        "eventingActorsJS" -> (eventingActors.js / Test / testFull / testResultLogger).value,
+        "eventingActorsNative" -> (eventingActors.native / Test / testFull / testResultLogger).value,
         "eventingTckJVM" -> (eventingTck.jvm / Test / testFull / testResultLogger).value,
         "eventingTckJS" -> (eventingTck.js / Test / testFull / testResultLogger).value,
         "eventingTckNative" -> (eventingTck.native / Test / testFull / testResultLogger).value,
@@ -421,11 +450,15 @@ lazy val root = (project in file("."))
         "signalrClientJVM" -> (signalrClient.jvm / Test / testFull / testResultLogger).value,
         "signalrClientJS" -> (signalrClient.js / Test / testFull / testResultLogger).value,
         "signalrClientNative" -> (signalrClient.native / Test / testFull / testResultLogger).value,
+        "signalrNetNative" -> (signalrNet.native / Test / testFull / testResultLogger).value,
+        "signalrServerNetNative" -> (signalrServerNet.native / Test / testFull / testResultLogger).value,
+        "signalrClientNetNative" -> (signalrClientNet.native / Test / testFull / testResultLogger).value,
         "signalrTckJVM" -> (signalrTck.jvm / Test / testFull / testResultLogger).value,
         "signalrTckJS" -> (signalrTck.js / Test / testFull / testResultLogger).value,
         "signalrTckNative" -> (signalrTck.native / Test / testFull / testResultLogger).value,
         "signalrCompatJVM" -> (signalrCompat.jvm / Test / testFull / testResultLogger).value,
         "signalrCompatJS" -> (signalrCompat.js / Test / testFull / testResultLogger).value,
+        "signalrCompatNative" -> (signalrCompat.native / Test / testFull / testResultLogger).value,
         "authJVM" -> (auth.jvm / Test / testFull / testResultLogger).value,
         "authJS" -> (auth.js / Test / testFull / testResultLogger).value,
         "authNative" -> (auth.native / Test / testFull / testResultLogger).value,
@@ -491,9 +524,29 @@ lazy val tuiTerminal = (project in file("modules/tui-terminal"))
     libraryDependencies ++= Seq(kyo("kyo-core"), "org.jline" % "jline-terminal-jni" % "3.30.17")
   )
 
+// JVM-only optional Tree-sitter AST highlighter: bundles native Tree-sitter grammars via
+// io.github.bonede:tree-sitter (Linux/macOS/Windows JNI). Pure capture mapping and UTF-8 span
+// translation stay cross-compiled in moon-lander-tui.
+lazy val tuiTreesitter = (project in file("modules/tui-treesitter"))
+  .enablePlugins(TestCountPlugin)
+  .dependsOn(tui.jvm)
+  .settings(
+    sharedSettings,
+    kyoTestJvmSettings,
+    name := "moon-lander-tui-treesitter",
+    Test / fork := true,
+    Test / javaOptions += "--enable-native-access=ALL-UNNAMED",
+    libraryDependencies ++= Seq(
+      kyo("kyo-core"),
+      "io.github.bonede" % "tree-sitter" % "0.26.6",
+      "io.github.bonede" % "tree-sitter-scala" % "0.24.0",
+      "io.github.bonede" % "tree-sitter-json" % "0.24.8"
+    )
+  )
+
 lazy val prepareTui = taskKey[Unit]("Write an argument file to run the terminal demo outside sbt")
 lazy val tuiDemo = (project in file("modules/tui-demo"))
-  .dependsOn(tuiTerminal, config.jvm)
+  .dependsOn(tuiTerminal, tuiTreesitter, config.jvm)
   .settings(
     sharedSettings,
     publish / skip := true,
@@ -526,9 +579,9 @@ lazy val testkit = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .in(file("modules/testkit"))
   .settings(sharedSettings, name := "moon-lander-testkit")
   .settings(libraryDependencies ++= Seq(kyo("kyo-core"), kyo("kyo-test-api")))
-  .jvmSettings(kyoTestJvmSettings)
+  .jvmSettings(kyoTestJvmSettings, jvmNativeSources("testkit"))
   .jsSettings(kyoTestJsSettings)
-  .nativeSettings(kyoTestNativeSettings)
+  .nativeSettings(kyoTestNativeSettings, jvmNativeSources("testkit"))
 
 lazy val config = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
@@ -699,7 +752,7 @@ lazy val eventing = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/eventing"))
-  .dependsOn(actors, hosting, logging, mediator, testkit % Test)
+  .dependsOn(core, logging, testkit % Test)
   .settings(sharedSettings, name := "moon-lander-eventing")
   .settings(
     libraryDependencies ++= Seq(
@@ -711,11 +764,31 @@ lazy val eventing = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+lazy val eventingMediator = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/eventing-mediator"))
+  .dependsOn(eventing, mediator, testkit % Test)
+  .settings(sharedSettings, name := "moon-lander-eventing-mediator")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val eventingActors = crossProject(JVMPlatform, JSPlatform, NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/eventing-actors"))
+  .dependsOn(eventing, actors, hosting, testkit % Test)
+  .settings(sharedSettings, name := "moon-lander-eventing-actors")
+  .jvmSettings(kyoTestJvmSettings)
+  .jsSettings(kyoTestJsSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
 lazy val eventingTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/eventing-tck"))
-  .dependsOn(eventing, testkit)
+  .dependsOn(eventingMediator, eventingActors, testkit)
   .settings(sharedSettings, name := "moon-lander-eventing-tck")
   .settings(
     libraryDependencies ++= Seq(
@@ -760,8 +833,11 @@ lazy val hubs = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
-// The hub endpoint core and the HTTP/1.1 and WebSocket codecs are shared sources. Only the JVM
-// binds a socket, so `kyo-net` and `hosting` are JVM-only dependencies.
+// The hub endpoint core and the HTTP/1.1 and WebSocket codecs are shared sources. The listener
+// needs `kyo-net` and `hosting`, so the JVM has it here and Scala Native in `signalrServerNet`. The
+// directory `.jvm-native` holds its sources for both.
+lazy val hubServerSources = jvmNativeSources("signalr-server")
+
 lazy val signalrServer = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
@@ -770,13 +846,16 @@ lazy val signalrServer = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .settings(sharedSettings, name := "moon-lander-signalr-server")
   .settings(libraryDependencies += kyo("kyo-core"))
   .jvmConfigure(_.dependsOn(hosting.jvm))
-  .jvmSettings(libraryDependencies += kyo("kyo-net"))
+  .jvmSettings(libraryDependencies += kyo("kyo-net"), hubServerSources)
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
 // The connection core and the WebSocket of the client are shared sources over a transport port.
-// On the JVM `kyo-http` sends the negotiate request and `kyo-net` carries the WebSocket.
+// On the JVM `kyo-http` sends the negotiate request and `kyo-net` carries the WebSocket. The
+// directory `.jvm-native` holds that transport for this project and for `signalrClientNet`.
+lazy val kyoNetTransportSources = jvmNativeSources("signalr-client")
+
 lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
@@ -784,10 +863,39 @@ lazy val signalrClient = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .dependsOn(hubs, signalrTestkit % Test)
   .settings(sharedSettings, name := "moon-lander-signalr-client")
   .settings(libraryDependencies += kyo("kyo-core"))
-  .jvmSettings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")))
+  .jvmSettings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")), kyoNetTransportSources)
   .jvmSettings(kyoTestJvmSettings)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
+
+// The backend of `kyo-net` and the random source that the client and the server take on Scala
+// Native. `kyo-net` has one transport for a process, so there is one place for the rule.
+lazy val signalrNet = crossProject(NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-net"))
+  .settings(sharedSettings, name := "moon-lander-signalr-net")
+  // It has no public type, so it has no page of the website.
+  .settings(apiDocs / skip := true)
+  .settings(libraryDependencies += kyo("kyo-net"))
+  .settings(openSslSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// The transport of the client for Scala Native on Linux. `kyo-http` and `kyo-net` bring C
+// sources that need OpenSSL and do not compile on Windows, so a program with the connection core
+// only does not get them.
+lazy val signalrClientNet = crossProject(NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-client-net"))
+  .dependsOn(signalrClient, signalrNet, signalrTestkit % Test)
+  .settings(sharedSettings, name := "moon-lander-signalr-client-net")
+  .settings(libraryDependencies ++= Seq(kyo("kyo-http"), kyo("kyo-net")), kyoNetTransportSources)
+  .settings(openSslSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+// The network contract over a loopback socket, for the JVM and for `signalrServerNet`.
+lazy val liveNetworkSources = jvmNativeSources("signalr-tck")
 
 lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
@@ -798,13 +906,33 @@ lazy val signalrTck = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .settings(libraryDependencies += kyo("kyo-test-api"))
   // The live fixture reuses the raw socket client of the listener tests.
   .jvmConfigure(_.dependsOn(signalrServer.jvm % "test->test"))
-  .jvmSettings(kyoTestJvmSettings)
+  .jvmSettings(kyoTestJvmSettings, liveNetworkSources)
   .jsSettings(kyoTestJsSettings)
   .nativeSettings(kyoTestNativeSettings)
 
+// The listener for Scala Native on Linux, apart from the endpoint core for the reason of
+// `signalrClientNet`. Its tests run the live network contract, because `signalrTck` also links on
+// Windows, where `kyo-net` does not. Another system than Linux has no listener to run it on.
+lazy val signalrServerNet = crossProject(NativePlatform)
+  .crossType(CrossType.Pure)
+  .enablePlugins(TestCountPlugin)
+  .in(file("modules/signalr-server-net"))
+  .dependsOn(signalrServer, hosting, signalrNet)
+  .dependsOn(signalrTck % Test, signalrClientNet % Test)
+  .settings(sharedSettings, name := "moon-lander-signalr-server-net")
+  .settings(libraryDependencies += kyo("kyo-net"), hubServerSources)
+  .settings(if scala.util.Properties.isLinux then liveNetworkSources else Nil)
+  .settings(openSslSettings)
+  .nativeSettings(kyoTestNativeSettings)
+
+lazy val linkNativeProgram =
+  taskKey[Unit](
+    "Link the Scala Native program of the compatibility suite to where the runner finds it"
+  )
+
 // The compatibility suite: the scenario list, the scenario hub and the driver are shared sources,
 // and the JVM holds the fixture programs and the runner that starts each pair. Not published.
-lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
+lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform, NativePlatform)
   .crossType(CrossType.Pure)
   .enablePlugins(TestCountPlugin)
   .in(file("modules/signalr-compat"))
@@ -815,10 +943,17 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
   .jvmSettings(
     Compile / run / fork := true,
     Compile / run / mainClass := Some("moonrockz.lander.signalr.compat.Runner"),
-    // The runner starts the linked client of Scala.js, so a run links it first and never starts
-    // an old file.
+    // The runner starts the linked clients of Scala.js and Scala Native, so a run links them first
+    // and never starts an old file. The program of Scala Native has a network on Linux only.
     Compile / run := (Compile / run)
-      .dependsOn(LocalProject("signalrCompatJS") / Compile / fastLinkJS)
+      .dependsOn(
+        (LocalProject("signalrCompatJS") / Compile / fastLinkJS) +:
+          Option
+            .when(scala.util.Properties.isLinux)(
+              LocalProject("signalrCompatNative") / linkNativeProgram
+            )
+            .toSeq*
+      )
       .evaluated,
     Compile / run / baseDirectory := (LocalRootProject / baseDirectory).value,
     Compile / run / javaOptions += "-Dsignalr.compat.root=" +
@@ -841,6 +976,20 @@ lazy val signalrCompat = crossProject(JVMPlatform, JSPlatform)
     Compile / scalaJSLinkerConfig ~= (_.withModuleKind(ModuleKind.NoModule)),
     Compile / fastLinkJS / scalaJSLinkerOutputDirectory :=
       (LocalRootProject / baseDirectory).value / "signalr-peers" / "scala-js" / "linked"
+  )
+  .jvmSettings(jvmNativeSources("signalr-compat"))
+  .nativeConfigure(_.dependsOn(signalrClientNet.native, signalrServerNet.native))
+  .nativeSettings(kyoTestNativeSettings)
+  .nativeSettings(openSslSettings, jvmNativeSources("signalr-compat"))
+  .nativeSettings(
+    Compile / mainClass := Some("moonrockz.lander.signalr.compat.NativeProgram"),
+    linkNativeProgram := Def.uncached {
+      val linked = fileConverter.value.toPath((Compile / nativeLink).value).toFile
+      val program =
+        (LocalRootProject / baseDirectory).value / "signalr-peers" / "scala-native" / "linked" / "program"
+      IO.copyFile(linked, program)
+      val _ = program.setExecutable(true)
+    }
   )
 
 lazy val auth = crossProject(JVMPlatform, JSPlatform, NativePlatform)
@@ -1051,7 +1200,8 @@ lazy val acceptance = (project in file("modules/acceptance"))
     tuiDemo % Test,
     mediator.jvm,
     actors.jvm,
-    eventing.jvm,
+    eventingMediator.jvm,
+    eventingActors.jvm,
     signalr.jvm,
     hubs.jvm % "compile->compile;test->test",
     signalrServer.jvm,
@@ -1070,6 +1220,7 @@ lazy val acceptance = (project in file("modules/acceptance"))
     // Acceptance suites spawn child JVMs (WorkerProcessTest, HelloProcessTest, Cucumber);
     // run suites sequentially so process-timing checks are not starved on 2-vCPU CI runners.
     Test / parallelExecution := false,
+    Test / javaOptions += "--enable-native-access=ALL-UNNAMED",
     Test / javaOptions += "-Dlander.check.runtime=" + checkRuntimeOption,
     Test / javaOptions += "-Dlander.features=" + ((Test / resourceDirectory).value / "features").getAbsolutePath,
     // The compatibility steps read the SDK pins of the repository itself.

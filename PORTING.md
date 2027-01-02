@@ -107,7 +107,7 @@ checkout can run without downloading or invoking MoonBit-built binaries.
 | **J0** | Contributor walking skeleton (sbt 2, Kyo, `kyo-test`, `cucumber-scala`, Docusaurus, Mission Control factory) | `moon-lander-core` (bootstrap), `acceptance`, `website/` | In progress |
 | **J1** | Build & run a configured, observable headless Kyo app | `core`, `diagnostics`, `config` (+ TCK), `logging`, `hosting` (+ TCK), `lander` | [Configured greeting](website/docs/journeys/hello.md) and [typed settings with deployment environments and profiles](website/docs/journeys/check.md) implemented, [application diagnostics and structured logging](website/docs/journeys/observe.md) available for check, [hosted services and graceful shutdown](website/docs/journeys/worker.md) available for the JVM worker |
 | **J2** | Compose in-process messaging, typed actors, and `eventing-scala` bridges | `mediator` (+ TCK), `actors` (+ TCK), `eventing` (+ TCK) | [J2.1 typed mediator](website/docs/journeys/mediator.md), [J2.2 typed actors](website/docs/journeys/actors.md), [J2.3 actor work](website/docs/journeys/actor-work.md), [J2.4 eventing](website/docs/journeys/eventing.md), [J2.5 shared cases](website/docs/journeys/messaging-parity.md), [J2.6 mediator parity](website/docs/journeys/mediator-parity.md), [J2.7 composition](website/docs/journeys/mediator-composition.md), [J2.8 first-available workers](website/docs/journeys/available-workers.md), [J2.9 coordination](website/docs/journeys/coordination.md) and [J2.10 runtime events](website/docs/journeys/runtime-events.md) available. |
-| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener and client transport; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs sixteen pairs and three silent runs with the JVM server, the JVM client and the Scala.js client. J3.4 adds six signal runs, which J3.5 runs on Linux, macOS and Windows (three there, with Ctrl+C): a host that a signal stopped ends with 0, as ASP.NET Core does. A Scala Native transport remains planned. |
+| **J3** | Host & connect real-time hubs with SignalR wire compatibility | `hubs`, `signalr`, `signalr-server`, `signalr-client` (+ TCK) | [J3.1 SignalR JSON protocol, payload codecs, and typed hubs](website/docs/journeys/signalr.md) and [J3.2 hub server, typed client, and authentication](website/docs/journeys/signalr-network.md) available (JVM listener, client transport on the JVM and on Scala Native for Linux; cores on JVM, Scala.js and Scala Native). [J3.3 compatibility with real peers](website/docs/journeys/signalr-compatibility.md) runs nineteen pairs and four silent runs with the JVM server and the JVM, Scala.js and Scala Native clients. J3.4 adds six signal runs, which J3.5 runs on Linux, macOS and Windows (three there, with Ctrl+C): a host that a signal stopped ends with 0, as ASP.NET Core does. J3.6 adds the Scala Native client on Linux; macOS waits for a Kyo release. A Scala Native listener remains planned. |
 | **J4+** | Independent ecosystem slices: Authorization, Plugins (+ TCK), OpenRPC (+ TCK), Notebooks (+ TCK), Sigstore (+ TCK) | `auth` (+ TCK), `plugins`, `openrpc` (+ TCK), `notebooks` (+ TCK), `sigstore` | [J4.1 authorization](website/docs/journeys/authorization.md), [J4.2 OpenRPC](website/docs/journeys/openrpc.md), and [J4.3 notebooks](website/docs/journeys/notebooks.md) available; Plugins and Sigstore planned |
 
 MoonBit-only capabilities (`async-runtime`, `scheduler-kernel`, `moonx-launcher`,
@@ -2454,12 +2454,130 @@ slice on top of the output of `main` leaves none of the 208 old files of the set
 The release check has its own list of the published modules. It now has the two new ones and
 `moon-lander-hosting-logging`, which J1.26 had left out.
 
+## J1.30 — Host lifecycle evidence
+
+The pinned `host-lifecycle` specification has 121 scenarios. This slice gives 69 of them a local scenario with the
+pinned name and a test for it (R641 to R654). Eight have no Scala equivalent. The other 44 wait for three more slices:
+12 about the command line, 23 about the inputs of a host and where it looks for files, and 9 about the entry point.
+
+| Pinned requirements | Scenarios | Scala |
+| --- | --- | --- |
+| Typed services record | 2 | R641 |
+| Arguments are parsed before configuration, standard flags, empty values, help in an embedded run | 4 | R642 |
+| Environment name resolution order, environment files | 6 | R643 |
+| Parsed names and exit codes, and their rules | 6 | R644 |
+| Unique service names | 3 | R645 |
+| The sources of a configuration, a file that is absent, empty or partial | 9 | R646 |
+| Start order, stop order, optional hooks | 3 | R647 |
+| What counts as started, failed starts and failed stops | 5 | R648 |
+| Lifetime events, stop requests, checks and cancellation | 8 | R649 |
+| Synchronous code that sees a signal, and a stop in an embedded run | 3 | R650 |
+| Shutdown timeout, also from a named key | 5 | R651 |
+| Console signals, their identity and the second signal | 8 | R652 |
+| Exit codes and their precedence | 6 | R653 |
+| Unhandled failure report | 1 | R654 |
+
+Most tests are in three suites. `ServiceParityContract` runs against `ServicePlan.run` and against the enclosed entry.
+`HostParityTest` runs a configured host whose arguments, variables and files are values. `NamesParityTest` has the
+names and the codes. Eight scenarios about signals have tests that were there before, and one has new tests:
+
+| Scenario | Test |
+| --- | --- |
+| Synchronous native code sees a signal | `ProcessSignalsTest` R364 "a command that only polls sees the signal" on Scala Native, and `HostProgramsContract` R625 "real parent signals stop a non-yielding logging worker and drain before telemetry" on each target |
+| Ctrl-C during a command | `HostProgramsContract` R625 "a first signal stops gracefully and the stop hook logs reach the outputs" |
+| SIGTERM on js | the same test in `nodeLogPrograms` |
+| SIGQUIT on native | the same test in `nativeLogPrograms`, and `ProcessSignalsTest` R364 "a signal of the process stops the run, and the actions from before come back" |
+| Ctrl-Break on Windows, Ctrl-C on Windows | that test of `ProcessSignalsTest` on Windows, where a Scala Native process sends the console events to itself |
+| Stop hook reads the signal | the same test, where each `stopping` hook writes the reason |
+| Two Ctrl-C presses | `HostProgramsContract` R625 "a second signal still ends the process at once" |
+| Second signal during synchronous native code | new: `HostProgramsContract` R652 on the JVM and on Scala Native, and `WorkerProcessTest` R652 on the JVM of each system |
+
+The rows of the pinned tests:
+
+| Pinned source | Tests | Scala evidence |
+| --- | --- | --- |
+| `names_test.mbt` | 9 | `NamesParityTest` R644 |
+| `host_test.mbt` | 8 | R644 and R645 have the four about names. The type of the services is a parameter of `ServicePlan`. The standard flags and the formats wait for the command line and the discovery |
+| `engine_wbtest.mbt` | 24 | R647, R648, R649, R651 and R653 have the tables. `ServiceParityLaws` and `StopDecisionLaws` have the two laws and the signals that come late. Eight are about a reply of a driver that cannot occur, see below |
+| `report_wbtest.mbt` | 4 | R653 and R654, but for the text of an exception |
+| `lifetime_wbtest.mbt` | 5 | R649, and `EnclosingParityContract` R360 to R364 for the probes |
+| `shutdown_timeout_wbtest.mbt` | 10 | R651 has six. R44 and R361 have the two about a cancellation of the parent. "signal codes report only the timeout" is about a code that Scala does not give. The last one has no equivalent, see below |
+| `run_test.mbt` | 21 | The same scenarios again through the builder: R641, R647 to R649, R653 and R654. `LoggedHostTest` has the failed factory |
+
+What has no Scala equivalent:
+
+- The five scenarios about the Moonrun driver. Moonrun runs MoonBit programs as WebAssembly.
+- "Omitted settings on wasm". Scala has no such target.
+- "Caller changes a supplied variable map". A Scala `Map` does not change.
+- "Bare builder without a factory passed to lander run". A Scala host without a factory does not compile.
+- Eight pinned tests in which a driver gives the engine a reply that Scala does not have: six with a reply that
+  does not fit its step, one where a start hook is interrupted, and one where a hook fails and runs out of time in
+  one reply. The Scala host has no driver between its steps, and a stop lets a start hook finish.
+- "a hook that absorbs timeout cancellation cannot run later hooks". A Kyo fiber cannot go on after an interrupt.
+
+Differences:
+
+| Upstream | Scala | Reason |
+| --- | --- | --- |
+| A run that a signal stopped ends with 130, 143 or 131, also above a fault and above the code of the application | A signal is a reason and gives no code. The run ends with 2 or 1 for a fault, then with the code of the application, then with 0 | Owner decision, J3.4. "Timeout after a signal" gives 1 and "Signal wins over application code" gives 3 |
+| The report shows the message of each error | It shows a `PublicText` that the program chose. For an exception it says only what failed | Owner decision in this slice. An exception can hold a secret |
+| The message of the argument parser says which argument is wrong | The usage of the program | The model of the command line in the next slice gives typed errors |
+| A report line starts with the name of the program | It has no name | The line goes through the logger, which has its own layout |
+| A command that asks for a stop and then fails has its failure in the outcome | The stop interrupts the command, so a failure after that can be lost | Kyo interrupts at once. The source cancels at the next wait |
+| The services factory can raise a stop request | It fails with a `Fault` | There is no run to stop before the services exist |
+
+**Changes for a caller.**
+
+- `ServicePlan.run` ends with the last code that `ctx.exit` gave, and not with the first one. The first stop request
+  can give a code also after the command ended or failed.
+- A usage or configuration error of a hook, a worker or a handler ends the run with 2, and not with 1.
+- `HostedCommandError.Failed()` and `Usage()` are now calls, and take a `PublicText`. So are `Fault.Command()` and
+  `Fault.Usage()`. `Fault.Hook`, `Worker` and `Observer` have a last field for the text, and `Fault.Timeout` has the
+  limit.
+- `ServiceName.parse` fails with a `ServiceNameError`, which has the input and its `ServiceNameRule`.
+  `RegistrationError.InvalidName` has that error, and `ExitCode.OutOfRange` has the number. Each has a `message`. A rule
+  about a character has a `CodePoint`, which is a new type of `moon-lander-core`.
+- `ServicePlan.add` also takes a name as text with the hooks.
+
+| Suite | Windows 11 ARM64, with Native as an x64 program | Linux ARM64 under WSL |
+| --- | --- | --- |
+| `core`, on the JVM, on Node.js and on Scala Native | 71 passed | 71 passed |
+| `hostingJVM` | 39 passed | 39 passed |
+| `hostingJS` | 47 passed | 47 passed |
+| `hostingNative` | 44 passed | 44 passed |
+| `hostingTckJVM` | 157 passed | 157 passed |
+| `hostingTckJS` | 157 passed | 157 passed |
+| `hostingTckNative` | 157 passed | 157 passed |
+| `hostingLoggingJVM` | 62 passed | 62 passed |
+| `hostingLoggingJS` | 62 passed | 62 passed |
+| `hostingLoggingNative` | 62 passed | 62 passed |
+| `eventingTck`, on each of the three targets | 21 passed | 21 passed |
+| `logProgramsJVM` | 45 passed | 50 passed |
+| `nodeLogPrograms` | 41 passed | 45 passed |
+| `nativeLogPrograms` | 46 passed | 51 passed |
+| `signalrServerJVM` | 78 passed | 78 passed |
+| `lander` | 32 passed | 32 passed |
+| `acceptance` | 57 passed | 64 passed |
+
+One run of `acceptance` on Linux reached the two minutes that the suite of all user journeys has, while two other builds
+ran on the same machine. The same sources passed in one minute when it was alone.
+
+Seeded faults: 35 faults were put one at a time into `RunControl.scala`, `Coordinator.scala`, `ServiceName.scala`,
+`ServicePlan.scala` and `HostReports.scala`. Six failed no test at first. Two of them change nothing that a caller can
+see: the observer of a run cannot fail with a text, and a stop request after the reason and the last hook has no
+effect. Two tests were added for the other four: a late signal that did not count as the first request, and the lost
+text of a handler, of a late handler and of a worker. Those four now fail too.
+
+The runs also showed a race in three older tests of R363. Their command published a signal in one step and looked for it
+in the next, and the host could interrupt it between the two. Then the test waited for ever. A pause between the steps
+made all three fail each time. They now do both in one step.
+
 ## Hosting, core and logging parity campaign
 
 J1.13 is the first slice of a campaign to move seven J1 capabilities to `ported`, J1.14 is
 the second, J1.15 is the third, J1.16 is the fourth, J1.17 is the fifth, J1.18 is the sixth,
 J1.19 is the seventh, J1.20 is the eighth, J1.21 is the ninth, J1.22 is the tenth, J1.23
-is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth, J1.28 is the sixteenth and J1.29 is the seventeenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
+is the eleventh, J1.24 is the twelfth, J1.25 is the thirteenth, J1.26 is the fourteenth, J1.27 is the fifteenth, J1.28 is the sixteenth, J1.29 is the seventeenth and J1.30 is the eighteenth. The table records a reading of the pinned specifications against `main` at `9057624`. The
 counts are scenarios. They come from reading tests, not from a run, and some count a test
 that runs on one target or asserts part of a scenario. Treat them as a plan and check each
 one in its own slice.
@@ -2472,7 +2590,7 @@ one in its own slice.
 | `logging` | 51 | 50 after J1.14. One has no Scala equivalent. | None. `ported` since J1.14. |
 | `logging-sinks` | 59 | 25 at that reading. J1.17 adds the 37 tests of the pure rolling package, which these scenarios do not count. J1.18 adds the 17 tests of the file writer, and its section has a table of the 13 pinned scenarios about written files with the test for each. J1.19 adds a file system adapter for Node.js and for Scala Native, and runs the scenarios about written files (R353) on each target. J1.22 adds Windows to the Scala Native adapter. J1.23 adds the console on each target and the pinned text formats, with a table of its scenarios. J1.24 adds the typed report of a session. J1.25 runs the acceptance programs with no host as processes on each target. J1.26 adds a host with a log session on each target and 14 of its 20 acceptance tests. J1.27 adds the other 6, with real signals and configuration files. J1.28 adds the local scenario and the test for each name that was missing, so 58 of 59 have one and one has no Scala equivalent. J1.29 splits the log into three modules, as upstream. | None. `ported` since J1.29. The shared-kit overload cases stay apart (rule 5). |
 | `enclosing-host-controls` | 27 | 27 after J1.20 | None. `ported` since J1.21, which adds the console events of Windows on Scala Native. |
-| `host-lifecycle` | 121 | 44 | The command line model, host environment inputs, a cross-target entry point and process adapters. |
+| `host-lifecycle` | 121 | 69 after J1.30. Eight have no Scala equivalent. | The command line model (12), the inputs of a host and the discovery of files (23), and one entry point for each target (9). |
 
 Decisions the owner must make before the slice that needs them:
 
@@ -2532,12 +2650,15 @@ Decisions the owner must make before the slice that needs them:
 - **Whole numbers as `Double`.** A Scala `Double` that holds 3 prints as `3.0`. Upstream
   prints `3`. Accept the mapping (counts are `Int` or `Long`), or print a whole `Double`
   with no fraction, which also needs a JSON writer for nested values.
-- **First or last write.** `ServicePlan.run` keeps the first application exit code and the
-  first signal. Upstream keeps the last of each.
-- **Command line.** Upstream requires subcommands, application options, `--version`,
+- **First or last write (decided).** `ServicePlan.run` kept the first application exit code. Upstream keeps
+  the last one. On 2027-01-01 the owner chose the upstream rule, and J1.30 does it. The outcome still has the
+  first signal, which gives no code.
+- **Text of a failure (decided).** Upstream shows the message of each error. On 2027-01-01 the owner chose
+  that a command can fail with a text for people, and that an exception shows none. J1.30 does it.
+- **Command line (decided).** Upstream requires subcommands, application options, `--version`,
   `--isolated`, `--project` and argument overrides. J1.27 has argument overrides with one text
-  value for each option. Port the rest of the argument model, or define a smaller one and record
-  the rest as a difference.
+  value for each option. On 2027-01-01 the owner chose to port the whole argument model. An option
+  then declares the type of its value, so `--port 8080` is a number only for an option of numbers.
 - **Console and file text.** J1.23 takes the upstream text, so the text of a JVM program changes.
   The owner confirms, or asks for the old Scala text back, which keeps `logging-sinks` at
   `partial`.
@@ -2616,6 +2737,7 @@ The [shipment journey](website/docs/journeys/eventing.md) follows the pinned
 and Scala Native. JVM Cucumber exercises a failed notification and a hosted
 reactor with separate order and shipment stores. These are local tests.
 J2.5 pairs retry delays and fulfillment. Wasm, GraalVM Native Image and external stores remain open.
+The table gives the state at J2.4. [J2.17](#j217--complete-eventing-bridges) closes its differences.
 
 | Pinned package | Local evidence and remaining differences |
 | --- | --- |
@@ -3386,6 +3508,107 @@ design decisions in J2.16:
    leaving zero leaked alarms on `ActorTestClock`; internal/explicit
    cancellation settles waiting recipients with `ManagedPoolError.Cancelled`.
 
+## J2.17 — Complete eventing bridges
+
+[The shipment journey](website/docs/journeys/eventing.md) now covers the four pinned eventing specifications of
+[`moonrockz/moon-lander` at the framework pin](https://github.com/moonrockz/moon-lander/tree/1b9e87dd62a36c3e6bf9245c921b497106ef0ee7/openspec/specs).
+`eventing-bridges`, `eventing-mediator`, `eventing-actors` and `eventing-hosting` are **ported**: 53 of their 54
+scenarios have a test with the pinned name on JVM, Scala.js and Scala Native, and one is excluded.
+
+| Pinned scenario | Capability | Requirement and test |
+| --- | --- | --- |
+| 1. `Concurrency conflict classification` | `eventing-bridges` | `R656`: `StoreErrorTest` |
+| 2. `Non-retryable store error classification` | `eventing-bridges` | `R656`: `StoreErrorTest` |
+| 3. `Concurrency conflict log properties` | `eventing-bridges` | `R657`: `StoreErrorTest` |
+| 4. `Codec error log properties` | `eventing-bridges` | `R657`: `StoreErrorTest` |
+| 5. `Valid epoch-millisecond reading` | `eventing-bridges` | `R658`: `PolicyTest` |
+| 6. `Negative clock reading` | `eventing-bridges` | `R658`: `PolicyTest` |
+| 7. `Attempt count boundaries` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 8. `Invalid backoff bounds` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 9. `Non-positive backoff multiplier` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 10. `Exponential saturation and overflow safety` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 11. `Fixed backoff policy` | `eventing-bridges` | `R659`: `PolicyTest` |
+| 12. `Failure limit boundaries` | `eventing-bridges` | `R660`: `PolicyTest` |
+| 13. `Stop after reaching failure limit` | `eventing-bridges` | `R660`: `PolicyTest` |
+| 14. `Retry forever with backoff` | `eventing-bridges` | `R660`: `PolicyTest` |
+| 15. `Enrich logger with stream and projection context` | `eventing-bridges` | `R661`: `TelemetryTest` |
+| 16. `Enrich logger with metadata identifiers only` | `eventing-bridges` | `R661`: `TelemetryTest` |
+| 17. `Logger-backed observer records lifecycle events` | `eventing-bridges` | `R662`: `TelemetryTest` |
+| 18. `Combining observers fans out in order` | `eventing-bridges` | `R662`: `TelemetryTest` |
+| 19. `Construct and enrich a stream command` | `eventing-mediator` | `R663`: `BridgeTest` |
+| 20. `Accepted command returns stored events and records telemetry` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 21. `No-op and rejected commands do not publish events` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 22. `Store failure propagates and records telemetry` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 23. `Context metadata enrichment` | `eventing-mediator` | `R664`: `NotifyCases` |
+| 24. `Per-event sequential publication preserves stream order` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 25. `Per-event concurrent dispatch and batch publication` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 26. `Post-commit publish failure under PropagateError` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 27. `Post-commit publish failure under RecordAndContinue` | `eventing-mediator` | `R665`: `NotifyCases` |
+| 28. `Pure decider step through sync mediator middleware` | `eventing-mediator` | `R666`: `BridgeTest` |
+| 29. `Rejection mapped to MediatorError` | `eventing-mediator` | `R667`: `BridgeTest` |
+| 30. `Reactor dispatches commands with causal lineage` | `eventing-mediator` | `R668`: `BridgeTest` |
+| 31. `Reactor emits zero commands` | `eventing-mediator` | `R668`: `BridgeTest` |
+| 32. `Sequential command execution and warm state query` | `eventing-actors` | `R669`: `DecideCases` |
+| 33. `Startup hydration from existing stream and snapshot` | `eventing-actors` | `R669`: `SnapshotCases` |
+| 34. `External write resolved by re-hydration retry` | `eventing-actors` | `R670`: `DecideCases` |
+| 35. `Retry ceiling exhausted` | `eventing-actors` | `R670`: `DecideCases` |
+| 36. `Stop after reaching terminal state` | `eventing-actors` | `R671`: `DecideCases` |
+| 37. `Post-commit fan-out skips no-ops and rejections` | `eventing-actors` | `R671`: `DecideCases` |
+| 38. `Deterministic Receive test with in-memory store` | `eventing-actors` | `R672`: `SnapshotCases` |
+| 39. `Poll schedule and immediate Wake` | `eventing-actors` | `R673`: `ProjectCases` |
+| 40. `Exponential backoff and recovery on transient store errors` | `eventing-actors` | `R673`: `ProjectCases` |
+| 41. `Failure limit or non-retryable codec error stops projection actor` | `eventing-actors` | `R673`: `ProjectCases` |
+| 42. `Graceful stop cancels timers and drains current batch` | `eventing-actors` | `R673`: `ProjectCases` |
+| 43. `Reactor handler dispatches commands per stored event` | `eventing-actors` | `R674`: `ProjectCases` |
+| 44. `Scope outlives start hook and releases workers on exit` | `eventing-hosting` | `R676`: `HostCases` |
+| 45. `Four-target execution including wasm-gc` | `eventing-hosting` | **Excluded**: Kyo has no wasm-gc target. The other targets run each suite. |
+| 46. `Virtual clock on wasm-gc and wall clock on event-loop targets` | `eventing-hosting` | `R677`: `SnapshotCases` |
+| 47. `Background startup and coalesced wake signals` | `eventing-hosting` | `R678`: `HostCases` |
+| 48. `Startup catch-up before host ready` | `eventing-hosting` | `R678`: `HostCases` |
+| 49. `Runner factory failure aborts service start` | `eventing-hosting` | `R678`: `HostCases` |
+| 50. `Idle worker exits immediately on stop` | `eventing-hosting` | `R679`: `HostCases` |
+| 51. `In-flight batch drains and saves checkpoint` | `eventing-hosting` | `R679`: `HostCases` |
+| 52. `Terminal failure stops host under StopHost` | `eventing-hosting` | `R680`: `HostCases` |
+| 53. `Terminal failure isolates worker under StopServiceOnly` | `eventing-hosting` | `R680`: `HostCases` |
+| 54. `Hosted reactor processes events and stops cleanly` | `eventing-hosting` | `R681`: `HostCases` |
+
+`StoreErrorTest`, `PolicyTest` and `TelemetryTest` are in `moon-lander-eventing`, and `BridgeTest` is in
+`moon-lander-eventing-mediator`. The `…Cases` are in the public test kit, except `SnapshotCases`. Those cases need a
+snapshot store or the clock of the runtime, so they are in the memory binding of this repository and an external store
+does not run them. `SparseBridgeTest` runs the contract over a store that leaves gaps between global positions. `BaseIsolationTest`, `MediatorIsolationTest` and `ActorsIsolationTest` prove that a module does not
+bring the other ones (`R655`). Laws check the pure parts of the two actors: `DeciderMemoryLaws` and `ProjectionStateLaws`.
+The JVM journeys are `@j217.decide` and `@j217.host` in `eventing.feature`.
+
+### Owner decisions under rule 4 (J2.17)
+
+1. **A failed snapshot save keeps the commit (`R675`).** The source replies with the store error, so the caller cannot
+   tell a lost command from a stored one. Here the caller gets `Accepted`, and the observer gets
+   `Telemetry.SnapshotFailed` at Warning. The next commit tries again.
+2. **The log records have the texts, the levels and the names of the source (`R662`, `R680`).** This changes the records
+   of version 0.1.0.
+3. **The synchronous mediator scenario runs through one Kyo pipeline (`R666`).** `EventBridge.preview` with only immediate
+   work does not suspend. J2.7 ported the synchronous mediator in the same way.
+
+### Differences from the source
+
+| Source | Scala |
+| --- | --- |
+| One published module with four packages | Three modules with one package. The hosted services are in the actor module |
+| One error type for each policy value | One `PolicyError` |
+| A snapshot is used as it is | The actor compares it with the version of its stream, and reads the full stream if the snapshot is ahead. This is one more read |
+| The command is reported after the snapshot save | It is reported before the fan-out and the save |
+| A factory of a runner can fail with each error | `BuildFailed` holds an `EventStoreError`. An exception is a defect and stops the host |
+| Messages to the projection actor | A `RunningProjection` handle with `wake`, `stop`, `join` and `status` |
+| The status has the last error and the last batch size | The status has the phase, the position and the number of events. The observer gets the errors and the sizes |
+| `Stop` replies just before the end | `stop` returns after the end |
+| `BatchProcessed` adds the batches of one pass | It comes for each batch, and an empty poll is a batch of zero events that saves no checkpoint |
+| A reactor makes an actor handler | `ActorReactions.projection(reactor, destination)(message)` changes a failed delivery into a storage error, so the checkpoint stays |
+
+### What is not proven
+
+External event stores, GraalVM Native Image and Wasm have no run here. The shared examples of J2.5 did not change, so the
+pair with MoonBit still covers only retry delays and one shipment.
+
 ## J3.1 — SignalR protocol, payload codecs, and typed hubs evidence
 
 The [SignalR hub journey](website/docs/journeys/signalr.md) covers Slice J3.1
@@ -3924,7 +4147,7 @@ ASP.NET Core does on a second signal.
 | `signalr-client` | Send with no reply | Send with no response | Wording |
 | `signalr-client` | Same source on three js hosts | Same program on three hosts | Node.js, Bun and Chromium run one linked script |
 | `signalr-client` | Browser WebSocket | Host with only the two globals | The transport needs `fetch` and `WebSocket` and nothing else of a browser |
-| `signalr-client` | Native WebSocket | None | No Scala Native transport yet |
+| `signalr-client` | Native WebSocket | Scala Native program | Since J3.6, on Linux. R613 has the rules of its network backend |
 | `signalr-compatibility` | Record to a .NET client | Record to a peer and back | Each pair runs it, not only the .NET client |
 
 Parity of `host-lifecycle`, `enclosing-host-controls`, `signalr-client` and
@@ -4104,6 +4327,240 @@ which the label `ci:macos` selects.
 Parity of `signalr-compatibility` stays `partial`. The open points are the 24 pairs of
 the source against sixteen here, a second server, the terminate runs on Windows, and the
 scenario name of J3.4.
+
+## J3.6 — the client on Scala Native
+
+The source has a native client and runs its native pairs on Linux and macOS. This slice
+gives `moon-lander-signalr-client` a network on Scala Native: the new module
+`moon-lander-signalr-client-net` with `KyoNetTransport` for Linux. The suite gets three
+pairs (`ours-native`, `aspnet10-native`, `aspnet11-native`) and the silent run
+`silent-native`, so it has nineteen pairs and four silent runs. The
+[module guide](website/docs/modules/signalr-client-net.md) tells how to link a program,
+and the [network guide](website/docs/journeys/signalr-network.md#the-client-transport-on-scala-native)
+how the transport behaves.
+
+### Where the client runs
+
+| System | The client | The suite |
+| --- | --- | --- |
+| Linux | Runs, on `epoll` | The four native runs run |
+| macOS | Refuses negotiate and the open with the cause `UnsupportedNetBackend`, and makes no connection | The four native runs are not run, with Kyo issue 2283 as the reason |
+| Windows | Does not link: `kyo-net` has no Scala Native backend there, and its C sources need `sys/socket.h` | The four native runs are not run, with the reason |
+
+A run that did not run is not counted as passed. `--require-signal-runs` of J3.5 is now
+`--require-runs`, because it names the system for the native runs too.
+
+**macOS.** The published `kyo-net_native0.5_3` 1.0.0-RC7 holds stubs in the place of its
+`kqueue` bindings, because Kyo generates them on Linux, which has no `sys/event.h`. So no
+Scala Native program opens a connection on macOS with it. The program of this port links
+there with the OpenSSL of Homebrew, and then each connection fails. This is
+[getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283), and
+[getkyo/kyo#2292](https://github.com/getkyo/kyo/pull/2292) is open for it. The owner
+decided on 2027-01-01 to ship the client for Linux and to add macOS with the Kyo release
+that holds the fix. The client refuses macOS by itself and does not ask `kyo-net`, so a
+new version of Kyo cannot turn macOS on with no evidence here. To turn it on, change
+`NetHost.transport`, `ClientPlan.of`, the link condition in `build.sbt` and the tests that
+name macOS, and run the suite there.
+
+**Windows.** [Issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99) tracks
+it. The source has no native pairs on Windows.
+
+### The network backend
+
+`kyo-net` prefers `io_uring` on a Linux machine that has it. A close there keeps the
+descriptor of a connection whose peer does not read: with 8 MiB queued it was still open
+after 3 seconds in 3 of 3 runs, and `epoll` freed it within 300 ms in 3 of 3. So the
+client takes `epoll`. `kyo-net` chooses one time for a process, and a program can have
+used it before, so the rule has three parts (R613):
+
+- When nothing chose a backend, the client names `epoll` before `kyo-net` loads.
+- When `kyo-net` read its name already, that name decides. Where it read none, `io_uring`
+  decides: if it can run on this machine or the process holds one, the client refuses.
+- A refused name does not load `kyo-net`.
+
+`judge` is the pure rule, and a table tests it. Each case of R613 needs a process of its
+own, so the native client program has a self-check, `mise run check:signalr-backend`, with
+expected outcomes that are written down and do not come from `judge`. CI runs it on a
+machine with a ring and on one without.
+
+### Differences from the source
+
+- macOS has no native run yet (see above).
+- The module is one of its own. `kyo-http` and `kyo-net` bring C sources that need
+  OpenSSL, and a program that uses the connection core only must not get them.
+- The trusted certificates on Scala Native are the files of OpenSSL and of the system, and
+  `SSL_CERT_FILE` and `SSL_CERT_DIR` add to them (R154).
+- The suite still has no server on Scala Native. It is the next slice, and with it the 24
+  pairs of the source.
+
+### Where it ran (rule 3)
+
+Each row ran on 2027-01-01 with no failure.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL (Ubuntu 26.04) | CI |
+| --- | --- | --- | --- |
+| `signalrClientNetNative` | Does not link there | 17 | Linux x64 in the job `Scala Native (protocols)`; macOS ARM64: 9, with the refusal in the place of the cases that connect |
+| `signalrCompatNative` | Does not link there | 58 | Linux x64 in the same job; macOS ARM64: 58 |
+| `mise run check:signalr-backend` | Not for this system | 3 of 3 with a ring, 3 of 3 without | Linux x64: 3 of 3 with a ring, 3 of 3 without |
+| `mise run check:signalr` | 16 of 16 pairs, 3 of 3 silent runs, 3 of 3 signal runs; 3 signal runs and 4 native runs not run | `ours-native` and `silent-native`: 19 scenarios and 3 checks | Linux x64: 19 of 19 pairs, 4 of 4 silent runs, 6 of 6 signal runs. macOS ARM64: 16 of 16, 3 of 3, 6 of 6, and 4 native runs not run |
+| `mise run test:jvm`, with `acceptance` | 1,935 tests in 33 projects | | Linux x64: 1,865 in 32 projects, before the merge of #96 and #98 |
+| `mise run test:js` | 1,804 tests in 32 projects | | |
+| `mise run test:native:protocols` | 841 tests in 15 projects, without the two that do not link, before that merge | | Linux x64: 915 in 17 projects, before that merge and without the last test of `NetHostTest` |
+
+The CI run is 53149420036 at the commit `c4bdaca`. In it `ours-native` passed 19 scenarios,
+`aspnet10-native` 17 and `aspnet11-native` 18, as the JVM pairs do. The macOS tests of the
+two Scala Native projects ran on a branch for this purpose, last in run 53158455821.
+No job of CI repeats them, because the macOS machines are few.
+
+### Mutations
+
+Each was caught by the named test or check and then taken back:
+
+| Mutation | Caught by |
+| --- | --- |
+| The client accepts `io_uring` | `check:signalr-backend --ring ready`: `after-http` and `io-uring` |
+| The probe of the ring always says no | Not a fault of its own: `after-http` is still refused, because the process holds a ring |
+| A project is missing from the Scala Native list of a task | The CI contract in `scripts/ci`, "every Scala Native project runs in exactly one half" |
+| A native run has a plan on macOS | `CompatLaws` R614, `ReportTest` R614 "macOS", the `@j36.report` scenario for macOS |
+| macOS gets the reason of Windows | `CompatLaws` R614, `ReportTest` R614 "macOS", the same scenario |
+
+### What the reviews found
+
+An adversarial review of the proposal found that it did not hold at first. What it
+changed, before any code:
+
+- The design judged one name in each case. A program that used `kyo-http` first would
+  have run on `io_uring`. The rule now knows which name decides.
+- The design said that a program can limit its trust with `SSL_CERT_FILE`. It cannot: the
+  variable adds certificates only.
+- The self-check took its expected outcomes from `judge`, which it tests. They are
+  written down now.
+- Two cases of R613 would never have run in CI, because that job has liburing. The
+  self-check now runs in two jobs.
+- A refused native run would have been counted as a signal run. Native runs have a type
+  and a count of their own.
+
+An independent review of the code gave 14 findings. All are closed:
+
+- The backend name was a `String`, and `judge` took a name that `kyo-net` no longer read.
+  The name now has a type, and a state says which one decides.
+- The exit code of the self-check was an `Int`, so a failed case could end with 0. The end
+  of a program is an enum now.
+- The self-check passed its HTTP case when no HTTP call had happened. It now proves the
+  call first.
+- The probe of the ring can say no when the process reached a limit. A ring that the
+  process holds now decides too.
+- TLS on macOS had no evidence. The client does not run there now.
+
+### What is not proven
+
+- musl and a Linux system other than Ubuntu.
+- A limit of locked memory that makes the ring probe fail on an old kernel. The check of
+  the rings that the process holds covers it by design, and no such machine ran it.
+- A failed TLS handshake leaves its TCP connection open, as on the JVM (J3.3 stage A).
+
+`signalr-client` and `signalr-compatibility` stay `partial`. The open points are the
+native client on macOS, the 24 pairs of the source against nineteen here, a second server
+on Scala Native, the terminate runs on Windows, and the scenario name of J3.4. A native
+client on Windows would go further than the source.
+
+## J3.7 — the server on Scala Native
+
+The server of the source runs as a native program, and its suite runs each client against
+it. This slice gives `moon-lander-signalr-server` a listener on Scala Native: the new
+module `moon-lander-signalr-server-net` with `HubServer` and `HubHosting` for Linux. The
+suite gets eleven pairs (`native-hub-…`) and two signal runs (`signal-int-native-hub`,
+`signal-term-native-hub`), so it has thirty pairs, four silent runs and eight signal runs.
+Each of the 24 pairs of the source has a counterpart. The
+[module guide](website/docs/modules/signalr-server-net.md) tells how to link a program,
+and the [network guide](website/docs/journeys/signalr-network.md#the-listener-on-scala-native)
+what a server needs.
+
+| Requirement | Evidence |
+| --- | --- |
+| R129, R144 on both targets | `HubServerContract` and `HubHostingContract` in `modules/signalr-server/.jvm-native`, run by the JVM and by `signalrServerNetNative` on Linux, and `LiveSignalRNetworkTckTest` on both |
+| R670, the backend | `NetBackendTest`, and `mise run check:signalr-backend` with a bind in each case and the new case `server-first` |
+| R671, memory | `ServerHostTest`, `HubServerTest` of Scala Native, and the loads `sessions` and `messages` of `mise run check:signalr-load` |
+| R672, pending connections | A law against a model that looks at each entry, a case with 200,000 entries in `RequestTest`, and the load `negotiations` |
+| R146, R159, R169, R614 | `CompatLaws`, `ReportTest`, `RunnerTest`, and the runs below |
+
+### What the pairs did not show
+
+A trial server passed each test and each pair, and ran out of memory after 3,888
+connections with a heap of 1 GB. There were two causes, and the trial and the review of the
+design each found one:
+
+- **Cancelled timers.** `Clock.live` of Kyo keeps a cancelled timer until its time. The
+  collectors of Scala Native do not move objects, so one small object that lives keeps the
+  memory around it from use. 50,000 cancelled timers held 1,185 MB, and 109 MB with a clock
+  that drops them at once. The listener binds with such a clock (`ServerHost.clockFor`).
+- **A walk over each pending connection.** `Negotiations.expire` looked at every pending
+  connection for each negotiate request and each connect request, on every target. The JVM
+  server of J3.2 had this fault too: its work for one request grew with the number of the
+  others. The registry now keeps the pending connections in the order of their time.
+
+The load run is the check for both. Each load failed without its cure:
+
+| Load | Limits | With the cures | Without its cure |
+| --- | --- | --- | --- |
+| `sessions`, 10,000 | 512 MB, 100 seconds | 196 MB. Passes at 256 MB too | Ended at 1 GB after 2,675 |
+| `messages`, 100,000 | 512 MB, 80 seconds | 255 MB. Passes at 256 MB too | Ended at 1 GB after about 26,000 and 34,000 |
+| `negotiations`, 30,000 | 4 GB, 30 seconds | 10 to 14 seconds, 1.9 GB. Passes at 2 GB too | 61 seconds |
+
+These are numbers of the CI machine (runs 53260623168 and 53262875185). Each limit has a
+factor of two to each side.
+
+A pending connection costs about 50 KB on Scala Native. A limit of 1 GB is not enough for
+30,000 of them in each run: one of seven ended after 20,598. The guide tells an operator to
+limit the rate of these requests. The layout of the registry makes no difference here: four
+of them gave the same spread.
+
+### Differences from the source
+
+- The server runs on Linux only. macOS waits for
+  [getkyo/kyo#2283](https://github.com/getkyo/kyo/issues/2283), and Windows has no backend
+  ([issue 99](https://github.com/moonrockz/moon-lander-scala/issues/99)). `bind` refuses
+  macOS and takes no port.
+- The second server of the source runs on wasm, and the second one here on the JVM.
+- The choice of the backend moved to `moon-lander-signalr-net`, which has no public type.
+  `kyo-net` chooses one time for a process, so the client and the server must not have a
+  rule each.
+
+### Where it ran (rule 3)
+
+Each row ran on 2027-01-02 with no failure.
+
+| Check | Windows ARM64 development machine | Linux ARM64 under WSL | CI, Linux x64 |
+| --- | --- | --- | --- |
+| `signalrNetNative`, `signalrServerNetNative` | Do not link there | 6 and 50 | In the job `Scala Native (protocols)` |
+| `mise run check:signalr-backend` | Not for this system | 4 of 4 without a ring | 4 of 4 with a ring, 4 of 4 without |
+| `mise run check:signalr` | Not run for this slice | Not run to its end: the machine ran out of memory | 30 of 30 pairs, 4 of 4 silent runs, 8 of 8 signal runs |
+| `mise run test:jvm`, with `acceptance` | 2,373 tests in 36 projects | | The job `Linux JVM and acceptance` |
+| `mise run test:js` | 2,209 tests in 35 projects | | |
+| `mise run test:native` | | | 2,258 tests in 37 projects |
+
+The suite and the Scala Native tests of CI are of run 53259502918. Later commits changed
+the load run, its texts and a merge of `main`.
+
+### What the review found
+
+An independent review of the code found one fault of the first rank and three of the
+second. Each is corrected:
+
+- The registry kept its keys in a queue and left the key of an attached connection in it.
+  One abandoned negotiate request then held the keys of each later connection. The order
+  now holds pending connections only, and an entry is either pending or attached.
+- The load run could pass with steps missing, when a client thread ended with an error.
+  It now counts the steps.
+- The numbers of steps and of clients were two plain integers that could be exchanged.
+- The arguments of the load run had no test.
+
+### Mutations
+
+| Mutation | Caught by |
+| --- | --- |
+| The clock of the listener keeps cancelled timers | `sessions` and `messages` of `check:signalr-load` |
+| A request looks at each pending connection | `negotiations` of `check:signalr-load` |
 
 ## J4.1 — Authorization evidence
 

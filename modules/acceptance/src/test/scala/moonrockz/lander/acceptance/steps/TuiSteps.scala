@@ -129,6 +129,25 @@ final class TuiSteps extends ScalaDsl with EN:
   When("I capture the commit editor with machine output")(() =>
     capture(Vector("--commit", "--machine"))
   )
+  When("I capture the scale explorer with plain output")(() =>
+    capture(Vector("--explorer", "--plain"))
+  )
+  When("I capture the scale explorer with machine output")(() =>
+    capture(Vector("--explorer", "--machine"))
+  )
+  Then("stderr summarizes the simulated scale explorer with zero escapes and zero native warnings") {
+    () =>
+      assert(
+        result.exists { r =>
+          r.status == 0 && r.out.isEmpty && !r.err.contains('\u001b') &&
+          !r.err.contains("WARNING:") &&
+          !r.err.contains("restricted method") &&
+          r.err.contains("Moon Lander scale explorer (simulated)") &&
+          r.err.contains("100000")
+        },
+        result
+      )
+  }
   Then("stderr summarizes the simulated commit draft with zero escapes") { () =>
     assert(
       result.exists { r =>
@@ -793,3 +812,72 @@ final class EditingNavigationSteps extends ScalaDsl with EN:
     assert(fuzzyChecks.nonEmpty && fuzzyChecks.forall(identity), fuzzyChecks)
   }
 end EditingNavigationSteps
+
+final class ScaleHighlightingSteps extends ScalaDsl with EN:
+  import moonrockz.lander.tui.*
+  import moonrockz.lander.tui.app.*
+  import moonrockz.lander.tui.demo.Explorer
+
+  private var scaleChecks = Vector.empty[Boolean]
+
+  When(
+    "I scroll a 100,000-row virtual list, highlight Unicode code across strategies and diff frames"
+  ) { () =>
+    // 1. O(visible) 100,000-row virtual list check
+    val count = ItemCount.parse(100_000).get
+    val heights = HeightIndex.uniform(count, PositiveRows.one)
+    var rendered = 0
+    val vApp = App[VirtualListState, VirtualListState](
+      VirtualListState(
+        selected = ItemIndex.parse(0),
+        anchor = ScrollAnchor.FollowTail,
+        overscan = Overscan.parse(2).get
+      ),
+      (_, next) => Action.Continue(next),
+      st =>
+        Kit.virtualList[VirtualListState](Id("vl"), st, heights) { (idx, _, _) =>
+          rendered += 1
+          moonrockz.lander.tui.View.line(s"row ${idx.index}")
+        }(onState = identity),
+      _ => true,
+      _ => moonrockz.lander.tui.View.empty
+    )
+    val mounted = TestApp(vApp, Viewport(Columns(40), Rows(10)))
+    val renderBudgetOk = rendered <= 14 && mounted.text.contains("row 99999")
+
+    // 2. Pluggable syntax highlighting (Lexical + Grammar + Semantic overlay) on Explorer
+    val exp = TestApp(Explorer.app, Viewport(Columns(100), Rows(20)))
+    val stepped = exp.press(Key.Up)
+    val damage = stepped.snapshot.diffCells(Some(exp.snapshot))
+    val patched = CellDiff.Grid.fromSnapshot(exp.snapshot).applyDamage(damage)
+    val exact = patched.equivalentTo(CellDiff.Grid.fromSnapshot(stepped.snapshot))
+
+    val composed = SyntaxHighlighter.compose(
+      LexicalHighlighter.scala,
+      SemanticHighlighter(
+        LanguageId.scala,
+        Vector(
+          SemanticSpan(
+            LineIndex.zero,
+            TokenSpan
+              .parse(ClusterOffset.parse(4).get, ClusterOffset.parse(7).get, SyntaxToken.Function)
+              .get
+          )
+        )
+      )
+    )
+    val hlLine = composed.highlight(Vector(PrintableCells.sanitize("val foo = 42 // 東京"))).head
+    val syntaxOk =
+      hlLine.tokenAt(ClusterOffset.zero).contains(SyntaxToken.Keyword) &&
+        hlLine.tokenAt(ClusterOffset.parse(4).get).contains(SyntaxToken.Function) &&
+        hlLine.tokenAt(ClusterOffset.parse(16).get).contains(SyntaxToken.Comment)
+
+    scaleChecks = Vector(renderBudgetOk, exact, syntaxOk)
+  }
+
+  Then(
+    "rendering stays visible-window bounded, highlights preserve precedence and cell patches match full repaints"
+  ) { () =>
+    assert(scaleChecks.nonEmpty && scaleChecks.forall(identity), scaleChecks)
+  }
+end ScaleHighlightingSteps

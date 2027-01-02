@@ -99,11 +99,14 @@ class WorkflowTest extends Test[Any]:
     val projects = project.findAllMatchIn(read("build.sbt")).map(_.group(1)).toList
     val tasks = read(".config/mise/config.toml").split("(?m)^(?=\\[)").toList
     def task(name: String) = tasks.filter(_.startsWith("[tasks.\"" + name + "\"]\n"))
+    // What the task runs on Linux and macOS, without what it runs on Windows in its place.
+    def runs(name: String) =
+      task(name).mkString.split("\n").filter(_.startsWith("run = ")).mkString("\n")
     val half = """^\[tasks\."test:native:(\w+)"\]""".r
     val halves = tasks.flatMap(half.findFirstMatchIn(_)).map(_.group(1))
     val tested = halves.flatMap { name =>
       """(\w+)Native/testFull""".r
-        .findAllMatchIn(task("test:native:" + name).mkString)
+        .findAllMatchIn(runs("test:native:" + name))
         .map(_.group(1))
     }
     assert(projects.nonEmpty && halves.size == 2)
@@ -135,11 +138,22 @@ class WorkflowTest extends Test[Any]:
     // Without a limit the test programs of one project can take all memory that Windows has.
     assert(runner.contains("$env:GC_MAXIMUM_HEAP_SIZE = '4G'"))
     assert(runner.contains("[test-counts") && runner.contains("[error"))
+    // `kyo-net` has no Scala Native backend for Windows, so the projects that link it stay out.
+    val notOnWindows =
+      List("signalrNet", "signalrServerNet", "signalrClientNet", "signalrCompat")
+    assert(notOnWindows.diff(tested) == Nil, "an exception that names no project")
     halves.foreach { name =>
-      val linuxTask = task("test:native:" + name).mkString
+      val linuxTask = runs("test:native:" + name)
       val windowsTask = task("test:windows-native:" + name).mkString
       val test = """(\w+)Native/testFull""".r
-      val expected = test.findAllMatchIn(linuxTask).map(_.group(1)).toList
+      val onLinux = test.findAllMatchIn(linuxTask).map(_.group(1)).toList
+      val expected = onLinux.diff(notOnWindows)
+      // A local run of the half on Windows takes the list of Windows, and there is no third list.
+      val whole = task("test:native:" + name).mkString
+      val local = whole.contains("run_windows = [") &&
+        whole.contains("\"mise run test:windows-native:" + name + "\"")
+      assert(local == (expected != onLinux), name)
+      assert(test.findAllMatchIn(whole).size == onLinux.size, name)
       assert(windowsTask.contains("scripts/ci/windows-native.ps1"))
       assert(test.findAllMatchIn(windowsTask).map(_.group(1)).toList == expected)
     }
@@ -197,15 +211,34 @@ class WorkflowTest extends Test[Any]:
     assert(action.contains("- run: mise run check:signalr\n      shell: bash"))
     val task = read("mise-tasks/check/signalr")
     val systems = List(
-      "Linux) required=\" --require-signal-runs linux\"",
-      "Darwin) required=\" --require-signal-runs macos\"",
-      "required=\" --require-signal-runs windows\""
+      "Linux)\n    required=\" --require-runs linux\"",
+      "Darwin) required=\" --require-runs macos\"",
+      "required=\" --require-runs windows\""
     )
     systems.foreach(line => assert(task.contains(line), line))
     assert(task.contains("MINGW* | MSYS*)"))
     // The console program is built on each system, and tests itself where it runs.
     assert(task.contains("dotnet build ConsoleEvents "))
     assert(task.contains("ConsoleEvents.dll check"))
+    // The Linux job has the liburing headers, so the self-check of the client has to find a ring.
+    assert(action.contains("sudo apt-get install --yes --no-install-recommends liburing-dev"))
+    assert(action.contains("SIGNALR_RING: ${{ runner.os == 'Linux' && 'ready' || '' }}"))
+    assert(task.contains("    mise run check:signalr-backend\n"))
+    val backend = read("mise-tasks/check/signalr-backend")
+    List(
+      "check no-name",
+      "check server-first",
+      "check after-http",
+      "KYO_NET_BACKEND=io_uring check io-uring"
+    ).foreach(line => assert(backend.contains("\n" + line + "\n"), line))
+    // The job with no liburing runs the same cases and has to find no ring.
+    val native = workflow.substring(workflow.indexOf("\n  native:"), workflow.indexOf("\n  tck:"))
+    assert(native.contains("run: mise run check:signalr-backend\n"))
+    assert(native.contains("SIGNALR_RING: missing\n") && !native.contains("liburing-dev"))
+    // The load run is in the job that each change of a SignalR module selects.
+    assert(
+      action.contains("    - if: runner.os == 'Linux'\n      run: mise run check:signalr-load\n")
+    )
     assert(task.trim.endsWith("exec sbt \"signalrCompatJVM/run $*$required\""))
   }
 end WorkflowTest

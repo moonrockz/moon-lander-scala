@@ -107,14 +107,14 @@ class ConfiguredHostTest extends Test[Async]:
         (
           "a command that fails",
           SignalSource.Quiet,
-          program(ServicePlan.empty[Unit], Abort.fail(HostedCommandError.Failed)),
+          program(ServicePlan.empty[Unit], Abort.fail(HostedCommandError.Failed())),
           1,
-          StopReason.Failed(Fault.Command)
+          StopReason.Failed(Fault.Command())
         ),
         (
           "a hook that fails",
           SignalSource.Quiet,
-          program(plan(Phase.Stop -> (_ => Abort.fail(HostedCommandError.Failed)))),
+          program(plan(Phase.Stop -> (_ => Abort.fail(HostedCommandError.Failed())))),
           1,
           StopReason.Completed
         ),
@@ -215,7 +215,7 @@ class ConfiguredHostTest extends Test[Async]:
           _ <- time.awaitPendingSleepers(1)
           _ <- time.advance(1000.millis, Duration.Zero)
           result <- run.get
-        yield assert(result.outcome.faults.contains(Fault.Timeout))
+        yield assert(result.outcome.faults.contains(Fault.Timeout(must(TimeLimit.ofMillis(1000)))))
       }
     }
 

@@ -1,8 +1,8 @@
 name: Run the SignalR peers
 description: >-
   Run the SignalR modules against real peers: ASP.NET Core hubs and .NET clients on two runtimes,
-  the official JavaScript client in Node.js and Bun, and the Scala.js client in Node.js, Bun and
-  Chromium.
+  the official JavaScript client in Node.js and Bun, the Scala.js client in Node.js, Bun and
+  Chromium, and on Linux the client and the hub of Scala Native.
 runs:
   using: composite
   steps:
@@ -17,6 +17,20 @@ runs:
     - run: npx --no-install playwright install --with-deps chromium
       shell: bash
       working-directory: signalr-peers/js
+    # With these headers `kyo-net` compiles its io_uring code, which is the case that our programs
+    # have to keep away from. The job of the Scala Native tests has none of them.
+    - if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install --yes --no-install-recommends liburing-dev
+      shell: bash
     # The task is a POSIX shell file, and it reads the system with `uname`.
     - run: mise run check:signalr
+      shell: bash
+      env:
+        SIGNALR_RING: ${{ runner.os == 'Linux' && 'ready' || '' }}
+    # It loads the hub of the Scala Native program that the task above linked. Each pull request that
+    # changes a SignalR module runs this job.
+    - if: runner.os == 'Linux'
+      run: mise run check:signalr-load
       shell: bash

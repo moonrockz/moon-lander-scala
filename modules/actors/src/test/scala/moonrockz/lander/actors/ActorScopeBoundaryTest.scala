@@ -400,40 +400,83 @@ class ActorScopeBoundaryTest extends Test[Async]:
 
   "R594 J213-6 acquireRelease releases at cancellation boundary and cleanup errors do not skip remaining steps" in check {
     val work = actorName("setup")
-    Actors.scope { scope =>
-      for
-        acqEntered <- gate
-        acqRelease <- gate
-        released <- AtomicRef.init(Vector.empty[String])
-        pending <- scope.beginWith[Int, Int](
-          setup =>
-            for
-              _ <- setup.onStop(released.updateAndGet(_ :+ "first-registered").unit)
-              _ <- setup.onStop(
-                released
-                  .updateAndGet(_ :+ "failing-second")
-                  .andThen(Abort.fail(new RuntimeException("cleanup boom")))
+    for
+      stopRequested <- gate
+      hooks = new LocalActorScope.Hooks(
+        afterStopRequested = () => stopRequested.completeUnitDiscard
+      )
+      scope <- Scope.acquireRelease(Sync.defer(new LocalActorScope.Impl(Actors, hooks)))(_.close)
+      _ <-
+        for
+          acqEntered <- gate
+          acqRelease <- gate
+          released <- AtomicRef.init(Vector.empty[String])
+          pending <- scope.beginWith[Int, Int](
+            setup =>
+              for
+                _ <- setup.onStop(released.updateAndGet(_ :+ "first-registered").unit)
+                _ <- setup.onStop(
+                  released
+                    .updateAndGet(_ :+ "failing-second")
+                    .andThen(Abort.fail(new RuntimeException("cleanup boom")))
+                )
+                _ <- setup.acquireRelease(
+                  acqEntered.completeUnitDiscard.andThen(acqRelease.get).andThen("resource-3")
+                )(r => released.updateAndGet(_ :+ s"released-$r").unit)
+              yield 0,
+            name = Some(work),
+            cleanupLimit = seconds(10)
+          )((_, s, m) => Next.Continue(s + m))
+          _ <- acqEntered.get
+          cancelling <- Fiber.init(pending.cancel)
+          // Startup must not win the race: it would announce the actor and fail the scope.
+          _ <- stopRequested.get
+          _ <- acqRelease.completeUnitDiscard
+          _ <- cancelling.get
+          log <- released.get
+          reused <- scope.start[Int, Int](0, name = Some(work))((s, m) => Next.Continue(s + m))
+        yield
+          assert(log.contains("released-resource-3"))
+          assert(log.contains("failing-second"))
+          assert(log.contains("first-registered"))
+          assert(log.indexOf("failing-second") < log.indexOf("first-registered"))
+          assert(reused.address.name.contains(work))
+    yield ()
+    end for
+  }
+
+  "R594 Interrupting startWith right after launch cancels startup and frees name for reuse" in check {
+    val work = actorName("interrupted-after-launch")
+    for
+      go <- gate
+      releasedName <- gate
+      interruptCreator <- AtomicRef.init[() => Unit < Sync](() => ())
+      hooks = new LocalActorScope.Hooks(
+        afterLaunch = () => interruptCreator.get.map(_()),
+        afterRelease = () => releasedName.completeUnitDiscard
+      )
+      impl = new LocalActorScope.Impl(Actors, hooks)
+      _ <- Scope.acquireRelease(Sync.defer(impl))(_.close).map { scope =>
+        for
+          creator <- Fiber.initUnscoped(
+            go.get.andThen(
+              scope.startWith[Int, Int](_ => Async.never, name = Some(work))((_, s, m) =>
+                Next.Continue(s + m)
               )
-              _ <- setup.acquireRelease(
-                acqEntered.completeUnitDiscard.andThen(acqRelease.get).andThen("resource-3")
-              )(r => released.updateAndGet(_ :+ s"released-$r").unit)
-            yield 0,
-          name = Some(work),
-          cleanupLimit = seconds(10)
-        )((_, s, m) => Next.Continue(s + m))
-        _ <- acqEntered.get
-        cancelling <- Fiber.init(pending.cancel)
-        _ <- acqRelease.completeUnitDiscard
-        _ <- cancelling.get
-        log <- released.get
-        reused <- scope.start[Int, Int](0, name = Some(work))((s, m) => Next.Continue(s + m))
-      yield
-        assert(log.contains("released-resource-3"))
-        assert(log.contains("failing-second"))
-        assert(log.contains("first-registered"))
-        assert(log.indexOf("failing-second") < log.indexOf("first-registered"))
-        assert(reused.address.name.contains(work))
-    }
+            )
+          )
+          _ <- interruptCreator.set(() => creator.interrupt.unit)
+          _ <- go.completeUnitDiscard
+          outcome <- creator.getResult
+          _ <- Async.timeout(10.seconds)(releasedName.get)
+          _ <- interruptCreator.set(() => ())
+          reused <- scope.start[Int, Int](0, name = Some(work))((s, m) => Next.Continue(s + m))
+        yield
+          assert(outcome.isPanic)
+          assert(reused.address.name.contains(work))
+      }
+    yield ()
+    end for
   }
 
   "R594 Interrupting startWith cancels pending startup, runs cleanup, suppresses events, and frees name for reuse" in check {

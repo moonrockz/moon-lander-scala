@@ -5,6 +5,7 @@ import moonrockz.lander.testkit.LongFor.*
 import kyo.test.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.testkit.must
+import moonrockz.lander.testkit.Waits
 
 private[tck] trait ScheduleParityCases:
   self: ActorPlatformContract =>
@@ -145,16 +146,17 @@ private[tck] trait ScheduleParityCases:
                   .sendAfter(target, ms(1000), n)
                   .andThen(owner.sendAfter(target, ms(1000), n).map(_.cancel))
               }
-              before <- owner.active.map(_.value)
+              // A timer leaves the counts just after its `cancel` or scope exit returns.
+              before <- Waits.eventually(owner.active.map(_.value))(_ == 50)
               _ <- time.advance(ms(1000))
               _ <- await(owner.active.map(_ == ActorCount.zero))
-              empty <- time.pending.map(_.value)
+              empty <- Waits.eventually(time.pending.map(_.value))(_ == 0)
               _ <- owner.sendAfter(target, ms(1000), 1)
               _ <- owner.sendRepeated(target, ActorSchedule.fixed(ms(1000)), 2)
               left <- time.pending.map(_.value)
             yield (before, empty, left)
           }
-          after <- time.pending.map(_.value)
+          after <- Waits.eventually(time.pending.map(_.value))(_ == 0)
         yield assert(counts == (50, 0, 2) && after == 0)
       }
     }

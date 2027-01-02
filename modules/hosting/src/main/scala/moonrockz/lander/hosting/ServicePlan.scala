@@ -20,15 +20,42 @@ enum SignalKind(val haltStatus: Int):
   case Terminate extends SignalKind(143)
   case Quit extends SignalKind(131)
 
+/** A text of the program that its host may show to people as it is, such as in a report and in the
+  * log. Give it no secret, and no message of an exception that can hold one.
+  */
+final case class PublicText(value: String) derives CanEqual
+
+/** How a command, a hook, a worker or a handler ends with no success.
+  *
+  * With a `text` the program says why, and the report shows the text. An exception has no such
+  * text, so the report says only what failed.
+  */
 enum HostedCommandError:
-  case Usage, Failed, StopRequested
+  /** The program was called in a wrong way. The run ends with 2. */
+  case Usage(text: Option[PublicText] = None)
+
+  /** The work failed. The run ends with 1. */
+  case Failed(text: Option[PublicText] = None)
+
+  /** The work saw the stop request and ended. This is not a fault. */
+  case StopRequested
+
+  /** A configuration value is wrong. The run ends with 2. */
   case Configuration(error: ConfigError)
 
+/** What went wrong in a run. `text` is the one that the program gave with
+  * `HostedCommandError.Failed` or `HostedCommandError.Usage`.
+  */
 enum Fault:
-  case Hook(name: ServiceName, phase: Phase)
-  case Worker(name: ServiceName)
-  case Observer(event: Lifetime)
-  case Command, Usage, Timeout, SignalOwnership, Source
+  case Hook(name: ServiceName, phase: Phase, text: Option[PublicText] = None)
+  case Worker(name: ServiceName, text: Option[PublicText] = None)
+  case Observer(event: Lifetime, text: Option[PublicText] = None)
+  case Command(text: Option[PublicText] = None)
+  case Usage(text: Option[PublicText] = None)
+
+  /** The hooks that stop a run took longer than `limit` together. */
+  case Timeout(limit: TimeLimit)
+  case SignalOwnership, Source
   case Configuration(error: ConfigError)
 
 enum StopReason:
@@ -52,7 +79,7 @@ final case class Outcome(
   /** Usage or configuration (2), any other fault (1), the status of the application, or 0. */
   def status: Int =
     val misuse = faults.exists {
-      case Fault.Usage | Fault.Configuration(_) => true
+      case Fault.Usage(_) | Fault.Configuration(_) => true
       case _ => false
     }
     if misuse then 2
@@ -81,6 +108,8 @@ trait RunContext[S] extends StopToken:
   def cancelled: Boolean < Sync = reason.map(_.nonEmpty)
   def check: Unit < (Sync & Abort[HostedCommandError]) =
     cancelled.map(stop => if stop then Abort.fail(HostedCommandError.StopRequested) else ())
+
+  /** Give the run an exit code. The last call counts, also one of a hook that stops. */
   def exit(code: ExitCode): Unit < Sync
   def on(event: Lifetime)(handler: => Operation): Unit < Async
   def fork(name: ServiceName)(body: => Work): Unit < (Scope & Async & Abort[HostedCommandError])
@@ -130,6 +159,16 @@ final class ServicePlan[S] private (
       case None =>
         Result.succeed(new ServicePlan(services :+ service, index.updated(key, service.name)))
 
+  /** Parse `name`, and add a service with it. */
+  def add(
+      name: String,
+      hooks: Map[Phase, Hook[S]]
+  ): Result[RegistrationError, ServicePlan[S]] =
+    ServiceName.parse(name) match
+      case Result.Success(parsed) => add(Service(parsed, hooks))
+      case Result.Failure(error) => Result.fail(RegistrationError.InvalidName(error))
+      case Result.Panic(error) => throw error
+
   def run(
       app: AppName,
       state: S,
@@ -140,7 +179,7 @@ final class ServicePlan[S] private (
       observe: HostEvent => Unit < Async
   )(command: RunContext[S] => Work): Outcome < Async =
     Fiber.Promise.init[Unit, Any].map { wake =>
-      val control = new RunState(wake, false, None)
+      val control = new RunState(wake, None)
       Sync.ensure(control.close) {
         Scope
           .run {

@@ -13,7 +13,11 @@ abstract class EventingContract
     with StreamCases
     with ProjectionCases
     with HostingCases
-    with MediatorCases:
+    with MediatorCases
+    with NotifyCases
+    with DecideCases
+    with ProjectCases
+    with HostCases:
   def newStore: EventStore < Async
   def newCheckpoints: CheckpointStore < Async
 
@@ -21,7 +25,8 @@ abstract class EventingContract
       AssertScope
   ): Unit < Async =
     Scope.run(Abort.run[Any](body)).map(_.foldError(identity, e => fail(e.toString)))
-  private[tck] def gate = Fiber.Promise.init[Unit, Any]
+  private[tck] type Gate = Fiber.Promise[Unit, Any]
+  private[tck] def gate: Gate < Sync = Fiber.Promise.init[Unit, Any]
   private[tck] val stream = must(StreamId.parse("order-99"))
   private[tck] val projection = must(ProjectionName.parse("shipping"))
   private[tck] val kind = must(EventType.parse("placed"))
@@ -47,6 +52,12 @@ abstract class EventingContract
       ref.updateAndGet(_ + 1).map(n => must[IdentifierError, EventId](EventId.parse(s"event-$n")))
     )
   }
+
+  /** The position of event `n` in the log, from one. A store can leave gaps between positions. */
+  private[tck] def position(store: EventStore, n: Int) =
+    store
+      .readAll(ReadAllOptions.default)
+      .map(rows => Maybe.fromOption(rows.lift(n - 1)).map(_.globalPosition))
   private[tck] def runner(store: EventStore) = ids.map(gen => DeciderRunner(store, decide, gen))
 
   "J2.4.place R105 all rows are durable before notification two fails" in check {
@@ -73,7 +84,7 @@ abstract class EventingContract
       result match
         case Result.Failure(f: PostCommitFailure) =>
           assert(f.streamId == stream && f.lastVersion.toLong == 3)
-          assert(f.position.index == 1 && f.position.count == 3)
+          assert(f.position.index == 1 && f.position.count.value == 3)
           assert(!f.toString.contains("secret"))
         case _ => fail("missing post-commit failure")
   }

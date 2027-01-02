@@ -105,14 +105,14 @@ abstract class EnclosingParityContract extends Test[Async]:
         )
         owner = service("owner", Phase.Stopping -> (_.control.stopFromEmbedder()))
         failed <- plan(recorded("a", t, reasons), recorded("b", t, reasons), owner)
-          .run(app, ())(_ => ())(_ => Abort.fail(HostedCommandError.Failed))
+          .run(app, ())(_ => ())(_ => Abort.fail(HostedCommandError.Failed()))
         trace <- t.get
         seen <- reasons.get
       yield
         assert(requested.outcome.reason == StopReason.Requested && requested.selected.value == 0)
-        val failure = StopReason.Failed(Fault.Command)
+        val failure = StopReason.Failed(Fault.Command())
         assert(failed.outcome.reason == failure && failed.selected.value == 1)
-        assert(failed.outcome.faults == Vector(Fault.Command))
+        assert(failed.outcome.faults == Vector(Fault.Command()))
         assert(seen == Vector.fill(2)(Some(failure)))
         assert(trace == Vector("a.start", "b.start") ++ cleanup)
     }
@@ -146,8 +146,8 @@ abstract class EnclosingParityContract extends Test[Async]:
     }
   }
 
-  /** A command that only polls, with no point where another fiber can run. The stop interrupts it,
-    * so it says that its loop ended in the same step as the loop.
+  /** A command that only polls, with no point where another fiber can run. The stop interrupts it
+    * between two steps, so one step publishes the signal, polls and says that the loop ended.
     */
   private def polling(kind: SignalKind) =
     for
@@ -158,9 +158,9 @@ abstract class EnclosingParityContract extends Test[Async]:
       result <- plan(recorded("a", t, reasons), recorded("b", t, reasons))
         .run(app, (), SignalSource.External(reader(flag)))(_ => ()) { ctx =>
           note(t, "ready")
-            .andThen(flag.set(Some(kind)))
             .andThen(Sync.defer {
               val token = ctx.control.token
+              Callbacks.evaluate(flag.set(Some(kind)))
               while !token.stopRequestedNow() do ()
               import kyo.AllowUnsafe.embrace.danger
               polled.unsafe.completeUnitDiscard()
@@ -185,6 +185,44 @@ abstract class EnclosingParityContract extends Test[Async]:
         assert(trace == Vector("a.start", "b.start", "ready") ++ cleanup)
       }
     }
+
+  "R650 Checks that synchronous code can poll" - {
+    "Embedder probe" in {
+      for
+        t <- AtomicRef.init(Vector.empty[String])
+        reasons <- AtomicRef.init(Vector.empty[Option[StopReason]])
+        flag <- AtomicRef.init(Option.empty[SignalKind])
+        seen <- AtomicRef.init(Vector.empty[Boolean])
+        look = (ctx: RunContext[Unit]) =>
+          Callbacks.evaluate(ctx.cancelled.map(now => seen.updateAndGet(_ :+ now)).unit)
+        result <- plan(recorded("a", t, reasons))
+          .run(app, (), SignalSource.External(reader(flag)))(_ => ())(ctx =>
+            // One step, because the host can interrupt the command after the signal.
+            Sync.defer {
+              look(ctx)
+              Callbacks.evaluate(flag.set(Some(SignalKind.Terminate)))
+              look(ctx)
+            }
+          )
+        trace <- t.get
+        polled <- seen.get
+      yield
+        assert(polled == Vector(false, true))
+        assert(trace == Vector("a.start", "a.stopping", "a.stop", "a.stopped"))
+        assert(result.outcome.reason == StopReason.Signal(SignalKind.Terminate))
+    }
+
+    "Command stops the host" in {
+      for
+        t <- AtomicRef.init(Vector.empty[String])
+        reasons <- AtomicRef.init(Vector.empty[Option[StopReason]])
+        result <- plan(recorded("a", t, reasons)).run(app, ())(_ => ())(_.requestStop)
+        trace <- t.get
+      yield
+        assert(trace == Vector("a.start", "a.stopping", "a.stop", "a.stopped"))
+        assert(result.outcome.reason == StopReason.Requested && result.selected.value == 0)
+    }
+  }
 
   "R364 Explicit signal ownership" - {
     "Repeated external reads" in {

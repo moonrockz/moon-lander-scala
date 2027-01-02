@@ -54,6 +54,8 @@ class ObservationTest extends Test[Async]:
       assert(
         events.head.context.map(_.name).toSet == Set(
           "eventing.error_kind",
+          "eventing.disposition",
+          "eventing.codec_error",
           "eventing.event_type",
           "eventing.projection",
           "eventing.correlation_id",
