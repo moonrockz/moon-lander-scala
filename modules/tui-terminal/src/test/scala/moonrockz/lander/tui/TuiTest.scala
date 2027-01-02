@@ -714,4 +714,547 @@ class TuiTest extends Test[Async]:
       .andThen(runInteractive("cq"))
       .andThen(runInteractive("c\u0003"))
   }
+
+  "JScale.diff R55 Screen.drawCells frames Repaint and multi-patch with DEC 2026, omits it for 1 patch, orders BCE reset and saves wire bytes" in {
+    import moonrockz.lander.tui.app.{CellDamage, CellSpanPatch, Snapshot, TailErase}
+
+    def captureDraw(palette: Palette)(fn: Screen => Unit): String =
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(16)
+      val terminal = new DumbTerminal(pump, out)
+      terminal.setSize(new Size(101, 10))
+      val screen = new Screen(new Device(terminal, () => ()), palette, MouseTracking.Off)
+      try fn(screen)
+      finally screen.close()
+      out.toString(UTF_8)
+
+    val size = Viewport(Columns(100), Rows(4))
+    val baseLine = Line.styled("a" * 50, Style.bold.fg(Ink.Cyan)) ++ Line.styled(
+      "b" * 50,
+      Style.default.fg(Ink.Green)
+    )
+    val editedLine =
+      Line.styled("a" * 49 + "X", Style.bold.fg(Ink.Cyan)) ++ Line.styled(
+        "b" * 50,
+        Style.default.fg(Ink.Green)
+      )
+    val snap1 = Snapshot(size, View(Vector(baseLine, Line.plain("row1"))))
+    val snap2 = Snapshot(size, View(Vector(editedLine, Line.plain("row1"))))
+    val snap3 = Snapshot(size, View(Vector(editedLine, Line.plain("row2"))))
+
+    // 1. Repaint wraps in DEC Mode 2026
+    val repaintOut = captureDraw(Colorful)(_.drawCells(snap1.diffCells(None)))
+    assert(repaintOut.startsWith("\u001b[?2026h\u001b[2J"))
+    assert(repaintOut.endsWith("\u001b[?2026l"))
+
+    // 2. Empty patches emit zero bytes
+    val emptyOut = captureDraw(Colorful)(_.drawCells(snap1.diffCells(Some(snap1))))
+    assert(emptyOut.isEmpty)
+
+    // 3. Single-patch edit omits DEC Mode 2026 and emits strictly fewer bytes than whole-row Screen.draw
+    val singleDamage = snap2.diffCells(Some(snap1))
+    val singleCellOut = captureDraw(Colorful)(_.drawCells(singleDamage))
+    val wholeRowOut = captureDraw(Colorful)(_.draw(snap2.diff(Some(snap1))))
+    assert(!singleCellOut.contains("\u001b[?2026h") && !singleCellOut.contains("\u001b[?2026l"))
+    assert(
+      singleCellOut.length < wholeRowOut.length,
+      s"cell=${singleCellOut.length} row=${wholeRowOut.length}"
+    )
+
+    // 4. Multi-patch update wraps in DEC Mode 2026
+    val multiDamage = snap3.diffCells(Some(snap1))
+    val multiOut = captureDraw(Colorful)(_.drawCells(multiDamage))
+    assert(multiOut.startsWith("\u001b[?2026h") && multiOut.endsWith("\u001b[?2026l"))
+
+    // 5. BCE safety: ClearToEol always emits \u001b[0m before \u001b[K
+    val bcePatch = CellDamage.Patches(
+      Vector(
+        CellSpanPatch(
+          Rows(0),
+          Columns(0),
+          Vector(
+            TextRun(PrintableCells.sanitize("hi"), Tone.Normal, Some(Style.default.bg(Ink.Blue)))
+          ),
+          TailErase.ClearToEol
+        )
+      )
+    )
+    val bceOut = captureDraw(Colorful)(_.drawCells(bcePatch))
+    val resetIdx = bceOut.indexOf("\u001b[0m")
+    val eraseIdx = bceOut.indexOf("\u001b[K")
+    assert(resetIdx >= 0 && eraseIdx == resetIdx + 4, s"bceOut=${bceOut.replace("\u001b", "ESC")}")
+    succeed
+  }
+
+  "JScale.events R56 TickInterval checks bounds and cannot be exchanged with raw Duration" in {
+    assert(TickInterval.parse(Duration.Zero).isEmpty)
+    assert(TickInterval.parse((-5).millis).isEmpty)
+    assert(TickInterval.parse(Duration.Infinity).isEmpty)
+    assert(TickInterval.parse(1.millis).map(_.duration).contains(1.millis))
+    assert(TickInterval.parse(50.millis).map(_.duration).contains(50.millis))
+    assert(!typeChecks("""val bad: TickInterval = 50.millis"""))
+    succeed
+  }
+
+  "JScale.events R56 Tui.runEventDriven Plain and Silent check finished before reading channel and exit cleanly on close" in {
+    import moonrockz.lander.tui.app.{Action, App, View as Ui}
+
+    // 1. Idle-initial app with OPEN empty channel exits immediately without blocking
+    val idleApp = App[Int, Int](
+      0,
+      (s, m) => Action.Continue(s + m),
+      s => Ui.text(s"v=$s"),
+      _ => true,
+      s => View.line(s"Idle=$s")
+    )
+    val checkIdle = Scope.run {
+      for
+        ch <- Channel.init[Int](4)
+        plainSummary = Vector.newBuilder[String]
+        p <- driveEventDriven(idleApp, ch, Plain, fail("acquire"), v => plainSummary += v.text)
+        s <- driveEventDriven(idleApp, ch, Silent, fail("acquire"), _ => fail("silent"))
+        n <- driveEventDriven(
+          idleApp,
+          ch,
+          Interactive(Mono),
+          None,
+          v => plainSummary += v.text
+        )
+      yield
+        assert(p == 0 && s == 0 && n == 0)
+        assert(plainSummary.result() == Vector("Idle=0", "Idle=0"))
+    }
+
+    // 2. Unfinished app drains FIFO messages and finishes cleanly when channel closes
+    val checkClose = Scope.run {
+      val seenThree = new java.util.concurrent.CountDownLatch(1)
+      val streamingApp = App[Vector[Int], Int](
+        Vector.empty,
+        (s, m) =>
+          val next = s :+ m
+          if next.size == 3 then seenThree.countDown()
+          Action.Continue(next)
+        ,
+        s => Ui.text(s"n=${s.size}"),
+        _ => false,
+        s => View.line(s"Sum=${s.sum}")
+      )
+      for
+        ch <- Channel.init[Int](8)
+        summaries = Vector.newBuilder[String]
+        running <- Fiber.init(
+          driveEventDriven(streamingApp, ch, Plain, fail("acquire"), v => summaries += v.text)
+        )
+        _ <- ch.put(10)
+        _ <- ch.put(20)
+        _ <- ch.put(30)
+        _ <- Sync.defer {
+          val _ = seenThree.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        _ <- ch.close
+        end <- running.get
+      yield
+        assert(end == Vector(10, 20, 30))
+        assert(summaries.result() == Vector("Sum=60"))
+      end for
+    }
+
+    checkIdle.andThen(checkClose)
+  }
+
+  "JScale.events R56 Tui.runEventDriven delivers concurrent bursts with zero drops, strict FIFO, batched views, zero idle redraws and WINCH wake" in {
+    import moonrockz.lander.tui.app.{Action, App, Key, View as Ui}
+    import org.jline.terminal.Terminal
+
+    // Part A: Concurrent 500-message + interleaved keystrokes zero-drop FIFO stress test
+    val stressCheck = Scope.run {
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(1024)
+      val terminal = new DumbTerminal(pump, out)
+      terminal.setSize(new Size(60, 8))
+      var restores = 0
+      val total = 500
+
+      enum Ev:
+        case Num(n: Int)
+        case KeyHit(c: Char)
+        case Quit
+
+      final case class St(nums: Vector[Int] = Vector.empty, keys: String = "")
+
+      val program = App[St, Ev](
+        St(),
+        (s, m) =>
+          m match
+            case Ev.Num(n) => Action.Continue(s.copy(nums = s.nums :+ n))
+            case Ev.KeyHit(c) => Action.Continue(s.copy(keys = s.keys + c))
+            case Ev.Quit => Action.Exit(s)
+        ,
+        s => Ui.text(s"nums=${s.nums.size} keys=${s.keys}"),
+        _ => false,
+        _ => View.empty,
+        (_, k) =>
+          k match
+            case Key.Text('q') => Some(Ev.Quit)
+            case Key.Text(c) => Some(Ev.KeyHit(c))
+            case _ => None
+      )
+
+      for
+        ch <- Channel.init[Ev](64)
+        writer <- Scope.acquireRelease(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close()))
+        doneCount <- Fiber.Promise.init[Unit, Any]
+        // Producer pushes 1..500 concurrently while typing keys into the terminal
+        _ <- Fiber.init {
+          Kyo
+            .foreachDiscard(Vector.range(1, total + 1)) { i =>
+              val keyStep: Unit < Sync =
+                if i == 100 then Sync.defer { writer.write("a".getBytes(UTF_8)); writer.flush() }
+                else if i == 250 then
+                  Sync.defer { writer.write("b".getBytes(UTF_8)); writer.flush() }
+                else if i == 400 then
+                  Sync.defer { writer.write("c".getBytes(UTF_8)); writer.flush() }
+                else Kyo.unit
+              ch.put(Ev.Num(i)).andThen(keyStep)
+            }
+            .andThen(doneCount.completeUnitDiscard)
+        }
+        // Once all 500 are queued & channel closes, wait briefly then quit
+        running <- Fiber.init(
+          driveEventDriven(
+            program,
+            ch,
+            Interactive(Mono),
+            Some(new Device(terminal, () => restores += 1)),
+            _ => fail("summary"),
+            MouseTracking.All
+          )
+        )
+        _ <- doneCount.get
+        // Put sentinel message after 500 so Quit can only execute once 1..500 are strictly delivered
+        _ <- ch.put(Ev.Quit)
+        end <- running.get
+      yield
+        assert(end.nums == Vector.range(1, total + 1), s"got ${end.nums.size} items")
+        assert(restores == 1)
+      end for
+    }
+
+    // Part B: Zero idle redraws in OnDemand mode + immediate SIGWINCH wakeup + burst batching
+    val idleAndWinchCheck = Scope.run {
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(1024)
+      val terminal = new DumbTerminal(pump, out)
+      terminal.setSize(new Size(50, 8))
+      var restores = 0
+      val viewCalls = new java.util.concurrent.atomic.AtomicInteger(0)
+
+      enum Msg:
+        case Inc(n: Int)
+        case Quit
+
+      val program = App[Int, Msg](
+        0,
+        (s, m) =>
+          m match
+            case Msg.Inc(n) => Action.Continue(s + n)
+            case Msg.Quit => Action.Exit(s)
+        ,
+        s =>
+          viewCalls.incrementAndGet()
+          Ui.text(s"Count=$s")
+        ,
+        _ => true,
+        _ => View.empty,
+        (_, k) => Option.when(k == Key.Text('q'))(Msg.Quit)
+      )
+
+      for
+        ch <- Channel.init[Msg](512)
+        writer <- Scope.acquireRelease(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close()))
+        running <- Fiber.init(
+          driveEventDriven(
+            program,
+            ch,
+            Interactive(Colorful),
+            Some(new Device(terminal, () => restores += 1)),
+            _ => fail("summary"),
+            MouseTracking.All,
+            RedrawSchedule.OnDemand
+          )
+        )
+        // Wait 120ms idle -> strictly 1 initial view call, ZERO idle redraws!
+        _ <- Async.sleep(120.millis)
+        afterIdle = viewCalls.get()
+        // Trigger SIGWINCH -> immediate resize redraw without polling delay
+        _ <- Sync.defer {
+          terminal.setSize(new Size(70, 12))
+          terminal.raise(Terminal.Signal.WINCH)
+        }
+        _ <- Async.sleep(60.millis)
+        afterWinch = viewCalls.get()
+        // Close messages channel -> Interactive MUST stay open without spinning
+        _ <- ch.close
+        _ <- Async.sleep(60.millis)
+        afterClose = viewCalls.get()
+        // Quit cleanly via 'q'
+        _ <- Sync.defer {
+          writer.write("q".getBytes(UTF_8))
+          writer.flush()
+        }
+        end <- running.get
+      yield
+        assert(end == 0)
+        assert(afterIdle == 1, s"expected 1 initial view call while idle, got $afterIdle")
+        assert(afterWinch == 2, s"expected 2 view calls after WINCH, got $afterWinch")
+        assert(afterClose == 2, s"closing messages must not redraw or spin, got $afterClose")
+        assert(restores == 1)
+      end for
+    }
+
+    // Part C: Deterministic burst batching proof (256 messages drain into 1 app.view call)
+    val burstCheck = Scope.run {
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(64)
+      val terminal = new DumbTerminal(pump, out)
+      terminal.setSize(new Size(50, 8))
+      val viewCalls = new java.util.concurrent.atomic.AtomicInteger(0)
+      val gate = new java.util.concurrent.CountDownLatch(1)
+      val entered = new java.util.concurrent.CountDownLatch(1)
+      val batchSize = 256
+
+      val program = App[Int, Int](
+        0,
+        (s, m) => if m < 0 then Action.Exit(s) else Action.Continue(s + m),
+        s =>
+          val call = viewCalls.incrementAndGet()
+          if call == 1 then
+            entered.countDown()
+            val _ = gate.await(5, java.util.concurrent.TimeUnit.SECONDS)
+          Ui.text(s"Sum=$s")
+        ,
+        _ => true,
+        _ => View.empty
+      )
+
+      for
+        ch <- Channel.init[Int](batchSize + 1)
+        _ <- Scope.acquireRelease(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close()))
+        running <- Fiber.init(
+          driveEventDriven(
+            program,
+            ch,
+            Interactive(Mono),
+            Some(new Device(terminal, () => ())),
+            _ => fail("summary"),
+            MouseTracking.Off
+          )
+        )
+        _ <- Sync.defer(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        // Queue all 256 messages and wait for msgFiber to drain them into wake before releasing view #1
+        _ <- Kyo.foreachDiscard(Vector.fill(batchSize)(1))(ch.put)
+        _ <-
+          def waitDrained(attempts: Int): Unit < Async =
+            if attempts <= 0 then Kyo.unit
+            else
+              Abort.run[Closed](ch.empty).flatMap {
+                case Result.Success(true) => Async.sleep(10.millis)
+                case Result.Success(false) =>
+                  Async.sleep(5.millis).andThen(waitDrained(attempts - 1))
+                case _ => Kyo.unit
+              }
+          waitDrained(100)
+        _ <- Sync.defer(gate.countDown())
+        // Wait briefly for the 1 batched frame to paint, then exit
+        _ <- Async.sleep(40.millis)
+        viewsAfterBurst = viewCalls.get()
+        _ <- ch.put(-1)
+        end <- running.get
+      yield
+        assert(end == batchSize, s"expected sum=$batchSize, got $end")
+        assert(
+          viewsAfterBurst == 2,
+          s"expected 1 initial + 1 batched view call for 256 messages, got $viewsAfterBurst"
+        )
+      end for
+    }
+
+    stressCheck.andThen(idleAndWinchCheck).andThen(burstCheck)
+  }
+
+  "JScale.events R56 Tui.runEventDriven Periodic disarms on finished, flushes OSC 52 before teardown, and restores LIFO on interrupt" in {
+    import moonrockz.lander.tui.app.{View as Ui, *}
+
+    // 1. Periodic ticks while unfinished, disarms once finished, flushes OSC 52 before quit
+    val periodicAndCopy = Scope.run {
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(256)
+      val terminal = new DumbTerminal(pump, out)
+      terminal.setSize(new Size(50, 8))
+      var restores = 0
+      val clip = ClipboardText.fromRaw("hello event-driven")
+      val expectedOsc = Osc52.encodeCopy(ClipboardWrite(clip, ClipboardTarget.System)).raw
+
+      enum Msg:
+        case Tick, Copy, Quit
+
+      val program = App[Int, Msg](
+        0,
+        (s, m) =>
+          m match
+            case Msg.Tick => Action.Continue(s + 1)
+            case Msg.Copy => Action.Copy(s, clip, ClipboardTarget.System)
+            case Msg.Quit => Action.Exit(s)
+        ,
+        s => Ui.text(s"Ticks=$s"),
+        s => s >= 3,
+        _ => View.empty,
+        (_, k) =>
+          k match
+            case Key.Text('c') => Some(Msg.Copy)
+            case Key.Text('q') => Some(Msg.Quit)
+            case _ => None
+      )
+
+      val interval = TickInterval.parse(15.millis).get
+      for
+        ch <- Channel.init[Msg](16)
+        writer <- Scope.acquireRelease(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close()))
+        running <- Fiber.init(
+          driveEventDriven(
+            program,
+            ch,
+            Interactive(Mono),
+            Some(new Device(terminal, () => restores += 1)),
+            _ => fail("summary"),
+            MouseTracking.All,
+            RedrawSchedule.Periodic(interval, Msg.Tick)
+          )
+        )
+        // Wait for 3 ticks + extra idle window proving Periodic disarmed after finished == true
+        _ <- Async.sleep(150.millis)
+        _ <- Sync.defer {
+          writer.write("cq".getBytes(UTF_8))
+          writer.flush()
+        }
+        end <- running.get
+      yield
+        val rendered = out.toString(UTF_8)
+        val oscIdx = rendered.indexOf(expectedOsc)
+        val tearIdx = rendered.indexOf(Screen.disableSequences(MouseTracking.All).raw)
+        assert(end == 3, s"Periodic must stop at finished=3, got $end")
+        assert(restores == 1)
+        assert(oscIdx >= 0 && tearIdx > oscIdx, s"OSC 52 must flush before teardown")
+      end for
+    }
+
+    // 2. Fiber interruption awaits background fibers, restores WINCH, emits LIFO disable & restores termios
+    val interruptCheck = Scope.run {
+      import org.jline.terminal.Terminal
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(64)
+      val terminal = new DumbTerminal(pump, out)
+      terminal.setSize(new Size(40, 8))
+      val prevWinchHits = new java.util.concurrent.atomic.AtomicInteger(0)
+      val sentinelHandler: Terminal.SignalHandler = _ => prevWinchHits.incrementAndGet(): Unit
+      val _ = terminal.handle(Terminal.Signal.WINCH, sentinelHandler)
+      var restores = 0
+      val entered = new java.util.concurrent.CountDownLatch(1)
+      val program = App[Unit, Unit](
+        (),
+        (_, _) => Action.Continue(()),
+        _ =>
+          entered.countDown()
+          Ui.text("running")
+        ,
+        _ => false,
+        _ => View.empty
+      )
+      for
+        ch <- Channel.init[Unit](4)
+        _ <- Scope.acquireRelease(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close()))
+        running <- Fiber.init(
+          driveEventDriven(
+            program,
+            ch,
+            Interactive(Mono),
+            Some(new Device(terminal, () => restores += 1)),
+            _ => fail("summary"),
+            MouseTracking.All,
+            RedrawSchedule.Periodic(TickInterval.parse(20.millis).get, ())
+          )
+        )
+        _ <- Sync.defer {
+          val _ = entered.await(5, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        _ <- running.interruptAwait
+      yield
+        val rendered = out.toString(UTF_8)
+        // Verify WINCH was restored to our prior sentinel handler
+        terminal.raise(Terminal.Signal.WINCH)
+        assert(
+          prevWinchHits.get() == 1,
+          s"previous WINCH handler not restored: ${prevWinchHits.get()}"
+        )
+        assert(restores == 1, s"expected restores == 1 after interruptAwait, got $restores")
+        assert(
+          rendered.endsWith(
+            "\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[?2004l\u001b[?1049l"
+          )
+        )
+      end for
+    }
+
+    // 3. Interrupting while inputFiber is mid-bracketed-paste stops reader BEFORE Screen.close()
+    val pasteInterruptCheck = Scope.run {
+      val out = new ByteArrayOutputStream()
+      val pump = NonBlocking.nonBlockingPumpInputStream(256)
+      val terminal = new DumbTerminal(pump, out)
+      terminal.setSize(new Size(40, 8))
+      var restores = 0
+      val entered = new java.util.concurrent.CountDownLatch(1)
+      val program = App[Unit, Unit](
+        (),
+        (_, _) => Action.Continue(()),
+        _ =>
+          entered.countDown()
+          Ui.text("paste-wait")
+        ,
+        _ => false,
+        _ => View.empty
+      )
+      for
+        ch <- Channel.init[Unit](4)
+        writer <- Scope.acquireRelease(Sync.defer(pump.getOutputStream))(w => Sync.defer(w.close()))
+        running <- Fiber.init(
+          driveEventDriven(
+            program,
+            ch,
+            Interactive(Mono),
+            Some(new Device(terminal, () => restores += 1)),
+            _ => fail("summary"),
+            MouseTracking.All
+          )
+        )
+        _ <- Sync.defer {
+          val _ = entered.await(5, java.util.concurrent.TimeUnit.SECONDS)
+          // Begin an unterminated bracketed paste so inputFiber enters 200ms ReadWait.Paste
+          writer.write("\u001b[200~partial".getBytes(UTF_8))
+          writer.flush()
+        }
+        _ <- Async.sleep(25.millis)
+        _ <- running.interruptAwait
+      yield
+        val rendered = out.toString(UTF_8)
+        assert(restores == 1, s"expected restores == 1 after paste interrupt, got $restores")
+        assert(
+          rendered.endsWith(
+            "\u001b[?1006l\u001b[?1003l\u001b[?1002l\u001b[?1000l\u001b[?2004l\u001b[?1049l"
+          )
+        )
+      end for
+    }
+
+    periodicAndCopy.andThen(interruptCheck).andThen(pasteInterruptCheck)
+  }
 end TuiTest

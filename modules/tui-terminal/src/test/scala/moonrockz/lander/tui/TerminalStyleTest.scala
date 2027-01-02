@@ -65,4 +65,72 @@ class TerminalStyleTest extends Test[Any]:
     assert(capture(hTrack, Tui.Palette.Mono, StandardCharsets.US_ASCII) == ".")
     assert(capture(hThumb, Tui.Palette.Mono, StandardCharsets.US_ASCII) == "-")
   }
+
+  "JScale.diff R55 TerminalStyle.writeSequence coalesces SGR, handles Emphasis.Off and empty runs, and orders BCE reset before ClearToEol" in {
+    import moonrockz.lander.tui.app.TailErase
+    def captureSeq(
+        spans: Vector[TextRun],
+        palette: Tui.Palette,
+        charset: Charset = StandardCharsets.UTF_8,
+        tail: TailErase = TailErase.KeepTail
+    ): String =
+      val sw = new StringWriter()
+      val pw = new PrintWriter(sw)
+      TerminalStyle.writeSequence(spans, palette, charset, pw, tail)
+      pw.flush()
+      sw.toString
+
+    // 1. Adjacent identical effective styles (including explicit Emphasis.Off + empty intervening span) emit one SGR open and one final reset
+    val boldRed = Style.bold.fg(Ink.Red)
+    val boldRedOffItalic =
+      boldRed.copy(modifiers = boldRed.modifiers + (Attribute.Italic -> Emphasis.Off))
+    val emptyStyled =
+      TextRun(PrintableCells.sanitize(""), Tone.Normal, Some(Style.default.bg(Ink.Blue)))
+    val coalesced = Vector(
+      TextRun(PrintableCells.sanitize("ab"), Tone.Normal, Some(boldRed)),
+      emptyStyled,
+      TextRun(PrintableCells.sanitize("cd"), Tone.Normal, Some(boldRedOffItalic))
+    )
+    assert(captureSeq(coalesced, Tui.Palette.Colorful) == "\u001b[1;31mabcd\u001b[0m")
+
+    // 2. Purely additive / foreground replacement emits delta SGR without reset
+    val deltaSpans = Vector(
+      TextRun(PrintableCells.sanitize("a"), Tone.Normal, Some(Style.bold.fg(Ink.Red))),
+      TextRun(PrintableCells.sanitize("b"), Tone.Normal, Some(Style.bold.fg(Ink.Green))),
+      TextRun(PrintableCells.sanitize("c"), Tone.Normal, Some(Style.bold.underline.fg(Ink.Green)))
+    )
+    assert(
+      captureSeq(deltaSpans, Tui.Palette.Colorful) ==
+        "\u001b[1;31ma\u001b[32mb\u001b[4mc\u001b[0m"
+    )
+
+    // 3. Attribute removal or background clearing emits single combined \u001b[0;...m
+    val resetSpans = Vector(
+      TextRun(PrintableCells.sanitize("a"), Tone.Normal, Some(Style.bold.fg(Ink.Red).bg(Ink.Blue))),
+      TextRun(PrintableCells.sanitize("b"), Tone.Normal, Some(Style.default.fg(Ink.Red)))
+    )
+    assert(
+      captureSeq(resetSpans, Tui.Palette.Colorful) ==
+        "\u001b[1;31;44ma\u001b[0;31mb\u001b[0m"
+    )
+
+    // 4. BCE-safe ClearToEol always emits \u001b[0m strictly before \u001b[K (both styled & empty spans)
+    val bgRun =
+      Vector(TextRun(PrintableCells.sanitize("hi"), Tone.Normal, Some(Style.default.bg(Ink.Blue))))
+    assert(
+      captureSeq(bgRun, Tui.Palette.Colorful, tail = TailErase.ClearToEol) ==
+        "\u001b[44mhi\u001b[0m\u001b[K"
+    )
+    assert(
+      captureSeq(Vector.empty, Tui.Palette.Colorful, tail = TailErase.ClearToEol) ==
+        "\u001b[0m\u001b[K"
+    )
+
+    // 5. Palette.Mono strips all SGR (zero \u001b[0m) and preserves charset fallback + ClearToEol
+    val unicodeRuns = Vector(TextRun(PrintableCells.sanitize("─東京"), Tone.Normal, Some(boldRed)))
+    assert(
+      captureSeq(unicodeRuns, Tui.Palette.Mono, StandardCharsets.US_ASCII, TailErase.ClearToEol) ==
+        "-????\u001b[K"
+    )
+  }
 end TerminalStyleTest
