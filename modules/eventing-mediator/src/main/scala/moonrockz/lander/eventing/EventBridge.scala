@@ -8,12 +8,17 @@ final case class StreamCommand[C](
     streamId: StreamId,
     command: C,
     metadata: EventMetadata = EventMetadata.empty
-)
+):
+  /** The same command for the same stream, with other metadata. */
+  def withMetadata(other: EventMetadata): StreamCommand[C] = copy(metadata = other)
 enum DispatchMode:
   case Sequential, Concurrent
 enum PublishFailurePolicy:
   case PropagateError, RecordAndContinue
 
+/** The store has the events, and a subscriber did not get them. The text does not show the cause,
+  * because the cause can hold a secret.
+  */
 final class PostCommitFailure private[eventing] (
     val streamId: StreamId,
     val position: PublishPosition,
@@ -21,7 +26,9 @@ final class PostCommitFailure private[eventing] (
     val cause: Result.Error[?]
 ):
   override def toString: String =
-    s"Post-commit failure at index ${position.index} of ${position.count}"
+    s"Post-commit event publish failed on stream '${streamId.value}' at event index " +
+      s"${position.index} after committing ${position.count.value} events " +
+      s"(last version ${lastVersion.toLong})"
 
 type SendError = EventStoreError | PostCommitFailure
 
@@ -40,8 +47,8 @@ object EventPublisher:
       failure: PublishFailurePolicy = PublishFailurePolicy.PropagateError
   )(using ConcreteTag[F | MediatorError]): EventPublisher[X, E] =
     new EventPublisher((ctx, rows, observer) =>
-      Kyo.foreachDiscard(rows.indices)(i =>
-        notify(topic, ctx, rows(i), mode, failure, rows, i, observer)
+      Kyo.foreachDiscard(PublishPosition.each(rows))(position =>
+        notify(topic, ctx, rows(position.index), mode, failure, rows, position, observer)
       )
     )
   def batch[X, E, F](
@@ -50,7 +57,9 @@ object EventPublisher:
       failure: PublishFailurePolicy = PublishFailurePolicy.PropagateError
   )(using ConcreteTag[F | MediatorError]): EventPublisher[X, E] =
     new EventPublisher((ctx, rows, observer) =>
-      if rows.isEmpty then () else notify(topic, ctx, rows, mode, failure, rows, 0, observer)
+      PublishPosition.each(rows).headMaybe.fold[Unit < (Async & Abort[PostCommitFailure])](()) {
+        first => notify(topic, ctx, rows, mode, failure, rows, first, observer)
+      }
     )
 
   private def notify[X, A, F, E](
@@ -60,7 +69,7 @@ object EventPublisher:
       mode: DispatchMode,
       failure: PublishFailurePolicy,
       rows: Chunk[StoredEvent[E]],
-      index: Int,
+      position: PublishPosition,
       observer: EventingObserver
   )(using ConcreteTag[F | MediatorError]): Unit < (Async & Abort[PostCommitFailure]) =
     Abort
@@ -73,12 +82,13 @@ object EventPublisher:
         case Result.Success(_) => ()
         case error: Result.Error[?] =>
           val last = rows.last
-          val pos = new PublishPosition(rows.size, index)
-          observer.record(Telemetry.PublishFailed(last.streamId, pos)).andThen {
+          observer.record(Telemetry.PublishFailed(last.streamId, position)).andThen {
             failure match
               case PublishFailurePolicy.RecordAndContinue => ()
               case PublishFailurePolicy.PropagateError =>
-                Abort.fail(new PostCommitFailure(last.streamId, pos, last.streamVersion, error))
+                Abort.fail(
+                  new PostCommitFailure(last.streamId, position, last.streamVersion, error)
+                )
           }
       }
 end EventPublisher
@@ -104,13 +114,21 @@ object EventBridge:
     Mediator.sender { (ctx, q) =>
       Abort.run[EventStoreError](runner.execute(q.streamId, q.command, metadata(ctx, q))).map {
         result =>
-          observer.outcome(q.streamId, result).andThen(Abort.get(result)).map {
+          observer.outcome(q.streamId, runner.streamType, result).andThen(Abort.get(result)).map {
             case accepted @ CommandOutcome.Accepted(_, events) =>
               publisher.publish(ctx, events, observer).andThen(accepted)
             case other => other
           }
       }
     }
+
+  /** Publish stored events one after the other. The first failure ends the publication. */
+  def publishAll[X, E, F](
+      topic: Topic[X, StoredEvent[E], F],
+      ctx: X,
+      rows: Chunk[StoredEvent[E]]
+  ): Dispatch[F, Unit] =
+    Kyo.foreachDiscard(rows)(topic.publish(ctx, _))
 
   def reject[X, C, S, E, R](
       format: R => String

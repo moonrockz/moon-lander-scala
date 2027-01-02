@@ -22,8 +22,7 @@ final case class ProjectionStatus(
 final case class ProjectionOptions(
     poll: TimeLimit = ProjectionOptions.interval,
     mode: CatchUpMode = CatchUpMode.DrainAll,
-    failure: FailurePolicy =
-      FailurePolicy.RetryForever(BackoffPolicy.fixed(ProjectionOptions.interval)),
+    failure: FailurePolicy = FailurePolicy.RetryForever(BackoffPolicy.default),
     codec: CodecFailurePolicy = CodecFailurePolicy.StopImmediately
 )
 object ProjectionOptions:
@@ -114,6 +113,7 @@ object ProjectionActor:
                     failed(status, EventStoreError.StorageError("projection handler failed"))
                   case Result.Success(batch) =>
                     val n = batch.eventsProcessed
+                    val count = EventCount.of(n).getOrElse(EventCount.zero)
                     val next = ProjectionStatus(
                       ProjectionPhase.Running,
                       batch.lastPosition,
@@ -121,7 +121,9 @@ object ProjectionActor:
                     )
                     statusRef
                       .set(next)
-                      .andThen(observer.record(Telemetry.BatchProcessed(name, n)))
+                      .andThen(
+                        observer.record(Telemetry.BatchProcessed(name, count, batch.lastPosition))
+                      )
                       .andThen {
                         if (starting || options.mode == CatchUpMode.DrainAll) && n == runner.batchSize.toInt
                         then pass(next)

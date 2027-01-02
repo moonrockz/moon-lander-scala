@@ -60,7 +60,7 @@ private[tck] trait HostingCases:
         service,
         _ => run,
         observer = EventingObserver {
-          case Telemetry.BatchProcessed(_, 1) => saved.completeUnitDiscard
+          case Telemetry.BatchProcessed(_, n, _) if n.value == 1 => saved.completeUnitDiscard
           case _ => ()
         }
       )
@@ -182,7 +182,7 @@ private[tck] trait HostingCases:
       assert(outcome.status == 0 && seen == Vector("event-1", "event-2", "ready", "command"))
       assert(end.phase == ProjectionPhase.Stopped(ProjectionEnd.Graceful) && end.processed == 2)
       assert(cp.exists(_.toLong == 2))
-      assert(events.count(_.message == "Projection stopped") == 1)
+      assert(events.count(_.message == "Eventing projection stopped (graceful_stop)") == 1)
       assert(events.forall(_.context.map(_.name).toSet.contains("eventing.service")))
   }
 

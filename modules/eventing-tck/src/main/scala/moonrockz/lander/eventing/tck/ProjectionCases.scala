@@ -39,7 +39,7 @@ private[tck] trait ProjectionCases:
             failure = FailurePolicy.RetryForever(BackoffPolicy.fixed(ms(10)))
           ),
           EventingObserver {
-            case Telemetry.BatchProcessed(_, 1) => saved.completeUnitDiscard
+            case Telemetry.BatchProcessed(_, n, _) if n.value == 1 => saved.completeUnitDiscard
             case _ => ()
           }
         )

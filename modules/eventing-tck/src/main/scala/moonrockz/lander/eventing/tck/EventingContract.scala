@@ -13,7 +13,8 @@ abstract class EventingContract
     with StreamCases
     with ProjectionCases
     with HostingCases
-    with MediatorCases:
+    with MediatorCases
+    with NotifyCases:
   def newStore: EventStore < Async
   def newCheckpoints: CheckpointStore < Async
 
@@ -73,7 +74,7 @@ abstract class EventingContract
       result match
         case Result.Failure(f: PostCommitFailure) =>
           assert(f.streamId == stream && f.lastVersion.toLong == 3)
-          assert(f.position.index == 1 && f.position.count == 3)
+          assert(f.position.index == 1 && f.position.count.value == 3)
           assert(!f.toString.contains("secret"))
         case _ => fail("missing post-commit failure")
   }

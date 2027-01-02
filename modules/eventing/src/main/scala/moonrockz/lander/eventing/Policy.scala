@@ -35,6 +35,12 @@ final class BackoffPolicy private (initial: TimeLimit, maximum: TimeLimit, multi
     grow(initial.millis, attempt.value - 1)
 object BackoffPolicy:
   def fixed(delay: TimeLimit): BackoffPolicy = new BackoffPolicy(delay, delay, 1)
+
+  /** 100 ms after the first failure, then twice as long each time, and at most 30 s. */
+  val default: BackoffPolicy =
+    def ms(n: Int) = TimeLimit.ofMillis(n).getOrElse(sys.error("invalid default delay"))
+    new BackoffPolicy(ms(100), ms(30_000), 2)
+
   def of(
       initial: TimeLimit,
       maximum: TimeLimit,
@@ -44,6 +50,7 @@ object BackoffPolicy:
       Result.fail(PolicyError.InvertedBounds(initial, maximum))
     else if multiplier < 1 then Result.fail(PolicyError.InvalidMultiplier(multiplier))
     else Result.succeed(new BackoffPolicy(initial, maximum, multiplier))
+end BackoffPolicy
 
 enum Recovery:
   case Retry(delay: TimeLimit)

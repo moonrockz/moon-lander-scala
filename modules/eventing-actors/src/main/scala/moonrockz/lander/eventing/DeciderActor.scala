@@ -107,10 +107,10 @@ object DeciderActor:
             }
 
     def publish(rows: Chunk[StoredEvent[E]]): Unit < Async =
-      Kyo.foreachDiscard(rows.indices) { i =>
-        Abort.run[ActorError](Async.defer(fanOut(rows(i)))).map {
+      Kyo.foreachDiscard(PublishPosition.each(rows)) { position =>
+        Abort.run[ActorError](Async.defer(fanOut(rows(position.index)))).map {
           case Result.Success(_) => ()
-          case _ => observer.record(Telemetry.PublishFailed(id, new PublishPosition(rows.size, i)))
+          case _ => observer.record(Telemetry.PublishFailed(id, position))
         }
       }
 
@@ -123,7 +123,7 @@ object DeciderActor:
               attempt(cursor, command, metadata, retry.maxAttempts).map { (fresh, result) =>
                 val rows = result.foldError(_.events, _ => Chunk.empty)
                 observer
-                  .outcome(id, result)
+                  .outcome(id, streamType, result)
                   .andThen(publish(rows))
                   .andThen(reply.send(result))
                   .map { _ =>

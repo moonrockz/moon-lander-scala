@@ -78,7 +78,7 @@ final class EventingSteps extends ScalaDsl with EN:
           startup = StartupMode.CatchUpBeforeReady,
           started = handle => ready.completeDiscard(Result.succeed(handle)),
           observer = EventingObserver {
-            case Telemetry.BatchProcessed(_, 1) => done.completeUnitDiscard
+            case Telemetry.BatchProcessed(_, n, _) if n.value == 1 => done.completeUnitDiscard
             case _ => ()
           }
         ) { (_, n, m) =>

@@ -8,13 +8,13 @@ Tracking: GitHub issue `#37` (Wave J2.17).
 
 ## 2. The base
 
-- [ ] 2.1 Write the tests of R651 to R657 with their pinned names, and see the ones with a gap fail.
-- [ ] 2.2 Add `EventCount`, the names, the texts and the levels, the properties, `EventLog.describe`, the disposition, the checked counts and the default backoff (EVT-6, EVT-9). In the same step change each producer, match and assertion in the other modules, the test kit and the acceptance steps. Verify with `sbt "eventingJVM/testFull; eventingJS/testFull; eventingNative/testFull"`, `sbt "Test/compile"` and the suites of 1.1.
+- [x] 2.1 Write the tests of R651 to R657 with their pinned names, and see the ones with a gap fail.
+- [x] 2.2 Add `EventCount`, the names, the texts and the levels, the properties, `EventLog.describe`, the disposition, the checked counts and the default backoff (EVT-6, EVT-9). In the same step change each producer, match and assertion in the other modules, the test kit and the acceptance steps. Verify with `sbt "eventingJVM/testFull; eventingJS/testFull; eventingNative/testFull"`, `sbt "Test/compile"` and the suites of 1.1.
 
 ## 3. The mediator part
 
-- [ ] 3.1 Write the tests of R658 to R663 with their pinned names.
-- [ ] 3.2 Add `withMetadata`, `publishAll` and the text of `PostCommitFailure`. Verify with the suites of `eventingMediator` and `eventingTck` on each target.
+- [x] 3.1 Write the tests of R658 to R663 with their pinned names.
+- [x] 3.2 Add `withMetadata`, `publishAll` and the text of `PostCommitFailure`. Verify with the suites of `eventingMediator` and `eventingTck` on each target.
 
 ## 4. The actor part
 
