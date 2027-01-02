@@ -36,7 +36,7 @@ Tracking: GitHub issue `#37` (Wave J2.17).
 ## 7. Evidence
 
 - [x] 7.1 Put faults into the changed code, and see a test fail for each.
-- [ ] 7.2 Run the new timing and race tests 40 times on slow cores, with no failure.
+- [x] 7.2 Run the new timing and race tests 40 times on slow cores, with no failure.
 - [x] 7.3 Run an independent code review and close its findings.
 - [ ] 7.4 Run `mise run check` in a fresh clone with an empty cache, and `mise run tck:compare`.
 
