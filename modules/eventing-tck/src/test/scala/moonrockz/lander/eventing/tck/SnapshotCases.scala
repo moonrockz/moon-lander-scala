@@ -79,8 +79,10 @@ private[tck] trait SnapshotCases:
       fromSnapshot <- actor.state
       outcome <- actor.execute(1)
       reads <- store.reads.get
+      wanted <- store.expected.get
       size <- total(base)
     yield
+      assert(wanted == Vector(ExpectedVersion.Exact(version(4))))
       assert(fromEvents == 4 && fromSnapshot == 104)
       assert(outcome.events.map(_.streamVersion.toLong).toVector == Vector(5) && size == 5)
       assert(starts(reads) == Vector(0, 4))
@@ -203,6 +205,123 @@ private[tck] trait SnapshotCases:
       assert(kept.map(s => s.streamVersion.toLong -> s.payload) == Present(7L -> payload(7)))
   }
 
+  "@j217.decide R670 The order after a commit" in check {
+    for
+      (store, gen, _) <- stocked(0)
+      base <- shelf
+      steps <- AtomicRef.init(Vector.empty[String])
+      note = (step: String) => steps.updateAndGet(_ :+ step).unit
+      shelf = new SnapshotStore:
+        def load(id: StreamId) = base.load(id)
+        def save(snapshot: Snapshot) = note("save").andThen(base.save(snapshot))
+      reply = new Reply[Result[EventStoreError, CommandOutcome[Int, Int, String]]]:
+        def send(value: Result[EventStoreError, CommandOutcome[Int, Int, String]]) =
+          note("reply").andThen(ReplyOutcome.Delivered)
+      _ <- ReceiveTest.runTest(
+        DeciderActor.receive(
+          stream,
+          store,
+          decide,
+          gen,
+          observer = EventingObserver(_ => note("telemetry")),
+          fanOut = (_: StoredEvent[Int]) => note("fan-out"),
+          snapshots =
+            Present(SnapshotConfig(shelf, EventClocks.runtime, must(SnapshotPolicy.every(1))))
+        ),
+        Vector(DeciderMessage.Execute(2, EventMetadata.empty, reply)),
+        TestEnd.Close
+      )
+      seen <- steps.get
+    yield assert(seen == Vector("telemetry", "fan-out", "fan-out", "save", "reply"), seen.toString)
+  }
+
+  "@j217.decide R670 Old events after a snapshot and after a conflict" in check {
+    val old = must(EventType.parse("placed-v1"))
+    val upcaster =
+      Upcaster((t, payload) => Result.succeed((if t == old then kind else t) -> payload))
+    def put(store: EventStore, id: String) =
+      store.append(
+        stream,
+        ExpectedVersion.Any,
+        Chunk(must(codec.encode(1)).copy(eventType = old).toProposedEvent(must(EventId.parse(id))))
+      )
+    for
+      (_, gen, base) <- stocked(1)
+      _ <- put(base, "old-1")
+      shelf <- shelf
+      _ <- shelf.put(1, 1)
+      store <- watched(base)(n => if n == 1 then put(base, "old-2").unit else ())
+      actor <- DeciderActor.spawn(
+        stream,
+        store,
+        decide,
+        gen,
+        snapshots = every(100, shelf),
+        upcaster = Present(upcaster)
+      )
+      started <- actor.state
+      outcome <- actor.execute(1)
+      trace <- AtomicRef.init(Vector.empty[Any])
+      program = DeciderActor.receive(
+        stream,
+        store,
+        decide,
+        gen,
+        snapshots = every(100, shelf),
+        upcaster = Present(upcaster)
+      )
+      run <- ReceiveTest.runTest(program, Vector(query(trace)), TestEnd.Close)
+      plain <- Abort.run[EventStoreError](DeciderActor.spawn(stream, store, decide, gen))
+    yield
+      assert(started == 2 && outcome.state == Present(4))
+      assert(run.result == Present(Result.succeed(4)))
+      assert(plain.failure.exists(StoreErrorKind.classify(_) == StoreErrorKind.CodecError))
+    end for
+  }
+
+  "@j217.decide R670 A save that throws keeps the commit" in check {
+    def crash = throw IllegalStateException("s3cret")
+    val broken = SnapshotCodec.instance[Int]()(_ => crash, states.decode)
+    def config(shelf: SnapshotStore, clock: EventClock, codec: SnapshotCodec[Int]) =
+      Present(SnapshotConfig(shelf, clock, SnapshotPolicy.always)(using codec))
+    val still = EventClock.fixed(Timestamp.zero)
+    for
+      shelf <- InMemorySnapshotStore.init
+      crashing = new SnapshotStore:
+        def load(id: StreamId) = shelf.load(id)
+        def save(snapshot: Snapshot) = crash
+      runs <- Kyo.foreach(
+        Vector(
+          config(shelf, still, broken),
+          config(shelf, EventClock(crash), states),
+          config(crashing, still, states)
+        )
+      ) { snapshots =>
+        for
+          (store, gen, _) <- stocked(0)
+          failed <- AtomicRef.init(Vector.empty[StoreErrorKind])
+          actor <- DeciderActor.spawn(
+            stream,
+            store,
+            decide,
+            gen,
+            observer = EventingObserver {
+              case Telemetry.SnapshotFailed(_, kind) => failed.updateAndGet(_ :+ kind).unit
+              case _ => ()
+            },
+            snapshots = snapshots
+          )
+          one <- actor.execute(1)
+          two <- actor.execute(1)
+          kinds <- failed.get
+        yield (one.state, two.state, kinds)
+      }
+    yield
+      val storage = StoreErrorKind.StorageError
+      assert(runs.forall(_ == (Present(1), Present(2), Vector(storage, storage))), runs.toString)
+    end for
+  }
+
   "@j217.decide R670 A failed save keeps the commit" in check {
     for
       (store, gen, base) <- stocked(0)
@@ -277,9 +396,9 @@ private[tck] trait SnapshotCases:
     for
       (later, early) <- Clock.withTimeControl { time =>
         for
-          _ <- time.set(at(1_767_225_600_123L))
+          _ <- time.set(at(1_767_225_600_123L), Duration.Zero)
           later <- stamps
-          _ <- time.set(at(-5L))
+          _ <- time.set(at(-5L), Duration.Zero)
           early <- stamps
         yield (later, early)
       }

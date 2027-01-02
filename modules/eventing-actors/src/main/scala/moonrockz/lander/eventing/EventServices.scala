@@ -73,7 +73,7 @@ object EventServices:
         case Result.Success(runner) =>
           val log = HostedLog(logger, name, runner.projectionName)
           for
-            ready <- Fiber.Promise.init[Result[EventStoreError, Unit], Any]
+            ready <- Fiber.Promise.init[StartupEnd, Any]
             wait = Option.when(startup == StartupMode.CatchUpBeforeReady)(ready)
             // Before the launch, so that no record of a batch comes ahead of this one.
             _ <- if wait.isEmpty then log.started else Kyo.unit
@@ -90,19 +90,20 @@ object EventServices:
             _ <- wait match
               case None => Kyo.unit
               case Some(signal) =>
+                val answered = signal.uninterruptible.map(_.get)
                 Async
-                  .raceFirst[Nothing, Option[Result[EventStoreError, Unit]], Any](
-                    signal.uninterruptible.map(_.get).map(Some(_)),
-                    ctx.awaitStop.andThen(None)
+                  .raceFirst[Nothing, Unit, Any](
+                    answered.unit,
+                    // From here a failure of the catch-up goes to the host and not to this hook.
+                    ctx.awaitStop
+                      .andThen(signal.completeDiscard(Result.succeed(StartupEnd.LeftToHost)))
                   )
+                  .andThen(answered)
                   .map {
-                    case None => Abort.fail(HostedCommandError.StopRequested)
-                    case Some(result) =>
-                      result match
-                        case Result.Failure(error) =>
-                          fail(StartupFailure.CatchUpFailed(name, error))
-                        case Result.Panic(cause) => Abort.panic(cause)
-                        case Result.Success(_) => ()
+                    case StartupEnd.CaughtUp => ()
+                    case StartupEnd.LeftToHost => Abort.fail(HostedCommandError.StopRequested)
+                    case StartupEnd.Failed(error) =>
+                      fail(StartupFailure.CatchUpFailed(name, error))
                   }
             _ <- if wait.nonEmpty then log.started else Kyo.unit
             _ <- ctx.check

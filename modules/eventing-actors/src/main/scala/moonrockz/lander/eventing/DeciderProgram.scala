@@ -54,7 +54,7 @@ final private[eventing] class DeciderProgram[C, S, E, R](
       case DeciderMessage.Query(reply) =>
         reply.send(memory.state).andThen(DeciderTurn.Warm(memory))
       case DeciderMessage.Execute(command, metadata, reply) =>
-        attempt(memory, command, metadata, retry.maxAttempts).map { (turn, answer) =>
+        attempt(memory, command, metadata, retry).map { (turn, answer) =>
           observer.outcome(id, streamType, answer).andThen {
             val rows = answer.foldError(_.events, _ => Chunk.empty)
             val settled: DeciderTurn[S] < Async = turn match
@@ -111,7 +111,7 @@ final private[eventing] class DeciderProgram[C, S, E, R](
       memory: Memory,
       command: C,
       metadata: EventMetadata,
-      left: Int
+      left: RetryPolicy
   ): (DeciderTurn[S], Answer) < Async =
     def warm(next: Memory, answer: Answer) = (DeciderTurn.Warm(next), answer)
     def ended(error: EventStoreError): (DeciderTurn[S], Answer) =
@@ -125,8 +125,13 @@ final private[eventing] class DeciderProgram[C, S, E, R](
         Abort.run[EventStoreError](append(memory, events, metadata)).map {
           case Result.Failure(conflict: EventStoreError.ConcurrencyConflict) =>
             Abort.run[EventStoreError](hydrate).map {
-              case Result.Success(fresh) if left > 1 => attempt(fresh, command, metadata, left - 1)
-              case Result.Success(fresh) => warm(fresh, Result.fail(conflict))
+              case Result.Success(fresh) =>
+                RetryPolicy
+                  .parse(left.maxAttempts - 1)
+                  .foldError(
+                    attempt(fresh, command, metadata, _),
+                    _ => warm(fresh, Result.fail(conflict))
+                  )
               case Result.Failure(error) => ended(error)
               case Result.Panic(cause) => Abort.panic(cause)
             }
@@ -174,18 +179,21 @@ final private[eventing] class DeciderProgram[C, S, E, R](
           case SnapshotWriteMode.ReadWrite(clock, policy)
               if policy.shouldSnapshot(memory.snapshot, version) =>
             val source = config.toSource
-            val write =
+            // Deferred, so that an exception of the clock, the codec or the store ends in the
+            // result too, and the caller keeps its reply.
+            val write = Async.defer {
               for
                 at <- clock.now
                 encoded = source.codec.encodeSnapshot(id, version, memory.state, at)
                 snapshot <- Abort.get(encoded.mapFailure(EventStoreError.CodecError(_)))
                 _ <- source.store.save(snapshot)
               yield ()
+            }
             Abort.run[EventStoreError](write).map { result =>
               def failed(kind: StoreErrorKind) =
                 observer.record(Telemetry.SnapshotFailed(id, kind)).andThen(memory)
               result match
-                case Result.Success(_) => memory.copy(snapshot = Present(version))
+                case Result.Success(_) => memory.saved
                 case Result.Failure(error) => failed(StoreErrorKind.classify(error))
                 case Result.Panic(_) => failed(StoreErrorKind.StorageError)
             }

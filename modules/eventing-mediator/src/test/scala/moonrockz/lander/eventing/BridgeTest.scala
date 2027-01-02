@@ -109,21 +109,21 @@ class BridgeTest extends Test[Async]:
       topic = Mediator.topic[Unit, StoredEvent[Int], Nothing](
         EventBridge.handler(reactor, (_, c) => must(StreamId.parse(s"shipment-$c")), target)
       )
-      _ <- Abort.run[MediatorError](topic.publish((), rows.head))
+      result <- Abort.run[MediatorError](topic.publish((), rows.head))
       sent <- seen.get
-    yield sent
+    yield result.map(_ => sent)
 
   "@j217.notify R663 Reactor dispatches commands with causal lineage" in {
     val lineage = EventMetadata(Present(correlation), CausationId.parse("event-1").toMaybe)
     routed(Reactor(n => Chunk(n + 6, n + 7))).map(sent =>
       assert(
-        sent == Vector(7, 8).map(n =>
-          StreamCommand(must(StreamId.parse(s"shipment-$n")), n, lineage)
+        sent == Result.succeed(
+          Vector(7, 8).map(n => StreamCommand(must(StreamId.parse(s"shipment-$n")), n, lineage))
         )
       )
     )
   }
 
   "@j217.notify R663 Reactor emits zero commands" in
-    routed(Reactor.empty[Int, Int]).map(sent => assert(sent.isEmpty))
+    routed(Reactor.empty[Int, Int]).map(sent => assert(sent == Result.succeed(Vector())))
 end BridgeTest

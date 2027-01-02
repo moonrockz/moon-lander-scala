@@ -52,11 +52,12 @@ private[tck] trait ProjectionCases:
         _ <- saved.get
         after <- worker.status
         cp <- pair._2.load(projection)
+        first <- position(pair._1, 1)
         _ <- worker.stop
       yield
         assert(waiting.phase == ProjectionPhase.BackingOff(AttemptCount.first))
         assert(before == 1 && after.phase == ProjectionPhase.Running)
-        assert(cp == Present(GlobalPosition.first))
+        assert(cp.isDefined && cp == first)
     }
   }
 
@@ -151,12 +152,13 @@ private[tck] trait ProjectionCases:
         trace <- attempts.get
         count <- calls.get
         callbacks <- stopped.get
-        position <- pair._2.load(projection)
+        saved <- pair._2.load(projection)
+        first <- position(pair._1, 1)
       yield
         assert(beforePoll == 2 && beforeRetry == 3 && count == 4)
         assert(trace == Vector(1, 1, 2) && callbacks == 1)
         assert(end == ProjectionEnd.Failed(StoreErrorKind.StorageError))
-        assert(position == Present(GlobalPosition.first))
+        assert(saved.isDefined && saved == first)
       end for
     }
   }

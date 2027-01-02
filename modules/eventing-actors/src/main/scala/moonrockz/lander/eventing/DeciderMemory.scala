@@ -4,9 +4,10 @@ import kyo.*
 import moonrockz.eventing.*
 
 /** What a decider actor remembers of its stream: the state after `version`, and the version of the
-  * last snapshot that it read or saved.
+  * last snapshot that it read or saved. Only the members here make one, so the snapshot is never
+  * after the version, and a memory of no stream has neither.
   */
-final private[eventing] case class DeciderMemory[S](
+final private[eventing] case class DeciderMemory[S] private (
     state: S,
     version: Maybe[StreamVersion],
     snapshot: Maybe[StreamVersion]
@@ -19,6 +20,10 @@ final private[eventing] case class DeciderMemory[S](
       state = decider.foldFrom(state, rows.map(_.data)),
       version = Maybe.fromOption(rows.lastOption).map(_.streamVersion).orElse(version)
     )
+
+  /** The snapshot store has the state of this version. */
+  def saved: DeciderMemory[S] = copy(snapshot = version)
+end DeciderMemory
 
 private[eventing] object DeciderMemory:
   def empty[S](initial: S): DeciderMemory[S] = DeciderMemory(initial, Absent, Absent)

@@ -31,7 +31,7 @@ class ProjectionStateLaws extends PropertyTest[Any]:
       case _ => false
     })
     val (after, _) = states.last.batch(CatchUpSummary(n, Absent))
-    assert(after == ProjectionState(Absent, n.toLong, Activity.Running))
+    assert(after.status == ProjectionStatus(ProjectionPhase.Running, Absent, n.toLong))
     assert(
       after.failed(offline, Stage.Working, forever)._1.activity ==
         Activity.BackingOff(AttemptCount.first)
@@ -42,7 +42,7 @@ class ProjectionStateLaws extends PropertyTest[Any]:
     val position = Present(must(GlobalPosition.parse((seed & Int.MaxValue).max(1))))
     val (one, _) = initial.batch(CatchUpSummary(1, position))
     val (two, step) = one.batch(CatchUpSummary(0, Absent))
-    assert(two.last == position && two.processed == 1)
+    assert(two.last == position && two.processed.value == 1)
     assert(step == ProjectionStep.Processed(EventCount.zero, position))
   }
 

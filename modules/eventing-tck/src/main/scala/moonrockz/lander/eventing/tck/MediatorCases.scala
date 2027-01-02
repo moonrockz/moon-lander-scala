@@ -174,9 +174,10 @@ private[tck] trait MediatorCases:
       before <- pair._2.load(projection)
       _ <- run.catchUpOnce
       after <- pair._2.load(projection)
+      last <- position(pair._1, 2)
       commands <- seen.get
     yield
-      assert(failure.isFailure && before.isEmpty && after.exists(_.toLong == 2))
+      assert(failure.isFailure && before.isEmpty && after.isDefined && after == last)
       assert(
         commands == Vector("event-1a", "event-1b", "event-1a", "event-1b", "event-2a", "event-2b")
       )

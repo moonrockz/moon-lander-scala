@@ -53,6 +53,16 @@ class DeciderMemoryLaws extends PropertyTest[Any]:
       assert(found.forall(m => m.version == m.snapshot && m.version == Present(version(snapshot))))
   }
 
+  "@j217.decide R670 a snapshot is never after the version" - forAll(Gen.int, Gen.int) { (a, b) =>
+    val all = rows(small(a))
+    val (left, right) = all.splitAt(small(b))
+    val saved = empty.evolve(decider, left).saved
+    val after = saved.evolve(decider, right)
+    assert(saved.snapshot == saved.version)
+    assert(after.snapshot == saved.version && after.version.isDefined == all.nonEmpty)
+    assert(after.snapshot.forall(s => after.version.exists(_.toLong >= s.toLong)))
+  }
+
   "@j217.decide R666 only a terminal commit under StopAfterReply ends the actor" - forAll(Gen.int) {
     n =>
       val memory = empty.evolve(decider, rows(small(n)))

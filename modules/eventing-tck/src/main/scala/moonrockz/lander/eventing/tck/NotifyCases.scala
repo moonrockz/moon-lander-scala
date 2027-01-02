@@ -123,9 +123,14 @@ private[tck] trait NotifyCases:
       first <- gate
       second <- gate
       // Each handler waits for the other one, so the publication ends only if they overlap.
+      met <- AtomicRef.init(Vector.empty[(Long, Int)])
+      note = (e: Row) =>
+        shop.versions.map(all => met.updateAndGet(_ :+ (e.streamVersion.toLong -> all.size)).unit)
       pair = Mediator
-        .topic[Unit, Row, Nothing]((_, _) => first.completeUnitDiscard.andThen(second.get))
-        .add((_, _) => second.completeUnitDiscard.andThen(first.get))
+        .topic[Unit, Row, EventStoreError]((_, e) =>
+          first.completeUnitDiscard.andThen(second.get).andThen(note(e))
+        )
+        .add((_, e) => second.completeUnitDiscard.andThen(first.get).andThen(note(e)))
       overlapped <- shop.send(1, EventPublisher.perEvent(pair, DispatchMode.Concurrent))
       batches <- AtomicRef.init(Vector.empty[(Vector[Long], Int)])
       whole = Mediator.topic[Unit, Chunk[Row], EventStoreError]((_, rows) =>
@@ -134,9 +139,11 @@ private[tck] trait NotifyCases:
         )
       )
       batched <- shop.send(2, EventPublisher.batch(whole))
+      both <- met.get
       seen <- batches.get
     yield
       assert(overlapped.isSuccess && batched.isSuccess)
+      assert(both == Vector(1L -> 1, 1L -> 1))
       assert(seen == Vector(Vector(2L, 3L) -> 3))
   }
 

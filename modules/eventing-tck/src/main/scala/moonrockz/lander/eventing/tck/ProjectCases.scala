@@ -6,14 +6,15 @@ import moonrockz.eventing.*
 import moonrockz.lander.actors.*
 import moonrockz.lander.eventing.*
 import moonrockz.lander.testkit.must
-import moonrockz.lander.testkit.Waits.settle
+import moonrockz.lander.testkit.Waits.{eventually, settle}
 import moonrockz.lander.testkit.LongFor.*
 
 /** The projection actor and the reactor handler: R668 and R669. No test waits for real time. */
 private[tck] trait ProjectCases:
   self: EventingContract =>
   private val offline = EventStoreError.StorageError("s3cret")
-  private val unknown = EventStoreError.CodecError(CodecError.UnknownEventType(kind))
+  // Not a `val`: this trait starts before `kind` of the contract has its value.
+  private def unknown = EventStoreError.CodecError(CodecError.UnknownEventType(kind))
 
   /** All telemetry of one projection, and the errors that its failure callback got. */
   final private[tck] class Trace(
@@ -32,6 +33,7 @@ private[tck] trait ProjectCases:
       errors <- AtomicRef.init(Vector.empty[EventStoreError])
     yield Trace(events, errors)
 
+  private def alarms(n: Int) = ActorCount.sizeOf(1 to n)
   private def add(store: EventStore, id: String) =
     store.append(
       stream,
@@ -40,7 +42,7 @@ private[tck] trait ProjectCases:
     )
 
   "@j217.project R668 Poll schedule and immediate Wake" in check {
-    Clock.withTimeControl { time =>
+    ActorTestClock.run { clock =>
       for
         pair <- seeded(1)
         seen <- Channel.init[String](8)
@@ -51,28 +53,29 @@ private[tck] trait ProjectCases:
           ProjectionOptions(ms(1000))
         )
         first <- seen.take
-        _ <- time.awaitPendingSleepers(1)
-        start <- Clock.now
+        _ <- clock.awaitPending()
+        start <- clock.now
         _ <- add(pair._1, "late-1")
         _ <- worker.wake
         woken <- seen.take
-        end <- Clock.now
-        _ <- time.awaitPendingSleepers(1)
+        end <- clock.now
+        _ <- clock.awaitRegistered(alarms(2))
         _ <- add(pair._1, "late-2")
-        _ <- time.advance(999.millis, Duration.Zero)
-        _ <- settle()
+        _ <- clock.advance(ms(999))
+        // The alarm still waits, so nothing started a batch.
+        armed <- clock.pending
         early <- seen.size
-        _ <- time.advance(1.millis, Duration.Zero)
+        _ <- clock.advance(ms(1))
         polled <- seen.take
         _ <- worker.stop
       yield
         assert(first == "event-1" && woken == "late-1" && start == end)
-        assert(early == 0 && polled == "late-2")
+        assert(early == 0 && armed == alarms(1) && polled == "late-2")
     }
   }
 
   "@j217.project R668 Exponential backoff and recovery on transient store errors" in check {
-    Clock.withTimeControl { time =>
+    ActorTestClock.run { clock =>
       val backoff = must(BackoffPolicy.of(ms(10), ms(1000), 2))
       for
         pair <- seeded(2)
@@ -87,27 +90,27 @@ private[tck] trait ProjectCases:
           trace.observer()
         )
         // One millisecond before the boundary nothing runs, and at the boundary one try runs.
-        steps <- Kyo.foreach(Vector(10, 20, 40)) { delay =>
+        steps <- Kyo.foreach(Vector(1 -> 10, 2 -> 20, 3 -> 40)) { (n, delay) =>
           for
-            _ <- time.awaitPendingSleepers(1)
+            _ <- clock.awaitRegistered(alarms(n))
             status <- worker.status
-            before <- calls.get
-            _ <- time.advance((delay - 1).millis, Duration.Zero)
-            _ <- settle()
+            _ <- clock.advance(ms(delay - 1))
             waiting <- calls.get
-            _ <- time.advance(1.millis, Duration.Zero)
-          yield (status.phase, waiting - before)
+            armed <- clock.pending
+            _ <- clock.advance(ms(1))
+          yield (status.phase, waiting, armed.value)
         }
-        _ <- time.awaitPendingSleepers(1)
+        // The alarm of the failed second event.
+        _ <- clock.awaitRegistered(alarms(4))
         again <- worker.status
         attempts <- trace.attempts
-        _ <- time.advance(10.millis, Duration.Zero)
-        _ <- time.awaitPendingSleepers(1)
+        _ <- clock.advance(ms(10))
+        _ <- clock.awaitRegistered(alarms(5))
         healthy <- worker.status
         _ <- worker.stop
       yield
         def phase(n: Int) = ProjectionPhase.BackingOff(must(AttemptCount.of(n)))
-        assert(steps == Vector(1, 2, 3).map(phase(_) -> 0))
+        assert(steps == Vector(1, 2, 3).map(n => (phase(n), n, 1)))
         assert(again.phase == phase(1) && again.processed == 1)
         assert(attempts == Vector(1, 2, 3, 1))
         assert(healthy.phase == ProjectionPhase.Running && healthy.processed == 2)
@@ -153,7 +156,7 @@ private[tck] trait ProjectCases:
   }
 
   "@j217.project R668 Graceful stop cancels timers and drains current batch" in check {
-    Clock.withTimeControl { time =>
+    ActorTestClock.run { clock =>
       /** Stop at `reached`, and then let much time go by. */
       def run(
           handler: (Gate, Gate) => Unit < (Async & Abort[EventStoreError]),
@@ -175,28 +178,69 @@ private[tck] trait ProjectCases:
             trace.observer()
           )
           _ <- reached(entered)
-          start <- Clock.now
+          start <- clock.now
           stopping <- Fiber.init(worker.stop)
-          _ <- settle()
+          _ <- eventually(worker.stopAsked)(identity)
           _ <- release.completeUnitDiscard
           end <- stopping.get
-          same <- Clock.now.map(_ == start)
-          _ <- time.advance(5000.millis, Duration.Zero)
-          _ <- settle()
+          same <- clock.now.map(_ == start)
+          // No alarm is left, so a later time cannot start a batch.
+          alarms <- clock.pending
           count <- calls.get
           ends <- trace.ends
-          position <- pair._2.load(projection)
+          cp <- pair._2.load(projection)
+          first <- position(pair._1, 1)
         yield
           assert(end == ProjectionEnd.Graceful && ends == Vector(end))
-          assert(same && count == 1)
-          position.map(_.toLong)
+          assert(same && count == 1 && alarms == ActorCount.zero)
+          assert(cp.isEmpty || cp == first)
+          cp.isDefined
       for
-        polling <- run((_, _) => (), _ => time.awaitPendingSleepers(1))
-        backing <- run((_, _) => Abort.fail(offline), _ => time.awaitPendingSleepers(1))
+        polling <- run((_, _) => (), _ => clock.awaitPending())
+        backing <- run((_, _) => Abort.fail(offline), _ => clock.awaitPending())
         batch <- run((in, out) => in.completeUnitDiscard.andThen(out.get), _.get)
-      yield assert(
-        Vector(polling, backing, batch) == Vector(Present(1L), Absent, Present(1L))
-      )
+      yield assert(Vector(polling, backing, batch) == Vector(true, false, true))
+    }
+  }
+
+  "@j217.project R668 A wake during a retry" in check {
+    ActorTestClock.run { clock =>
+      /** Wake the projection while its second try runs, and let that try end with `result`. */
+      def run(result: Unit < (Async & Abort[EventStoreError])) =
+        for
+          pair <- seeded(2)
+          entered <- gate
+          release <- gate
+          calls <- AtomicInt.init(0)
+          before <- clock.totalRegistered
+          worker <- ProjectionActor.start(
+            catchUp(pair)(_ =>
+              calls.incrementAndGet.map {
+                case 1 => Abort.fail(offline)
+                case 2 => entered.completeUnitDiscard.andThen(release.get).andThen(result)
+                case _ => ()
+              }
+            ),
+            ProjectionOptions(
+              ms(60_000),
+              CatchUpMode.SingleBatch,
+              FailurePolicy.RetryForever(BackoffPolicy.fixed(ms(10)))
+            )
+          )
+          _ <- clock.awaitRegistered(alarms(before.value + 1))
+          _ <- clock.advance(ms(10))
+          _ <- entered.get
+          _ <- worker.wake
+          _ <- release.completeUnitDiscard
+          _ <- clock.awaitRegistered(alarms(before.value + 2))
+          _ <- eventually(calls.get, tries = 2000)(_ >= 3)
+          count <- calls.get
+          _ <- worker.stop
+        yield count
+      for
+        healthy <- run(())
+        failing <- run(Abort.fail(offline))
+      yield assert(healthy == 3 && failing == 2, s"calls: $healthy and $failing")
     }
   }
 
@@ -222,30 +266,92 @@ private[tck] trait ProjectCases:
       assert(ends == Vector(ProjectionEnd.Cancelled) && joined == ProjectionEnd.Cancelled)
   }
 
+  "@j217.project R668 The scope closes after the report" in check {
+    // The observer works for a while, so a scope that does not wait for it closes first.
+    def work = (1 to 2_000_000).foldLeft(1)((sum, n) => sum * 31 + n)
+    def close =
+      for
+        pair <- seeded(1)
+        trace <- trace
+        entered <- gate
+        slow = EventingObserver {
+          case _: Telemetry.ProjectionStopped => Sync.defer(work).unit
+          case _ => ()
+        }
+        _ <- Scope.run {
+          ProjectionActor
+            .start(
+              catchUp(pair)(_ => entered.completeUnitDiscard.andThen(Async.never)),
+              observer = slow.combine(trace.observer())
+            )
+            .andThen(entered.get)
+        }
+        ends <- trace.ends
+      yield ends
+    Kyo
+      .foreach(Vector.fill(5)(()))(_ => close)
+      .map(all => assert(all.forall(_ == Vector(ProjectionEnd.Cancelled)), all.toString))
+  }
+
+  "@j217.project R668 A wake that waits behind a failed batch" in check {
+    Clock.withTimeControl { time =>
+      for
+        pair <- seeded(1)
+        entered <- gate
+        release <- gate
+        calls <- AtomicInt.init(0)
+        worker <- ProjectionActor.start(
+          catchUp(pair)(_ =>
+            calls.incrementAndGet.map(n =>
+              if n == 1 then
+                entered.completeUnitDiscard.andThen(release.get).andThen(Abort.fail(offline))
+              else ()
+            )
+          ),
+          ProjectionOptions(
+            ms(5000),
+            failure = FailurePolicy.RetryForever(BackoffPolicy.fixed(ms(10)))
+          )
+        )
+        _ <- entered.get
+        // The batch runs, so this wake waits in the mailbox until the batch failed.
+        _ <- worker.wake
+        _ <- release.completeUnitDiscard
+        _ <- time.awaitPendingSleepers(1)
+        _ <- settle()
+        early <- calls.get
+        status <- worker.status
+        _ <- time.advance(10.millis, Duration.Zero)
+        _ <- eventually(calls.get)(_ >= 2)
+        _ <- worker.stop
+      yield assert(early == 1 && status.phase == ProjectionPhase.BackingOff(AttemptCount.first))
+    }
+  }
+
   "@j217.project R668 One report when ends compete" in check {
 
-    /** Interrupt the first caller of `stop` during a batch, and then stop with two callers. */
+    /** Interrupt the first caller of `stop` during a batch. Its request holds, so the actor ends
+      * after the batch, and two later callers get the same end.
+      */
     val interrupted =
       for
         pair <- seeded(1)
         trace <- trace
         entered <- gate
         release <- gate
-        asked <- gate
         worker <- ProjectionActor.start(
           catchUp(pair)(_ => entered.completeUnitDiscard.andThen(release.get)),
           observer = trace.observer()
         )
         _ <- entered.get
-        caller <- Fiber.initUnscoped(asked.completeUnitDiscard.andThen(worker.stop))
-        _ <- asked.get
-        _ <- settle()
-        _ <- caller.interrupt
-        others <- Fiber.init(Async.zip(worker.stop, worker.stop))
+        caller <- Fiber.initUnscoped(worker.stop)
+        _ <- eventually(worker.stopAsked)(identity)
+        cut <- caller.interrupt
         _ <- release.completeUnitDiscard
-        both <- others.get
+        alone <- worker.join
+        both <- Async.zip(worker.stop, worker.stop)
         ends <- trace.ends
-      yield (both._1, both._2, ends)
+      yield (cut, alone, both, ends)
 
     /** Close the scope when the observer or the callback gets a step of a terminal failure. */
     def closed(at: (Telemetry => Boolean, Boolean)) =
@@ -280,7 +386,7 @@ private[tck] trait ProjectCases:
     yield
       val graceful = ProjectionEnd.Graceful
       val failed = ProjectionEnd.Failed(StoreErrorKind.CodecError)
-      assert(stops.forall(_ == (graceful, graceful, Vector(graceful))))
+      assert(stops.forall(_ == (true, graceful, (graceful, graceful), Vector(graceful))))
       assert(
         closes.forall(_ == (ProjectionPhase.Stopped(failed), Vector(failed), Vector(unknown)))
       )
@@ -327,10 +433,11 @@ private[tck] trait ProjectCases:
       )
       sent <- actor.ref.ask[Vector[String]](Left(_))
       called <- direct.get
-      position <- other._2.load(projection)
+      cp <- other._2.load(projection)
+      last <- position(other._1, 2)
     yield
       val all = for e <- Vector(1, 2); c <- Vector("a", "b") yield lineage(e, c)
-      assert(called == all && sent == all && position.exists(_.toLong == 2))
+      assert(called == all && sent == all && cp.isDefined && cp == last)
   }
 
   "@j217.project R669 A closed target" in check {

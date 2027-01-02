@@ -15,6 +15,16 @@ private[eventing] enum Activity:
 private[eventing] enum Stage:
   case Startup, Working
 
+/** How the wait of a start hook ended. The first one counts, so a failure of the first catch-up
+  * goes to the hook or to the host, and never to nobody.
+  */
+private[eventing] enum StartupEnd:
+  case CaughtUp
+  case Failed(error: EventStoreError)
+
+  /** The host stops, so the hook does not wait any more. */
+  case LeftToHost
+
 /** The one reason that a projection ended. A failure keeps its full error. */
 private[eventing] enum Conclusion:
   case Graceful, Cancelled
@@ -37,15 +47,24 @@ private[eventing] enum ProjectionStep:
       Telemetry.BatchFailed(name, StoreErrorKind.classify(error), attempt)
     case Ended(conclusion, _) => Telemetry.ProjectionStopped(name, conclusion.reason)
 
+/** The number of events since the start: zero or more. It stays at its largest value. */
+private[eventing] opaque type ProcessedCount = Long
+private[eventing] object ProcessedCount:
+  val zero: ProcessedCount = 0L
+  extension (n: ProcessedCount)
+    def value: Long = n
+    def add(count: EventCount): ProcessedCount =
+      if n > Long.MaxValue - count.value then Long.MaxValue else n + count.value
+
 final private[eventing] case class ProjectionState(
     last: Maybe[GlobalPosition],
-    processed: Long,
+    processed: ProcessedCount,
     activity: Activity
 ):
   def batch(summary: CatchUpSummary): (ProjectionState, ProjectionStep) =
     val count = EventCount.of(summary.eventsProcessed).getOrElse(EventCount.zero)
     val next =
-      ProjectionState(summary.lastPosition.orElse(last), processed + count.value, Activity.Running)
+      ProjectionState(summary.lastPosition.orElse(last), processed.add(count), Activity.Running)
     (next, ProjectionStep.Processed(count, next.last))
 
   def failed(
@@ -85,8 +104,8 @@ final private[eventing] case class ProjectionState(
       // The decision is final, and its report follows.
       case Activity.Failing(error) => ProjectionPhase.Stopped(Conclusion.Failed(error).reason)
       case Activity.Stopped(reason) => ProjectionPhase.Stopped(reason)
-    ProjectionStatus(phase, last, processed)
+    ProjectionStatus(phase, last, processed.value)
 end ProjectionState
 
 private[eventing] object ProjectionState:
-  val initial: ProjectionState = ProjectionState(Absent, 0L, Activity.Running)
+  val initial: ProjectionState = ProjectionState(Absent, ProcessedCount.zero, Activity.Running)

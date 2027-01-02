@@ -87,7 +87,8 @@ private[tck] trait HostCases:
         )
         start <- Clock.now
         counts <- AtomicRef.init(Vector.empty[Int])
-        // Wait for pass `n`, then let an extra one show itself.
+        // Wait for pass `n`, then let an extra one show itself. An extra pass that is very late is
+        // not seen, so this case can miss a fault and cannot report one that is not there.
         note = (n: Int) =>
           eventually(passes.get)(_ >= n)
             .andThen(settle())
@@ -144,6 +145,7 @@ private[tck] trait HostCases:
       )
       outcome <- host(entry).run(shop, ())(_ => ())(_ => ())
       status <- first.get
+      last <- position(pair._1, 3)
       failures <- refused(tell =>
         EventServices.projection[Unit, Int](
           worker,
@@ -154,7 +156,7 @@ private[tck] trait HostCases:
       )
     yield
       assert(outcome.status == 0)
-      assert(status.exists(s => s.processed == 3 && s.lastPosition.exists(_.toLong == 3)))
+      assert(last.isDefined && status.exists(s => s.processed == 3 && s.lastPosition == last))
       assert(failures == Vector(StartupFailure.CatchUpFailed(worker, offline)))
   }
 
@@ -211,10 +213,11 @@ private[tck] trait HostCases:
         case _ => ()
       }(ctx => entered.get.andThen(ctx.requestStop))
       count <- calls.get
-      position <- pair._2.load(projection)
+      cp <- pair._2.load(projection)
+      first <- position(pair._1, 1)
     yield
       assert(outcome.faults.isEmpty && outcome.status == 0)
-      assert(count == 1 && position == Present(GlobalPosition.first))
+      assert(count == 1 && cp.isDefined && cp == first)
   }
 
   /** Run a worker that reaches its limit of two failures on a virtual clock. */
@@ -270,6 +273,45 @@ private[tck] trait HostCases:
     }
   }
 
+  "@j217.host R675 A first catch-up that fails after the host began to stop" in check {
+    def run(mode: TerminalFailureMode) =
+      for
+        pair <- seeded(1)
+        trace <- trace
+        told <- AtomicRef.init(Vector.empty[StartupFailure])
+        stopping <- gate
+        entry = EventServices.projection[Unit, Int](
+          worker,
+          ctx =>
+            catchUp(pair)(_ =>
+              Abort
+                .run[Any](ctx.control.stopFromEmbedder())
+                .andThen(stopping.get)
+                .andThen(Abort.fail(EventStoreError.CodecError(CodecError.UnknownEventType(kind))))
+            ),
+          startup = StartupMode.CatchUpBeforeReady,
+          terminal = mode,
+          observer = trace.observer(),
+          onStartupFailure = e => told.updateAndGet(_ :+ e).unit
+        )
+        outcome <- host(entry).run(shop, ()) {
+          // The host comes here only after the start hook ended.
+          case HostEvent.Stopping(_) => stopping.completeUnitDiscard
+          case _ => ()
+        }(_ => ())
+        ends <- trace.ends
+        failures <- told.get
+      yield (outcome, ends, failures)
+    for
+      (host, hostEnds, hostTold) <- run(TerminalFailureMode.StopHost)
+      (only, onlyEnds, onlyTold) <- run(TerminalFailureMode.StopServiceOnly)
+    yield
+      val failed = Vector(ProjectionEnd.Failed(StoreErrorKind.CodecError))
+      assert(hostEnds == failed && onlyEnds == failed && hostTold.isEmpty && onlyTold.isEmpty)
+      assert(host.status == 1 && host.faults == Vector(Fault.Worker(worker)))
+      assert(only.status == 0 && only.faults.isEmpty)
+  }
+
   /** A batch that waits without an end, and a host with a shutdown limit of 10 ms. */
   private def endless(log: Logger, observer: EventingObserver) =
     Clock.withTimeControl { time =>
@@ -296,12 +338,14 @@ private[tck] trait HostCases:
             case _ => ()
           }(_ => Async.never)
         _ <- entered.get
+        // The batch can start before the start hook ends, and a stop then skips `started`.
+        running <- handle.get
         _ <- control.get.map(_.stopFromEmbedder())
         _ <- stopping.get
         _ <- time.awaitPendingSleepers(1)
         _ <- time.advance(10.millis, Duration.Zero)
         result <- execution.await
-        status <- handle.get.map(_.status)
+        status <- running.status
       yield (result.outcome, status)
     }
 
@@ -427,7 +471,8 @@ private[tck] trait HostCases:
       }
       outcome <- host(entry).run(shop, ())(_ => ())(_ => ())
       commands <- seen.get
-      position <- checkpoints.load(projection)
+      cp <- checkpoints.load(projection)
+      last <- position(store, 2)
       status <- handle.get.map(_.status)
     yield
       assert(
@@ -439,7 +484,7 @@ private[tck] trait HostCases:
         )
       )
       assert(outcome.status == 0 && status.phase == graceful)
-      assert(position.exists(_.toLong == 2))
+      assert(cp.isDefined && cp == last)
     end for
   }
 

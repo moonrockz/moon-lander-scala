@@ -39,6 +39,9 @@ trait RunningProjection:
   /** Let a batch that runs save its checkpoint, start no other one, and return as `join` does. */
   def stop: ProjectionEnd < Async
 
+  /** For a test that must act after `stop` was called and before it returns. */
+  private[eventing] def stopAsked: Boolean < Sync = false
+
 object ProjectionActor:
   private enum Tick:
     case Start, Wake, Poll
@@ -51,7 +54,7 @@ object ProjectionActor:
   ): RunningProjection < (Scope & Sync) =
     launch(runner, options, observer, onFailure, _ => (), () => false, None)
 
-  private[eventing] type Ready = Fiber.Promise[Result[EventStoreError, Unit], Any]
+  private[eventing] type Ready = Fiber.Promise[StartupEnd, Any]
 
   /** `watch` gets each step with its full error, after the observer got its telemetry. */
   private[eventing] def launch[E](
@@ -72,8 +75,10 @@ object ProjectionActor:
     def stage: Stage < Sync = ready.fold[Stage < Sync](Stage.Working)(
       _.done.map(answered => if answered then Stage.Working else Stage.Startup)
     )
-    def answer(result: Result[EventStoreError, Unit]): Unit < Sync =
-      ready.fold[Unit < Sync](())(_.completeDiscard(Result.succeed(result)))
+
+    /** True when a start hook takes this end. */
+    def answer(end: StartupEnd): Boolean < Sync =
+      ready.fold[Boolean < Sync](false)(_.complete(Result.succeed(end)))
 
     for
       state <- AtomicRef.init(ProjectionState.initial)
@@ -92,8 +97,10 @@ object ProjectionActor:
           _ <- record(ProjectionStep.Ended(conclusion, moment))
           _ <- (conclusion, moment) match
             // A failure of the first catch-up belongs to the start hook. A later one must reach
-            // the host before the end, also when the host drains already.
-            case (Conclusion.Failed(error), Stage.Startup) => answer(Result.fail(error))
+            // the host before the end, also when the host drains already. The same holds for a
+            // first one whose hook left because the host stops.
+            case (Conclusion.Failed(error), Stage.Startup) =>
+              answer(StartupEnd.Failed(error)).map(if _ then () else isolated(onFailure(error)))
             case (Conclusion.Failed(error), Stage.Working) => isolated(onFailure(error))
             case _ => Kyo.unit
           _ <- ended.completeDiscard(Result.succeed(conclusion.reason))
@@ -127,7 +134,7 @@ object ProjectionActor:
                     else
                       timers
                         .startSingle((), options.poll, Tick.Poll)
-                        .andThen(answer(Result.succeed(())))
+                        .andThen(answer(StartupEnd.CaughtUp))
                         .andThen(Next.Continue(()))
                   }
               }
@@ -151,12 +158,13 @@ object ProjectionActor:
       )(actor => actor.cancel.andThen(ended.uninterruptible.map(_.get)))
       _ <- actor.ref.trySend(Tick.Start)
     yield new RunningProjection:
-      def wake = state.get.map { current =>
-        if current.activity == Activity.Running then actor.ref.trySend(Tick.Wake).unit else ()
-      }
+      // The actor decides what a wake means when it reads it. Before that, a retry can run, and
+      // its state still says that it waits.
+      def wake = actor.ref.trySend(Tick.Wake).unit
       def status = state.get.map(_.status)
       // A waiter that is interrupted must not complete the shared promise.
       def join = ended.uninterruptible.map(_.get)
+      override private[eventing] def stopAsked = stopping.get
       def stop = stopping.set(true).andThen(actor.close).andThen(join)
     end for
   end launch

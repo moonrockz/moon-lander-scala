@@ -52,6 +52,12 @@ abstract class EventingContract
       ref.updateAndGet(_ + 1).map(n => must[IdentifierError, EventId](EventId.parse(s"event-$n")))
     )
   }
+
+  /** The position of event `n` in the log, from one. A store can leave gaps between positions. */
+  private[tck] def position(store: EventStore, n: Int) =
+    store
+      .readAll(ReadAllOptions.default)
+      .map(rows => Maybe.fromOption(rows.lift(n - 1)).map(_.globalPosition))
   private[tck] def runner(store: EventStore) = ids.map(gen => DeciderRunner(store, decide, gen))
 
   "J2.4.place R105 all rows are durable before notification two fails" in check {

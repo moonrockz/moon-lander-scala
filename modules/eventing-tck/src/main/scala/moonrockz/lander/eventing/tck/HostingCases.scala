@@ -69,10 +69,11 @@ private[tck] trait HostingCases:
         case _ => ()
       }(ctx => entered.get.andThen(ctx.requestStop))
       count <- calls.get
-      position <- pair._2.load(projection)
+      cp <- pair._2.load(projection)
+      first <- position(pair._1, 1)
     yield
       assert(outcome.status == 0 && count == 1)
-      assert(position == Present(GlobalPosition.first))
+      assert(cp.isDefined && cp == first)
   }
 
   "J2.4.drain R109 terminal policy isolates or fails even with prior success selected" in check {
@@ -177,11 +178,12 @@ private[tck] trait HostingCases:
       seen <- trace.get
       end <- ready.get.map(_.status)
       cp <- pair._2.load(projection)
+      last <- position(pair._1, 2)
       events <- log.events
     yield
       assert(outcome.status == 0 && seen == Vector("event-1", "event-2", "ready", "command"))
       assert(end.phase == ProjectionPhase.Stopped(ProjectionEnd.Graceful) && end.processed == 2)
-      assert(cp.exists(_.toLong == 2))
+      assert(cp.isDefined && cp == last)
       assert(events.count(_.message == "orders stopped projection shipping") == 1)
       assert(events.forall(_.context.map(_.name).toSet.contains("eventing.service")))
   }

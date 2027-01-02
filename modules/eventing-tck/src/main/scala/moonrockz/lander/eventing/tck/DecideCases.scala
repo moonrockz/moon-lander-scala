@@ -19,28 +19,29 @@ private[tck] trait DecideCases:
       base: EventStore,
       val reads: AtomicRef[Vector[ReadStreamOptions]],
       before: Int => Unit < (Async & Abort[EventStoreError]),
-      appends: AtomicInt
+      val expected: AtomicRef[Vector[ExpectedVersion]]
   ) extends EventStore:
     export base.{readAll, streamVersion}
     def readStream(id: StreamId, options: ReadStreamOptions) =
       reads.updateAndGet(_ :+ options).andThen(base.readStream(id, options))
     def append(
         id: StreamId,
-        expected: ExpectedVersion,
+        wanted: ExpectedVersion,
         events: Chunk[ProposedEvent],
         streamType: Maybe[StreamType]
     ) =
-      appends.incrementAndGet
-        .map(before)
-        .andThen(base.append(id, expected, events, streamType))
+      expected
+        .updateAndGet(_ :+ wanted)
+        .map(all => before(all.size))
+        .andThen(base.append(id, wanted, events, streamType))
   end Watched
   private[tck] def watched(base: EventStore)(
       before: Int => Unit < (Async & Abort[EventStoreError]) = _ => ()
   ) =
     for
       reads <- AtomicRef.init(Vector.empty[ReadStreamOptions])
-      appends <- AtomicInt.init(0)
-    yield Watched(base, reads, before, appends)
+      expected <- AtomicRef.init(Vector.empty[ExpectedVersion])
+    yield Watched(base, reads, before, expected)
 
   private[tck] def total(store: EventStore) =
     store.readStream(stream).map(_.size)
@@ -82,6 +83,35 @@ private[tck] trait DecideCases:
     yield
       assert(outcome.isAccepted && outcome.state == Present(2))
       assert(reads.size == 2 && size == 2)
+  }
+
+  "@j217.decide R665 The command is decided again with the new state" in check {
+    // Fill the order up to `n`. The events depend on the state, so the first decision is wrong
+    // after the write of the other runner.
+    val fill = Decider[Int, Int, Int, String](
+      0,
+      (n, have) => if have >= n then Result.fail("full") else Result.succeed(Chunk(n - have)),
+      _ + _
+    )
+    def run(n: Int) =
+      for
+        base <- newStore
+        gen <- ids
+        other = DeciderRunner(base, decide, gen)
+        store <- watched(base)(n => if n == 1 then other.execute(stream, 1).unit else ())
+        actor <- DeciderActor.spawn(stream, store, fill, gen)
+        outcome <- actor.execute(n)
+        state <- actor.state
+        rows <- base.readStream(stream)
+        data = rows.map(row => must(codec.decodeStored(row)).data).toVector
+      yield (outcome.events.map(_.data).toVector, outcome, state, data)
+    for
+      (added, _, state, stored) <- run(3)
+      (none, outcome, same, kept) <- run(1)
+    yield
+      assert(added == Vector(2) && state == 3 && stored == Vector(1, 2))
+      assert(none.isEmpty && outcome == CommandOutcome.Rejected("full"))
+      assert(same == 1 && kept == Vector(1))
   }
 
   "@j217.decide R665 Retry ceiling exhausted" in check {
@@ -151,7 +181,8 @@ private[tck] trait DecideCases:
 
   "@j217.decide R666 Post-commit fan-out skips no-ops and rejections" in check {
 
-    /** The versions that a target gets for five commands. */
+    /** What a target gets for four commands: each version, and the size of the stream at that time.
+      */
     def run(
         connect: Destination[StoredEvent[Int]] => (
             StoredEvent[Int] => Unit < DeciderActor.FanOut
@@ -160,15 +191,25 @@ private[tck] trait DecideCases:
       for
         store <- newStore
         gen <- ids
-        seen <- Channel.init[StoredEvent[Int]](8)
-        send <- connect(Destination.fromChannel(seen))
+        seen <- AtomicRef.init(Vector.empty[(Long, Int)])
+        target = Destination.from[StoredEvent[Int]](
+          event =>
+            Abort
+              .run[EventStoreError](store.readStream(stream))
+              .map(rows =>
+                seen.updateAndGet(_ :+ (event.streamVersion.toLong, rows.foldError(_.size, _ => 0)))
+              )
+              .andThen(SendOutcome.Admitted),
+          _ => moonrockz.lander.actors.Admission.Closed
+        )
+        send <- connect(target)
         actor <- DeciderActor.spawn(stream, store, decide, gen, fanOut = send)
         _ <- actor.execute(2)
         _ <- actor.execute(0)
         _ <- actor.execute(-1)
         _ <- actor.execute(1)
-        rows <- seen.drain
-      yield rows.map(_.streamVersion.toLong).toVector
+        rows <- seen.get
+      yield rows
     for
       direct <- run(target => target.send)
       shared <- run(target =>
@@ -176,7 +217,9 @@ private[tck] trait DecideCases:
           .create[StoredEvent[Int]]
           .map(topic => Actors.openScope.map(_.subscribe(topic, target)).andThen(topic.publish))
       )
-    yield assert(direct == Vector(1, 2, 3) && shared == Vector(1, 2, 3))
+    yield
+      val stored = Vector((1L, 2), (2L, 2), (3L, 3))
+      assert(direct == stored && shared == stored, s"$direct and $shared")
   }
 
   "@j217.decide R667 One program value, two runs" in check {

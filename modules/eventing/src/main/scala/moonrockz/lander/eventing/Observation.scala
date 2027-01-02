@@ -36,18 +36,17 @@ object EventLog:
       case EventStoreError.InvalidStream(id, _) => stream(base, id)
       case EventStoreError.StorageError(_) => base
       case EventStoreError.CodecError(e) =>
-        def named(codec: String) = base.withProperty("eventing.codec_error", codec)
-        def typed(codec: String, t: EventType) =
-          named(codec).withProperty("eventing.event_type", t.value)
+        val named = base.withProperty("eventing.codec_error", codec(e))
+        def typed(t: EventType) = named.withProperty("eventing.event_type", t.value)
         e match
-          case CodecError.UnknownEventType(t) => typed("unknown_event_type", t)
+          case CodecError.UnknownEventType(t) => typed(t)
           case CodecError.PayloadMismatch(t, wanted, actual) =>
-            typed("payload_mismatch", t)
+            typed(t)
               .withProperty("eventing.expected_payload", payload(wanted))
               .withProperty("eventing.actual_payload", payload(actual))
-          case CodecError.MalformedPayload(t, _) => typed("malformed_payload", t)
-          case CodecError.UpcastFailed(t, _) => typed("upcast_failed", t)
-          case CodecError.EncodeFailed(_) => named("encode_failed")
+          case CodecError.MalformedPayload(t, _) => typed(t)
+          case CodecError.UpcastFailed(t, _) => typed(t)
+          case CodecError.EncodeFailed(_) => named
     end match
   end failure
 
@@ -69,6 +68,13 @@ object EventLog:
         case CodecError.MalformedPayload(t, _) => typed(t, "malformed payload")
         case CodecError.UpcastFailed(t, _) => typed(t, "upcast failed")
         case CodecError.EncodeFailed(_) => "Codec error: encode failed"
+
+  private def codec(error: CodecError): String = error match
+    case CodecError.UnknownEventType(_) => "unknown_event_type"
+    case CodecError.PayloadMismatch(_, _, _) => "payload_mismatch"
+    case CodecError.MalformedPayload(_, _) => "malformed_payload"
+    case CodecError.UpcastFailed(_, _) => "upcast_failed"
+    case CodecError.EncodeFailed(_) => "encode_failed"
 
   private def expected(version: ExpectedVersion): String = version match
     case ExpectedVersion.Any => "any"
