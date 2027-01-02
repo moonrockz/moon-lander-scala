@@ -402,7 +402,15 @@ private[tui] object TerminalInput:
           case ModResult.Modified(mods) => Some(Key.chord(chord, mods))
           case ModResult.Release | ModResult.Invalid => None
       yield Event.Press(key)
+    else if parts.length == 3 && parts(0) == "27" then
+      // xterm modifyOtherKeys format 2: CSI 27 ; <modifier> ; <codepoint> ~
+      for
+        cp <- parseNonNegInt(parts(2))
+        key <- decodeCodePoint(cp, parseModSpec(parts(1)))
+      yield Event.Press(key)
     else None
+    end if
+  end decodeTilde
 
   private def decodeCsiLetter(params: String, finalChar: Char): Option[Event[Nothing]] =
     if finalChar == 'Z' then
@@ -428,6 +436,30 @@ private[tui] object TerminalInput:
           else None
       }
 
+  private def decodeCodePoint(cp: Int, modResult: ModResult): Option[Key] =
+    modResult match
+      case ModResult.Release | ModResult.Invalid => None
+      case ModResult.Bare =>
+        cp match
+          case 9 => Some(Key.Tab)
+          case 13 => Some(Key.Enter)
+          case 27 => Some(Key.Escape)
+          case 127 | 8 => Some(Key.Backspace)
+          case c if c >= 32 && c <= 0xffff && Unicode.isKeyChar(c.toChar) =>
+            Some(Key.Text(c.toChar))
+          case c if c > 0xffff && c <= 0x10ffff && Unicode.isKeyCodePoint(c) =>
+            Key.text(new String(Character.toChars(c)))
+          case _ => None
+      case ModResult.Modified(mods) =>
+        val base: Option[ChordKey] = cp match
+          case 9 => Some(ChordKey.Tab)
+          case 13 => Some(ChordKey.Enter)
+          case 27 => Some(ChordKey.Escape)
+          case 127 | 8 => Some(ChordKey.Backspace)
+          case c if c >= 32 && c <= 0xffff => ChordKey.fromChar(c.toChar)
+          case _ => None
+        base.map(Key.chord(_, mods))
+
   private def decodeCsiU(params: String): Option[Event[Nothing]] =
     val parts = params.split(";", -1)
     if parts.isEmpty || parts.length > 2 then None
@@ -436,32 +468,8 @@ private[tui] object TerminalInput:
       val modResult = if parts.length == 1 then ModResult.Bare else parseModSpec(parts(1))
       for
         cp <- parseNonNegInt(cpPart)
-        key <- modResult match
-          case ModResult.Release | ModResult.Invalid => None
-          case ModResult.Bare =>
-            cp match
-              case 9 => Some(Key.Tab)
-              case 13 => Some(Key.Enter)
-              case 27 => Some(Key.Escape)
-              case 127 | 8 => Some(Key.Backspace)
-              case c if c >= 32 && c <= 0xffff && Unicode.isKeyChar(c.toChar) =>
-                Some(Key.Text(c.toChar))
-              case c if c > 0xffff && c <= 0x10ffff && Unicode.isKeyCodePoint(c) =>
-                Key.text(new String(Character.toChars(c)))
-              case _ => None
-          case ModResult.Modified(mods) =>
-            val base: Option[ChordKey] = cp match
-              case 9 => Some(ChordKey.Tab)
-              case 13 => Some(ChordKey.Enter)
-              case 27 => Some(ChordKey.Escape)
-              case 127 | 8 => Some(ChordKey.Backspace)
-              case c if c >= 32 && c <= 0xffff => ChordKey.fromChar(c.toChar)
-              case _ => None
-            base.map(Key.chord(_, mods))
+        key <- decodeCodePoint(cp, modResult)
       yield Event.Press(key)
-      end for
-    end if
-  end decodeCsiU
 
   private def decodeSgrMouse(body: String, terminator: SgrTerminator): Option[Event[Nothing]] =
     val parts = body.split(";", -1)

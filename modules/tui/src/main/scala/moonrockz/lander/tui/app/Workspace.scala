@@ -63,7 +63,7 @@ object Workspace:
 
   private def deck[M](panes: Vector[View[M]]): View[M] = new View((size, theme) =>
     val parts = panes.map(_.layout(size, theme))
-    parts.reverseIterator.find(_.routing != Routing.Normal).getOrElse {
+    parts.reverseIterator.find(p => p.routing != Routing.Normal || p.portals.nonEmpty).getOrElse {
       def activePane(focus: Drawing): Option[Layout[M]] =
         parts
           .find(_.targets.exists(t => focus.pane.contains(t.id)))
@@ -72,7 +72,11 @@ object Workspace:
         parts.flatMap(_.bindings),
         focus => activePane(focus).fold(Block.empty)(_.draw(focus)),
         Routing.Normal,
-        focus => activePane(focus).fold(Vector.empty)(_.regionsFor(focus))
+        focus => activePane(focus).fold(Vector.empty)(_.regionsFor(focus)),
+        None,
+        focus => activePane(focus).fold(Vector.empty)(_.anchorsFor(focus)),
+        Vector.empty,
+        focus => activePane(focus).fold(Vector.empty)(_.toastsFor(focus))
       )
     }
   )

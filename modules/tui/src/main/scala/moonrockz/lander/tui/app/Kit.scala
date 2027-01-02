@@ -139,7 +139,17 @@ object Kit:
     new View(
       (area, theme) =>
         if area.columns.count == 0 || area.rows.count == 0 then
-          Layout(Vector.empty, _ => Block.empty)
+          val zeroChild = content.layout(Viewport(Columns(0), Rows(0)), theme)
+          Layout(
+            Vector.empty,
+            _ => Block.empty,
+            zeroChild.routing,
+            _ => Vector.empty,
+            zeroChild.backdrop,
+            _ => Vector.empty,
+            zeroChild.portals,
+            _ => Vector.empty
+          )
         else
           val resolved = resolve(area, theme)
           val inner = resolved.inner
@@ -334,6 +344,32 @@ object Kit:
                   .flatMap(_.scrollClip(clamped.x, clamped.y, inner))
                 ((wheelRegion +: childRegions) ++ vBarRegions) ++ hBarRegions
 
+          def scrollClipRect(rect: Rect): Option[Rect] =
+            val x0 = rect.x.count.toLong - clamped.x.count.toLong
+            val y0 = rect.y.count.toLong - clamped.y.count.toLong
+            val x1 = x0 + rect.width.count.toLong
+            val y1 = y0 + rect.height.count.toLong
+            val cx0 = x0.max(0L)
+            val cy0 = y0.max(0L)
+            val cx1 = x1.min(inner.columns.count.toLong)
+            val cy1 = y1.min(inner.rows.count.toLong)
+            if cx1 <= cx0 || cy1 <= cy0 then None
+            else
+              Some(
+                Rect(
+                  Point(Columns(cx0.toInt), Rows(cy0.toInt)),
+                  Viewport(Columns((cx1 - cx0).toInt), Rows((cy1 - cy0).toInt))
+                )
+              )
+          end scrollClipRect
+
+          val anchorsFn: Drawing => Vector[(Id, Rect)] = drawing =>
+            val childAnchors = childLayout
+              .anchorsFor(drawing)
+              .flatMap((aid, r) => scrollClipRect(r).map(aid -> _))
+            if interactive then childAnchors
+            else (id -> Rect.atOrigin(area)) +: childAnchors.filterNot(_._1 == id)
+
           Layout(
             bindings,
             drawing =>
@@ -387,7 +423,10 @@ object Kit:
             ,
             childLayout.routing,
             regionsFn,
-            childLayout.backdrop
+            childLayout.backdrop,
+            anchorsFn,
+            childLayout.portals,
+            drawing => childLayout.toastsFor(drawing).flatMap(_.clip(innerRect))
           )
         end if
       ,
@@ -539,6 +578,8 @@ object Kit:
       .height(Rows(1))
 
   def button[M](id: Id, label: String, onPress: M): View[M] =
+    val clean = PrintableCells.sanitize(label).value
+    val naturalW = Line.plain(s"> [ $clean ]").width
     View
       .interactiveControl(id)(
         handle = {
@@ -549,11 +590,154 @@ object Kit:
           ev.action match
             case MouseAction.Press(MouseButton.Left) => Some(onPress)
             case _ => None
+        ,
+        measure = (_, _) => Viewport(naturalW, Rows(1))
       ) { (_, focus) =>
-        if focus == Focus.Active then Block.line(s"> [ $label ]", Tone.Active)
-        else Block.line(s"  [ $label ]")
+        if focus == Focus.Active then Block.line(s"> [ $clean ]", Tone.Active)
+        else Block.line(s"  [ $clean ]")
       }
       .height(Rows(1))
+  end button
+
+  /** Keyboard- and mouse-accessible checkbox with typed `CheckState`. */
+  def checkbox[M](id: Id, label: String, state: CheckState)(onToggle: CheckState => M): View[M] =
+    Forms.checkbox(id, label, state)(onToggle)
+
+  /** Keyboard- and mouse-accessible on/off switch with typed `ToggleState`. */
+  def toggle[M](id: Id, label: String, state: ToggleState)(onToggle: ToggleState => M): View[M] =
+    Forms.toggle(id, label, state)(onToggle)
+
+  /** Exclusive option selector supporting vertical and scrolling horizontal layouts. */
+  def radioGroup[A, M](
+      id: Id,
+      options: Vector[A],
+      selected: A,
+      orientation: Orientation = Orientation.Vertical
+  )(label: A => String, onSelect: A => M): View[M] =
+    Forms.radioGroup(id, options, selected, orientation)(label, onSelect)
+
+  /** Single-choice dropdown with anchored portal popup when open and wheel pass-through when
+    * closed.
+    */
+  def select[A, M](id: Id, options: Vector[A], state: SelectState[A])(
+      label: A => String,
+      change: SelectState[A] => M
+  ): View[M] =
+    Forms.select(id, options, state)(label, change)
+
+  /** Multi-choice checkbox list with atomic cursor and membership transitions. */
+  def multiSelect[A, M](id: Id, options: Vector[A], state: MultiSelectState[A])(
+      label: A => String,
+      change: MultiSelectState[A] => M
+  ): View[M] =
+    Forms.multiSelect(id, options, state)(label, change)
+
+  /** Non-modal inline text field claiming edit keys and paste without trapping Tab navigation. */
+  def textField[M](id: Id, draft: Input, placeholder: String = "")(
+      onEdit: Input => M,
+      onSubmit: Option[String => M] = None
+  ): View[M] =
+    Forms.inlineInput(id, draft, placeholder, InputMask.Plain)(onEdit, onSubmit)
+
+  /** Non-modal inline password field masking every grapheme cluster without revealing cleartext. */
+  def passwordField[M](id: Id, draft: Input, placeholder: String = "")(
+      onEdit: Input => M,
+      onSubmit: Option[String => M] = None
+  ): View[M] =
+    Forms.inlineInput(id, draft, placeholder, InputMask.Masked)(onEdit, onSubmit)
+
+  /** Grapheme-accurate multiline editor with word motion, selection, undo/redo and copy/cut. */
+  def textArea[M](
+      id: Id,
+      state: EditorState,
+      placeholder: String = "",
+      lineNumbers: LineNumbers = LineNumbers.Hidden,
+      tabPolicy: TabPolicy = TabPolicy.FocusTraversal
+  )(onEvent: EditorEvent => M): View[M] =
+    TextAreaView.draw(id, state, placeholder, lineNumbers, tabPolicy)(onEvent)
+
+  /** Labeled form field wrapper with an optional mutually exclusive hint or validation error. */
+  def field[M](
+      label: String,
+      control: View[M],
+      note: FieldNote = FieldNote.None
+  ): View[M] =
+    Forms.field(label, control, note)
+
+  /** Static form validation summary that collapses to zero rows when valid. */
+  def validationSummary(issues: Vector[ValidationIssue]): View[Nothing] =
+    Forms.validationSummaryStatic(issues)
+
+  /** Interactive validation summary whose entries jump focus to linked runtime field IDs. */
+  def validationSummary[M](id: Id, issues: Vector[ValidationIssue], cursor: Rows)(
+      move: Rows => M,
+      jump: Id => M
+  ): View[M] =
+    Forms.validationSummaryInteractive(id, issues, cursor)(move, jump)
+
+  /** Semantic status pill honoring `Severity` and `Role.Badge`. */
+  def badge(label: String, severity: Severity = Severity.Info): View[Nothing] =
+    Chrome.badge(label, severity)
+
+  /** Explicitly styled pill badge with intrinsic fit width. */
+  def styledBadge(label: String, style: Style): View[Nothing] =
+    Chrome.styledBadge(label, style)
+
+  /** Single-row horizontal divider rule with optional centered/inline caption. */
+  def divider(label: Option[String] = None): View[Nothing] =
+    Chrome.divider(label)
+
+  /** Single-column vertical divider rule. */
+  def verticalDivider: View[Nothing] =
+    Chrome.verticalDivider
+
+  /** Framed card surface with optional title, header badge and interactive footer. */
+  def card[M](
+      title: Option[String] = None,
+      badge: Option[Line] = None,
+      footer: Option[View[M]] = None
+  )(body: View[M]): View[M] =
+    Chrome.card(title, badge, footer)(body)
+
+  /** Single-row status bar with non-overlapping left, center and right zones. */
+  def statusBar(
+      left: Vector[Line],
+      center: Vector[Line] = Vector.empty,
+      right: Vector[Line] = Vector.empty,
+      separator: String = " | "
+  ): View[Nothing] =
+    Chrome.statusBar(left, center, right, separator)
+
+  /** Centered empty-state placeholder with optional recovery action. */
+  def emptyState[M](
+      title: String,
+      detail: String,
+      action: Option[View[M]] = None
+  ): View[M] =
+    Chrome.emptyState(title, detail, action)
+
+  /** Pure deterministic spinner driven by explicit `SpinnerFrame` steps. */
+  def spinner(
+      frame: SpinnerFrame,
+      label: String = "",
+      style: SpinnerStyle = SpinnerStyle.Dots,
+      tone: Tone = Tone.Active
+  ): View[Nothing] =
+    Feedback.spinner(frame, label, style, tone)
+
+  /** Accessible semantic alert banner with non-color severity tag. */
+  def alert(severity: Severity, title: String, detail: String = ""): View[Nothing] =
+    Feedback.alertStatic(severity, title, detail)
+
+  /** Accessible dismissible alert banner with keyboard- and mouse-accessible close control. */
+  def alert[M](
+      id: Id,
+      severity: Severity,
+      title: String,
+      detail: String,
+      onDismiss: M
+  ): View[M] =
+    Feedback.alertDismissible(id, severity, title, detail, onDismiss)
 
   /** A fixed-width field, or share remaining space with other flexible fields. */
   type Column[A] = Table.Column[A]
@@ -744,8 +928,18 @@ object Kit:
 
   final case class Command[+M](label: String, message: M)
 
+  /** Command entry for `Kit.fuzzyPalette` with optional right-aligned detail caption. */
+  final case class PaletteItem[+M](label: String, message: M, detail: Option[String] = None)
+
   /** The query and current command together define the palette cursor. */
   final case class Search(query: String = "", choice: Rows = Rows(0))
+
+  /** Ranked Unicode fuzzy command palette highlighting matched clusters via `Role.Match`. */
+  def fuzzyPalette[M](id: Id, items: Vector[PaletteItem[M]], search: Search)(
+      edit: Search => M,
+      dismiss: M
+  ): View[M] =
+    FuzzyPaletteView.draw(id, items, search)(edit, dismiss)
 
   /** Case-insensitive substring search. Printable keys and paste edit the query safely. */
   def palette[M](id: Id, commands: Vector[Command[M]], search: Search)(

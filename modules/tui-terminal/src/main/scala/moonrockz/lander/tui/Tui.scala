@@ -2,7 +2,7 @@ package moonrockz.lander.tui
 
 import java.io.IOException
 import kyo.*
-import moonrockz.lander.tui.app.{Action, App, Damage, Event, Snapshot, TestApp}
+import moonrockz.lander.tui.app.{Action, App, Damage, Event, Osc52, Osc52Frame, Snapshot, TestApp}
 import org.jline.nativ.CLibrary
 import org.jline.terminal.{Attributes, Terminal, TerminalBuilder}
 import org.jline.terminal.spi.{SystemStream, TerminalProvider}
@@ -184,9 +184,15 @@ object Tui:
             app.update(state, message) match
               case Action.Continue(next) => batch(next)
               case Action.Focus(next, _) => batch(next)
+              case Action.Copy(next, _, _) => batch(next)
               case Action.Exit(end) => finish(end)
         }
     }
+
+    def flushCopies[A, B](screen: Screen, runtime: TestApp[A, B]): TestApp[A, B] =
+      val (flushed, writes) = runtime.drainCopies
+      writes.foreach(w => screen.writeOsc52(Osc52.encodeCopy(w)))
+      flushed
 
     def loop(screen: Screen, runtime: TestApp[S, M], last: Option[Snapshot]): S < Async =
       Async.defer {
@@ -195,15 +201,17 @@ object Tui:
         val events = screen.readBatch()
         val stepped =
           events.foldLeft(current)((acc, ev) => if acc.stopped then acc else acc.step(ev))
-        if stepped.stopped then stepped.state
+        val afterEvents = flushCopies(screen, stepped)
+        if afterEvents.stopped then afterEvents.state
         else
           val advance: TestApp[S, M] < Async =
-            if app.finished(stepped.state) then stepped
-            else poll.map(_.fold(stepped)(stepped.send))
+            if app.finished(afterEvents.state) then afterEvents
+            else poll.map(_.fold(afterEvents)(afterEvents.send))
           advance.map { next =>
-            if next.stopped then next.state
-            else if screen.hasBufferedInput then loop(screen, next, Some(current.snapshot))
-            else Async.sleep(40.millis).andThen(loop(screen, next, Some(current.snapshot)))
+            val afterPoll = flushCopies(screen, next)
+            if afterPoll.stopped then afterPoll.state
+            else if screen.hasBufferedInput then loop(screen, afterPoll, Some(current.snapshot))
+            else Async.sleep(40.millis).andThen(loop(screen, afterPoll, Some(current.snapshot)))
           }
       }
 
@@ -316,6 +324,14 @@ object Tui:
 
     private def write(span: TextRun): Unit =
       TerminalStyle.write(span, palette, charset, terminal.writer())
+
+    def writeOsc52(frame: Osc52Frame): Unit = lifecycle match
+      case ScreenState.Entered(_) =>
+        val out = terminal.writer()
+        out.print(frame.raw)
+        terminal.flush()
+        if out.checkError() then throw new IOException("clipboard write failed")
+      case _ => ()
 
     def draw(damage: Damage): Unit =
       val out = terminal.writer()
