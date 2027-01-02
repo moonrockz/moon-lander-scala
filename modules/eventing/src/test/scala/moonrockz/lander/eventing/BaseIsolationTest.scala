@@ -5,7 +5,7 @@ import scala.compiletime.testing.typeChecks
 
 /** The compiler answers what this module brings: a name that it does not bring does not compile. */
 class BaseIsolationTest extends Test[Any]:
-  "@j217.modules R650 Take only the base" in {
+  "@j217.modules R655 Take only the base" in {
     assert(typeChecks("StoreErrorKind.classify(???)"))
     assert(typeChecks("FailurePolicy.RetryForever(???).decide(AttemptCount.first)"))
     assert(typeChecks("EventingObserver.silent.record(???)"))

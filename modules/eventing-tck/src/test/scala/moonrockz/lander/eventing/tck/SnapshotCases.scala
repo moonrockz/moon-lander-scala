@@ -10,7 +10,7 @@ import moonrockz.lander.testkit.LongFor.*
 import moonrockz.lander.testkit.must
 
 /** Cases that need a snapshot store or the runtime clock. The contract asks an external store for
-  * neither, so they belong to the memory binding: R664, R667, R670 and R672.
+  * neither, so they belong to the memory binding: R669, R672, R675 and R677.
   */
 private[tck] trait SnapshotCases:
   self: EventingContract =>
@@ -67,7 +67,7 @@ private[tck] trait SnapshotCases:
   private def starts(reads: Vector[ReadStreamOptions]) =
     reads.map(_.fromVersion.fold(0L)(_.toLong))
 
-  "@j217.decide R664 Startup hydration from existing stream and snapshot" in check {
+  "@j217.decide R669 Startup hydration from existing stream and snapshot" in check {
     for
       (store, gen, base) <- stocked(4)
       shelf <- shelf
@@ -88,7 +88,7 @@ private[tck] trait SnapshotCases:
       assert(starts(reads) == Vector(0, 4))
   }
 
-  "@j217.decide R667 Deterministic Receive test with in-memory store" in check {
+  "@j217.decide R672 Deterministic Receive test with in-memory store" in check {
     Clock.withTimeControl { _ =>
       val run =
         for
@@ -111,7 +111,7 @@ private[tck] trait SnapshotCases:
     }
   }
 
-  "@j217.decide R670 Read only the events after the snapshot" in check {
+  "@j217.decide R675 Read only the events after the snapshot" in check {
     for
       (store, gen, _) <- stocked(7)
       shelf <- shelf
@@ -129,7 +129,7 @@ private[tck] trait SnapshotCases:
     yield assert(state == 7 && starts(reads) == Vector(3, 5, 7))
   }
 
-  "@j217.decide R670 A snapshot that cannot be used" in check {
+  "@j217.decide R675 A snapshot that cannot be used" in check {
     val other = must(StreamId.parse("other"))
     val edits = Vector[(Int, Snapshot => Snapshot)](
       1 -> (_.copy(schemaVersion = must(SchemaVersion.parse(2)))),
@@ -182,7 +182,7 @@ private[tck] trait SnapshotCases:
       }
   }
 
-  "@j217.decide R670 Save by policy" in check {
+  "@j217.decide R675 Save by policy" in check {
     for
       (store, gen, _) <- stocked(0)
       shelf <- shelf
@@ -205,7 +205,7 @@ private[tck] trait SnapshotCases:
       assert(kept.map(s => s.streamVersion.toLong -> s.payload) == Present(7L -> payload(7)))
   }
 
-  "@j217.decide R670 The order after a commit" in check {
+  "@j217.decide R675 The order after a commit" in check {
     for
       (store, gen, _) <- stocked(0)
       base <- shelf
@@ -235,7 +235,7 @@ private[tck] trait SnapshotCases:
     yield assert(seen == Vector("telemetry", "fan-out", "fan-out", "save", "reply"), seen.toString)
   }
 
-  "@j217.decide R670 Old events after a snapshot and after a conflict" in check {
+  "@j217.decide R675 Old events after a snapshot and after a conflict" in check {
     val old = must(EventType.parse("placed-v1"))
     val upcaster =
       Upcaster((t, payload) => Result.succeed((if t == old then kind else t) -> payload))
@@ -279,7 +279,7 @@ private[tck] trait SnapshotCases:
     end for
   }
 
-  "@j217.decide R670 A save that throws keeps the commit" in check {
+  "@j217.decide R675 A save that throws keeps the commit" in check {
     def crash = throw IllegalStateException("s3cret")
     val broken = SnapshotCodec.instance[Int]()(_ => crash, states.decode)
     def config(shelf: SnapshotStore, clock: EventClock, codec: SnapshotCodec[Int]) =
@@ -322,7 +322,7 @@ private[tck] trait SnapshotCases:
     end for
   }
 
-  "@j217.decide R670 A failed save keeps the commit" in check {
+  "@j217.decide R675 A failed save keeps the commit" in check {
     for
       (store, gen, base) <- stocked(0)
       shelf <- shelf
@@ -354,7 +354,7 @@ private[tck] trait SnapshotCases:
       assert(reads.size == 1)
   }
 
-  "@j217.decide R670 A failed save of a terminal commit" in check {
+  "@j217.decide R675 A failed save of a terminal commit" in check {
     for
       (store, gen, _) <- stocked(0)
       shelf <- shelf
@@ -378,7 +378,7 @@ private[tck] trait SnapshotCases:
       assert(end == ActorEnd.Completed && rows == Vector(1, 2, 3) && tried == Vector(3))
   }
 
-  "@j217.host R672 Virtual clock on wasm-gc and wall clock on event-loop targets" in check {
+  "@j217.host R677 Virtual clock on wasm-gc and wall clock on event-loop targets" in check {
 
     /** The time of the event and the time of its snapshot. */
     def stamps =

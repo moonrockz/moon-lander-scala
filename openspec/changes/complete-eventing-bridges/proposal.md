@@ -73,10 +73,10 @@ None.
 
 ### Modified Capabilities
 
-- `eventing-bridges`: adds R650 to R657.
-- `eventing-mediator`: adds R658 to R663.
-- `eventing-actors`: adds R664 to R670.
-- `eventing-hosting`: adds R671 to R676.
+- `eventing-bridges`: adds R655 to R662.
+- `eventing-mediator`: adds R663 to R668.
+- `eventing-actors`: adds R669 to R675.
+- `eventing-hosting`: adds R676 to R681.
 
 The source is `openspec/specs/eventing-*` of `moonrockz/moon-lander` at `1b9e87dd62a36c3e6bf9245c921b497106ef0ee7`.
 

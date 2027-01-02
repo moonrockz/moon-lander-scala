@@ -23,7 +23,7 @@ class ProjectionStateLaws extends PropertyTest[Any]:
     _.failed(offline, Stage.Working, forever)._1
   )
 
-  "@j217.project R668 attempts count up and a batch sets them back" - forAll(Gen.int) { seed =>
+  "@j217.project R673 attempts count up and a batch sets them back" - forAll(Gen.int) { seed =>
     val n = (seed & Int.MaxValue) % 20 + 1
     val states = failures(n).tail
     assert(states.map(_.activity).zipWithIndex.forall {
@@ -38,7 +38,7 @@ class ProjectionStateLaws extends PropertyTest[Any]:
     )
   }
 
-  "@j217.project R668 an empty batch keeps the last position" - forAll(Gen.int) { seed =>
+  "@j217.project R673 an empty batch keeps the last position" - forAll(Gen.int) { seed =>
     val position = Present(must(GlobalPosition.parse((seed & Int.MaxValue).max(1))))
     val (one, _) = initial.batch(CatchUpSummary(1, position))
     val (two, step) = one.batch(CatchUpSummary(0, Absent))
@@ -46,7 +46,7 @@ class ProjectionStateLaws extends PropertyTest[Any]:
     assert(step == ProjectionStep.Processed(EventCount.zero, position))
   }
 
-  "@j217.project R668 a terminal failure is the reason of every end" in {
+  "@j217.project R673 a terminal failure is the reason of every end" in {
     val limited = forever.copy(
       failure = FailurePolicy.StopAfter(must(FailureLimit.of(1)), backoff)
     )
@@ -71,7 +71,7 @@ class ProjectionStateLaws extends PropertyTest[Any]:
     )
   }
 
-  "@j217.project R668 an end without a failure is graceful, cancelled or a defect" in {
+  "@j217.project R673 an end without a failure is graceful, cancelled or a defect" in {
     val reasons = Vector(
       ProjectionEnd.Graceful,
       ProjectionEnd.Graceful,

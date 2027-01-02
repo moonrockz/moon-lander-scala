@@ -5,7 +5,7 @@ import scala.compiletime.testing.typeChecks
 
 /** The compiler answers what this module brings: a name that it does not bring does not compile. */
 class ActorsIsolationTest extends Test[Any]:
-  "@j217.modules R650 Take only the actor part" in {
+  "@j217.modules R655 Take only the actor part" in {
     assert(typeChecks("DeciderActor"))
     assert(typeChecks("EventServices"))
     assert(typeChecks("moonrockz.lander.actors.Actors"))

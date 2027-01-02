@@ -11,7 +11,7 @@ import moonrockz.lander.eventing.*
 private[tck] trait StartupCases:
   self: EventingContract =>
 
-  "@j217.host R675 The hook leaves while the first failure is reported" in check {
+  "@j217.host R680 The hook leaves while the first failure is reported" in check {
     val error = EventStoreError.StorageError("s3cret")
     def run(leaves: Boolean) =
       for

@@ -30,7 +30,7 @@ class TelemetryTest extends Test[Async]:
     event.context.map(p => p.name -> p.value.text).toVector
   )
 
-  "@j217.observe R656 Enrich logger with stream and projection context" in {
+  "@j217.observe R661 Enrich logger with stream and projection context" in {
     for
       log <- Logger.memory
       _ <- EventLog.stream(log, id).info("one")
@@ -46,7 +46,7 @@ class TelemetryTest extends Test[Async]:
     )
   }
 
-  "@j217.observe R656 Enrich logger with metadata identifiers only" in {
+  "@j217.observe R661 Enrich logger with metadata identifiers only" in {
     val data = EventMetadata(
       CorrelationId.parse("trace").toMaybe,
       CausationId.parse("cause").toMaybe,
@@ -65,7 +65,7 @@ class TelemetryTest extends Test[Async]:
     )
   }
 
-  "@j217.observe R657 Logger-backed observer records lifecycle events" in
+  "@j217.observe R662 Logger-backed observer records lifecycle events" in
     logged(
       Telemetry.CommandExecuted(id, Absent, CommandResult.Accepted(two)),
       Telemetry.CommandExecuted(id, Absent, CommandResult.NoOp),
@@ -90,7 +90,7 @@ class TelemetryTest extends Test[Async]:
       )
     )
 
-  "@j217.observe R657 Combining observers fans out in order" in {
+  "@j217.observe R662 Combining observers fans out in order" in {
     val event = Telemetry.ProjectionStopped(summary, ProjectionEnd.Graceful)
     for
       trace <- AtomicRef.init(Vector.empty[(Int, Telemetry)])
@@ -106,7 +106,7 @@ class TelemetryTest extends Test[Async]:
       assert(alone == Vector(1 -> event))
   }
 
-  "@j217.observe R657 The text and the values of each record" in {
+  "@j217.observe R662 The text and the values of each record" in {
     val stream = "eventing.stream_id" -> "order-99"
     val typed = Vector(stream, "eventing.stream_type" -> "order")
     val projection = Vector("eventing.projection" -> "summary")
@@ -191,7 +191,7 @@ class TelemetryTest extends Test[Async]:
     logged(table.map(_._1)*).map(events => assert(events.map(row).toVector == table.map(_._2)))
   }
 
-  "@j217.observe R657 Counts that a commit can have" in {
+  "@j217.observe R662 Counts that a commit can have" in {
     assert(CommittedCount.of(0) == Result.fail(EventCountError.NotPositive(0)))
     assert(CommittedCount.of(-1) == Result.fail(EventCountError.NotPositive(-1)))
     assert(EventCount.of(-1) == Result.fail(EventCountError.Negative(-1)))

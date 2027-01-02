@@ -7,7 +7,7 @@ import moonrockz.lander.eventing.*
 import moonrockz.lander.mediator.*
 import moonrockz.lander.testkit.must
 
-/** The command sender and its publisher over a store: R659 and R660. */
+/** The command sender and its publisher over a store: R664 and R665. */
 private[tck] trait NotifyCases:
   self: EventingContract =>
   private type Row = StoredEvent[Int]
@@ -36,7 +36,7 @@ private[tck] trait NotifyCases:
   private def shop = newStore.map(open)
   private def committed(n: Int) = CommandResult.Accepted(must(CommittedCount.of(n)))
 
-  "@j217.notify R659 Accepted command returns stored events and records telemetry" in check {
+  "@j217.notify R664 Accepted command returns stored events and records telemetry" in check {
     for
       shop <- shop
       answer <- shop.send(2)
@@ -51,7 +51,7 @@ private[tck] trait NotifyCases:
       assert(log == Vector(Telemetry.CommandExecuted(stream, Absent, committed(2))))
   }
 
-  "@j217.notify R659 No-op and rejected commands do not publish events" in check {
+  "@j217.notify R664 No-op and rejected commands do not publish events" in check {
     for
       shop <- shop
       published <- AtomicInt.init(0)
@@ -71,7 +71,7 @@ private[tck] trait NotifyCases:
       )
   }
 
-  "@j217.notify R659 Store failure propagates and records telemetry" in check {
+  "@j217.notify R664 Store failure propagates and records telemetry" in check {
     val error = EventStoreError.StorageError("s3cret")
     for
       store <- newStore
@@ -88,7 +88,7 @@ private[tck] trait NotifyCases:
       assert(log == Vector(Telemetry.CommandFailed(stream, Absent, StoreErrorKind.StorageError)))
   }
 
-  "@j217.notify R659 Context metadata enrichment" in check {
+  "@j217.notify R664 Context metadata enrichment" in check {
     for
       store <- newStore
       run <- runner(store)
@@ -103,7 +103,7 @@ private[tck] trait NotifyCases:
     )
   }
 
-  "@j217.notify R660 Per-event sequential publication preserves stream order" in check {
+  "@j217.notify R665 Per-event sequential publication preserves stream order" in check {
     for
       shop <- shop
       seen <- AtomicRef.init(Vector.empty[(Long, Int)])
@@ -117,7 +117,7 @@ private[tck] trait NotifyCases:
       assert(trace == Vector(1L -> 3, 2L -> 3, 3L -> 3))
   }
 
-  "@j217.notify R660 Per-event concurrent dispatch and batch publication" in check {
+  "@j217.notify R665 Per-event concurrent dispatch and batch publication" in check {
     for
       shop <- shop
       first <- gate
@@ -151,7 +151,7 @@ private[tck] trait NotifyCases:
     if e.streamVersion.toLong == 2 then Abort.fail("s3cret cause") else ()
   )
 
-  "@j217.notify R660 Post-commit publish failure under PropagateError" in check {
+  "@j217.notify R665 Post-commit publish failure under PropagateError" in check {
     for
       shop <- shop
       answer <- shop.send(3, EventPublisher.perEvent(failsAtTwo))
@@ -173,7 +173,7 @@ private[tck] trait NotifyCases:
         case other => fail(s"no post-commit failure: $other")
   }
 
-  "@j217.notify R660 Post-commit publish failure under RecordAndContinue" in check {
+  "@j217.notify R665 Post-commit publish failure under RecordAndContinue" in check {
     val publisher = EventPublisher.perEvent[Unit, Int, String](
       failsAtTwo,
       failure = PublishFailurePolicy.RecordAndContinue

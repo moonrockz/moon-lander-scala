@@ -29,7 +29,7 @@ class BridgeTest extends Test[Async]:
     _ >= 3
   )
 
-  "@j217.notify R658 Construct and enrich a stream command" in {
+  "@j217.notify R663 Construct and enrich a stream command" in {
     val first = StreamCommand(id, 5)
     val data = EventMetadata(Present(correlation), Absent)
     val second = first.withMetadata(data)
@@ -37,7 +37,7 @@ class BridgeTest extends Test[Async]:
     assert(first == StreamCommand(id, 5, EventMetadata.empty))
   }
 
-  "@j217.notify R661 Pure decider step through sync mediator middleware" in {
+  "@j217.notify R666 Pure decider step through sync mediator middleware" in {
     for
       trace <- AtomicRef.init(Vector.empty[String])
       note = (text: String) => trace.updateAndGet(_ :+ text).unit
@@ -53,7 +53,7 @@ class BridgeTest extends Test[Async]:
       assert(seen == Vector("before", "after", "before", "after"))
   }
 
-  "@j217.notify R661 Publish stored events in order" in {
+  "@j217.notify R666 Publish stored events in order" in {
     for
       seen <- AtomicRef.init(Vector.empty[Int])
       topic = Mediator.topic[Unit, StoredEvent[Int], String]((_, e) =>
@@ -74,7 +74,7 @@ class BridgeTest extends Test[Async]:
       assert(all == Vector(1, 2, 3))
   }
 
-  "@j217.notify R662 Rejection mapped to MediatorError" in {
+  "@j217.notify R667 Rejection mapped to MediatorError" in {
     type Outcome = CommandOutcome[Int, Int, String]
     val outcomes = Vector[Outcome](
       CommandOutcome.Rejected("stock"),
@@ -113,7 +113,7 @@ class BridgeTest extends Test[Async]:
       sent <- seen.get
     yield result.map(_ => sent)
 
-  "@j217.notify R663 Reactor dispatches commands with causal lineage" in {
+  "@j217.notify R668 Reactor dispatches commands with causal lineage" in {
     val lineage = EventMetadata(Present(correlation), CausationId.parse("event-1").toMaybe)
     routed(Reactor(n => Chunk(n + 6, n + 7))).map(sent =>
       assert(
@@ -124,6 +124,6 @@ class BridgeTest extends Test[Async]:
     )
   }
 
-  "@j217.notify R663 Reactor emits zero commands" in
+  "@j217.notify R668 Reactor emits zero commands" in
     routed(Reactor.empty[Int, Int]).map(sent => assert(sent == Result.succeed(Vector())))
 end BridgeTest

@@ -237,7 +237,7 @@ runs again (R106).
 ### EVT-10. Where the tests are (Call)
 
 Scenarios that need a store are in `EventingContract`, so another store can run them. Pure ones are in the tests of their
-module. Each test has the pinned name. Each module has a test with `typeChecks`, as J1.29 has, that proves R650 and gives
+module. Each test has the pinned name. Each module has a test with `typeChecks`, as J1.29 has, that proves R655 and gives
 the module its first tests. Cases that need a snapshot store or the runtime clock are in the memory binding, because the
 contract asks an external store for neither. Tests use gates and the virtual clock. None waits for real time. A time of
 the system clock must be between two readings around it.

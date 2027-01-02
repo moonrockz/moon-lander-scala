@@ -8,7 +8,7 @@ import moonrockz.lander.eventing.*
 import moonrockz.lander.testkit.LongFor.*
 import moonrockz.lander.testkit.must
 
-/** The decider actor and its program over a store: R664 to R667. */
+/** The decider actor and its program over a store: R669 to R672. */
 private[tck] trait DecideCases:
   self: EventingContract =>
   private[tck] type Message = DeciderMessage[Int, Int, Int, String]
@@ -53,7 +53,7 @@ private[tck] trait DecideCases:
     commands.toVector.map(n => DeciderMessage.Execute(n, EventMetadata.empty, Port(trace)))
   private[tck] def query(trace: AtomicRef[Vector[Any]]): Message = DeciderMessage.Query(Port(trace))
 
-  "@j217.decide R664 Sequential command execution and warm state query" in check {
+  "@j217.decide R669 Sequential command execution and warm state query" in check {
     for
       base <- newStore
       store <- watched(base)()
@@ -70,7 +70,7 @@ private[tck] trait DecideCases:
       assert(reads == Vector(ReadStreamOptions.default))
   }
 
-  "@j217.decide R665 External write resolved by re-hydration retry" in check {
+  "@j217.decide R670 External write resolved by re-hydration retry" in check {
     for
       base <- newStore
       gen <- ids
@@ -85,7 +85,7 @@ private[tck] trait DecideCases:
       assert(reads.size == 2 && size == 2)
   }
 
-  "@j217.decide R665 The command is decided again with the new state" in check {
+  "@j217.decide R670 The command is decided again with the new state" in check {
     // Fill the order up to `n`. The events depend on the state, so the first decision is wrong
     // after the write of the other runner.
     val fill = Decider[Int, Int, Int, String](
@@ -114,7 +114,7 @@ private[tck] trait DecideCases:
       assert(same == 1 && kept == Vector(1))
   }
 
-  "@j217.decide R665 Retry ceiling exhausted" in check {
+  "@j217.decide R670 Retry ceiling exhausted" in check {
     for
       base <- newStore
       gen <- ids
@@ -130,7 +130,7 @@ private[tck] trait DecideCases:
       assert(state == 2 && size == 2)
   }
 
-  "@j217.decide R665 The stream cannot be read after a conflict" in check {
+  "@j217.decide R670 The stream cannot be read after a conflict" in check {
     val offline = EventStoreError.StorageError("offline")
     for
       base <- newStore
@@ -158,7 +158,7 @@ private[tck] trait DecideCases:
     end for
   }
 
-  "@j217.decide R666 Stop after reaching terminal state" in check {
+  "@j217.decide R671 Stop after reaching terminal state" in check {
     for
       store <- newStore
       gen <- ids
@@ -179,7 +179,7 @@ private[tck] trait DecideCases:
       assert(end == ActorEnd.Completed && closed == Result.fail(ActorError.Closed))
   }
 
-  "@j217.decide R666 Post-commit fan-out skips no-ops and rejections" in check {
+  "@j217.decide R671 Post-commit fan-out skips no-ops and rejections" in check {
 
     /** What a target gets for four commands: each version, and the size of the stream at that time.
       */
@@ -222,7 +222,7 @@ private[tck] trait DecideCases:
       assert(direct == stored && shared == stored, s"$direct and $shared")
   }
 
-  "@j217.decide R667 One program value, two runs" in check {
+  "@j217.decide R672 One program value, two runs" in check {
     for
       base <- newStore
       store <- watched(base)()
@@ -241,7 +241,7 @@ private[tck] trait DecideCases:
       assert(reads.size == 2 && size == 2 && answers.size == 2)
   }
 
-  "@j217.decide R667 A stream that cannot be read" in check {
+  "@j217.decide R672 A stream that cannot be read" in check {
     val offline = EventStoreError.StorageError("offline")
     for
       base <- newStore

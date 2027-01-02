@@ -11,7 +11,7 @@ import moonrockz.lander.testkit.LongFor.*
 import moonrockz.lander.testkit.Waits.{eventually, settle}
 import moonrockz.lander.testkit.must
 
-/** The hosted services: R671 and R673 to R676. */
+/** The hosted services: R676 and R678 to R681. */
 private[tck] trait HostCases:
   self: EventingContract =>
   private val shop = must(AppName.parse("shop"))
@@ -35,7 +35,7 @@ private[tck] trait HostCases:
       Chunk(must(codec.encode(1)).toProposedEvent(must(EventId.parse(id))))
     )
 
-  "@j217.host R671 Scope outlives start hook and releases workers on exit" in check {
+  "@j217.host R676 Scope outlives start hook and releases workers on exit" in check {
     for
       pair <- seeded(1)
       handle <- handles
@@ -66,7 +66,7 @@ private[tck] trait HostCases:
     yield assert(outcome.status == 0 && status.phase == graceful && status.processed == 2)
   }
 
-  "@j217.host R673 Background startup and coalesced wake signals" in check {
+  "@j217.host R678 Background startup and coalesced wake signals" in check {
     Clock.withTimeControl { _ =>
       for
         pair <- seeded(3)
@@ -132,7 +132,7 @@ private[tck] trait HostCases:
       assert(outcome.reason == StopReason.StartFailed(Fault.Hook(worker, Phase.Start)))
       failures
 
-  "@j217.host R673 Startup catch-up before host ready" in check {
+  "@j217.host R678 Startup catch-up before host ready" in check {
     for
       pair <- seeded(3)
       first <- AtomicRef.init(Absent: Maybe[ProjectionStatus])
@@ -164,7 +164,7 @@ private[tck] trait HostCases:
     def load(name: ProjectionName) = Abort.fail(offline)
     def save(name: ProjectionName, position: GlobalPosition) = Abort.fail(offline)
 
-  "@j217.host R673 Runner factory failure aborts service start" in check {
+  "@j217.host R678 Runner factory failure aborts service start" in check {
     refused(tell =>
       EventServices.projection[Unit, Int](
         worker,
@@ -174,7 +174,7 @@ private[tck] trait HostCases:
     ).map(failures => assert(failures == Vector(StartupFailure.BuildFailed(worker, offline))))
   }
 
-  "@j217.host R674 Idle worker exits immediately on stop" in check {
+  "@j217.host R679 Idle worker exits immediately on stop" in check {
     Clock.withTimeControl { time =>
       def run(handler: Unit < (Async & Abort[EventStoreError])) =
         for
@@ -195,7 +195,7 @@ private[tck] trait HostCases:
     }
   }
 
-  "@j217.host R674 In-flight batch drains and saves checkpoint" in check {
+  "@j217.host R679 In-flight batch drains and saves checkpoint" in check {
     for
       pair <- seeded(3)
       entered <- gate
@@ -258,7 +258,7 @@ private[tck] trait HostCases:
       yield (outcome, seen, ends, Chunk.from(events))
     }
 
-  "@j217.host R675 Terminal failure stops host under StopHost" in check {
+  "@j217.host R680 Terminal failure stops host under StopHost" in check {
     terminal(TerminalFailureMode.StopHost).map { (outcome, _, ends, events) =>
       assert(outcome.status == 1 && outcome.faults == Vector(Fault.Worker(worker)))
       assert(ends == Vector(storage))
@@ -266,14 +266,14 @@ private[tck] trait HostCases:
     }
   }
 
-  "@j217.host R675 Terminal failure isolates worker under StopServiceOnly" in check {
+  "@j217.host R680 Terminal failure isolates worker under StopServiceOnly" in check {
     terminal(TerminalFailureMode.StopServiceOnly).map { (outcome, phase, ends, _) =>
       assert(outcome.status == 0 && outcome.faults.isEmpty)
       assert(phase == Present(ProjectionPhase.Stopped(storage)) && ends == Vector(storage))
     }
   }
 
-  "@j217.host R675 A first catch-up that fails after the host began to stop" in check {
+  "@j217.host R680 A first catch-up that fails after the host began to stop" in check {
     def run(mode: TerminalFailureMode) =
       for
         pair <- seeded(1)
@@ -358,7 +358,7 @@ private[tck] trait HostCases:
       yield (result.outcome, status)
     }
 
-  "@j217.host R675 The shutdown limit ends a batch" in check {
+  "@j217.host R680 The shutdown limit ends a batch" in check {
     for
       trace <- trace
       (outcome, status) <- endless(Logger.silent, trace.observer())
@@ -369,7 +369,7 @@ private[tck] trait HostCases:
       assert(ends == Vector(ProjectionEnd.Cancelled))
   }
 
-  "@j217.host R675 The records of a hosted worker" in check {
+  "@j217.host R680 The records of a hosted worker" in check {
     def row(e: LogEvent) = (
       e.level,
       e.template,
@@ -452,7 +452,7 @@ private[tck] trait HostCases:
     end for
   }
 
-  "@j217.host R676 Hosted reactor processes events and stops cleanly" in check {
+  "@j217.host R681 Hosted reactor processes events and stops cleanly" in check {
     val data = EventMetadata(CorrelationId.parse("buyer").toMaybe, Absent)
     for
       store <- newStore
@@ -497,7 +497,7 @@ private[tck] trait HostCases:
     end for
   }
 
-  "@j217.host R676 Old and mixed streams" in check {
+  "@j217.host R681 Old and mixed streams" in check {
     val old = must(EventType.parse("placed-v1"))
     val orders = must(StreamType.parse("order"))
     val carts = must(StreamType.parse("cart"))
@@ -536,7 +536,7 @@ private[tck] trait HostCases:
     end for
   }
 
-  "@j217.host R676 A reactor that fails at its start" in check {
+  "@j217.host R681 A reactor that fails at its start" in check {
     for
       pair <- seeded(1)
       failures <- refused(tell =>

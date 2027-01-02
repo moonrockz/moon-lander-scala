@@ -9,7 +9,7 @@ import moonrockz.lander.testkit.must
 import moonrockz.lander.testkit.Waits.{eventually, settle}
 import moonrockz.lander.testkit.LongFor.*
 
-/** The projection actor and the reactor handler: R668 and R669. No test waits for real time. */
+/** The projection actor and the reactor handler: R673 and R674. No test waits for real time. */
 private[tck] trait ProjectCases:
   self: EventingContract =>
   private val offline = EventStoreError.StorageError("s3cret")
@@ -41,7 +41,7 @@ private[tck] trait ProjectCases:
       Chunk(must(codec.encode(1)).toProposedEvent(must(EventId.parse(id))))
     )
 
-  "@j217.project R668 Poll schedule and immediate Wake" in check {
+  "@j217.project R673 Poll schedule and immediate Wake" in check {
     ActorTestClock.run { clock =>
       for
         pair <- seeded(1)
@@ -74,7 +74,7 @@ private[tck] trait ProjectCases:
     }
   }
 
-  "@j217.project R668 Exponential backoff and recovery on transient store errors" in check {
+  "@j217.project R673 Exponential backoff and recovery on transient store errors" in check {
     ActorTestClock.run { clock =>
       val backoff = must(BackoffPolicy.of(ms(10), ms(1000), 2))
       for
@@ -118,7 +118,7 @@ private[tck] trait ProjectCases:
     }
   }
 
-  "@j217.project R668 Failure limit or non-retryable codec error stops projection actor" in check {
+  "@j217.project R673 Failure limit or non-retryable codec error stops projection actor" in check {
     Clock.withTimeControl { time =>
       def run(error: EventStoreError, limit: Int, waits: Int) =
         val policy =
@@ -155,7 +155,7 @@ private[tck] trait ProjectCases:
     }
   }
 
-  "@j217.project R668 Graceful stop cancels timers and drains current batch" in check {
+  "@j217.project R673 Graceful stop cancels timers and drains current batch" in check {
     ActorTestClock.run { clock =>
       /** Stop at `reached`, and then let much time go by. */
       def run(
@@ -203,7 +203,7 @@ private[tck] trait ProjectCases:
     }
   }
 
-  "@j217.project R668 A wake during a retry" in check {
+  "@j217.project R673 A wake during a retry" in check {
     ActorTestClock.run { clock =>
       /** Wake the projection while its second try runs, and let that try end with `result`. */
       def run(result: Unit < (Async & Abort[EventStoreError])) =
@@ -244,7 +244,7 @@ private[tck] trait ProjectCases:
     }
   }
 
-  "@j217.project R668 A cancelled projection reports its end" in check {
+  "@j217.project R673 A cancelled projection reports its end" in check {
     for
       pair <- seeded(1)
       trace <- trace
@@ -266,7 +266,7 @@ private[tck] trait ProjectCases:
       assert(ends == Vector(ProjectionEnd.Cancelled) && joined == ProjectionEnd.Cancelled)
   }
 
-  "@j217.project R668 The scope closes after the report" in check {
+  "@j217.project R673 The scope closes after the report" in check {
     // The observer works for a while, so a scope that does not wait for it closes first.
     def work = (1 to 2_000_000).foldLeft(1)((sum, n) => sum * 31 + n)
     def close =
@@ -293,7 +293,7 @@ private[tck] trait ProjectCases:
       .map(all => assert(all.forall(_ == Vector(ProjectionEnd.Cancelled)), all.toString))
   }
 
-  "@j217.project R668 A wake that waits behind a failed batch" in check {
+  "@j217.project R673 A wake that waits behind a failed batch" in check {
     Clock.withTimeControl { time =>
       for
         pair <- seeded(1)
@@ -328,7 +328,7 @@ private[tck] trait ProjectCases:
     }
   }
 
-  "@j217.project R668 One report when ends compete" in check {
+  "@j217.project R673 One report when ends compete" in check {
 
     /** Interrupt the first caller of `stop` during a batch. Its request holds, so the actor ends
       * after the batch, and two later callers get the same end.
@@ -414,7 +414,7 @@ private[tck] trait ProjectCases:
       CatchUpRunner(pair._1, pair._2, projection, must(BatchSize.parse(2)), handler).catchUpOnce
     )
 
-  "@j217.project R669 Reactor handler dispatches commands per stored event" in check {
+  "@j217.project R674 Reactor handler dispatches commands per stored event" in check {
     for
       pair <- bought(2)
       direct <- AtomicRef.init(Vector.empty[String])
@@ -440,7 +440,7 @@ private[tck] trait ProjectCases:
       assert(called == all && sent == all && cp.isDefined && cp == last)
   }
 
-  "@j217.project R669 A closed target" in check {
+  "@j217.project R674 A closed target" in check {
     for
       pair <- bought(2)
       actor <- Actors.start[Int, String](0)((n, _) =>

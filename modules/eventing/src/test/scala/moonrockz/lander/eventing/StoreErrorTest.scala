@@ -36,7 +36,7 @@ class StoreErrorTest extends Test[Async]:
       events <- log.events
     yield events.head.context.map(p => p.name -> p.value.text).toMap
 
-  "@j217.observe R651 Concurrency conflict classification" in {
+  "@j217.observe R656 Concurrency conflict classification" in {
     val kind = StoreErrorKind.classify(conflict)
     assert(kind == StoreErrorKind.ConcurrencyConflict && kind.isConflict)
     assert(kind.disposition == FailureDisposition.TransientConflict)
@@ -44,7 +44,7 @@ class StoreErrorTest extends Test[Async]:
     assert(kind.disposition.label == "transient_conflict")
   }
 
-  "@j217.observe R651 Non-retryable store error classification" in {
+  "@j217.observe R656 Non-retryable store error classification" in {
     val errors = Vector(duplicate, codecs.head, invalid, storage)
     val kinds = errors.map(StoreErrorKind.classify)
     assert(kinds.map(_.label) == Vector("duplicate_event_id", "codec", "invalid_stream", "storage"))
@@ -54,7 +54,7 @@ class StoreErrorTest extends Test[Async]:
     assert(!kinds.exists(_.isConflict))
   }
 
-  "@j217.observe R652 Concurrency conflict log properties" in {
+  "@j217.observe R657 Concurrency conflict log properties" in {
     val absent = EventStoreError.ConcurrencyConflict(id, ExpectedVersion.StreamExists, Absent)
     val base = Map(
       "eventing.error_kind" -> "concurrency_conflict",
@@ -79,7 +79,7 @@ class StoreErrorTest extends Test[Async]:
     end for
   }
 
-  "@j217.observe R652 Codec error log properties" in {
+  "@j217.observe R657 Codec error log properties" in {
     val base = Map("eventing.error_kind" -> "codec", "eventing.disposition" -> "permanent")
     val typed = Map("eventing.event_type" -> "placed")
     val payloads =
@@ -98,7 +98,7 @@ class StoreErrorTest extends Test[Async]:
     }
   }
 
-  "@j217.observe R652 A message without the free text" in {
+  "@j217.observe R657 A message without the free text" in {
     val errors = Vector(
       conflict,
       EventStoreError.ConcurrencyConflict(id, ExpectedVersion.NoStream, Absent),
