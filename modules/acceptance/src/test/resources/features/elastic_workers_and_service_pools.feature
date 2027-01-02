@@ -19,3 +19,23 @@ Feature: Elastic supervised worker pools, rendezvous placement, and isolated nam
   Scenario: Route isolated named services through a checked ServiceDirectory
     When I register independent search and render pools in a ServiceDirectory, test duplicate and aliased rejections, and shut down the directory
     Then overload in search does not block render, duplicate names and aliased pools are rejected, unknown services fail cleanly, and shutdown closes every registered pool
+
+  @j216.coalesce @R620
+  Scenario: Coalesce equivalent waiting reads while preserving independent permits, deadlines, and cancellation
+    When equivalent reads wait behind an active call on a coalescing pool alongside distinct contexts and independent expirations
+    Then equivalent waiting reads share one invocation, distinct contexts stay separate, and cancelling the last shared reader skips invocation
+
+  @j216.progress @R621
+  Scenario: Stream ordered progressive partial replies and suppress late post-terminal updates
+    When a progressive worker emits ordered partial updates before replying and another timed-out session emits a late buffered update
+    Then the caller receives ordered partial updates before the final reply and late post-terminal updates are dropped
+
+  @j216.retry @R622
+  Scenario: Keep NoRetry by default and honor opt-in idempotent retry budgets and absolute deadlines
+    When a call fails under default NoRetry and idempotent calls encounter transient, non-retryable, and panic failures under a deadline
+    Then NoRetry never replays, transient failures recover within budget and deadline, and non-retryable or panic failures stop immediately
+
+  @j216.heartbeat @R623
+  Scenario: Keep heartbeat probes disabled by default and recover unresponsive idle sessions after missed probes
+    When a default local pool runs alongside an opt-in probed remote pool whose idle session misses consecutive heartbeats
+    Then the default pool sends zero probes and the probed pool kills the unresponsive session before emitting UnexpectedExit and starts a replacement on demand

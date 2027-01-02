@@ -326,6 +326,12 @@ final private[actors] class SharedSignal[A]:
   def completeDiscard(value: A)(using AllowUnsafe): Unit =
     val _ = complete(value)
 
+  def isCompleted: Boolean = synchronized {
+    state match
+      case State.Done(_) => true
+      case State.Pending(_) => false
+  }
+
   def await: A < Async =
     Sync
       .acquireReleaseWith(Sync.Unsafe.defer {

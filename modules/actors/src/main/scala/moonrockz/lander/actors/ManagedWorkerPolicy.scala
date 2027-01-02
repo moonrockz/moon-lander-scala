@@ -271,6 +271,162 @@ object WorkId:
     def next: WorkId =
       if id == Long.MaxValue then Long.MaxValue else id + 1L
 
+/** Zero-allocation monotonic caller recipient identifier (`>= 1`, saturating at `Long.MaxValue`).
+  * Stable across waiting, FIFO promotion, coalescing attachment, dispatch, and settlement.
+  */
+private[actors] opaque type RecipientId = Long
+
+private[actors] object RecipientId:
+  val first: RecipientId = 1L
+
+  given CanEqual[RecipientId, RecipientId] = CanEqual.derived
+  given Ordering[RecipientId] = Ordering.Long
+
+  extension (id: RecipientId)
+    def value: Long = id
+    def next: RecipientId =
+      if id == Long.MaxValue then Long.MaxValue else id + 1L
+
+/** Checked failures when constructing a `RetryCount` or `RetryBudget`. Constructors are private so
+  * invalid diagnostics cannot be fabricated.
+  */
+sealed trait RetryError derives CanEqual
+
+object RetryError:
+  final class NonPositiveMaxRetries private (val input: Int) extends RetryError:
+    override def equals(other: Any): Boolean = other match
+      case that: NonPositiveMaxRetries => this.input == that.input
+      case _ => false
+    override def hashCode(): Int = input
+    override def toString: String = s"NonPositiveMaxRetries($input)"
+
+  object NonPositiveMaxRetries:
+    def unapply(error: NonPositiveMaxRetries): Some[Int] = Some(error.input)
+    private[actors] def reject(input: Int): Option[NonPositiveMaxRetries] =
+      if input < 1 then Some(new NonPositiveMaxRetries(input))
+      else None
+
+  case object EmptyRetryBackoff extends RetryError
+end RetryError
+
+/** Zero-allocation positive retry count / 1-based retry attempt number (`>= 1`, saturating at
+  * `Int.MaxValue`).
+  */
+opaque type RetryCount = Int
+
+object RetryCount:
+  val first: RetryCount = 1
+
+  given CanEqual[RetryCount, RetryCount] = CanEqual.derived
+  given Ordering[RetryCount] = Ordering.Int
+
+  def of(value: Int): Result[RetryError, RetryCount] =
+    RetryError.NonPositiveMaxRetries.reject(value) match
+      case Some(err) => Result.fail(err)
+      case None => Result.succeed(value)
+
+  extension (count: RetryCount)
+    def value: Int = count
+    def next: RetryCount = if count == Int.MaxValue then Int.MaxValue else count + 1
+
+/** Checked retry attempt bound and non-empty backoff schedule for opt-in idempotent calls (`R622`).
+  */
+final class RetryBudget private (
+    val maxRetries: RetryCount,
+    val backoff: Vector[TimeLimit]
+) derives CanEqual:
+  /** Backoff delay for 1-based retry `attempt` (`>= 1`), clamped to the last schedule entry. */
+  def delayFor(attempt: RetryCount): TimeLimit =
+    val idx = math.min(attempt.value - 1, backoff.length - 1)
+    backoff(idx)
+
+  override def equals(other: Any): Boolean = other match
+    case that: RetryBudget =>
+      this.maxRetries == that.maxRetries && this.backoff == that.backoff
+    case _ => false
+
+  override def hashCode(): Int = 31 * maxRetries.hashCode + backoff.hashCode
+
+  override def toString: String =
+    s"RetryBudget(maxRetries=${maxRetries.value}, backoff=$backoff)"
+end RetryBudget
+
+object RetryBudget:
+  def of(
+      maxRetries: RetryCount,
+      backoff: Seq[TimeLimit]
+  ): Result[RetryError, RetryBudget] =
+    val steps = backoff.toVector
+    if steps.isEmpty then Result.fail(RetryError.EmptyRetryBackoff)
+    else Result.succeed(new RetryBudget(maxRetries, steps))
+
+/** Explicit retry policy for managed pool calls (`R622`). `NoRetry` is always the default so
+  * non-idempotent work is never replayed automatically.
+  */
+enum WorkerRetryPolicy:
+  case NoRetry
+  case Idempotent(budget: RetryBudget, retryable: ManagedPoolError => Boolean)
+
+/** Checked failures when constructing a `MissedProbeLimit`. Constructor is private so invalid
+  * diagnostics cannot be fabricated.
+  */
+sealed trait HeartbeatConfigError derives CanEqual
+
+object HeartbeatConfigError:
+  final class NonPositiveMaxMissed private (val input: Int) extends HeartbeatConfigError:
+    override def equals(other: Any): Boolean = other match
+      case that: NonPositiveMaxMissed => this.input == that.input
+      case _ => false
+    override def hashCode(): Int = input
+    override def toString: String = s"NonPositiveMaxMissed($input)"
+
+  object NonPositiveMaxMissed:
+    def unapply(error: NonPositiveMaxMissed): Some[Int] = Some(error.input)
+    private[actors] def reject(input: Int): Option[NonPositiveMaxMissed] =
+      if input < 1 then Some(new NonPositiveMaxMissed(input))
+      else None
+
+/** Zero-allocation positive consecutive missed-probe threshold (`>= 1`, saturating at
+  * `Int.MaxValue`).
+  */
+opaque type MissedProbeLimit = Int
+
+object MissedProbeLimit:
+  val one: MissedProbeLimit = 1
+
+  given CanEqual[MissedProbeLimit, MissedProbeLimit] = CanEqual.derived
+  given Ordering[MissedProbeLimit] = Ordering.Int
+
+  def of(value: Int): Result[HeartbeatConfigError, MissedProbeLimit] =
+    HeartbeatConfigError.NonPositiveMaxMissed.reject(value) match
+      case Some(err) => Result.fail(err)
+      case None => Result.succeed(value)
+
+  extension (limit: MissedProbeLimit)
+    def value: Int = limit
+    def next: MissedProbeLimit = if limit == Int.MaxValue then Int.MaxValue else limit + 1
+
+/** Checked opt-in liveness probe schedule for idle remote or long-lived worker sessions (`R623`).
+  * Disabled by default in `WorkerSpec.default`.
+  */
+final class HeartbeatSpec private (
+    val interval: TimeLimit,
+    val maxMissed: MissedProbeLimit
+) derives CanEqual:
+  override def equals(other: Any): Boolean = other match
+    case that: HeartbeatSpec =>
+      this.interval == that.interval && this.maxMissed == that.maxMissed
+    case _ => false
+
+  override def hashCode(): Int = 31 * interval.hashCode + maxMissed.hashCode
+
+  override def toString: String =
+    s"HeartbeatSpec(interval=$interval, maxMissed=${maxMissed.value})"
+
+object HeartbeatSpec:
+  def of(interval: TimeLimit, maxMissed: MissedProbeLimit): HeartbeatSpec =
+    new HeartbeatSpec(interval, maxMissed)
+
 /** Zero-allocation monotonic clock reading in milliseconds used by worker supervisors and elastic
   * scaling calculations. Addition saturates at `Long.MaxValue` and duration differences are
   * overflow-safe across the entire `Long` range.
@@ -538,29 +694,36 @@ object RestartBudget:
 end RestartBudget
 
 /** Immutable supervision specification for one managed worker slot. Constructed via `WorkerSpec.of`
-  * and modified via `with*` builders so future extensions (e.g. heartbeats) stay source-compatible.
+  * and modified via `with*` builders so extensions remain source-compatible.
   */
 final class WorkerSpec private (
     val restartPolicy: RestartPolicy,
     val restartBudget: RestartBudget,
     val callTimeout: TimeLimit,
     val idleTimeout: TimeLimit,
-    val stopGrace: TimeLimit
+    val stopGrace: TimeLimit,
+    val heartbeat: Option[HeartbeatSpec]
 ) derives CanEqual:
   def withRestartPolicy(policy: RestartPolicy): WorkerSpec =
-    new WorkerSpec(policy, restartBudget, callTimeout, idleTimeout, stopGrace)
+    new WorkerSpec(policy, restartBudget, callTimeout, idleTimeout, stopGrace, heartbeat)
 
   def withRestartBudget(budget: RestartBudget): WorkerSpec =
-    new WorkerSpec(restartPolicy, budget, callTimeout, idleTimeout, stopGrace)
+    new WorkerSpec(restartPolicy, budget, callTimeout, idleTimeout, stopGrace, heartbeat)
 
   def withCallTimeout(limit: TimeLimit): WorkerSpec =
-    new WorkerSpec(restartPolicy, restartBudget, limit, idleTimeout, stopGrace)
+    new WorkerSpec(restartPolicy, restartBudget, limit, idleTimeout, stopGrace, heartbeat)
 
   def withIdleTimeout(limit: TimeLimit): WorkerSpec =
-    new WorkerSpec(restartPolicy, restartBudget, callTimeout, limit, stopGrace)
+    new WorkerSpec(restartPolicy, restartBudget, callTimeout, limit, stopGrace, heartbeat)
 
   def withStopGrace(limit: TimeLimit): WorkerSpec =
-    new WorkerSpec(restartPolicy, restartBudget, callTimeout, idleTimeout, limit)
+    new WorkerSpec(restartPolicy, restartBudget, callTimeout, idleTimeout, limit, heartbeat)
+
+  def withHeartbeat(spec: HeartbeatSpec): WorkerSpec =
+    new WorkerSpec(restartPolicy, restartBudget, callTimeout, idleTimeout, stopGrace, Some(spec))
+
+  def withoutHeartbeat: WorkerSpec =
+    new WorkerSpec(restartPolicy, restartBudget, callTimeout, idleTimeout, stopGrace, None)
 
   override def equals(other: Any): Boolean = other match
     case that: WorkerSpec =>
@@ -568,15 +731,16 @@ final class WorkerSpec private (
       this.restartBudget == that.restartBudget &&
       this.callTimeout == that.callTimeout &&
       this.idleTimeout == that.idleTimeout &&
-      this.stopGrace == that.stopGrace
+      this.stopGrace == that.stopGrace &&
+      this.heartbeat == that.heartbeat
     case _ => false
 
   override def hashCode(): Int =
-    ((((restartPolicy.hashCode * 31 + restartBudget.hashCode) * 31 + callTimeout.hashCode) * 31 + idleTimeout.hashCode) * 31) +
-      stopGrace.hashCode
+    (((((restartPolicy.hashCode * 31 + restartBudget.hashCode) * 31 + callTimeout.hashCode) * 31 + idleTimeout.hashCode) * 31) +
+      stopGrace.hashCode) * 31 + heartbeat.hashCode
 
   override def toString: String =
-    s"WorkerSpec(policy=$restartPolicy, budget=$restartBudget, callTimeout=$callTimeout, idleTimeout=$idleTimeout, stopGrace=$stopGrace)"
+    s"WorkerSpec(policy=$restartPolicy, budget=$restartBudget, callTimeout=$callTimeout, idleTimeout=$idleTimeout, stopGrace=$stopGrace, heartbeat=$heartbeat)"
 end WorkerSpec
 
 object WorkerSpec:
@@ -588,7 +752,8 @@ object WorkerSpec:
     restartBudget = RestartBudget.default,
     callTimeout = mustSeconds(60),
     idleTimeout = mustSeconds(300),
-    stopGrace = mustSeconds(2)
+    stopGrace = mustSeconds(2),
+    heartbeat = None
   )
 
   def of(
@@ -598,7 +763,7 @@ object WorkerSpec:
       idleTimeout: TimeLimit = default.idleTimeout,
       stopGrace: TimeLimit = default.stopGrace
   ): WorkerSpec =
-    new WorkerSpec(restartPolicy, restartBudget, callTimeout, idleTimeout, stopGrace)
+    new WorkerSpec(restartPolicy, restartBudget, callTimeout, idleTimeout, stopGrace, None)
 end WorkerSpec
 
 /** Phase in which an absolute caller deadline expired. */

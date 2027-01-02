@@ -7,8 +7,12 @@ import moonrockz.lander.core.TimeLimit
 opaque type ActorCount = Int
 object ActorCount:
   val zero: ActorCount = 0
+  given CanEqual[ActorCount, ActorCount] = CanEqual.derived
+  given Ordering[ActorCount] = Ordering.Int
   def sizeOf(items: Iterable[?]): ActorCount = items.size
-  extension (count: ActorCount) def value: Int = count
+  extension (count: ActorCount)
+    def value: Int = count
+    def increment: ActorCount = if count == Int.MaxValue then Int.MaxValue else count + 1
 
 final case class InvalidMessageCount(input: Int)
 opaque type MessageCount = Int
