@@ -207,6 +207,8 @@ jobs:
         run: mise run check:signalr-backend
         env:
           SIGNALR_RING: missing
+      - if: matrix.half == 'protocols'
+        run: mise run check:signalr-load
       # Keep the programs and the records that Scala Native compares. The rest is about 90% of the
       # size and does not make a changed project link faster.
       - name: Drop intermediate native code

@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+#MISE description="Check that the Scala Native SignalR hub keeps its memory under load, on Linux"
+# Arguments: `--heap <megabytes>` and the names of loads. `check:signalr-backend` says what a program
+# of Scala Native needs.
+set -eu
+if [ "$(uname -s)" != Linux ]; then
+  echo "check:signalr-load: the Scala Native hub runs on Linux only, so nothing is checked here"
+  exit 0
+fi
+exec sbt "signalrCompatNative/linkNativeProgram; signalrCompatJVM/runMain moonrockz.lander.signalr.compat.LoadCheck $*"

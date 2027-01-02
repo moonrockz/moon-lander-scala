@@ -18,7 +18,7 @@ Run the user-journey scenarios on the JVM with `mise run test:acceptance`.
 | --- | --- | --- | --- |
 | `HubEndpoint`: one request in, one response or one upgrade out | yes | yes | yes |
 | `HubConnection`: the typed client over a `ClientTransport` | yes | yes | yes |
-| `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | no |
+| `HubServer`: the TCP listener for HTTP/1.1 and WebSocket | yes | no | Linux |
 | `KyoNetTransport`: the client transport on `kyo-http` and `kyo-net` | yes | no | Linux |
 | `FetchTransport`: the client transport on `fetch` and `WebSocket` | no | yes | no |
 
@@ -439,8 +439,8 @@ ends.
 
 ## Run the server as a hosted service
 
-On the JVM, `HubHosting.service` makes a `moon-lander-hosting` service from a
-hub server. Its start hook binds the address, and the service drains the hub
+`HubHosting.service` makes a `moon-lander-hosting` service from a hub server, on
+the JVM and on Scala Native for Linux. Its start hook binds the address, and the service drains the hub
 when the host starts to stop.
 
 ```scala
@@ -505,20 +505,22 @@ client holds no fiber and no place of the connection limit for longer.
 ### Small machines
 
 On a machine with fewer than four processors, start the JVM with
-`-Dkyo.scheduler.minWorkers=2`. The scheduler of Kyo can otherwise go down to
-one worker thread, and the network poll of `kyo-net` can hold that thread. The
-server then answers late. In 24 runs on two processors with one worker as the
-minimum, five had a request that waited more than 900 ms, and the longest wait
-was 4.5 seconds. In 23 runs with two workers as the minimum, the longest wait
-was 306 ms.
+`-Dkyo.scheduler.minWorkers=2`, or a Scala Native program with
+`KYO_SCHEDULER_MINWORKERS=2` in its environment. The scheduler of Kyo can
+otherwise go down to one worker thread, and the network poll of `kyo-net` can
+hold that thread. The server then answers late. In 24 runs of the JVM on two
+processors with one worker as the minimum, five had a request that waited more
+than 900 ms, and the longest wait was 4.5 seconds. In 23 runs with two workers as
+the minimum, the longest wait was 306 ms.
 
 For the same reason, do not block the thread of a fiber, for example with a
 read from a `java.net.Socket`. Give blocking work a thread of its own.
 
 ### Backends of `kyo-net`
 
-The listener supports the NIO backend, which the plain `kyo-net` artifact
-selects on every JVM operating system. `bind` fails with
+On the JVM the listener supports the NIO backend, which the plain `kyo-net`
+artifact selects on every operating system. For Scala Native see
+[below](#the-listener-on-scala-native). `bind` fails with
 `ServerError.UnsupportedBackend` on any other backend, unless the program
 forced one by name with `-Dkyo.net.backend=nio` or `-Dkyo.net.backend=epoll`.
 
@@ -645,7 +647,7 @@ transport does, apart from these points:
 
 - A client transport for Scala Native on macOS and on Windows. The connection core
   runs there over a `ClientTransport` that you supply.
-- A listener for Scala.js and Scala Native.
+- A listener for Scala.js, and one for Scala Native on macOS and on Windows.
 - Compatibility runs against ASP.NET Core, the .NET client, and
   `@microsoft/signalr`. They are [J3.3](signalr-compatibility.md).
 - Automatic reconnect, MessagePack, Server-Sent Events, and long polling.

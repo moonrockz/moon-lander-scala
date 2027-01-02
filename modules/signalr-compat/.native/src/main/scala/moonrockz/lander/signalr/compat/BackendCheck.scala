@@ -6,8 +6,9 @@ import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.AtomicInteger
 import kyo.*
 import kyo.net.NetPlatform
-import moonrockz.lander.signalr.HubUrl
-import moonrockz.lander.signalr.client.{KyoNetTransport, TransportFailure}
+import moonrockz.lander.signalr.{HubUrl, PeerProfile}
+import moonrockz.lander.signalr.client.{ClientTransport, KyoNetTransport, TransportFailure}
+import moonrockz.lander.signalr.server.{BindAddress, HubServer, ServerError, ServerOptions}
 import scala.jdk.CollectionConverters.*
 import scala.scalanative.unsafe.*
 
@@ -16,34 +17,67 @@ private enum Ring(val word: String) derives CanEqual:
   case Ready extends Ring("ready")
   case Missing extends Ring("missing")
 
-/** What a connection has to do. */
+/** What the client and the hub server have to do. */
 private enum Outcome derives CanEqual:
-  /** It reaches the server, and the process has no `io_uring`. */
+  /** A connection reaches its server, a hub server serves a client, and the process has no
+    * `io_uring`.
+    */
   case OnEpoll
 
-  /** It fails with the cause `UnsupportedNetBackend`, and the server sees no connection. */
+  /** A connection fails with the cause `UnsupportedNetBackend`, and its server sees none. A bind
+    * fails with the error for a backend that is not supported, and its port stays free.
+    */
   case Refused
+
+/** What the program does before the check looks at it. */
+private enum Before derives CanEqual:
+  /** The client connects, and then the program binds a hub server. */
+  case ClientFirst
+
+  /** The program binds a hub server, and then the client connects. */
+  case ServerFirst
+
+  /** The program uses `kyo-http`, and then it does as in `ClientFirst`. */
+  case HttpFirst
 
 /** One case of the self-check. `kyo-net` chooses its backend one time for a process, so each case
   * has a process of its own. The outcomes are written down here and do not come from the rule of
-  * the client, which is what the check is about.
+  * the port, which is what the check is about.
   */
 private enum BackendCase(
     val word: String,
     val named: Option[String],
-    val httpFirst: Boolean,
+    val before: Before,
     val ready: Outcome,
     val missing: Outcome
 ) derives CanEqual:
   /** The program names no backend. */
-  case NoName extends BackendCase("no-name", None, false, Outcome.OnEpoll, Outcome.OnEpoll)
+  case NoName
+      extends BackendCase("no-name", None, Before.ClientFirst, Outcome.OnEpoll, Outcome.OnEpoll)
+
+  /** The program names no backend, and its hub server comes before its client. */
+  case ServerFirst
+      extends BackendCase(
+        "server-first",
+        None,
+        Before.ServerFirst,
+        Outcome.OnEpoll,
+        Outcome.OnEpoll
+      )
 
   /** The program names no backend and used `kyo-http` before. */
-  case AfterHttp extends BackendCase("after-http", None, true, Outcome.Refused, Outcome.OnEpoll)
+  case AfterHttp
+      extends BackendCase("after-http", None, Before.HttpFirst, Outcome.Refused, Outcome.OnEpoll)
 
   /** The caller set `KYO_NET_BACKEND=io_uring`. */
   case NamedRing
-      extends BackendCase("io-uring", Some("io_uring"), false, Outcome.Refused, Outcome.Refused)
+      extends BackendCase(
+        "io-uring",
+        Some("io_uring"),
+        Before.ClientFirst,
+        Outcome.Refused,
+        Outcome.Refused
+      )
 end BackendCase
 
 /** The self-check of the network backend on Linux: `<case> [--ring ready|missing]`. With `--ring`
@@ -53,7 +87,7 @@ end BackendCase
   */
 object BackendCheck extends KyoApp:
   private val usage =
-    s"Usage: ${NativeClientProgram.CheckWord} ${BackendCase.values.map(_.word).mkString("|")} " +
+    s"Usage: ${NativeRole.BackendCheck.word} ${BackendCase.values.map(_.word).mkString("|")} " +
       "[--ring ready|missing]"
 
   private def parse(arguments: Vector[String]): Either[String, (BackendCase, Option[Ring])] =
@@ -126,7 +160,66 @@ object BackendCheck extends KyoApp:
   private def machine(): Ring =
     if RingProbe.kyo_uring_probe_available(256) != 0 then Ring.Ready else Ring.Missing
 
+  private def outcome(asked: BackendCase, ring: Ring): Outcome = ring match
+    case Ring.Ready => asked.ready
+    case Ring.Missing => asked.missing
+
+  /** Both checks of a case, in its order. `Left` names the first one that does not hold. */
   private def check(asked: BackendCase, ring: Ring): Either[String, String] < Async =
+    def both(
+        first: => Either[String, String] < Async,
+        second: => Either[String, String] < Async
+    ): Either[String, String] < Async =
+      first.map {
+        case Left(problem) => Left(problem)
+        case Right(seen) => second.map(_.map(more => s"$seen; $more"))
+      }
+    asked.before match
+      case Before.ClientFirst | Before.HttpFirst =>
+        both(connections(asked, ring), binding(outcome(asked, ring)))
+      case Before.ServerFirst => both(binding(outcome(asked, ring)), connections(asked, ring))
+
+  /** Bind a hub server to a port that is free, and let a client of this port invoke a method. */
+  private def binding(expected: Outcome): Either[String, String] < Async =
+    val port =
+      val free = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
+      try free.getLocalPort
+      finally free.close()
+    def must[E, A](result: Result[E, A]): A =
+      result.getOrElse(sys.error(s"The check has a value that is not valid: $result"))
+    val address = must(BindAddress.of("127.0.0.1", port))
+    val hub = must(HubUrl.parse(s"http://127.0.0.1:$port/scenarios"))
+    val key = RunKey.parse("backend-check").getOrElse(sys.error("The run key is not valid."))
+    val target = Target(hub, hub, PeerProfile.MoonLander, key)
+    val served =
+      for
+        memory <- HubMemory.init
+        _ <- HubServer.bind(address, ScenarioHub.hub(memory), ServerOptions(ScenarioHub.endpoint))
+        lines <-
+          given ClientTransport = new KyoNetTransport()
+          Driver.runAll(Vector(Scenario.Invoke), target)(_ => ())
+      yield lines
+    Abort.run[ServerError](Scope.run(served)).map { result =>
+      val seen = s"the bind gave ${result.map(_.map(ReportLine.render).mkString(", "))}"
+      val holds = expected match
+        case Outcome.OnEpoll =>
+          result == Result.succeed(Vector(ReportLine.Passed(Scenario.Invoke))) && !holdsRing()
+        case Outcome.Refused =>
+          val refused = result match
+            case Result.Failure(ServerError.UnsupportedBackend(_)) => true
+            case _ => false
+          refused && isFree(port)
+      if holds then Right(seen) else Left(s"expected $expected: $seen")
+    }
+  end binding
+
+  private def isFree(port: Int): Boolean =
+    try
+      new ServerSocket(port, 1, InetAddress.getLoopbackAddress).close()
+      true
+    catch case _: IOException => false
+
+  private def connections(asked: BackendCase, ring: Ring): Either[String, String] < Async =
     val server = startRefuser()
     val url = HubUrl
       .parse(s"http://127.0.0.1:${server.port}/hub")
@@ -134,7 +227,7 @@ object BackendCheck extends KyoApp:
     // The case is about a program whose HTTP call loaded `kyo-net` with no name. Without that call
     // the client would choose by itself, and the case would show nothing.
     val before: Maybe[String] < Async =
-      if asked.httpFirst then
+      if asked.before == Before.HttpFirst then
         Abort.run[HttpException](HttpClient.getText(s"http://127.0.0.1:${server.port}/")).map {
           result =>
             val requests = server.connections()
@@ -152,7 +245,7 @@ object BackendCheck extends KyoApp:
       case Present(problem) => Left(problem)
       case Absent => connecting(asked, ring, server, url)
     }
-  end check
+  end connections
 
   private def connecting(
       asked: BackendCase,
@@ -172,9 +265,7 @@ object BackendCheck extends KyoApp:
         s"negotiate gave $negotiated, open gave $opened, the server saw $connections " +
           s"connections, and the process ${if ringHeld then "holds" else "holds no"} io_uring"
       val refusal = TransportFailure.Unreachable("UnsupportedNetBackend")
-      val expected = ring match
-        case Ring.Ready => asked.ready
-        case Ring.Missing => asked.missing
+      val expected = outcome(asked, ring)
       val holds = expected match
         case Outcome.OnEpoll =>
           negotiated.map(_.status) == Result.succeed(403) &&

@@ -2,25 +2,14 @@ package moonrockz.lander.signalr.server
 
 import java.util.concurrent.atomic.AtomicReference
 import kyo.{Hub as _, *}
-import kyo.net.{Connection, NetConfig, NetException, NetPlatform}
+import kyo.net.{Connection, NetConfig, NetException}
 import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hubs.{DrainReport, Hub}
 import moonrockz.lander.signalr.CountLimit
 import moonrockz.lander.signalr.server.wire.{ByteLink, ConnectionLoop}
 import scala.annotation.tailrec
 
-/** Random source of the operating system, for connection IDs and connection tokens. */
-object SecureEntropy extends Entropy:
-  private val random = new java.security.SecureRandom()
-
-  def bytes(count: Int): Chunk[Byte] < Sync =
-    Sync.defer {
-      val out = new Array[Byte](math.max(0, count))
-      random.nextBytes(out)
-      Chunk.from(out)
-    }
-
-/** A hub endpoint bound to a TCP address on the JVM.
+/** A hub endpoint bound to a TCP address, on the JVM and on Scala Native for Linux.
   *
   * The listener serves HTTP/1.1 requests and WebSocket connections for one hub endpoint and its
   * optional fallback. It has no TLS and no CORS handling. It runs until the scope of `bind` ends,
@@ -42,33 +31,6 @@ final class HubServer private (
   def stop(drainLimit: TimeLimit): DrainReport < Async = endpoint.stop(drainLimit)
 
 object HubServer:
-  /** Class of the `kyo-net` transport of the NIO backend. A test pins this name. */
-  private[server] val NioTransportClass = "kyo.net.internal.NioTransport"
-
-  /** System property that forces a `kyo-net` backend. */
-  private[server] val BackendProperty = "kyo.net.backend"
-
-  /** Decide whether the listener runs on the selected `kyo-net` backend.
-    *
-    * The listener is proven on NIO. It also runs when the program forced `nio` or `epoll` by name.
-    * Any other backend, such as `io_uring` selected without a word by a native classifier artifact
-    * on the class path, is refused, because the listener cannot confirm a close on it.
-    */
-  private[server] def checkBackend(
-      transportClass: String,
-      forced: Option[String]
-  ): Result[ServerError, Unit] =
-    val forcedName = forced.map(_.trim.toLowerCase).filter(_.nonEmpty)
-    if transportClass == NioTransportClass then Result.succeed(())
-    else if forcedName.contains("nio") || forcedName.contains("epoll") then Result.succeed(())
-    else
-      Result.fail(
-        ServerError.UnsupportedBackend(
-          s"The kyo-net transport is $transportClass. The hub server supports the nio backend; " +
-            s"set -D$BackendProperty=nio, or force epoll by name."
-        )
-      )
-
   /** The life of the listener with the links that it serves. */
   private enum Listening:
     case Serving(links: Set[NetLink])
@@ -153,8 +115,9 @@ object HubServer:
     *
     * The start fails with `ServerError.BindFailed`, which names the address, when the address
     * cannot be bound, and with `ServerError.UnsupportedBackend` when `kyo-net` selected a backend
-    * the listener is not proven on. Time limits follow the `Clock` of the caller. `entropy` is the
-    * random source of connection IDs and connection tokens; only a test replaces it.
+    * the listener is not proven on, or has none for this system. Time limits follow the `Clock` of
+    * the caller. `entropy` is the random source of connection IDs and connection tokens; only a
+    * test replaces it.
     */
   def bind(
       address: BindAddress,
@@ -163,11 +126,13 @@ object HubServer:
       listener: ListenerOptions = ListenerOptions(),
       entropy: Entropy = SecureEntropy
   ): HubServer < (Scope & Async & Abort[ServerError]) =
-    Sync.defer(NetPlatform.transport).map { transport =>
-      Abort.get(checkBackend(transport.getClass.getName, sys.props.get(BackendProperty))).andThen {
+    for
+      transport <- ServerHost.transport
+      caller <- Clock.get
+      clock = ServerHost.clockFor(caller)
+      server <- Clock.let(clock) {
         for
           endpoint <- HubEndpoint.start(hub, options, entropy)
-          clock <- Clock.get
           links = new Links(listener.maxConnections)
           accept = (connection: Connection) =>
             import AllowUnsafe.embrace.danger
@@ -220,7 +185,7 @@ object HubServer:
           )
         yield new HubServer(actual, endpoint, links)
       }
-    }
+    yield server
 
   private val Backlog = 128
 end HubServer

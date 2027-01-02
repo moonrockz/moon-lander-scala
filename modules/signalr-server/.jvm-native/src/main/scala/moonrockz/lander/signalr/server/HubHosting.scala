@@ -5,7 +5,9 @@ import moonrockz.lander.core.TimeLimit
 import moonrockz.lander.hosting.*
 import moonrockz.lander.hubs.{DrainReport, Hub}
 
-/** A hub server as a hosted service of a Moon-Lander host (JVM). */
+/** A hub server as a hosted service of a Moon-Lander host, on the JVM and on Scala Native for
+  * Linux.
+  */
 object HubHosting:
   /** Make the service `name` that serves `hub` at `address`.
     *

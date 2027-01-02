@@ -150,7 +150,7 @@ The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SI
 | `negotiations` | 30,000 negotiate requests that no WebSocket follows | The walk over the pending connections |
 
 - The client is a program of the JVM in `signalr-compat`, on plain sockets. It shares no code with the server, and its own timers cannot end it.
-- A load fails when the server ends, when an answer is missing, or when the server still serves a connection at the end. The hub program prints that count when its input ends.
+- A load fails when the server ends, when an answer is missing, or when the server still holds a connection at the end. The run counts the sockets of the hub process in `/proc/<pid>/fd`, before and after the load, so the hub program needs no code for it.
 - The count is fixed and the time is not. A slow machine makes fewer timers live at once, so the load also states its rate, and fails when it took so long that the fault could not show.
 - The heap limit comes from a measurement with and without the cure on the CI machine, with a margin of two to each side. If no such limit exists, the design was wrong, and the work stops there.
 
@@ -167,7 +167,7 @@ The new task `check:signalr-load` starts the linked hub with `GC_MAXIMUM_HEAP_SI
 
 ### LISTEN-8. Lists of projects (Call)
 
-Both new projects join the root aggregate, `checkTestCounts`, `test:native:protocols`, the CI contract with its exception for Windows, the release list and the module guides, as in NATIVE-10. Each new artifact gets a page.
+Both new projects join the root aggregate, `checkTestCounts`, `test:native:protocols`, the CI contract with its exception for Windows, the release list and the module guides, as in NATIVE-10. `signalr-server-net` gets a page. `signalr-net` has no public type, so it has no Scaladoc and no page: `apiDocs / skip` leaves it out, and the page of each module that uses it names it.
 
 ## Risks
 

@@ -14,9 +14,9 @@ final case class Layout(root: Path, classpath: String, java: Path):
   def scalaJsClient: Path =
     root.resolve("signalr-peers").resolve("scala-js").resolve("linked").resolve("main.js")
 
-  /** The linked client of Scala Native. The build of the runner puts it there on Linux. */
-  def nativeClient: Path =
-    root.resolve("signalr-peers").resolve("scala-native").resolve("linked").resolve("client")
+  /** The linked program of Scala Native. The build of the runner puts it there on Linux. */
+  def nativeProgram: Path =
+    root.resolve("signalr-peers").resolve("scala-native").resolve("linked").resolve("program")
 
 object Layout:
   /** System property with the root directory of the repository. */
@@ -119,6 +119,21 @@ object Launches:
       Map("CLASSPATH" -> layout.classpath)
     )
 
+  /** The linked program of Scala Native in `role`. */
+  private[compat] def native(layout: Layout, role: NativeRole, arguments: Vector[String]): Launch =
+    Launch(
+      Program(layout.nativeProgram.toString),
+      role.word +: arguments,
+      layout.root,
+      Map.empty
+    )
+
+  /** The hub program of this port for the target of `server`. */
+  private def ourHub(server: OurServer, layout: Layout, arguments: Vector[String]): Launch =
+    server match
+      case OurServer.Jvm => ours(layout, hubProgram, arguments)
+      case OurServer.Native => native(layout, NativeRole.Hub, arguments)
+
   private def dotnet(
       layout: Layout,
       project: String,
@@ -141,14 +156,15 @@ object Launches:
   def server(pair: Pair, layout: Layout): Launch =
     pair match
       case Pair.OurClientWith(_, hub) => dotnet(layout, "Hub", hub, Vector.empty)
-      case Pair.Ours(_) | Pair.OurServerWith(_) => ours(layout, hubProgram, Vector.empty)
-      case Pair.OursInChromium =>
-        ours(layout, hubProgram, Vector("--page", layout.scalaJsClient.toString))
+      case Pair.Ours(server, _) => ourHub(server, layout, Vector.empty)
+      case Pair.OurServerWith(server, _) => ourHub(server, layout, Vector.empty)
+      case Pair.OursInChromium(server) =>
+        ourHub(server, layout, Vector("--page", layout.scalaJsClient.toString))
 
   /** The path of the hub with the short client timeout on the server of `pair`. Our program serves
     * it on a port of its own; the ASP.NET Core fixture serves it at another path.
     */
-  def shortPath(pair: Pair): String = if pair.ourServer then "/scenarios" else "/short"
+  def shortPath(pair: Pair): String = if pair.ourServer.nonEmpty then "/scenarios" else "/short"
 
   /** The arguments that every client program takes. */
   def clientArguments(
@@ -159,7 +175,7 @@ object Launches:
   ): Vector[String] =
     val peer = pair match
       case Pair.OurClientWith(_, hub) => s"net${hub.major}"
-      case Pair.Ours(_) | Pair.OurServerWith(_) | Pair.OursInChromium => "moon-lander"
+      case Pair.Ours(_, _) | Pair.OurServerWith(_, _) | Pair.OursInChromium(_) => "moon-lander"
     Vector(
       s"http://127.0.0.1:${ready.port.number}/scenarios",
       s"http://127.0.0.1:${ready.shortPort.number}${shortPath(pair)}",
@@ -172,8 +188,7 @@ object Launches:
   def ourClient(client: OurClient, layout: Layout, arguments: Vector[String]): Launch =
     client match
       case OurClient.Jvm => ours(layout, "moonrockz.lander.signalr.compat.ClientProgram", arguments)
-      case OurClient.Native =>
-        Launch(Program(layout.nativeClient.toString), arguments, layout.root, Map.empty)
+      case OurClient.Native => native(layout, NativeRole.Client, arguments)
       // The linked script of Scala.js, the same file for each host.
       case OurClient.Js(host) =>
         Launch(
@@ -204,18 +219,18 @@ object Launches:
   def client(pair: Pair, layout: Layout, arguments: Vector[String], limit: Duration): Launch =
     def scala(client: OurClient): Launch = ourClient(client, layout, arguments)
     pair match
-      case Pair.Ours(client) => scala(client)
+      case Pair.Ours(_, client) => scala(client)
       case Pair.OurClientWith(client, _) => scala(client)
-      case Pair.OurServerWith(Partner.DotNetClient(version)) =>
+      case Pair.OurServerWith(_, Partner.DotNetClient(version)) =>
         dotnet(layout, "Client", version, arguments)
-      case Pair.OurServerWith(Partner.OfficialJs(version, host)) =>
+      case Pair.OurServerWith(_, Partner.OfficialJs(version, host)) =>
         Launch(
           Program(host.command),
           Vector("client.mjs", s"signalr-${version.major}") ++ arguments,
           layout.js,
           Map.empty
         )
-      case Pair.OursInChromium =>
+      case Pair.OursInChromium(_) =>
         // Five seconds before the limit of the runner, so the reason of the program is read.
         val millis = math.max(limit.toMillis - PageMargin.toMillis, PageMargin.toMillis)
         Launch(
@@ -268,7 +283,9 @@ object Launches:
   /** The server of a signal run, started for the way that its signal comes. */
   private[compat] def signalServer(server: SignalServer, way: SignalWay, layout: Layout): Launch =
     val plain = server match
-      case SignalServer.Ours => ours(layout, signalHubProgram, Vector.empty)
+      case SignalServer.Ours(OurServer.Jvm) => ours(layout, signalHubProgram, Vector.empty)
+      case SignalServer.Ours(OurServer.Native) =>
+        native(layout, NativeRole.SignalHub, Vector.empty)
       case SignalServer.AspNet(version) => dotnet(layout, "Hub", version, Vector.empty)
     way match
       case SignalWay.Kill(_) => withDefaultSignals(plain)
@@ -583,7 +600,7 @@ object Runner extends KyoApp:
 
   /** Read `--pair <name>` and `--scenario <name>`, each any number of times. `--pair` names a pair,
     * a silent run or a signal run. No `--pair` means every run, and with `--scenario` every pair.
-    * `--require-runs <system>` fails each signal run and each run of the Scala Native client when
+    * `--require-runs <system>` fails each signal run and each run of the Scala Native program when
     * the runner reads another system. `--pins` stands alone.
     */
   def parse(arguments: Vector[String]): Either[String, Request] =
@@ -682,7 +699,8 @@ object Runner extends KyoApp:
       case silent: Asked.Silent => planned(silent)
       case run: Asked.Signal =>
         SignalPlan.of(host, rule, run) match
-          case Left(notRun) => SuiteResult.SignalNotRun(notRun)
+          case Left(notRun: NotRun) => SuiteResult.SignalNotRun(notRun)
+          case Left(notRun: NativeNotRun) => SuiteResult.NativeDidNotRun(notRun)
           case Right(plan) => ran(signal(plan))
   end result
 

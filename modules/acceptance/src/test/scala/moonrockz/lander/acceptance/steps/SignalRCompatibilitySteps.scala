@@ -10,10 +10,13 @@ import moonrockz.lander.signalr.compat.*
   */
 final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   private val aspnet10: Pair = Pair.OurClientWith(OurClient.Jvm, DotNet.V10)
-  private val dotnet10Client: Pair = Pair.OurServerWith(Partner.DotNetClient(DotNet.V10))
-  private val dotnet11Client: Pair = Pair.OurServerWith(Partner.DotNetClient(DotNet.V11))
-  private val official10: Pair = Pair.OurServerWith(Partner.OfficialJs(DotNet.V10, JsHost.Node))
-  private val ours: Pair = Pair.Ours(OurClient.Jvm)
+  private val dotnet10Client: Pair =
+    Pair.OurServerWith(OurServer.Jvm, Partner.DotNetClient(DotNet.V10))
+  private val dotnet11Client: Pair =
+    Pair.OurServerWith(OurServer.Jvm, Partner.DotNetClient(DotNet.V11))
+  private val official10: Pair =
+    Pair.OurServerWith(OurServer.Jvm, Partner.OfficialJs(DotNet.V10, JsHost.Node))
+  private val ours: Pair = Pair.Ours(OurServer.Jvm, OurClient.Jvm)
 
   /** One judged run: the pair, what its client was asked for, and the verdict. */
   final private case class Judged(pair: Pair, asked: Vector[Scenario], verdict: Verdict):
@@ -63,13 +66,12 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     judged = Pair.all.map(pair => runOf(pair))
   }
 
-  Then("nineteen pairs can run, and each of them runs at least one scenario of the one list") {
-    () =>
-      assert(Pair.all.length == 19, s"${Pair.all.length} pairs can run")
-      assert(Pair.all.map(_.name).distinct.length == 19)
-      assert(Pair.all.forall(pair => Support.expected(pair).nonEmpty))
-      assert(Pair.all.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
-      assert(Scenario.values.map(_.id.text).distinct.length == Scenario.values.length)
+  Then("thirty pairs can run, and each of them runs at least one scenario of the one list") { () =>
+    assert(Pair.all.length == 30, s"${Pair.all.length} pairs can run")
+    assert(Pair.all.map(_.name).distinct.length == 30)
+    assert(Pair.all.forall(pair => Support.expected(pair).nonEmpty))
+    assert(Pair.all.forall(pair => Support.expected(pair).forall(Scenario.values.contains)))
+    assert(Scenario.values.map(_.id.text).distinct.length == Scenario.values.length)
   }
 
   Then(
@@ -95,7 +97,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   Then(
     "the page of Chromium runs seventeen scenarios, and its report says that the hub with the short client timeout has another origin than the page"
   ) { () =>
-    val page = Pair.OursInChromium
+    val page = Pair.OursInChromium(OurServer.Jvm)
     assert(Support.expected(page).length == 17, Support.expected(page).toString)
     val report =
       judged.find(_.pair == page).map(_.report).getOrElse(sys.error("no run of the pair"))
@@ -327,7 +329,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
       host: SuiteHost,
       rule: RequiredRuns,
       runs: Vector[Run]
-  ): Vector[Either[NotRun, SignalPlan]] =
+  ): Vector[Either[NotRun | NativeNotRun, SignalPlan]] =
     runs.map(Asked.of(_)).collect { case signal: Asked.Signal => SignalPlan.of(host, rule, signal) }
 
   private def listedOn(host: SuiteHost, rule: RequiredRuns, asked: Asked.Listed): SuiteResult =
@@ -340,23 +342,40 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     runs.map(Asked.of(_)).map {
       case signal: Asked.Signal =>
         SignalPlan.of(host, rule, signal) match
-          case Left(notRun) => SuiteResult.SignalNotRun(notRun)
+          case Left(notRun: NotRun) => SuiteResult.SignalNotRun(notRun)
+          case Left(notRun: NativeNotRun) => SuiteResult.NativeDidNotRun(notRun)
           case Right(plan) => SuiteResult.Ran(plan.asked, passedRun)
       case pair: Asked.OfPair => listedOn(host, rule, pair)
       case silent: Asked.Silent => listedOn(host, rule, silent)
     }
+
+  /** The names of the runs with a side that is the Scala Native program. */
+  private val nativeNames: Vector[String] =
+    Run.all.map(Asked.of(_)).filter(NativeRun.of(_).nonEmpty).map(_.run.name)
+
+  /** The signal runs whose server is another program than the one of Scala Native. */
+  private val otherSignals: Vector[Run] =
+    Run.signals.filterNot(run => nativeNames.contains(run.name))
+
+  /** The lines of the report that name a run of the Scala Native program. */
+  private def nativeLines: Vector[String] =
+    suiteResults
+      .flatMap(Judge.reportOf(_))
+      .filter(line => nativeNames.exists(name => line.contains(s" $name: ")))
 
   When("the suite lists its signal runs") { () =>
     signalRuns = Run.signals
   }
 
   Then(
-    "it has SIGINT and SIGTERM for the hub program of this port and for each of the two ASP.NET Core hubs, six runs in all"
+    "it has SIGINT and SIGTERM for the hub program of this port on the JVM and on Scala Native and for each of the two ASP.NET Core hubs, eight runs in all"
   ) { () =>
     assert(
       signalRuns.map(_.name) == Vector(
         "signal-int-ours",
         "signal-term-ours",
+        "signal-int-native-hub",
+        "signal-term-native-hub",
         "signal-int-aspnet10",
         "signal-term-aspnet10",
         "signal-int-aspnet11",
@@ -370,7 +389,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     "a run against our program asks for a reconnect after a close, and a run against ASP.NET Core for a reconnect after a lost connection"
   ) { () =>
     signalRuns.foreach {
-      case run @ Run.Signal(SignalServer.Ours, _) =>
+      case run @ Run.Signal(SignalServer.Ours(_), _) =>
         assert(run.expected == Vector(SignalCheck.Connected, SignalCheck.ReconnectAfterClose))
       case run @ Run.Signal(SignalServer.AspNet(_), _) =>
         assert(run.expected == Vector(SignalCheck.Connected, SignalCheck.ReconnectAfterLoss))
@@ -381,7 +400,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   When(
     "the client of the SIGTERM run against our program reports a reconnect after a lost connection"
   ) { () =>
-    val asked = Asked.Signal(SignalServer.Ours, StopSignal.Terminate)
+    val asked = Asked.Signal(SignalServer.Ours(OurServer.Jvm), StopSignal.Terminate)
     val lines = Vector(
       "package 11.0.0",
       "pass signal-connected",
@@ -418,19 +437,20 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   }
 
   Then(
-    "it lists each of the six signal runs as not run with the reason, and its summary counts no signal run as passed"
+    "it lists each of the eight signal runs as not run with the reason, and its summary counts no signal run as passed"
   ) { () =>
     val lines = suiteResults.flatMap(Judge.reportOf(_))
     assert(
-      lines.filter(_.startsWith("not run signal-")) ==
-        Run.signals.map(run => s"not run ${run.name}: $noSignals"),
+      lines.filter(_.endsWith(noSignals)) ==
+        otherSignals.map(run => s"not run ${run.name}: $noSignals"),
       lines.toString
     )
+    assert(lines.count(_.startsWith("not run signal-")) == Run.signals.length, lines.toString)
     assert(!lines.exists(line => line.startsWith("pass signal-")), lines.toString)
     assert(
       Judge.summaryOf(suiteResults) ==
         "16 of 16 pairs passed, 3 of 3 silent runs passed, 6 signal runs not run, " +
-        "4 native runs not run"
+        "17 native runs not run"
     )
   }
 
@@ -459,10 +479,14 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   ) { () =>
     assert(Judge.exitOf(suiteResults) != 0)
     val lines = suiteResults.flatMap(Judge.reportOf(_))
-    // The runs of the Scala Native client fail too, and a scenario of R614 judges them.
     assert(
-      lines.filter(line => line.startsWith("FAIL ") && !line.contains("-native: ")) ==
-        Run.signals.map(run =>
+      Run.signals.forall(run => lines.exists(_.startsWith(s"FAIL ${run.name}: "))),
+      lines.toString
+    )
+    // The runs of the Scala Native program fail too, and a scenario of R614 judges them.
+    assert(
+      lines.filter(line => line.startsWith("FAIL ") && !nativeLines.contains(line)) ==
+        otherSignals.map(run =>
           s"FAIL ${run.name}: the signal run did not run: " +
             "the task read Linux, and the runner read macOS"
         ),
@@ -473,15 +497,15 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   // ---- j35.signal -------------------------------------------------------------------------------
 
   When("the suite plans its signal runs on macOS") { () =>
-    val plans = plansOn(SuiteHost.named("Mac OS X"), RequiredRuns.WhereSupported, Run.signals)
+    val plans = plansOn(SuiteHost.named("Mac OS X"), RequiredRuns.WhereSupported, otherSignals)
     assert(plans.forall(_.isRight), plans.toString)
     signalPlans = plans.flatMap(_.toOption)
   }
 
   Then(
-    "each of the six runs sends its signal with kill to a server that Perl started with default signals"
+    "each of the six runs with a server that is not the Scala Native program sends its signal with kill to a server that Perl started with default signals"
   ) { () =>
-    assert(signalPlans.map(_.asked.run) == Run.signals)
+    assert(signalPlans.map(_.asked.run) == otherSignals)
     signalPlans.foreach { plan =>
       // `RunnerTest` has the command of `kill` for this way.
       assert(plan.way == SignalWay.Kill(plan.asked.signal), plan.toString)
@@ -516,11 +540,11 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   }
 
   Then(
-    "it lists the three terminate runs as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0"
+    "it lists the three terminate runs of the other servers as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0"
   ) { () =>
     val lines = suiteResults.flatMap(Judge.reportOf(_))
     assert(
-      lines.filter(_.startsWith("not run signal-")) ==
+      lines.filter(line => line.startsWith("not run signal-") && !nativeLines.contains(line)) ==
         Vector("signal-term-ours", "signal-term-aspnet10", "signal-term-aspnet11").map(name =>
           s"not run $name: the suite has no way to send the event of SIGTERM on Windows"
         ),
@@ -529,20 +553,17 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     assert(
       Judge.summaryOf(suiteResults) ==
         "16 of 16 pairs passed, 3 of 3 silent runs passed, 3 of 3 signal runs passed, " +
-        "3 signal runs not run, 4 native runs not run"
+        "3 signal runs not run, 17 native runs not run"
     )
     assert(Judge.exitOf(suiteResults) == 0)
   }
 
   // ---- j36.report -------------------------------------------------------------------------------
 
-  private val nativeNames =
-    Vector("ours-native", "aspnet10-native", "aspnet11-native", "silent-native")
-
   Then(
-    "it lists the three pairs and the silent run of the Scala Native client as not run with the reason"
+    "it lists the fourteen pairs, the silent run and the two signal runs of the Scala Native program as not run with the reason"
   ) { () =>
-    val lines = suiteResults.flatMap(Judge.reportOf(_)).filter(_.contains("-native: "))
+    val lines = nativeLines
     assert(
       lines == nativeNames.map(name =>
         s"not run $name: Kyo has no network backend for Scala Native on this system"
@@ -557,7 +578,7 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
     val summary = Judge.summaryOf(suiteResults)
     assert(
       summary.startsWith("16 of 16 pairs passed, 3 of 3 silent runs passed, ") &&
-        summary.endsWith(", 4 native runs not run"),
+        summary.endsWith(", 17 native runs not run"),
       summary
     )
     assert(Judge.exitOf(suiteResults) == 0)
@@ -572,9 +593,9 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   }
 
   Then(
-    "it lists the three pairs and the silent run of the Scala Native client as not run with the Kyo issue that blocks them"
+    "it lists the fourteen pairs, the silent run and the two signal runs of the Scala Native program as not run with the Kyo issue that blocks them"
   ) { () =>
-    val lines = suiteResults.flatMap(Judge.reportOf(_)).filter(_.contains("-native: "))
+    val lines = nativeLines
     assert(
       lines == nativeNames.map(name =>
         s"not run $name: Kyo opens no connection from Scala Native on macOS yet (getkyo/kyo#2283)"
@@ -592,9 +613,9 @@ final class SignalRCompatibilitySteps extends ScalaDsl with EN:
   }
 
   Then(
-    "its report names each run of the Scala Native client as a failure with both systems, and the task ends with a nonzero exit code"
+    "its report names each run of the Scala Native program as a failure with both systems, and the task ends with a nonzero exit code"
   ) { () =>
-    val lines = suiteResults.flatMap(Judge.reportOf(_)).filter(_.contains("-native: "))
+    val lines = nativeLines
     assert(
       lines == nativeNames.map(name =>
         s"FAIL $name: the native run did not run: the task read Linux, and the runner read Windows"

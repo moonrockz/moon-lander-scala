@@ -2,7 +2,7 @@ Feature: Judge the SignalR compatibility run of each pair
   @j33.scenarios @R145 @R146
   Scenario: List the pairs of the matrix and what each one runs
     When the suite lists its pairs and its scenarios
-    Then nineteen pairs can run, and each of them runs at least one scenario of the one list
+    Then thirty pairs can run, and each of them runs at least one scenario of the one list
     And our client does not run regular cancel with the ASP.NET Core .NET 10 hub, and the report says that .NET 10 does not support it
 
   @j33.browser @R145
@@ -49,9 +49,9 @@ Feature: Judge the SignalR compatibility run of each pair
     And global.json and the mise pin of this repository name the same SDK
 
   @j34.signal @R159
-  Scenario: List the six signal runs and what each one asks of its client
+  Scenario: List the eight signal runs and what each one asks of its client
     When the suite lists its signal runs
-    Then it has SIGINT and SIGTERM for the hub program of this port and for each of the two ASP.NET Core hubs, six runs in all
+    Then it has SIGINT and SIGTERM for the hub program of this port on the JVM and on Scala Native and for each of the two ASP.NET Core hubs, eight runs in all
     And a run against our program asks for a reconnect after a close, and a run against ASP.NET Core for a reconnect after a lost connection
 
   @j34.signal @R159
@@ -62,7 +62,7 @@ Feature: Judge the SignalR compatibility run of each pair
   @j34.signal @R159
   Scenario: Report each signal run as not run on a system with no signals of the suite
     When the suite runs on FreeBSD with every pair and every silent run passed
-    Then it lists each of the six signal runs as not run with the reason, and its summary counts no signal run as passed
+    Then it lists each of the eight signal runs as not run with the reason, and its summary counts no signal run as passed
     And the task ends with the exit code 0, and with a nonzero exit code when only signal runs were asked for
 
   @j34.signal @R159
@@ -73,27 +73,27 @@ Feature: Judge the SignalR compatibility run of each pair
   @j35.signal @R169
   Scenario: Run each signal run on macOS with the signals of Linux
     When the suite plans its signal runs on macOS
-    Then each of the six runs sends its signal with kill to a server that Perl started with default signals
+    Then each of the six runs with a server that is not the Scala Native program sends its signal with kill to a server that Perl started with default signals
 
   @j35.signal @R169
   Scenario: Send Ctrl+C on Windows and report the terminate runs as not run
     When the suite runs on Windows with --require-runs windows and every run that ran passed
     Then the three interrupt runs send Ctrl+C through the console program that hosts their server
-    And it lists the three terminate runs as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0
+    And it lists the three terminate runs of the other servers as not run with the reason, counts three signal runs as passed, and the task ends with the exit code 0
 
   @j36.report @R614
-  Scenario: Report the runs of the Scala Native client as not run on Windows
+  Scenario: Report the runs of the Scala Native program as not run on Windows
     When the suite runs on Windows with --require-runs windows and every run that ran passed
-    Then it lists the three pairs and the silent run of the Scala Native client as not run with the reason
+    Then it lists the fourteen pairs, the silent run and the two signal runs of the Scala Native program as not run with the reason
     And its summary counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0
 
   @j36.report @R614
-  Scenario: Report the runs of the Scala Native client as not run on macOS
+  Scenario: Report the runs of the Scala Native program as not run on macOS
     When the suite runs on macOS with --require-runs macos and every run that ran passed
-    Then it lists the three pairs and the silent run of the Scala Native client as not run with the Kyo issue that blocks them
+    Then it lists the fourteen pairs, the silent run and the two signal runs of the Scala Native program as not run with the Kyo issue that blocks them
     And its summary counts sixteen pairs and three silent runs as passed, and the task ends with the exit code 0
 
   @j36.report @R614
-  Scenario: Fail each run of the Scala Native client when the runner reads another system than the task
+  Scenario: Fail each run of the Scala Native program when the runner reads another system than the task
     When the suite runs with --require-runs linux on a runner that reads Windows
-    Then its report names each run of the Scala Native client as a failure with both systems, and the task ends with a nonzero exit code
+    Then its report names each run of the Scala Native program as a failure with both systems, and the task ends with a nonzero exit code
